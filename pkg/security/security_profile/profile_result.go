@@ -16,28 +16,16 @@ import (
 type EventFilteringResult uint8
 
 const (
-	// NA not applicable for profil NoProfile and ProfileAtMaxSize state
+	// NA not applicable for profile NoProfile and ProfileAtMaxSize state
 	NA EventFilteringResult = iota
-	// InProfile is used to count the events that matched a profile
-	InProfile
-	// NotInProfile is used to count the events that didn't match their profile
-	NotInProfile
 )
 
 func (efr EventFilteringResult) toTag() string {
-	switch efr {
-	case NA:
-		return ""
-	case InProfile:
-		return "in_profile:true"
-	case NotInProfile:
-		return "in_profile:false"
-	}
 	return ""
 }
 
 var (
-	allEventFilteringResults = []EventFilteringResult{InProfile, NotInProfile, NA}
+	allEventFilteringResults = []EventFilteringResult{NA}
 )
 
 type eventFilteringEntry struct {

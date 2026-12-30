@@ -656,7 +656,7 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 
 	// the event isn't checked again: an error raised here, on the path of its process for instance, doesn't concern
 	// the file stored by the tree, and the process node may already have been created
-	event.ResolveFieldsForAD()
+	event.ResolveFieldsForSecurityProfile()
 
 	if unattributed {
 		node = at.getOrCreateUnattributedActivity(generationType)
@@ -800,7 +800,7 @@ func FindRootProcess(entry *model.ProcessContext) *model.ProcessContext {
 	return nil
 }
 
-// isValidRootNode evaluates if the provided process entry is allowed to become a root node of an Activity Dump
+// isValidRootNode evaluates if the provided process entry is allowed to become a root node of a Security Profile
 func isValidRootNode(entry *model.ProcessContext) bool {
 	// an ancestor is required
 	if GetNextAncestorBinaryOrArgv0(entry) == nil {
@@ -1299,7 +1299,7 @@ func (at *ActivityTree) FindMatchingRootNodes(arg0 string) []*ProcessNode {
 	return res
 }
 
-// SendStats sends the tree statistics. extraTags are added to the per-profile v2 metrics.
+// SendStats sends the tree statistics. extraTags are added to the per-profile metrics.
 func (at *ActivityTree) SendStats(client statsd.ClientInterface, extraTags ...string) error {
 	return at.Stats.SendStats(client, at.treeType, extraTags...)
 }

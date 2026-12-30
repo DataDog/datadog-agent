@@ -11,7 +11,7 @@ package profile
 // Profile is defined for unsupported platforms
 type Profile struct{}
 
-// GetImageNameTag returns the image name and tag of this activity dump
+// GetImageNameTag returns the image name and tag of this security profile
 func (p *Profile) GetImageNameTag() (string, string) {
 	return "", ""
 }

@@ -8,7 +8,7 @@
 #include "events_context.h"
 #include "process.h"
 
-// syscall_usage_t is the per-process (tgid) state of the v2 syscall sampler. Each flag gets its
+// syscall_usage_t is the per-process (tgid) state of the syscall sampler. Each flag gets its
 // own field: the hot path and the ticker write them concurrently without atomics.
 // 200 bytes, so that a map element (with its 56 bytes header and key) fills 4 cache lines.
 struct syscall_usage_t {

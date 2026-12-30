@@ -126,7 +126,7 @@ func newWPDumpManager(t *testing.T) (*Manager, *wpDumpHandler, *[]*model.Event) 
 
 // wpEvent returns an event of the test container running the image tag, at the provided time.
 func wpEvent(eventType model.EventType, imageTag string, at time.Time, extraTags ...string) *model.Event {
-	event := newTestEventV2(eventType, imageTag, "known")
+	event := newTestEvent(eventType, imageTag, "known")
 	event.Timestamp = at
 	event.TimestampRaw = uint64(at.UnixNano())
 	event.ProcessCacheEntry.ContainerContext.Tags = append(event.ProcessCacheEntry.ContainerContext.Tags, extraTags...)

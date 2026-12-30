@@ -50,8 +50,6 @@ type VersionContext struct {
 	// node of the version, and is the end of the dump of the version.
 	LastEditNano uint64
 
-	EventTypeState map[model.EventType]*EventTypeState
-
 	// Syscalls is the syscalls profile
 	Syscalls []uint32
 
@@ -107,12 +105,6 @@ func effectiveInstanceImageTag(tag string) string {
 	return tag
 }
 
-// EventTypeState defines an event type state
-type EventTypeState struct {
-	LastAnomalyNano uint64
-	State           model.EventFilteringProfileState
-}
-
 type activityTreeOpts struct {
 	pathsReducer      *activity_tree.PathsReducer
 	differentiateArgs bool
@@ -124,7 +116,6 @@ type activityTreeOpts struct {
 
 // Profile represents a security profile
 type Profile struct {
-	// common to ActivityDump and SecurityProfile
 	sync.Mutex
 	ActivityTree *activity_tree.ActivityTree
 	treeOpts     activityTreeOpts
@@ -156,7 +147,6 @@ type Profile struct {
 	InstancesLock sync.Mutex
 	Instances     []*tags.Workload
 
-	// V2
 	// First has been sent
 	hasAlreadyBeenSent *atomic.Bool
 	isEnabled          bool
@@ -402,9 +392,7 @@ func New(opts ...Opts) *Profile {
 	}
 
 	if p.selector.Tag != "" && p.selector.Tag != "*" {
-		p.versionContexts[p.selector.Tag] = &VersionContext{
-			EventTypeState: make(map[model.EventType]*EventTypeState),
-		}
+		p.versionContexts[p.selector.Tag] = &VersionContext{}
 	}
 
 	return p
@@ -425,7 +413,7 @@ func (p *Profile) getSelectorStr() string {
 	return "empty_selector"
 }
 
-// Encode encodes an activity dump in the provided format
+// Encode encodes a security profile in the provided format
 func (p *Profile) Encode(format config.StorageFormat) (*bytes.Buffer, error) {
 	switch format {
 	case config.JSON:
@@ -561,7 +549,7 @@ func (p *Profile) serviceForImageTagLocked(imageTag string) string {
 	return p.Header.Service
 }
 
-// Decode decodes an activity dump from a file; a ".gz" file is decompressed in memory.
+// Decode decodes a security profile from a file; a ".gz" file is decompressed in memory.
 func (p *Profile) Decode(inputFile string) error {
 	ext := filepath.Ext(inputFile)
 	compressed := ext == ".gz"
@@ -593,7 +581,7 @@ func (p *Profile) Decode(inputFile string) error {
 	return p.DecodeFromReader(gzipReader, format)
 }
 
-// DecodeFromReader decodes an activity dump from a reader with the provided format
+// DecodeFromReader decodes a security profile from a reader with the provided format
 func (p *Profile) DecodeFromReader(reader io.Reader, format config.StorageFormat) error {
 	switch format {
 	case config.Protobuf:
@@ -735,7 +723,7 @@ func (p *Profile) InsertMount(mnt *model.Mount, cgroupInode uint64, imageTag str
 
 // ComputeHeapSize returns the profile's incrementally-tracked real heap footprint in bytes:
 // the activity tree plus the tags held by its version contexts and active instances (zero when disabled).
-// V2 uses this for its max-size check and the profile_size metric.
+// Used for the max-size check and the profile_size metric.
 func (p *Profile) ComputeHeapSize() int64 {
 	p.Lock()
 	defer p.Unlock()
@@ -939,45 +927,6 @@ func (p *Profile) SendStats(statsdClient statsd.ClientInterface, extraTags ...st
 	return p.ActivityTree.SendStats(statsdClient, extraTags...)
 }
 
-// SecurityProfile funcs
-
-// GetState returns the state of a profile for a given imageTag
-func (p *Profile) getState(imageTag string) model.EventFilteringProfileState {
-	pCtx, ok := p.versionContexts[imageTag]
-	if !ok {
-		return model.NoProfile
-	}
-	if len(pCtx.EventTypeState) == 0 {
-		return model.AutoLearning
-	}
-	state := model.StableEventType
-	for _, et := range p.eventTypes {
-		s, ok := pCtx.EventTypeState[et]
-		if !ok {
-			continue
-		}
-		if s.State == model.UnstableEventType {
-			return model.UnstableEventType
-		} else if s.State != model.StableEventType {
-			state = model.AutoLearning
-		}
-	}
-	return state
-}
-
-func (p *Profile) getGlobalState() model.EventFilteringProfileState {
-	globalState := model.AutoLearning
-	for imageTag := range p.versionContexts {
-		state := p.getState(imageTag)
-		if state == model.UnstableEventType {
-			return model.UnstableEventType
-		} else if state == model.StableEventType {
-			globalState = model.StableEventType
-		}
-	}
-	return globalState // AutoLearning or StableEventType
-}
-
 // GetVersionContext returns the context of the given version if any
 func (p *Profile) GetVersionContext(imageTag string) (*VersionContext, bool) {
 	p.Lock()
@@ -1077,9 +1026,7 @@ func (p *Profile) EnsureVersion(imageTag string, tags []string, maxImageTags int
 func (p *Profile) ensureVersionLocked(imageTag string, tags []string) (*VersionContext, bool) {
 	ctx, ok := p.versionContexts[imageTag]
 	if !ok {
-		ctx = &VersionContext{
-			EventTypeState: make(map[model.EventType]*EventTypeState),
-		}
+		ctx = &VersionContext{}
 		p.versionContexts[imageTag] = ctx
 	}
 	beforeLen, beforeCap := len(ctx.Tags), cap(ctx.Tags)

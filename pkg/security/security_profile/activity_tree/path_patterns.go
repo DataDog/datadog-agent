@@ -35,7 +35,7 @@ type PathPatternConfig struct {
 	MinDateGroupSize int
 }
 
-// DefaultPathPatternConfig returns the enabled configuration used by v2
+// DefaultPathPatternConfig returns the enabled configuration used by
 // security profiles.
 func DefaultPathPatternConfig() PathPatternConfig {
 	return PathPatternConfig{

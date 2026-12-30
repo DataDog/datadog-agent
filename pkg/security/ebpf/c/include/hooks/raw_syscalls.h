@@ -20,7 +20,7 @@ int sys_enter(struct _tracepoint_raw_syscalls_sys_enter *args) {
     return 0;
 }
 
-// Workload profiles v2 syscall sampler. It runs on every syscall of the host and only records the
+// Workload profiles syscall sampler. It runs on every syscall of the host and only records the
 // syscall in the process bitmap: syscall_usage_ticker and the exec/exit hooks send the events.
 SEC("tracepoint/raw_syscalls/sys_enter")
 int sys_enter_syscall_usage(struct _tracepoint_raw_syscalls_sys_enter *args) {

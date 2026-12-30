@@ -36,8 +36,8 @@ type GenericStats struct {
 // EventStats defines a event stats struct
 type EventStats struct {
 	GenericStats
-	ADSaved      *atomic.Uint64
-	SortingError *atomic.Uint64
+	SecurityProfileSaved *atomic.Uint64
+	SortingError         *atomic.Uint64
 }
 
 // LostEventCounter interface used to monitor event loss
@@ -76,9 +76,9 @@ func makeGenericStats() GenericStats {
 
 func makeEventStats() EventStats {
 	return EventStats{
-		GenericStats: makeGenericStats(),
-		ADSaved:      atomic.NewUint64(0),
-		SortingError: atomic.NewUint64(0),
+		GenericStats:         makeGenericStats(),
+		SecurityProfileSaved: atomic.NewUint64(0),
+		SortingError:         atomic.NewUint64(0),
 	}
 }
 
@@ -417,7 +417,7 @@ func (pbm *Monitor) GetEventStats(eventType model.EventType, perfMap string, cpu
 // getAndResetEventCount is an internal function, it can segfault if its parameters are incorrect.
 func (pbm *Monitor) getAndResetEventStats(eventType model.EventType, perfMap string, cpu int) (uint64, uint64, uint64, uint64) {
 	stats := pbm.eventStats[perfMap][cpu][eventType]
-	return stats.Count.Swap(0), stats.Bytes.Swap(0), stats.ADSaved.Swap(0), stats.SortingError.Swap(0)
+	return stats.Count.Swap(0), stats.Bytes.Swap(0), stats.SecurityProfileSaved.Swap(0), stats.SortingError.Swap(0)
 }
 
 // CountLostEvent adds `count` to the counter of lost events
@@ -444,7 +444,7 @@ func (pbm *Monitor) CountEvent(eventType model.EventType, event *model.Event, si
 	stats.Bytes.Add(size)
 
 	if event.IsSavedBySecurityProfile() {
-		stats.ADSaved.Inc()
+		stats.SecurityProfileSaved.Inc()
 	}
 
 	if checkOrder {

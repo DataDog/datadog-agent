@@ -198,7 +198,7 @@ func newTestDNSResponseLayer(id uint16, name string, qtype layers.DNSType) *laye
 	}
 }
 
-func TestCorrelateDNSResponseForActivityDumpAttributesToTheRequester(t *testing.T) {
+func TestCorrelateDNSResponseForSecurityProfileAttributesToTheRequester(t *testing.T) {
 	p, profileManager := newTestCorrelationProbe(t)
 	entry := model.NewPlaceholderProcessCacheEntry(42, 42, false)
 
@@ -224,7 +224,7 @@ func TestCorrelateDNSResponseForActivityDumpAttributesToTheRequester(t *testing.
 
 // The tree indexes DNS nodes by the exact question name, so a response echoing the question in
 // another case must be filed under the request's spelling, or it would create a second node.
-func TestCorrelateDNSResponseForActivityDumpKeepsTheRequestSpelling(t *testing.T) {
+func TestCorrelateDNSResponseForSecurityProfileKeepsTheRequestSpelling(t *testing.T) {
 	p, profileManager := newTestCorrelationProbe(t)
 	entry := model.NewPlaceholderProcessCacheEntry(42, 42, false)
 
@@ -238,7 +238,7 @@ func TestCorrelateDNSResponseForActivityDumpKeepsTheRequestSpelling(t *testing.T
 }
 
 // A response the tracker knows nothing about is dropped.
-func TestCorrelateDNSResponseForActivityDumpIgnoresUnmatchedResponse(t *testing.T) {
+func TestCorrelateDNSResponseForSecurityProfileIgnoresUnmatchedResponse(t *testing.T) {
 	t.Run("nothing tracked", func(t *testing.T) {
 		p, profileManager := newTestCorrelationProbe(t)
 
@@ -265,7 +265,7 @@ func TestCorrelateDNSResponseForActivityDumpIgnoresUnmatchedResponse(t *testing.
 
 // NODATA: a NOERROR response with no answers has nothing to enrich a dump with, so it must not
 // reach the profile manager even when its question is being tracked.
-func TestCorrelateDNSResponseForActivityDumpSkipsEmptyAnswers(t *testing.T) {
+func TestCorrelateDNSResponseForSecurityProfileSkipsEmptyAnswers(t *testing.T) {
 	p, profileManager := newTestCorrelationProbe(t)
 	entry := model.NewPlaceholderProcessCacheEntry(42, 42, false)
 
@@ -278,7 +278,7 @@ func TestCorrelateDNSResponseForActivityDumpSkipsEmptyAnswers(t *testing.T) {
 
 // The correlated event goes straight back to the pool, so the next one must not inherit anything
 // from it. Reusing the pooled event is the whole reason the insert path deep-copies.
-func TestCorrelateDNSResponseForActivityDumpReusesPooledEvents(t *testing.T) {
+func TestCorrelateDNSResponseForSecurityProfileReusesPooledEvents(t *testing.T) {
 	p, profileManager := newTestCorrelationProbe(t)
 	a := model.NewPlaceholderProcessCacheEntry(42, 42, false)
 	b := model.NewPlaceholderProcessCacheEntry(43, 43, false)

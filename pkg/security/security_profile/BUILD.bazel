@@ -46,6 +46,7 @@ go_library(
             "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
             "@com_github_hashicorp_golang_lru_v2//:golang-lru",
+            "@com_github_hashicorp_golang_lru_v2//simplelru",
             "@org_uber_go_atomic//:atomic",
         ],
         "@rules_go//go/platform:linux": [
@@ -77,6 +78,7 @@ go_library(
             "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
             "@com_github_hashicorp_golang_lru_v2//:golang-lru",
+            "@com_github_hashicorp_golang_lru_v2//simplelru",
             "@org_uber_go_atomic//:atomic",
         ],
         "//conditions:default": [],

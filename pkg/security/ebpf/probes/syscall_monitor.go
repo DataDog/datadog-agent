@@ -20,7 +20,7 @@ const (
 	SyscallUsageTickerFunctionName = "syscall_usage_ticker"
 )
 
-// SyscallUsageFunctionNames returns the programs of the workload profiles v2 syscall sampler
+// SyscallUsageFunctionNames returns the programs of the workload profiles syscall sampler
 func SyscallUsageFunctionNames() []string {
 	return []string{SyscallUsageSysEnterFunctionName, SyscallUsageTickerFunctionName}
 }
@@ -48,7 +48,7 @@ func getSyscallMonitorProbes() []*manager.Probe {
 	}
 }
 
-// SyscallUsageSelectors returns the probes that send the syscalls sampled for workload profiles v2
+// SyscallUsageSelectors returns the probes that send the syscalls sampled for workload profiles
 func SyscallUsageSelectors() []manager.ProbesSelector {
 	var selectors []manager.ProbesSelector
 	for _, funcName := range SyscallUsageFunctionNames() {

@@ -63,7 +63,7 @@ func (pn *ProcessNode) insertDNSForTest(evt *model.Event, tree *ActivityTree, ta
 // TestDNSResponseMergeIsNotDrift locks in the single most important property of DNS response
 // enrichment: attaching resolved IPs to an already-known question must report "nothing new".
 //
-// In V2 the boolean returned by the insert path is the drift trigger — an insert that returns
+// The boolean returned by the insert path is the drift trigger — an insert that returns
 // true on an already-sent profile dispatches the `anomaly_detection` custom rule. DNS is the one
 // sampled event type with no kernel-side per-key deduplication, so every TTL rotation behind a
 // CDN or cloud endpoint reaches user space. If a newly resolved IP counted as new tree data,
@@ -81,7 +81,7 @@ func TestDNSResponseMergeIsNotDrift(t *testing.T) {
 	response := newDNSResponseEvent("api.datadoghq.com", 1, 0, []net.IPNet{ipv4Net("34.149.115.158")}, nil)
 	assert.False(t, root.insertDNSForTest(response, tree, tagID),
 		"enriching a known question with its answers must not report new tree data — "+
-			"the return value is the V2 drift trigger, and DNS answers rotate on every TTL expiry")
+			"the return value is the drift trigger, and DNS answers rotate on every TTL expiry")
 
 	// ...and the answers must still have been recorded.
 	node := root.DNSNames["api.datadoghq.com"]

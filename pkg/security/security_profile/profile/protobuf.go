@@ -23,7 +23,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/securitycontext"
-	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	activity_tree "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree"
 	mtdt "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree/metadata"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
@@ -480,44 +479,6 @@ func (p *Profile) DecodeSecDumpProtobuf(reader io.Reader) error {
 
 // Security Profiles protobuf encoding/decoding
 
-// eventFilteringProfileStateToProto convert a profile state to a proto one
-func eventFilteringProfileStateToProto(efr model.EventFilteringProfileState) adprotov1.EventProfileState {
-	switch efr {
-	case model.NoProfile:
-		return adprotov1.EventProfileState_NO_PROFILE
-	case model.ProfileAtMaxSize:
-		return adprotov1.EventProfileState_PROFILE_AT_MAX_SIZE
-	case model.UnstableEventType:
-		return adprotov1.EventProfileState_UNSTABLE_PROFILE
-	case model.StableEventType:
-		return adprotov1.EventProfileState_STABLE_PROFILE
-	case model.AutoLearning:
-		return adprotov1.EventProfileState_AUTO_LEARNING
-	case model.WorkloadWarmup:
-		return adprotov1.EventProfileState_WORKLOAD_WARMUP
-	}
-	return adprotov1.EventProfileState_NO_PROFILE
-}
-
-// protoToState converts a proto state to a profile one
-func protoToState(eps adprotov1.EventProfileState) model.EventFilteringProfileState {
-	switch eps {
-	case adprotov1.EventProfileState_NO_PROFILE:
-		return model.NoProfile
-	case adprotov1.EventProfileState_PROFILE_AT_MAX_SIZE:
-		return model.ProfileAtMaxSize
-	case adprotov1.EventProfileState_UNSTABLE_PROFILE:
-		return model.UnstableEventType
-	case adprotov1.EventProfileState_STABLE_PROFILE:
-		return model.StableEventType
-	case adprotov1.EventProfileState_AUTO_LEARNING:
-		return model.AutoLearning
-	case adprotov1.EventProfileState_WORKLOAD_WARMUP:
-		return model.WorkloadWarmup
-	}
-	return model.NoProfile
-}
-
 // profileToSecurityProfileProto creates a protobuf SecurityProfile object from the given Profile
 func profileToSecurityProfileProto(p *Profile) (*adprotov1.SecurityProfile, error) {
 	if p == nil {
@@ -577,17 +538,10 @@ func profileToSecurityProfileProtoForImageTag(p *Profile, imageTag string) (*adp
 		}
 
 		outCtx := &adprotov1.ProfileContext{
-			FirstSeen:      ctx.FirstSeenNano,
-			LastSeen:       ctx.LastSeenNano,
-			EventTypeState: make(map[uint32]*adprotov1.EventTypeState),
-			Syscalls:       make([]uint32, len(syscalls)),
-			Tags:           persistedTags,
-		}
-		for evtType, evtState := range ctx.EventTypeState {
-			outCtx.EventTypeState[uint32(evtType)] = &adprotov1.EventTypeState{
-				LastAnomalyNano:   evtState.LastAnomalyNano,
-				EventProfileState: eventFilteringProfileStateToProto(evtState.State),
-			}
+			FirstSeen: ctx.FirstSeenNano,
+			LastSeen:  ctx.LastSeenNano,
+			Syscalls:  make([]uint32, len(syscalls)),
+			Tags:      persistedTags,
 		}
 		copy(outCtx.Syscalls, syscalls)
 		output.ProfileContexts[key] = outCtx
@@ -634,18 +588,11 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 			loadedTags = FilterOutInstanceTags(ctx.Tags)
 		}
 		outCtx := &VersionContext{
-			FirstSeenNano:  ctx.FirstSeen,
-			LastSeenNano:   ctx.LastSeen,
-			LastEditNano:   ctx.LastSeen,
-			EventTypeState: make(map[model.EventType]*EventTypeState),
-			Syscalls:       make([]uint32, len(ctx.Syscalls)),
-			Tags:           loadedTags,
-		}
-		for evtType, evtState := range ctx.EventTypeState {
-			outCtx.EventTypeState[model.EventType(evtType)] = &EventTypeState{
-				LastAnomalyNano: evtState.LastAnomalyNano,
-				State:           protoToState(evtState.EventProfileState),
-			}
+			FirstSeenNano: ctx.FirstSeen,
+			LastSeenNano:  ctx.LastSeen,
+			LastEditNano:  ctx.LastSeen,
+			Syscalls:      make([]uint32, len(ctx.Syscalls)),
+			Tags:          loadedTags,
 		}
 		copy(outCtx.Syscalls, ctx.Syscalls)
 		output.versionContexts[key] = outCtx

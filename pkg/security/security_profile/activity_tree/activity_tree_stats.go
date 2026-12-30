@@ -19,7 +19,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
-// Stats represents the node counts in an activity dump
+// Stats represents the node counts in a security profile
 type Stats struct {
 	ProcessNodes    int64
 	FileNodes       int64
@@ -212,13 +212,13 @@ func (stats *Stats) ApproximateSize() int64 {
 }
 
 // HeapSize returns the tree's tracked estimated heap footprint in bytes (strings, slice
-// backings, map buckets, struct headers). Used by V2 callers for max-size checks and
+// backings, map buckets, struct headers). Used for max-size checks and
 // the profile_size RAM metric.
 func (stats *Stats) HeapSize() int64 {
 	return max(0, stats.SizeBytes)
 }
 
-// SendStats sends metrics to Datadog. extraTags are added to the per-profile v2 metrics.
+// SendStats sends metrics to Datadog. extraTags are added to the per-profile metrics.
 func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string, extraTags ...string) error {
 	treeTypeTag := "tree_type:" + treeType
 

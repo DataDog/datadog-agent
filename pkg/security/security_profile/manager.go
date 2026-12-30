@@ -505,7 +505,7 @@ func (m *Manager) initMetricsMap() {
 }
 
 // initEventMetrics precomputes the {source, event_type} tags and counters for every source and
-// every configured profile event type. Event types that are never captured by V2 profiles are
+// every configured profile event type. Event types that are never captured by security profiles are
 // filtered out in ProcessEvent, so there's no point allocating counters for them.
 func (m *Manager) initEventMetrics() {
 	sources := [metricSourceCount]model.EventSource{
@@ -684,7 +684,7 @@ func (m *Manager) setupCooldownExpiryTicker() <-chan time.Time {
 	return time.NewTicker(10 * time.Second).C
 }
 
-func (m *ManagerV2) excludeCgroupLocked(inode uint64, reason uint8, refresh bool, now time.Time) bool {
+func (m *Manager) excludeCgroupLocked(inode uint64, reason uint8, refresh bool, now time.Time) bool {
 	if m.excludedCgroupsCache == nil {
 		cache, err := simplelru.NewLRU[uint64, excludedCgroupEntry](probes.ExcludedCgroupsMaxEntries, nil)
 		if err != nil {
@@ -707,7 +707,7 @@ func (m *ManagerV2) excludeCgroupLocked(inode uint64, reason uint8, refresh bool
 	return true
 }
 
-func (m *ManagerV2) excludeCgroups(inodes []uint64, reason uint8, refresh bool) {
+func (m *Manager) excludeCgroups(inodes []uint64, reason uint8, refresh bool) {
 	if len(inodes) == 0 || m.excludedCgroupsMap == nil {
 		return
 	}
@@ -722,14 +722,14 @@ func (m *ManagerV2) excludeCgroups(inodes []uint64, reason uint8, refresh bool) 
 	}
 }
 
-func (m *ManagerV2) excludeCgroup(inode uint64, reason uint8, refresh bool) {
+func (m *Manager) excludeCgroup(inode uint64, reason uint8, refresh bool) {
 	if inode == 0 {
 		return
 	}
 	m.excludeCgroups([]uint64{inode}, reason, refresh)
 }
 
-func (m *ManagerV2) workloadCGroupInodes(cgce *cgroupModel.CacheEntry) []uint64 {
+func (m *Manager) workloadCGroupInodes(cgce *cgroupModel.CacheEntry) []uint64 {
 	if cgce == nil {
 		return nil
 	}
@@ -739,7 +739,7 @@ func (m *ManagerV2) workloadCGroupInodes(cgce *cgroupModel.CacheEntry) []uint64 
 	return cgce.GetCGroupInodes()
 }
 
-func (m *ManagerV2) resetSyscallUsageForCGroup(cgce *cgroupModel.CacheEntry) {
+func (m *Manager) resetSyscallUsageForCGroup(cgce *cgroupModel.CacheEntry) {
 	if cgce == nil || m.syscallUsageMap == nil {
 		return
 	}
@@ -777,7 +777,7 @@ func (m *ManagerV2) resetSyscallUsageForCGroup(cgce *cgroupModel.CacheEntry) {
 	}
 }
 
-func (m *ManagerV2) unexcludeCgroupLocked(inode uint64) bool {
+func (m *Manager) unexcludeCgroupLocked(inode uint64) bool {
 	removed := m.excludedCgroupsCache != nil && m.excludedCgroupsCache.Remove(inode)
 	err := m.excludedCgroupsMap.Delete(inode)
 	if err == nil {
@@ -788,7 +788,7 @@ func (m *ManagerV2) unexcludeCgroupLocked(inode uint64) bool {
 	return removed
 }
 
-func (m *ManagerV2) unexcludeCgroups(inodes []uint64) bool {
+func (m *Manager) unexcludeCgroups(inodes []uint64) bool {
 	if len(inodes) == 0 || m.excludedCgroupsMap == nil {
 		return false
 	}
@@ -805,14 +805,14 @@ func (m *ManagerV2) unexcludeCgroups(inodes []uint64) bool {
 	return removed
 }
 
-func (m *ManagerV2) isSampleSkippedByExcludedCgroup(event *model.Event, reason uint8) bool {
+func (m *Manager) isSampleSkippedByExcludedCgroup(event *model.Event, reason uint8) bool {
 	if m.config == nil || m.config.RuntimeSecurity == nil {
 		return false
 	}
 	eventType := event.GetEventType()
 	switch eventType {
 	case model.SyscallsEventType:
-		return m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType)
+		return m.config.RuntimeSecurity.SecurityProfileEnabledFor(model.SyscallsEventType)
 	case model.BindEventType, model.ConnectEventType:
 		return sampleCookieFromEvent(event) != 0 && m.config.RuntimeSecurity.EventSamplingEnabledFor(eventType)
 	case model.FileOpenEventType:
@@ -824,7 +824,7 @@ func (m *ManagerV2) isSampleSkippedByExcludedCgroup(event *model.Event, reason u
 	}
 }
 
-func (m *ManagerV2) excludeEventCgroups(event *model.Event, cacheEntry *cgroupModel.CacheEntry, reason uint8) {
+func (m *Manager) excludeEventCgroups(event *model.Event, cacheEntry *cgroupModel.CacheEntry, reason uint8) {
 	if cacheEntry == nil || cacheEntry.IsDeleted() {
 		return
 	}
@@ -833,7 +833,7 @@ func (m *ManagerV2) excludeEventCgroups(event *model.Event, cacheEntry *cgroupMo
 	m.excludeCgroups(m.workloadCGroupInodes(cacheEntry), reason, refresh)
 }
 
-func (m *ManagerV2) excludeDisabledProfileCgroups(secprof *profile.Profile, event *model.Event, cacheEntry *cgroupModel.CacheEntry) {
+func (m *Manager) excludeDisabledProfileCgroups(secprof *profile.Profile, event *model.Event, cacheEntry *cgroupModel.CacheEntry) {
 	secprof.InstancesLock.Lock()
 	entries := make([]*cgroupModel.CacheEntry, 0, len(secprof.Instances))
 	for _, inst := range secprof.Instances {
@@ -1265,7 +1265,7 @@ func (m *Manager) ProcessEvent(event *model.Event) {
 		return
 	}
 
-	// Filter out events that are not in the configured V2 event types
+	// Filter out events that are not in the configured security profile event types
 	eventType := profileEventType(event)
 	if !slices.Contains(m.config.RuntimeSecurity.SecurityProfileEventTypes, eventType) {
 		return
@@ -1516,7 +1516,7 @@ func (m *Manager) queueEventForTagResolution(event *model.Event, em *perEventTyp
 	}
 
 	// Queue the event (deep copy to preserve state)
-	event.ResolveFieldsForAD()
+	event.ResolveFieldsForSecurityProfile()
 	cpy := event.DeepCopy()
 	pendingEvents.events.PushBack(cpy)
 	m.queueSize.Inc()
@@ -1829,7 +1829,7 @@ func (m *Manager) SendStats() error {
 		return err
 	}
 
-	// V2 tracks one security profile per image name, shared by all its image tags: the workload profile of an image
+	// Security profiles track one profile per image name, shared by all its image tags: the workload profile of an image
 	// tag is a version of it. The gauge is 1 per workload profile, enabled or disabled with its security profile.
 	type trackedProfile struct {
 		selector   cgroupModel.WorkloadSelector
@@ -2531,7 +2531,7 @@ func hasWorkloadInstance(prof *profile.Profile, cacheEntry *cgroupModel.CacheEnt
 	return false
 }
 
-func (m *ManagerV2) isWorkloadExcluded(selector cgroupModel.WorkloadSelector, event *model.Event, cacheEntry *cgroupModel.CacheEntry) (bool, bool) {
+func (m *Manager) isWorkloadExcluded(selector cgroupModel.WorkloadSelector, event *model.Event, cacheEntry *cgroupModel.CacheEntry) (bool, bool) {
 	if event == nil || event.ProcessContext == nil || (m.containerFilters == nil && m.imageExcluder == nil) {
 		return false, false
 	}
@@ -2611,7 +2611,7 @@ func (m *Manager) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelector
 	return secprof, linked, needsTagUpdate, creation, nil
 }
 
-// pathPatternConfig returns the path-pattern merging configuration of v2
+// pathPatternConfig returns the path-pattern merging configuration of security profiles
 // profiles: built-in defaults overridden by the user-facing settings.
 func (m *Manager) pathPatternConfig() activity_tree.PathPatternConfig {
 	cfg := activity_tree.DefaultPathPatternConfig()

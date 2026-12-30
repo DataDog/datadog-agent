@@ -32,7 +32,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage/backend"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/ktime"
 )
 
 type securityProfileCliParams struct {
@@ -173,19 +172,12 @@ func printActivityTreeStats(prefix string, msg *api.ActivityTreeStatsMessage) {
 }
 
 func printSecurityProfileMessage(msg *api.SecurityProfileMessage) {
-	timeResolver, err := ktime.NewResolver()
-	if err != nil {
-		fmt.Printf("can't get new time resolver: %v\n", err)
-		return
-	}
-
 	prefix := "  "
 	fmt.Printf("%s## NAME: %s ##\n", prefix, msg.GetMetadata().GetName())
 	fmt.Printf("%s  workload_selector:\n", prefix)
 	fmt.Printf("%s    image_name: %v\n", prefix, msg.GetSelector().GetName())
 	fmt.Printf("%s    image_tag: %v\n", prefix, msg.GetSelector().GetTag())
 	fmt.Printf("%s  event_types: %v\n", prefix, msg.GetEventTypes())
-	fmt.Printf("%s  global_state: %v\n", prefix, msg.GetProfileGlobalState())
 	fmt.Printf("%s  Versions:\n", prefix)
 	for imageTag, ctx := range msg.GetProfileContexts() {
 		fmt.Printf("%s  - %s:\n", prefix, imageTag)
@@ -193,10 +185,6 @@ func printSecurityProfileMessage(msg *api.SecurityProfileMessage) {
 		// the first and last seen of a version are wall clock times, in nanoseconds since the epoch
 		fmt.Printf("%s    first seen: %v\n", prefix, time.Unix(0, int64(ctx.GetFirstSeen())))
 		fmt.Printf("%s    last seen: %v\n", prefix, time.Unix(0, int64(ctx.GetLastSeen())))
-		for et, state := range ctx.GetEventTypeState() {
-			fmt.Printf("%s    . %s: %s\n", prefix, et, state.GetEventProfileState())
-			fmt.Printf("%s      last anomaly: %v\n", prefix, timeResolver.ResolveMonotonicTimestamp(state.GetLastAnomalyNano()))
-		}
 	}
 	if len(msg.GetInstances()) > 0 {
 		fmt.Printf("%s  instances:\n", prefix)

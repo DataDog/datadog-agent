@@ -165,7 +165,7 @@ func TestApproximateSize_IgnoresSizeBytes(t *testing.T) {
 		"ApproximateSize must stay on the legacy shallow path (count × unsafe.Sizeof)")
 }
 
-// TestHeapSize_ReturnsSizeBytes verifies V2's accurate path: HeapSize returns the tracked
+// TestHeapSize_ReturnsSizeBytes verifies the accurate path: HeapSize returns the tracked
 // SizeBytes and never consults the node counts, even when they are non-zero. A tree whose
 // nodes were evicted keeps stale ProcessNodes counts, which must not leak into the size.
 func TestHeapSize_ReturnsSizeBytes(t *testing.T) {
@@ -296,7 +296,7 @@ func TestSizeBytes_RecomputeIsIdempotent(t *testing.T) {
 	assert.Equal(t, first, second, "recomputeSizeBytes must be idempotent")
 }
 
-// TestSizeBytes_TagCycleNeverDrifts reproduces the V2 version-eviction cycle on a rich
+// TestSizeBytes_TagCycleNeverDrifts reproduces the version-eviction cycle on a rich
 // process tree (child process, file, DNS, bind, connect, syscalls, IMDS, capabilities,
 // network flow). At every step the incrementally tracked size must equal the recomputed
 // value without resetting SizeBytes mid-loop.

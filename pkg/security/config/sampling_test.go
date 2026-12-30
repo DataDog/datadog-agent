@@ -143,31 +143,31 @@ func TestAnyEventSamplingEnabled(t *testing.T) {
 		want bool
 	}{
 		{"all off", RuntimeSecurityConfig{}, false},
-		{"v2 without sampled types", RuntimeSecurityConfig{
-			SecurityProfileV2Enabled:    true,
-			SecurityProfileV2EventTypes: []model.EventType{model.ExecEventType, model.DNSEventType},
+		{"security profile without sampled types", RuntimeSecurityConfig{
+			SecurityProfileEnabled:      true,
+			SecurityProfileEventTypes:   []model.EventType{model.ExecEventType, model.DNSEventType},
 			EventSamplingOpenEnabled:    true,
 			EventSamplingConnectEnabled: true,
 			EventSamplingBindEnabled:    true,
 		}, false},
-		{"v2 open", RuntimeSecurityConfig{
-			SecurityProfileV2Enabled:    true,
-			SecurityProfileV2EventTypes: []model.EventType{model.FileOpenEventType},
-			EventSamplingOpenEnabled:    true,
+		{"security profile open", RuntimeSecurityConfig{
+			SecurityProfileEnabled:    true,
+			SecurityProfileEventTypes: []model.EventType{model.FileOpenEventType},
+			EventSamplingOpenEnabled:  true,
 		}, true},
-		{"v2 bind", RuntimeSecurityConfig{
-			SecurityProfileV2Enabled:    true,
-			SecurityProfileV2EventTypes: []model.EventType{model.BindEventType},
-			EventSamplingBindEnabled:    true,
+		{"security profile bind", RuntimeSecurityConfig{
+			SecurityProfileEnabled:    true,
+			SecurityProfileEventTypes: []model.EventType{model.BindEventType},
+			EventSamplingBindEnabled:  true,
 		}, true},
-		{"v2 connect", RuntimeSecurityConfig{
-			SecurityProfileV2Enabled:    true,
-			SecurityProfileV2EventTypes: []model.EventType{model.ConnectEventType},
+		{"security profile connect", RuntimeSecurityConfig{
+			SecurityProfileEnabled:      true,
+			SecurityProfileEventTypes:   []model.EventType{model.ConnectEventType},
 			EventSamplingConnectEnabled: true,
 		}, true},
-		{"v2 syscalls only", RuntimeSecurityConfig{
-			SecurityProfileV2Enabled:    true,
-			SecurityProfileV2EventTypes: []model.EventType{model.SyscallsEventType},
+		{"security profile syscalls only", RuntimeSecurityConfig{
+			SecurityProfileEnabled:    true,
+			SecurityProfileEventTypes: []model.EventType{model.SyscallsEventType},
 		}, true},
 		{"sbom runtime usage only", RuntimeSecurityConfig{
 			EventSamplingOpenEnabled: true,

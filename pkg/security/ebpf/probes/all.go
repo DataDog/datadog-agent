@@ -36,7 +36,7 @@ const (
 	BindSamplesMaxEntries    = 10000
 	ConnectSamplesMaxEntries = 10000
 	// ExcludedCgroupsMaxEntries sizes the excluded_cgroups LRU: it holds host/systemd cgroup
-	// inodes plus container cgroups whose v2 profile is excluded or disabled.
+	// inodes plus container cgroups whose security profile is excluded or disabled.
 	ExcludedCgroupsMaxEntries       = 4096
 	OpenSamplePidLimitersMaxEntries = 4096
 )
