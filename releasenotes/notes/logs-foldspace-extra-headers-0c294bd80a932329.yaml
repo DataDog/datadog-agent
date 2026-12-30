@@ -1,0 +1,6 @@
+---
+enhancements:
+  - |
+    Foldspace adds ``logs_config.foldspace.extra_headers``, gRPC metadata sent
+    on every foldspace stream, so an ingress or intake can tell the foldspace
+    copy of dual-shipped logs apart.

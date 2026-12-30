@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
@@ -486,4 +487,67 @@ func TestNewGRPCTransportRedialsIdleConnections(t *testing.T) {
 	assert.Len(t, transport.open, 2)
 	assert.Len(t, transport.idleSince, 2)
 	assert.NotNil(t, transport.now)
+}
+
+// metadataIntake acks every batch and reports each stream's metadata.
+type metadataIntake struct {
+	UnimplementedStatefulIntakeServer
+	headers chan metadata.MD
+}
+
+func (m *metadataIntake) StatefulStream(stream grpc.BidiStreamingServer[StatefulBatch, BatchStatus]) error {
+	md, _ := metadata.FromIncomingContext(stream.Context())
+	m.headers <- md
+	for {
+		batch, err := stream.Recv()
+		if err != nil {
+			return nil
+		}
+		if err := stream.Send(&BatchStatus{BatchID: batch.BatchID, Status: AckOK}); err != nil {
+			return err
+		}
+	}
+}
+
+// Extra headers reach the intake on every sender's stream, without displacing
+// the agent's own metadata.
+func TestGRPCExtraHeaders(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+	intake := &metadataIntake{headers: make(chan metadata.MD, 2)}
+	srv := NewStatefulIntakeServer(intake)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	addr := lis.Addr().String()
+	transport := NewGRPCTransport(&DestinationConfig{
+		Senders: []SenderSpec{
+			{ID: 0, Address: addr, Class: Reliable, APIKey: func() string { return "main-key" }},
+			{ID: 1, Address: addr, Class: Reliable, APIKey: func() string { return "extra-key" }},
+		},
+		StateRequestBytes: 4096,
+		ExtraHeaders:      map[string]string{"x-dd-logs-shadow": "true"},
+	}, nil)
+	t.Cleanup(transport.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, spec := range transport.specs {
+		stream, err := transport.OpenStream(ctx, spec.ID, 1)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = stream.Close() })
+		require.NoError(t, stream.Send(ctx, 7, []byte("ping")))
+		_, _, err = stream.Recv(ctx)
+		require.NoError(t, err)
+		var md metadata.MD
+		select {
+		case md = <-intake.headers:
+		case <-ctx.Done():
+			t.Fatal("the intake did not receive stream metadata")
+		}
+		assert.Equal(t, []string{"true"}, md.Get("x-dd-logs-shadow"), "sender %d", spec.ID)
+		assert.Equal(t, []string{spec.APIKey()}, md.Get("dd-api-key"), "sender %d", spec.ID)
+		assert.Equal(t, []string{"4096"}, md.Get("dd-state-request-bytes"), "sender %d", spec.ID)
+	}
 }

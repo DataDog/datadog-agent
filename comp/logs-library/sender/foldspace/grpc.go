@@ -45,6 +45,8 @@ type GRPCTransport struct {
 	// secrets is asked to refresh when the intake rejects a key resolved from
 	// a secret. Nil disables the refresh.
 	secrets secrets.Component
+	// extra is validated metadata sent on every stream of every sender.
+	extra map[string]string
 
 	// idleTimeout drops a sender's ClientConn once it has carried no stream for
 	// that long, so the next open redials and re-resolves the address.
@@ -86,6 +88,7 @@ func NewGRPCTransport(dest *DestinationConfig, secretsComp secrets.Component) *G
 		state:       dest.StateRequestBytes,
 		enc:         enc,
 		method:      method,
+		extra:       dest.ExtraHeaders,
 		idleTimeout: connIdleTimeout,
 		now:         time.Now,
 		open:        make([]int, len(dest.Senders)),
@@ -116,6 +119,9 @@ func (t *GRPCTransport) OpenStream(ctx context.Context, sender SenderID, _ Strea
 		"dd-content-encoding", t.enc,
 		"dd-state-request-bytes", strconv.Itoa(t.state),
 	)
+	for k, v := range t.extra {
+		md.Set(k, v)
+	}
 	streamCtx, cancel := context.WithCancel(metadata.NewOutgoingContext(context.Background(), md))
 	stop := context.AfterFunc(ctx, cancel)
 	clientStream, err := conn.NewStream(streamCtx, &grpc.StreamDesc{

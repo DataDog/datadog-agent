@@ -65,6 +65,7 @@ dd_agent_go_test(
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//connectivity",
         "@org_golang_google_grpc//credentials/insecure",
+        "@org_golang_google_grpc//metadata",
         "@org_golang_google_grpc//status",
         "@org_golang_google_grpc//test/bufconn",
     ],
