@@ -280,6 +280,11 @@ func (h *aggregateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	h.handle(ctx, func(origin origin, reader *stream.Reader) error {
+		// A client that missed the response to an accepted payload sends it again.
+		exists, err := h.spool.Exists(spool.Timestamp(id.timestamp), id.client, id.seq)
+		if err != nil || exists {
+			return err
+		}
 		tmp, err := h.spool.CreateTmp(id.client)
 		if err != nil {
 			return err

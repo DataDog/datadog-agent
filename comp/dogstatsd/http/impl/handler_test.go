@@ -567,6 +567,20 @@ func TestAggregateHandler(t *testing.T) {
 		require.Equal(t, "untracked", f.trackerState(t))
 	})
 
+	t.Run("duplicate", func(t *testing.T) {
+		f := newAggregateFixture(t, 1024, 1<<20)
+		body := marshal(t, aggregateTestPayload())
+		require.Equal(t, http.StatusOK, f.post(aggregatePath, nil, body).Code)
+		used := f.spool.Used()
+		require.NotZero(t, used)
+
+		w := f.post(aggregatePath, nil, body)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Equal(t, used, f.spool.Used())
+		require.Equal(t, "untracked", f.trackerState(t))
+		require.Equal(t, []string{aggregateClient + ".0"}, f.payloads(t))
+	})
+
 	t.Run("in progress", func(t *testing.T) {
 		f := newAggregateFixture(t, 1024, 1<<20)
 		require.NoError(t, f.tracker.Track(aggregateClient, aggregateTS, 0))
