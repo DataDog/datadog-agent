@@ -2820,7 +2820,7 @@
 <tr>
 <td>The code it measures: the container checks, <abbr title="kube-state-metrics">KSM</abbr>, workloadmeta, the tagger, Autodiscovery, cluster checks and the container, Kubernetes and Prometheus utilities</td>
 <td>Manual</td>
-<td>A button to run it, then that it runs and its results</td>
+<td>A link to run it, then that it runs and its results</td>
 </tr>
 <tr>
 <td>Anything else</td>
@@ -2829,9 +2829,9 @@
 </tr>
 </tbody>
 </table>
-<p>The paths of the first two rows are in <a href="https://github.com/DataDog/datadog-agent/blob/main/.gitlab/test/e2e/e2e_containers_benchmarkeks.yml#L27">the CI jobs</a>. The benchmark only runs automatically, and the button is only posted, in push pipelines, not in the pipelines started from the GitLab UI or API, which would run the benchmark again, or replace its results with the button, for a commit whose push pipeline ran it. The benchmark runs automatically even before the pull request is opened, as the first push of a branch usually comes before its pull request: the comment then appears with the results, if the pull request exists by then.</p>
+<p>The paths of the first two rows are in <a href="https://github.com/DataDog/datadog-agent/blob/main/.gitlab/test/e2e/e2e_containers_benchmarkeks.yml#L27">the CI jobs</a>. The benchmark only runs automatically, and the link to run it is only posted, in push pipelines, not in the pipelines started from the GitLab UI or API, which would run the benchmark again, or replace its results with the link to run it, for a commit whose push pipeline ran it. The benchmark runs automatically even before the pull request is opened, as the first push of a branch usually comes before its pull request: the comment then appears with the results, if the pull request exists by then.</p>
 <p>The pull requests changing the code the benchmark measures also get the label <code>performance/benchmarkeks</code>, from <a href="https://github.com/DataDog/datadog-agent/blob/main/.github/labeler.yml#L19">the same paths</a>, to find them.</p>
-<p>To run it, play the manual job <code>new-e2e-containers-benchmarkeks-baseline</code> of the pipeline, which the button of the pull request comment links to. The other jobs of the benchmark wait for it, then start on their own:</p>
+<p>To run it, play the manual job <code>new-e2e-containers-benchmarkeks-baseline</code> of the pipeline, which the <strong>Run the benchmark</strong> link of the pull request comment opens. The other jobs of the benchmark wait for it, then start on their own:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>manual ▶ new-e2e-containers-benchmarkeks-baseline
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>           │  finds the baseline commit and copies its images to agent-qa
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>           ▼
@@ -2848,9 +2848,9 @@
 </span></code></pre></div>
 <p>A single comment of the pull request follows the benchmark, which its jobs update as it progresses, through <a href="https://github.com/DataDog/datadog-agent/blob/main/tasks/new_e2e_tests.py#L916"><code>dda inv new-e2e-tests.benchmarkeks-comment</code></a>:</p>
 <ol>
-<li><code>new-e2e-containers-benchmarkeks-instructions</code> posts a button, ▶ <strong>Run the benchmark</strong>, linking to the manual job, when the pull request changes the code the benchmark measures.</li>
-<li><code>new-e2e-containers-benchmarkeks-baseline</code> turns it into ⏳ <strong>Benchmark running</strong> when it starts, linking to the job of the benchmark.</li>
-<li><code>new-e2e-containers-benchmarkeks-pr-comment</code>, or <code>new-e2e-containers-benchmarkeks-pr-comment-on-failure</code> after the benchmark of a manual run failed, replaces it with the outcome, followed by the report: ✅ <strong>No regression</strong>, ❌ <strong>Regression</strong>, ⚠️ <strong>Incomplete comparison</strong> when a metric couldn't be compared, or ⚠️ <strong>Benchmark failed</strong> when the benchmark failed before comparing the versions.</li>
+<li><code>new-e2e-containers-benchmarkeks-instructions</code> posts ⏳ <strong>Not run yet</strong>, with a <strong>Run the benchmark</strong> link to the manual job, when the pull request changes the code the benchmark measures.</li>
+<li><code>new-e2e-containers-benchmarkeks-baseline</code> turns it into ⏳ <strong>Running</strong> when it starts, with a link to the job of the benchmark.</li>
+<li><code>new-e2e-containers-benchmarkeks-pr-comment</code>, or <code>new-e2e-containers-benchmarkeks-pr-comment-on-failure</code> after the benchmark of a manual run failed, replaces it with the outcome, a line counting the regressions, improvements and metrics not compared, the links to the job, the pipeline and the dashboard of the run, then the collapsed report: ✅ <strong>No regression</strong>, ❌ <strong>Regression</strong>, ⚠️ <strong>Incomplete comparison</strong> when a metric couldn't be compared, or ⚠️ <strong>Benchmark failed</strong> when the benchmark failed before comparing the versions.</li>
 </ol>
 <p>Each pipeline starts the comment over, and GitHub keeps its previous versions in the history of its edits. Only the jobs of the pipeline of the head commit of the pull request update it: a push cancels the jobs of the previous pipeline that haven't started yet, and those of an older commit that still run leave the comment as it is. On a manual run, though, when the job of the benchmark doesn't run, e.g. because a build of the images of the pipeline failed, or is canceled, the comment keeps saying that the benchmark runs.</p>
 <p>The baseline commit is the merge base of the branch with the <code>base_branch</code> of <code>release.json</code>, which is <code>main</code>, or the release branch for a branch based on one. When no pipeline built images for that commit, it is the closest older commit of the base branch with images, up to <a href="https://github.com/DataDog/datadog-agent/blob/main/tasks/libs/testing/benchmarkeks.py#L44">about 4 days old</a>. Otherwise, the job fails and asks to rebase the branch on its base branch. The E2E tests pull their images from <code>agent-qa</code>, where images expire after a day, so the job copies the baseline images there again from the registry of the builds, which keeps them for months.</p>
