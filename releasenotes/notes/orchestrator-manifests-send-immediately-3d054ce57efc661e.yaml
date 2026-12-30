@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    Orchestrator manifest payloads are now sent as soon as the orchestrator
+    check produces them, like orchestrator metadata payloads, instead of being
+    held until the next aggregator flush. This removes up to 15 seconds of
+    delay before Kubernetes resource manifests reach Datadog.
