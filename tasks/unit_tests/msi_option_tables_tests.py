@@ -27,7 +27,8 @@ def _create_minimal_msi(
     properties: list[tuple[str, str]],
     actions: list[tuple[str, int, str | None, str | None]],
 ) -> None:
-    assert msilib is not None
+    if sys.platform != "win32" or msilib is None:
+        raise RuntimeError("Creating MSI databases requires Windows")
     db = msilib.OpenDatabase(path, msilib.MSIDBOPEN_CREATE)
     try:
         for ddl in (
