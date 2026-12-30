@@ -168,7 +168,6 @@ type ActivityTree struct {
 	validator Owner
 
 	differentiateArgs bool
-	DNSMatchMaxDepth  int
 
 	pathsReducer *PathsReducer
 

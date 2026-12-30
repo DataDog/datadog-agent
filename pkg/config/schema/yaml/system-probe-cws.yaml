@@ -592,10 +592,6 @@ properties:
         comment: |
           Testing aid: when true, deletes every locally stored security
           profile on startup. Not user-facing.
-      dns_match_max_depth:
-        node_type: setting
-        type: integer
-        default: 3
       event_types:
         node_type: setting
         type: array

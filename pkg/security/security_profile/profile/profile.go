@@ -107,7 +107,6 @@ func effectiveInstanceImageTag(tag string) string {
 type activityTreeOpts struct {
 	pathsReducer      *activity_tree.PathsReducer
 	differentiateArgs bool
-	dnsMatchMaxDepth  int
 	pathPatterns      activity_tree.PathPatternConfig
 }
 
@@ -208,7 +207,6 @@ func (p *Profile) Disable() {
 // resetActivityTreeLocked replaces the activity tree with a fresh, empty one. The caller must hold p.Lock().
 func (p *Profile) resetActivityTreeLocked() {
 	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer)
-	p.ActivityTree.DNSMatchMaxDepth = p.treeOpts.dnsMatchMaxDepth
 	if p.treeOpts.differentiateArgs {
 		p.ActivityTree.DifferentiateArgs()
 	}
@@ -318,13 +316,6 @@ func WithDifferentiateArgs(differentiateArgs bool) Opts {
 	}
 }
 
-// WithDNSMatchMaxDepth sets the maximum depth used to compare domain names in the new profile
-func WithDNSMatchMaxDepth(dnsMatchMaxDepth int) Opts {
-	return func(p *Profile) {
-		p.treeOpts.dnsMatchMaxDepth = dnsMatchMaxDepth
-	}
-}
-
 // WithPathPatterns enables path-pattern merging on the profile's
 // ActivityTree with the provided configuration.
 func WithPathPatterns(cfg activity_tree.PathPatternConfig) Opts {
@@ -348,7 +339,6 @@ func New(opts ...Opts) *Profile {
 	}
 
 	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer)
-	p.ActivityTree.DNSMatchMaxDepth = p.treeOpts.dnsMatchMaxDepth
 	if p.treeOpts.differentiateArgs {
 		p.ActivityTree.DifferentiateArgs()
 	}

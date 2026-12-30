@@ -2542,7 +2542,6 @@ func (m *Manager) newProfile(selector cgroupModel.WorkloadSelector) *profile.Pro
 	return profile.New(
 		profile.WithPathsReducer(m.pathsReducer),
 		profile.WithDifferentiateArgs(m.config.RuntimeSecurity.SecurityProfileCgroupDifferentiateArgs),
-		profile.WithDNSMatchMaxDepth(m.config.RuntimeSecurity.SecurityProfileDNSMatchMaxDepth),
 		profile.WithEventTypes(m.config.RuntimeSecurity.SecurityProfileEventTypes),
 		profile.WithWorkloadSelector(selector),
 		profile.WithPathPatterns(m.pathPatternConfig()),

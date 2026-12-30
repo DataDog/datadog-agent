@@ -810,7 +810,6 @@ func newInsertionTestManager(t testing.TB) (*Manager, *[]*model.Event) {
 				SecurityProfileMaxDumpSize:                            func() int { return maxSize },
 				SecurityProfileProfileReportingDelayTimeBased:         true,
 				SecurityProfileAnomalyDetectionPerImageTag:            true,
-				SecurityProfileDNSMatchMaxDepth:                       3,
 				SecurityProfileCleanupDelay:                           time.Minute,
 				SecurityProfileTagResolutionMaxPendingEvents:          100,
 				SecurityProfileTagResolutionMaxPendingEventsPerCgroup: 100,
