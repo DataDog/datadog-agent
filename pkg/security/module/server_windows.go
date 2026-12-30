@@ -37,21 +37,6 @@ func (a *APIServer) DumpProcessCache(_ context.Context, _ *api.DumpProcessCacheP
 	return nil, errors.New("not supported")
 }
 
-// ListActivityDumps returns the list of active dumps
-func (a *APIServer) ListActivityDumps(_ context.Context, _ *api.ActivityDumpListParams) (*api.ActivityDumpListMessage, error) {
-	return nil, errors.New("not supported")
-}
-
-// StopActivityDump stops an active activity dump if it exists
-func (a *APIServer) StopActivityDump(_ context.Context, _ *api.ActivityDumpStopParams) (*api.ActivityDumpStopMessage, error) {
-	return nil, errors.New("not supported")
-}
-
-// TranscodingRequest encodes an activity dump following the requested parameters
-func (a *APIServer) TranscodingRequest(_ context.Context, _ *api.TranscodingRequestParams) (*api.TranscodingRequestMessage, error) {
-	return nil, errors.New("not supported")
-}
-
 // ListSecurityProfiles returns the list of security profiles
 func (a *APIServer) ListSecurityProfiles(_ context.Context, _ *api.SecurityProfileListParams) (*api.SecurityProfileListMessage, error) {
 	return nil, errors.New("not supported")

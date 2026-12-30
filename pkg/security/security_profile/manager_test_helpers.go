@@ -11,9 +11,9 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 )
 
-// NewTestManager creates a minimal disabled ManagerV2 suitable for testing.
-func NewTestManager(cfg *config.Config) *ManagerV2 {
-	return &ManagerV2{
+// NewTestManager creates a minimal disabled Manager suitable for testing.
+func NewTestManager(cfg *config.Config) *Manager {
+	return &Manager{
 		config: cfg,
 	}
 }

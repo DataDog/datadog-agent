@@ -891,7 +891,7 @@ func TestWorkloadProfileDedicatedTags(t *testing.T) {
 
 	v1Instance, v2Instance, p := startTwoImageTagsWorkload(t, test, tagger, syscallTester)
 
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -940,7 +940,7 @@ func TestWorkloadProfileDedicatedEvictedVersionTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1000,7 +1000,7 @@ func TestWorkloadProfileDedicatedStartupDelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1071,7 +1071,7 @@ func TestWorkloadProfileDedicatedWaitFirstPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1175,7 +1175,7 @@ func TestWorkloadProfileDedicatedPersistence(t *testing.T) {
 		test.CloseTest()
 		t.Fatal(err)
 	}
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		test.CloseTest()
 		t.Fatal(err)
@@ -1269,7 +1269,7 @@ func TestWorkloadProfileDedicatedEventCooldownPersistence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := getManagerV2(test)
+		m, err := getProfileManager(test)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1355,7 +1355,7 @@ func TestWorkloadProfileDedicatedNodeEviction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1502,7 +1502,7 @@ func TestWorkloadProfileDedicatedPathPatternsReload(t *testing.T) {
 		anomalies := collectAnomalies(t, test, openInContainer(dockerInstance, literalDir+"/42"), dockerInstance)
 		assert.True(t, hasOpenAnomaly(anomalies, literalDir+"/42"), "a file named like a pattern shouldn't match its siblings")
 
-		m, err := getManagerV2(test)
+		m, err := getProfileManager(test)
 		if err != nil {
 			t.Fatal(err)
 		}

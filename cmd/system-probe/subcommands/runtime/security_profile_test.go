@@ -37,3 +37,11 @@ func TestSaveSecurityProfileCommand(t *testing.T) {
 		saveSecurityProfile,
 		func() {})
 }
+
+func TestGenerateEncodingFromSecurityProfileCommand(t *testing.T) {
+	fxutil.TestOneShotSubcommand(t,
+		Commands(&command.GlobalParams{}),
+		[]string{"runtime", "security-profile", "generate", "encoding", "--input", "file"},
+		generateEncodingFromSecurityProfile,
+		func() {})
+}

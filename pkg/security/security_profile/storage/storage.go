@@ -13,8 +13,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
 )
 
-// ActivityDumpStorage defines the interface implemented by all activity dump storages
-type ActivityDumpStorage interface {
+// SecurityProfileStorage defines the interface implemented by all security profile storages
+type SecurityProfileStorage interface {
 	// GetStorageType returns the storage type
 	GetStorageType() config.StorageType
 	// Persist saves the provided buffer to the persistent storage

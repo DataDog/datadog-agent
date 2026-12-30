@@ -10,61 +10,9 @@ package profile
 
 import (
 	"slices"
-	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
 )
-
-// ToSecurityActivityDumpMessage returns a pointer to a SecurityActivityDumpMessage
-func (p *Profile) ToSecurityActivityDumpMessage(timeout time.Duration, storageRequests map[config.StorageFormat][]config.StorageRequest) *api.ActivityDumpMessage {
-	p.Lock()
-	defer p.Unlock()
-	var storage []*api.StorageRequestMessage
-	for _, requests := range storageRequests {
-		for _, request := range requests {
-			storage = append(storage, request.ToStorageRequestMessage(p.Metadata.Name))
-		}
-	}
-
-	msg := &api.ActivityDumpMessage{
-		Host:    p.Header.Host,
-		Source:  p.Header.Source,
-		Service: p.Header.Service,
-		Tags:    p.getDumpTags(),
-		Storage: storage,
-		Metadata: &api.MetadataMessage{
-			AgentVersion:      p.Metadata.AgentVersion,
-			AgentCommit:       p.Metadata.AgentCommit,
-			KernelVersion:     p.Metadata.KernelVersion,
-			LinuxDistribution: p.Metadata.LinuxDistribution,
-			Name:              p.Metadata.Name,
-			ProtobufVersion:   p.Metadata.ProtobufVersion,
-			DifferentiateArgs: p.Metadata.DifferentiateArgs,
-			ContainerID:       string(p.Metadata.ContainerID),
-			CGroupID:          string(p.Metadata.CGroupContext.CGroupID),
-			Start:             p.Metadata.Start.Format(time.RFC822),
-			Timeout:           timeout.String(),
-			Size:              p.Metadata.Size,
-			Arch:              p.Metadata.Arch,
-		},
-		DNSNames: p.Header.DNSNames.Keys(),
-	}
-	if p.ActivityTree != nil {
-		msg.Stats = &api.ActivityTreeStatsMessage{
-			ProcessNodesCount:    p.ActivityTree.Stats.ProcessNodes,
-			FileNodesCount:       p.ActivityTree.Stats.FileNodes,
-			DNSNodesCount:        p.ActivityTree.Stats.DNSNodes,
-			SocketNodesCount:     p.ActivityTree.Stats.SocketNodes,
-			IMDSNodesCount:       p.ActivityTree.Stats.IMDSNodes,
-			SyscallNodesCount:    p.ActivityTree.Stats.SyscallNodes,
-			FlowNodesCount:       p.ActivityTree.Stats.FlowNodes,
-			CapabilityNodesCount: p.ActivityTree.Stats.CapabilityNodes,
-			ApproximateSize:      p.ActivityTree.Stats.ApproximateSize(),
-		}
-	}
-	return msg
-}
 
 // ToSecurityProfileMessage returns a SecurityProfileMessage filled with the content of the current Security Profile
 func (p *Profile) ToSecurityProfileMessage() *api.SecurityProfileMessage {

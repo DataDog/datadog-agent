@@ -343,7 +343,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sa
     u64 *addr,
     struct syscall_cache_t *syscall) {
     // Sampling only feeds v2 profiles.
-    if (!enabled || !is_security_profile_v2_enabled()) {
+    if (!enabled || !is_security_profile_enabled()) {
         return DISCARDED;
     }
 
@@ -1069,7 +1069,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_syscall(struct 
     }
 
     if (syscall->state == SAMPLED) {
-        syscall->resolver.flags |= RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP;
+        syscall->resolver.flags |= RESOLVER_FLAG_SAVED_BY_SECURITY_PROFILE;
 
         // force to be accepted as this event will be part of a dump
         syscall->state = ACCEPTED;

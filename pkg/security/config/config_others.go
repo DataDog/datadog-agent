@@ -10,5 +10,5 @@ package config
 
 func (c *RuntimeSecurityConfig) sanitizePlatform() {
 	// Force the disable of features unavailable on Windows
-	c.SecurityProfileV2Enabled = false
+	c.SecurityProfileEnabled = false
 }

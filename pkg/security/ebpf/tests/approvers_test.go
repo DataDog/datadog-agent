@@ -36,7 +36,7 @@ func TestConnectBindApprovers(t *testing.T) {
 		}
 	}
 	constants := map[string]uint64{
-		"security_profile_v2_enabled":    1,
+		"security_profile_enabled":       1,
 		"event_sampling_connect_enabled": 1,
 		"event_sampling_bind_enabled":    1,
 	}

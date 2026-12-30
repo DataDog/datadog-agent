@@ -228,16 +228,16 @@ func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string, ex
 
 		tags[1] = evtTypeTag
 		if value := count.processedCount.Swap(0); value > 0 {
-			if err := client.Count(metrics.MetricActivityDumpEventProcessed, int64(value), tags[:2], 1.0); err != nil {
-				return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricActivityDumpEventProcessed, err)
+			if err := client.Count(metrics.MetricSecurityProfileEventProcessed, int64(value), tags[:2], 1.0); err != nil {
+				return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfileEventProcessed, err)
 			}
 		}
 
 		for generationType, count := range count.addedCount {
 			tags[2] = generationType.Tag()
 			if value := count.Swap(0); value > 0 {
-				if err := client.Count(metrics.MetricActivityDumpEventAdded, int64(value), tags, 1.0); err != nil {
-					return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricActivityDumpEventAdded, err)
+				if err := client.Count(metrics.MetricSecurityProfileEventAdded, int64(value), tags, 1.0); err != nil {
+					return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfileEventAdded, err)
 				}
 			}
 		}
@@ -245,8 +245,8 @@ func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string, ex
 		for reason, count := range count.droppedCount {
 			tags[2] = reason.Tag()
 			if value := count.Swap(0); value > 0 {
-				if err := client.Count(metrics.MetricActivityDumpEventDropped, int64(value), tags, 1.0); err != nil {
-					return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricActivityDumpEventDropped, err)
+				if err := client.Count(metrics.MetricSecurityProfileEventDropped, int64(value), tags, 1.0); err != nil {
+					return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfileEventDropped, err)
 				}
 			}
 		}
@@ -255,14 +255,14 @@ func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string, ex
 	treeTag := append([]string{treeTypeTag}, extraTags...)
 	if value := stats.FileNodesMerged; value > 0 {
 		stats.FileNodesMerged = 0
-		if err := client.Count(metrics.MetricSecurityProfileV2PathPatternsFileNodesMerged, value, treeTag, 1.0); err != nil {
-			return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfileV2PathPatternsFileNodesMerged, err)
+		if err := client.Count(metrics.MetricSecurityProfilePathPatternsFileNodesMerged, value, treeTag, 1.0); err != nil {
+			return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfilePathPatternsFileNodesMerged, err)
 		}
 	}
 	if value := stats.FilePatternLookupHits; value > 0 {
 		stats.FilePatternLookupHits = 0
-		if err := client.Count(metrics.MetricSecurityProfileV2PathPatternsLookupHits, value, treeTag, 1.0); err != nil {
-			return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfileV2PathPatternsLookupHits, err)
+		if err := client.Count(metrics.MetricSecurityProfilePathPatternsLookupHits, value, treeTag, 1.0); err != nil {
+			return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfilePathPatternsLookupHits, err)
 		}
 	}
 

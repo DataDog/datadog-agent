@@ -46,8 +46,6 @@ type RuntimeSecurityEventClient struct {
 type SecurityModuleCmdClientWrapper interface {
 	DumpDiscarders() (string, error)
 	DumpProcessCache(withArgs bool, format string) (string, error)
-	ListActivityDumps() (*api.ActivityDumpListMessage, error)
-	StopActivityDump(name, container, cgroup string) (*api.ActivityDumpStopMessage, error)
 	DumpNetworkNamespace(snapshotInterfaces bool) (*api.DumpNetworkNamespaceMessage, error)
 	GetConfig() (*api.SecurityConfigMessage, error)
 	GetStatus() (*api.Status, error)
@@ -78,20 +76,6 @@ func (c *RuntimeSecurityCmdClient) DumpProcessCache(withArgs bool, format string
 	}
 
 	return response.Filename, nil
-}
-
-// ListActivityDumps lists the active activity dumps
-func (c *RuntimeSecurityCmdClient) ListActivityDumps() (*api.ActivityDumpListMessage, error) {
-	return c.apiClient.ListActivityDumps(context.Background(), &api.ActivityDumpListParams{})
-}
-
-// StopActivityDump flushes the security profile matching the provided selector
-func (c *RuntimeSecurityCmdClient) StopActivityDump(name, container, cgroup string) (*api.ActivityDumpStopMessage, error) {
-	return c.apiClient.StopActivityDump(context.Background(), &api.ActivityDumpStopParams{
-		Name:        name,
-		ContainerID: container,
-		CGroupID:    cgroup,
-	})
 }
 
 // DumpNetworkNamespace sends a network namespace cache dump request

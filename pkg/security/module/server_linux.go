@@ -86,52 +86,6 @@ func (a *APIServer) DumpProcessCache(_ context.Context, params *api.DumpProcessC
 	}, nil
 }
 
-// DumpActivity is a deprecated RPC stub retained for wire compatibility
-func (a *APIServer) DumpActivity(_ context.Context, _ *api.ActivityDumpParams) (*api.ActivityDumpMessage, error) {
-	return nil, errors.New("not supported")
-}
-
-// ListActivityDumps returns the list of active dumps
-func (a *APIServer) ListActivityDumps(_ context.Context, params *api.ActivityDumpListParams) (*api.ActivityDumpListMessage, error) {
-	p, ok := a.probe.PlatformProbe.(*probe.EBPFProbe)
-	if !ok {
-		return nil, errors.New("not supported")
-	}
-
-	if manager := p.GetProfileManager(); manager != nil {
-		msg, err := manager.ListActivityDumps(params)
-		if err != nil {
-			seclog.Errorf("%s", err.Error())
-		}
-		return msg, nil
-	}
-
-	return nil, errors.New("monitor not configured")
-}
-
-// StopActivityDump flushes the security profile matching the provided selector
-func (a *APIServer) StopActivityDump(_ context.Context, params *api.ActivityDumpStopParams) (*api.ActivityDumpStopMessage, error) {
-	p, ok := a.probe.PlatformProbe.(*probe.EBPFProbe)
-	if !ok {
-		return nil, errors.New("not supported")
-	}
-
-	if manager := p.GetProfileManager(); manager != nil {
-		msg, err := manager.StopActivityDump(params)
-		if err != nil {
-			seclog.Errorf("%s", err.Error())
-		}
-		return msg, nil
-	}
-
-	return nil, errors.New("monitor not configured")
-}
-
-// TranscodingRequest is a deprecated RPC stub retained for wire compatibility
-func (a *APIServer) TranscodingRequest(_ context.Context, _ *api.TranscodingRequestParams) (*api.TranscodingRequestMessage, error) {
-	return nil, errors.New("not supported")
-}
-
 // ListSecurityProfiles returns the list of security profiles
 func (a *APIServer) ListSecurityProfiles(_ context.Context, params *api.SecurityProfileListParams) (*api.SecurityProfileListMessage, error) {
 	p, ok := a.probe.PlatformProbe.(*probe.EBPFProbe)

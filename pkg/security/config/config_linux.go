@@ -9,6 +9,6 @@ package config
 func (c *RuntimeSecurityConfig) sanitizePlatform() {
 	// Force the disable of features unavailable on EBPFLess
 	if c.EBPFLessEnabled {
-		c.SecurityProfileV2Enabled = false
+		c.SecurityProfileEnabled = false
 	}
 }

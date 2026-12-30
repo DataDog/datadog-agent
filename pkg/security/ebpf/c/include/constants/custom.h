@@ -243,9 +243,9 @@ static __attribute__((always_inline)) u64 is_raw_syscall_kill_enabled() {
     return enabled;
 };
 
-static __attribute__((always_inline)) u64 is_security_profile_v2_enabled() {
+static __attribute__((always_inline)) u64 is_security_profile_enabled() {
     u64 enabled;
-    LOAD_CONSTANT("security_profile_v2_enabled", enabled);
+    LOAD_CONSTANT("security_profile_enabled", enabled);
     return enabled;
 };
 

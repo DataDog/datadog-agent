@@ -105,12 +105,12 @@ var (
 	MetricDNSSameIDDifferentSize = newRuntimeMetric(".dns_response_collector.dns_same_id_different_size")
 	// MetricDiscardedDNSPackets DNS responses that were discarded because of not matching a rule
 	MetricDiscardedDNSPackets = newRuntimeMetric(".dns_response_collector.dns_discarded_packets")
-	// MetricDNSADCorrelationHits DNS responses attributed back to the process that asked the question
-	MetricDNSADCorrelationHits = newRuntimeMetric(".dns_response_collector.ad_correlation_hits")
-	// MetricDNSADCorrelationMisses DNS responses whose question was unknown, stale, or ambiguous
-	MetricDNSADCorrelationMisses = newRuntimeMetric(".dns_response_collector.ad_correlation_misses")
-	// MetricDNSADCorrelationCollisions DNS questions dropped because two processes were in flight on the same key
-	MetricDNSADCorrelationCollisions = newRuntimeMetric(".dns_response_collector.ad_correlation_collisions")
+	// MetricDNSSecurityProfileCorrelationHits DNS responses attributed back to the process that asked the question
+	MetricDNSSecurityProfileCorrelationHits = newRuntimeMetric(".dns_response_collector.security_profile_correlation_hits")
+	// MetricDNSSecurityProfileCorrelationMisses DNS responses whose question was unknown, stale, or ambiguous
+	MetricDNSSecurityProfileCorrelationMisses = newRuntimeMetric(".dns_response_collector.security_profile_correlation_misses")
+	// MetricDNSSecurityProfileCorrelationCollisions DNS questions dropped because two processes were in flight on the same key
+	MetricDNSSecurityProfileCorrelationCollisions = newRuntimeMetric(".dns_response_collector.security_profile_correlation_collisions")
 
 	// filtering metrics
 
@@ -320,20 +320,20 @@ var (
 	// Tags: reason
 	MetricMountResolverStaleEvictions = newRuntimeMetric(".mount_resolver.stale_evictions")
 
-	// Activity dump metrics
+	// Security profile activity tree & remote upload metrics
 
-	// MetricActivityDumpEventProcessed is the name of the metric used to count the number of events processed while
+	// MetricSecurityProfileEventProcessed is the name of the metric used to count the number of events processed while
 	// updating a security profile's activity tree.
 	// Tags: event_type, tree_type
-	MetricActivityDumpEventProcessed = newRuntimeMetric(".activity_dump.event.processed")
-	// MetricActivityDumpEventAdded is the name of the metric used to count the number of events that were added to a
+	MetricSecurityProfileEventProcessed = newRuntimeMetric(".security_profile.event.processed")
+	// MetricSecurityProfileEventAdded is the name of the metric used to count the number of events that were added to a
 	// security profile's activity tree.
 	// Tags: tree_type, event_type, generation_type ('runtime', 'snapshot', 'profile_drift', 'workload_warmup', 'unknown')
-	MetricActivityDumpEventAdded = newRuntimeMetric(".activity_dump.event.added")
-	// MetricActivityDumpEventDropped is the name of the metric used to count the number of events that were dropped from a
+	MetricSecurityProfileEventAdded = newRuntimeMetric(".security_profile.event.added")
+	// MetricSecurityProfileEventDropped is the name of the metric used to count the number of events that were dropped from a
 	// security profile's activity tree.
 	// Tags: tree_type, event_type, reason ('event_type', 'invalid_root_node', 'bind_family', 'connect_family', 'broken_event', 'unknown')
-	MetricActivityDumpEventDropped = newRuntimeMetric(".activity_dump.event.dropped")
+	MetricSecurityProfileEventDropped = newRuntimeMetric(".security_profile.event.dropped")
 	// MetricActivityDumpEntityTooLarge is the name of the metric used to report the number of security profiles that
 	// couldn't be sent to remote storage because they are too big
 	// Tags: format, compression
@@ -568,80 +568,80 @@ var (
 	// Tags: -
 	MetricCapabilitiesExecutableMismatch = newRuntimeMetric(".capabilities.executable_mismatch")
 
-	// Security Profile V2 metrics
+	// Security Profile metrics
 
 	// Event Processing metrics
 
-	// MetricSecurityProfileV2EventsReceived is the name of the metric used to report events received by ProcessEvent (after filters)
+	// MetricSecurityProfileEventsReceived is the name of the metric used to report events received by ProcessEvent (after filters)
 	// Tags: source (runtime, replay or related), event_type, resolution (immediate or delayed)
-	MetricSecurityProfileV2EventsReceived = newRuntimeMetric(".security_profile_v2.events.received")
+	MetricSecurityProfileEventsReceived = newRuntimeMetric(".security_profile.events.received")
 
-	// MetricSecurityProfileV2InsertionErrors is the name of the metric used to report events that carry
+	// MetricSecurityProfileInsertionErrors is the name of the metric used to report events that carry
 	// an error and activity-tree insertion failures that are not routine filtering rejections
 	// (i.e. unexpected errors), whether the profile manager kept the event in the process tree of a
 	// profile, kept it in its unattributed activity or dropped it. An event whose error doesn't prevent
 	// its insertion is only counted once it reaches the activity tree
 	// Tags: event_type, error_type, outcome (kept, unattributed or dropped)
-	MetricSecurityProfileV2InsertionErrors = newRuntimeMetric(".security_profile_v2.insertion_errors")
+	MetricSecurityProfileInsertionErrors = newRuntimeMetric(".security_profile.insertion_errors")
 
 	// Tag Resolution metrics
 
-	// MetricSecurityProfileV2TagResolutionEventsQueued is the name of the metric used to report the total events queued waiting for tag resolution
+	// MetricSecurityProfileTagResolutionEventsQueued is the name of the metric used to report the total events queued waiting for tag resolution
 	// Tags: -
-	MetricSecurityProfileV2TagResolutionEventsQueued = newRuntimeMetric(".security_profile_v2.tag_resolution.events_queued")
+	MetricSecurityProfileTagResolutionEventsQueued = newRuntimeMetric(".security_profile.tag_resolution.events_queued")
 
-	// MetricSecurityProfileV2TagResolutionCgroupsPending is the name of the metric used to report the number of cgroups waiting for tag resolution
+	// MetricSecurityProfileTagResolutionCgroupsPending is the name of the metric used to report the number of cgroups waiting for tag resolution
 	// Tags: -
-	MetricSecurityProfileV2TagResolutionCgroupsPending = newRuntimeMetric(".security_profile_v2.tag_resolution.cgroups_pending")
+	MetricSecurityProfileTagResolutionCgroupsPending = newRuntimeMetric(".security_profile.tag_resolution.cgroups_pending")
 
-	// MetricSecurityProfileV2TagResolutionCgroupsResolved is the name of the metric used to report current cgroups with resolved tags (actively profiled)
+	// MetricSecurityProfileTagResolutionCgroupsResolved is the name of the metric used to report current cgroups with resolved tags (actively profiled)
 	// Tags: - (Gauge)
-	MetricSecurityProfileV2TagResolutionCgroupsResolved = newRuntimeMetric(".security_profile_v2.tag_resolution.cgroups_resolved")
+	MetricSecurityProfileTagResolutionCgroupsResolved = newRuntimeMetric(".security_profile.tag_resolution.cgroups_resolved")
 
-	// MetricSecurityProfileV2TagResolutionEventsDropped is the name of the metric used to report events dropped because their container tags did not resolve in time
+	// MetricSecurityProfileTagResolutionEventsDropped is the name of the metric used to report events dropped because their container tags did not resolve in time
 	// Tags: reason (cgroup_expired: cgroup purged after 60s without resolving tags, its queued events, no source;
 	// stale_timeout: the queue of a cgroup is older than 10s, so the event received then and every event received
 	// after it for that cgroup are dropped, with source and event_type)
-	MetricSecurityProfileV2TagResolutionEventsDropped = newRuntimeMetric(".security_profile_v2.tag_resolution.events_dropped")
+	MetricSecurityProfileTagResolutionEventsDropped = newRuntimeMetric(".security_profile.tag_resolution.events_dropped")
 
-	// MetricSecurityProfileV2TagResolutionEventsCapped is the name of the metric used to report events not queued because the tag resolution queue is full
+	// MetricSecurityProfileTagResolutionEventsCapped is the name of the metric used to report events not queued because the tag resolution queue is full
 	// Tags: limit (cgroup or total)
-	MetricSecurityProfileV2TagResolutionEventsCapped = newRuntimeMetric(".security_profile_v2.tag_resolution.events_capped")
+	MetricSecurityProfileTagResolutionEventsCapped = newRuntimeMetric(".security_profile.tag_resolution.events_capped")
 
-	// MetricSecurityProfileV2TagResolutionCgroupsExpired is the name of the metric used to report cgroups cleaned up after 60s without ever resolving tags
+	// MetricSecurityProfileTagResolutionCgroupsExpired is the name of the metric used to report cgroups cleaned up after 60s without ever resolving tags
 	// Tags: -
-	MetricSecurityProfileV2TagResolutionCgroupsExpired = newRuntimeMetric(".security_profile_v2.tag_resolution.cgroups_expired")
+	MetricSecurityProfileTagResolutionCgroupsExpired = newRuntimeMetric(".security_profile.tag_resolution.cgroups_expired")
 
-	// MetricSecurityProfileV2TagResolutionLatency is the name of the metric used to report the time between first event and successful tag resolution
+	// MetricSecurityProfileTagResolutionLatency is the name of the metric used to report the time between first event and successful tag resolution
 	// Tags: - (Gauge, in seconds; renamed from tag_resolution.latency, which was a distribution). One sample per resolved cgroup. Dogstatsd keeps the last value in a flush, so avg and max are across agents.
-	MetricSecurityProfileV2TagResolutionLatency = newRuntimeMetric(".security_profile_v2.tag_resolution.latency_seconds")
+	MetricSecurityProfileTagResolutionLatency = newRuntimeMetric(".security_profile.tag_resolution.latency_seconds")
 
 	// Persistence metrics
 
-	// MetricSecurityProfileV2SizeInBytes is the name of the metric used to report the size of generated security profiles in bytes
+	// MetricSecurityProfileSizeInBytes is the name of the metric used to report the size of generated security profiles in bytes
 	// Tags: format, storage_type, compression
-	MetricSecurityProfileV2SizeInBytes = newRuntimeMetric(".security_profile_v2.size_in_bytes")
+	MetricSecurityProfileSizeInBytes = newRuntimeMetric(".security_profile.size_in_bytes")
 
-	// MetricSecurityProfileV2PersistedProfiles is the name of the metric used to report the number of profiles that were persisted
+	// MetricSecurityProfilePersistedProfiles is the name of the metric used to report the number of profiles that were persisted
 	// Tags: format, storage_type, compression
-	MetricSecurityProfileV2PersistedProfiles = newRuntimeMetric(".security_profile_v2.persisted_profiles")
+	MetricSecurityProfilePersistedProfiles = newRuntimeMetric(".security_profile.persisted_profiles")
 
 	// Eviction metrics
 
-	// MetricSecurityProfileV2EvictionRuns is the name of the metric used to report the number of eviction cycles run
+	// MetricSecurityProfileEvictionRuns is the name of the metric used to report the number of eviction cycles run
 	// Tags: -
-	MetricSecurityProfileV2EvictionRuns = newRuntimeMetric(".security_profile_v2.eviction.runs")
+	MetricSecurityProfileEvictionRuns = newRuntimeMetric(".security_profile.eviction.runs")
 
 	// Profile cleanup metrics
 
-	// MetricSecurityProfileV2LocalStorageProfilesDeleted is the name of the metric used to count the profiles deleted
+	// MetricSecurityProfileLocalStorageProfilesDeleted is the name of the metric used to count the profiles deleted
 	// from the local storage
 	// Tags: reason (max_profiles, incompatible_format), profile_image_name, profile_image_tag, profile_short_image
 	// (omitted when unknown)
-	MetricSecurityProfileV2LocalStorageProfilesDeleted = newRuntimeMetric(".security_profile_v2.local_storage.profiles_deleted")
+	MetricSecurityProfileLocalStorageProfilesDeleted = newRuntimeMetric(".security_profile.local_storage.profiles_deleted")
 
 	// Workload profile metrics: a workload profile is the profile of an image tag of an image, a version of the
-	// security profile of the image. These metrics count workload profiles, while the security_profile_v2 metrics
+	// security profile of the image. These metrics count workload profiles, while the security_profile metrics
 	// measure the security profiles, the structure the agent keeps per image.
 
 	// MetricWorkloadProfileProfiles is the gauge of the workload profiles currently tracked: 1 per image tag of each
@@ -670,39 +670,39 @@ var (
 
 	// Sample refresh metrics (cookie-based dedup refresh)
 
-	// MetricSecurityProfileV2SampleRefreshReceived counts HandleSampleRefresh calls
+	// MetricSecurityProfileSampleRefreshReceived counts HandleSampleRefresh calls
 	// Tags: -
-	MetricSecurityProfileV2SampleRefreshReceived = newRuntimeMetric(".security_profile_v2.sample_refresh.received")
+	MetricSecurityProfileSampleRefreshReceived = newRuntimeMetric(".security_profile.sample_refresh.received")
 
-	// MetricSecurityProfileV2SampleRefreshHits counts refresh events where the cookie was found in the LRU
+	// MetricSecurityProfileSampleRefreshHits counts refresh events where the cookie was found in the LRU
 	// Tags: -
-	MetricSecurityProfileV2SampleRefreshHits = newRuntimeMetric(".security_profile_v2.sample_refresh.hits")
+	MetricSecurityProfileSampleRefreshHits = newRuntimeMetric(".security_profile.sample_refresh.hits")
 
-	// MetricSecurityProfileV2SampleRefreshMisses counts refresh events where the cookie was not found (LRU evicted,
+	// MetricSecurityProfileSampleRefreshMisses counts refresh events where the cookie was not found (LRU evicted,
 	// or an open of the Agent's scanners that profiles skip)
 	// Tags: -
-	MetricSecurityProfileV2SampleRefreshMisses = newRuntimeMetric(".security_profile_v2.sample_refresh.misses")
-	// MetricSecurityProfileV2AgentOpensSkipped counts the open events of the Agent's scanners that profiles skip
+	MetricSecurityProfileSampleRefreshMisses = newRuntimeMetric(".security_profile.sample_refresh.misses")
+	// MetricSecurityProfileAgentOpensSkipped counts the open events of the Agent's scanners that profiles skip
 	// Tags: -
-	MetricSecurityProfileV2AgentOpensSkipped = newRuntimeMetric(".security_profile_v2.agent_opens_skipped")
+	MetricSecurityProfileAgentOpensSkipped = newRuntimeMetric(".security_profile.agent_opens_skipped")
 
 	// Path pattern metrics
 
-	// MetricSecurityProfileV2PathPatternsFileNodesMerged counts FileNode siblings absorbed by path-pattern merging.
+	// MetricSecurityProfilePathPatternsFileNodesMerged counts FileNode siblings absorbed by path-pattern merging.
 	// Tags: tree_type, profile_short_image (omitted when the short image is unknown)
-	MetricSecurityProfileV2PathPatternsFileNodesMerged = newRuntimeMetric(".security_profile_v2.path_patterns.file_nodes_merged")
+	MetricSecurityProfilePathPatternsFileNodesMerged = newRuntimeMetric(".security_profile.path_patterns.file_nodes_merged")
 
-	// MetricSecurityProfileV2PathPatternsLookupHits counts path components absorbed by an existing pattern node instead of a node of their own name.
+	// MetricSecurityProfilePathPatternsLookupHits counts path components absorbed by an existing pattern node instead of a node of their own name.
 	// Tags: tree_type, profile_short_image (omitted when the short image is unknown)
-	MetricSecurityProfileV2PathPatternsLookupHits = newRuntimeMetric(".security_profile_v2.path_patterns.lookup_hits")
+	MetricSecurityProfilePathPatternsLookupHits = newRuntimeMetric(".security_profile.path_patterns.lookup_hits")
 
-	// MetricSecurityProfileV2ProfileSize is the unified size metric for security profiles (Gauge).
+	// MetricSecurityProfileProfileSize is the unified size metric for security profiles (Gauge).
 	// Tags: profile_image_name, profile_image_tag, storage (ram|disk), profile_short_image (omitted when unknown).
 	// The storage:ram series carries status (enabled|disabled) on every tracked profile. A disabled profile has an
 	// emptied activity tree, so its RAM series is near zero.
 	// Note: profile_image_* and profile_short_image are used instead of image_* and short_image to avoid
 	// collision with Datadog's container auto-tagging (the submitting agent's own image tags get stamped on metrics).
-	MetricSecurityProfileV2ProfileSize = newRuntimeMetric(".security_profile_v2.profile_size")
+	MetricSecurityProfileProfileSize = newRuntimeMetric(".security_profile.profile_size")
 
 	// Event sampling metrics (kernel-side)
 

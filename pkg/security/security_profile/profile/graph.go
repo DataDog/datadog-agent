@@ -17,8 +17,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
 
-// ActivityDumpGraphTemplate is the template used to generate graphs
-var ActivityDumpGraphTemplate = `digraph {
+// SecurityProfileGraphTemplate is the template used to generate graphs
+var SecurityProfileGraphTemplate = `digraph {
 	label = {{ .Title }}
 	labelloc =  "t"
 	fontcolor = "black"
@@ -67,10 +67,10 @@ func (p *Profile) ToGraph() utils.Graph {
 	return p.ActivityTree.PrepareGraphData(p.Metadata.Name, p.getSelectorStr(), resolver)
 }
 
-// EncodeDOT encodes an activity dump in the DOT format
+// EncodeDOT encodes a security profile in the DOT format
 func (p *Profile) EncodeDOT() (*bytes.Buffer, error) {
 	graph := p.ToGraph()
-	raw, err := graph.EncodeDOT(ActivityDumpGraphTemplate)
+	raw, err := graph.EncodeDOT(SecurityProfileGraphTemplate)
 	if err != nil {
 		return nil, fmt.Errorf("couldn't encode %s in %s: %w", p.getSelectorStr(), config.Dot, err)
 	}

@@ -52,8 +52,8 @@ const (
 	// EventFlagsAsync async event
 	EventFlagsAsync = 1 << iota
 
-	// EventFlagsSavedByAD saved by ad
-	EventFlagsSavedByAD
+	// EventFlagsSavedBySecurityProfile saved by security profile
+	EventFlagsSavedBySecurityProfile
 
 	// 1 << 2 is reserved (was EventFlagsActivityDumpSample)
 	_

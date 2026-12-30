@@ -32,12 +32,6 @@ type ProfileManager interface {
 	// SaveSecurityProfile saves the requested security profile to disk
 	SaveSecurityProfile(params *api.SecurityProfileSaveParams) (*api.SecurityProfileSaveMessage, error)
 
-	// ListActivityDumps returns the list of active activity dumps
-	ListActivityDumps(params *api.ActivityDumpListParams) (*api.ActivityDumpListMessage, error)
-
-	// StopActivityDump flushes the security profile matching the provided selector
-	StopActivityDump(params *api.ActivityDumpStopParams) (*api.ActivityDumpStopMessage, error)
-
 	// HandleSampleRefresh updates the LastSeen timestamp for the activity tree node
 	// associated with the given kernel dedup cookie
 	HandleSampleRefresh(cookie uint64)

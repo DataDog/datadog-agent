@@ -7,7 +7,7 @@
 #include "helpers/syscalls.h"
 
 // set by approve_syscall, kept when the resolver flags are rebuilt
-#define RESOLVER_CARRY_OVER_FLAGS (RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP | SAMPLE_REFRESH_NEEDED | RESOLVER_FLAG_SAMPLED)
+#define RESOLVER_CARRY_OVER_FLAGS (RESOLVER_FLAG_SAVED_BY_SECURITY_PROFILE | SAMPLE_REFRESH_NEEDED | RESOLVER_FLAG_SAMPLED)
 
 // INTERNAL events are forwarded unconditionally (e.g. cgroup tracking) and ACCEPTED events are already approved,
 // so neither should be filtered by discarders.
@@ -83,7 +83,7 @@ static __always_inline int resolve_dentry_tail_call(void *ctx, struct dentry_res
 
             if (is_discarded_by_inode(params)) {
                 if (input->flags & RESOLVER_FLAG_SAMPLED) {
-                    input->flags |= RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP;
+                    input->flags |= RESOLVER_FLAG_SAVED_BY_SECURITY_PROFILE;
                 } else {
                     return DENTRY_DISCARDED;
                 }

@@ -8,8 +8,8 @@ go_library(
         "errors.go",
         "grpc.go",
         "image_excluder.go",
+        "manager.go",
         "manager_test_helpers.go",
-        "manager_v2.go",
         "profile_manager.go",
         "profile_result.go",
         "testing.go",
@@ -88,7 +88,7 @@ dd_agent_go_test(
     srcs = [
         "agent_workload_test.go",
         "image_excluder_test.go",
-        "manager_v2_test.go",
+        "manager_test.go",
         "workload_profile_encoding_test.go",
         "workload_profile_load_test.go",
         "workload_profile_test.go",

@@ -443,7 +443,7 @@ func (pbm *Monitor) CountEvent(eventType model.EventType, event *model.Event, si
 	stats.Count.Inc()
 	stats.Bytes.Add(size)
 
-	if event.IsSavedByActivityDumps() {
+	if event.IsSavedBySecurityProfile() {
 		stats.ADSaved.Inc()
 	}
 
@@ -499,7 +499,7 @@ func (pbm *Monitor) sendEventsAndBytesReadStats(client statsd.ClientInterface) e
 					}
 				}
 
-				// event not saved by activity dumps
+				// event not saved by security profiles
 				if adSaved >= count {
 					count = 0
 				}
@@ -511,7 +511,7 @@ func (pbm *Monitor) sendEventsAndBytesReadStats(client statsd.ClientInterface) e
 				}
 
 				if adSaved > 0 {
-					tags[3] = "cause:activity_dump"
+					tags[3] = "cause:security_profile"
 					if err := client.Count(metrics.MetricPerfBufferEventsRead, int64(adSaved), tags, 1.0); err != nil {
 						return err
 					}

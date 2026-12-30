@@ -112,7 +112,7 @@ func TestNeedsDNSRequestTracking(t *testing.T) {
 }
 
 // capturedDNSEvent holds everything the assertions need from a correlated event. It has to be
-// copied out inside the stub: correlateDNSResponseForActivityDump returns the event to the pool as
+// copied out inside the stub: correlateDNSResponseForSecurityProfile returns the event to the pool as
 // soon as it returns, and the pool hands the same *model.Event out again.
 type capturedDNSEvent struct {
 	eventType    model.EventType
@@ -152,7 +152,7 @@ func (m *stubProfileManager) ProcessEvent(ev *model.Event) {
 	m.events = append(m.events, captured)
 }
 
-// newTestCorrelationProbe builds the smallest EBPFProbe correlateDNSResponseForActivityDump needs:
+// newTestCorrelationProbe builds the smallest EBPFProbe correlateDNSResponseForSecurityProfile needs:
 // an event pool, field handlers, a time resolver, the tracker and a profile manager. NewEBPFProbe
 // is not usable here, it attaches to the kernel.
 func newTestCorrelationProbe(t *testing.T) (*EBPFProbe, *stubProfileManager) {
@@ -206,7 +206,7 @@ func TestCorrelateDNSResponseForActivityDumpAttributesToTheRequester(t *testing.
 
 	ips := []net.IPNet{{IP: net.IPv4(1, 1, 1, 1), Mask: net.CIDRMask(32, 32)}}
 	cnames := []string{"cdn.example.com"}
-	p.correlateDNSResponseForActivityDump(newTestDNSResponseLayer(0x1234, "one.one.one.one", layers.DNSTypeA), ips, cnames)
+	p.correlateDNSResponseForSecurityProfile(newTestDNSResponseLayer(0x1234, "one.one.one.one", layers.DNSTypeA), ips, cnames)
 
 	require.Len(t, profileManager.events, 1)
 	got := profileManager.events[0]
@@ -230,7 +230,7 @@ func TestCorrelateDNSResponseForActivityDumpKeepsTheRequestSpelling(t *testing.T
 
 	p.dnsRequests.RecordRequest(0x1234, "one.one.one.one", testQTypeA, entry, time.Now())
 
-	p.correlateDNSResponseForActivityDump(newTestDNSResponseLayer(0x1234, "OnE.oNe.ONE.one", layers.DNSTypeA),
+	p.correlateDNSResponseForSecurityProfile(newTestDNSResponseLayer(0x1234, "OnE.oNe.ONE.one", layers.DNSTypeA),
 		[]net.IPNet{{IP: net.IPv4(1, 1, 1, 1), Mask: net.CIDRMask(32, 32)}}, nil)
 
 	require.Len(t, profileManager.events, 1)
@@ -242,7 +242,7 @@ func TestCorrelateDNSResponseForActivityDumpIgnoresUnmatchedResponse(t *testing.
 	t.Run("nothing tracked", func(t *testing.T) {
 		p, profileManager := newTestCorrelationProbe(t)
 
-		p.correlateDNSResponseForActivityDump(
+		p.correlateDNSResponseForSecurityProfile(
 			newTestDNSResponseLayer(0x1234, "one.one.one.one", layers.DNSTypeA),
 			[]net.IPNet{{IP: net.IPv4(1, 1, 1, 1), Mask: net.CIDRMask(32, 32)}}, nil)
 
@@ -255,7 +255,7 @@ func TestCorrelateDNSResponseForActivityDumpIgnoresUnmatchedResponse(t *testing.
 
 		p.dnsRequests.RecordRequest(0x1234, "one.one.one.one", testQTypeA, entry, time.Now())
 
-		p.correlateDNSResponseForActivityDump(
+		p.correlateDNSResponseForSecurityProfile(
 			newTestDNSResponseLayer(0x4321, "example.com", layers.DNSTypeA),
 			[]net.IPNet{{IP: net.IPv4(93, 184, 216, 34), Mask: net.CIDRMask(32, 32)}}, nil)
 
@@ -271,7 +271,7 @@ func TestCorrelateDNSResponseForActivityDumpSkipsEmptyAnswers(t *testing.T) {
 
 	p.dnsRequests.RecordRequest(0x1234, "one.one.one.one", testQTypeAAAA, entry, time.Now())
 
-	p.correlateDNSResponseForActivityDump(newTestDNSResponseLayer(0x1234, "one.one.one.one", layers.DNSTypeAAAA), nil, nil)
+	p.correlateDNSResponseForSecurityProfile(newTestDNSResponseLayer(0x1234, "one.one.one.one", layers.DNSTypeAAAA), nil, nil)
 
 	assert.Empty(t, profileManager.events)
 }
@@ -288,10 +288,10 @@ func TestCorrelateDNSResponseForActivityDumpReusesPooledEvents(t *testing.T) {
 	p.dnsRequests.RecordRequest(0x4321, "example.com", testQTypeA, b, now)
 
 	first := []net.IPNet{{IP: net.IPv4(1, 1, 1, 1), Mask: net.CIDRMask(32, 32)}}
-	p.correlateDNSResponseForActivityDump(newTestDNSResponseLayer(0x1234, "one.one.one.one", layers.DNSTypeA), first, []string{"cdn.example.com"})
+	p.correlateDNSResponseForSecurityProfile(newTestDNSResponseLayer(0x1234, "one.one.one.one", layers.DNSTypeA), first, []string{"cdn.example.com"})
 
 	second := []net.IPNet{{IP: net.IPv4(93, 184, 216, 34), Mask: net.CIDRMask(32, 32)}}
-	p.correlateDNSResponseForActivityDump(newTestDNSResponseLayer(0x4321, "example.com", layers.DNSTypeA), second, nil)
+	p.correlateDNSResponseForSecurityProfile(newTestDNSResponseLayer(0x4321, "example.com", layers.DNSTypeA), second, nil)
 
 	require.Len(t, profileManager.events, 2)
 	assert.Same(t, a, profileManager.events[0].entry)

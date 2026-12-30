@@ -427,12 +427,12 @@ func (p *Profile) DecodeSecDumpProtobuf(reader io.Reader) error {
 
 	raw, err := io.ReadAll(reader)
 	if err != nil {
-		return fmt.Errorf("couldn't open activity dump file: %w", err)
+		return fmt.Errorf("couldn't open security profile file: %w", err)
 	}
 
 	inter := &adprotov1.SecDump{}
 	if err := inter.UnmarshalVT(raw); err != nil {
-		return fmt.Errorf("couldn't decode protobuf activity dump file: %w", err)
+		return fmt.Errorf("couldn't decode protobuf security profile file: %w", err)
 	}
 
 	secDumpProtoToProfile(p, inter)
@@ -658,7 +658,7 @@ func (p *Profile) DecodeSecurityProfileProtobuf(reader io.Reader) error {
 
 	inter := &adprotov1.SecurityProfile{}
 	if err := inter.UnmarshalVT(raw); err != nil {
-		return fmt.Errorf("couldn't decode protobuf activity dump file: %w", err)
+		return fmt.Errorf("couldn't decode protobuf security profile file: %w", err)
 	}
 
 	// a workload profile written in an older format is dropped, and learned again from scratch

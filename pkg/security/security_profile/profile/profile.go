@@ -437,7 +437,7 @@ func (p *Profile) Encode(format config.StorageFormat) (*bytes.Buffer, error) {
 	case config.Profile:
 		return p.EncodeSecurityProfileProtobuf()
 	default:
-		return nil, fmt.Errorf("couldn't encode activity dump [%s] as [%s]: unknown format", p.GetSelectorStr(), format)
+		return nil, fmt.Errorf("couldn't encode security profile [%s] as [%s]: unknown format", p.GetSelectorStr(), format)
 	}
 }
 
@@ -460,7 +460,7 @@ type ImageTagDump struct {
 // errors of the image tags that couldn't be.
 func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bool) ([]ImageTagDump, error) {
 	if format != config.Protobuf && format != config.Profile {
-		return nil, fmt.Errorf("couldn't encode the image tags of activity dump [%s] as [%s]: unsupported format", p.GetSelectorStr(), format)
+		return nil, fmt.Errorf("couldn't encode the image tags of security profile [%s] as [%s]: unsupported format", p.GetSelectorStr(), format)
 	}
 
 	p.Lock()
@@ -576,7 +576,7 @@ func (p *Profile) Decode(inputFile string) error {
 
 	f, err := os.Open(inputFile)
 	if err != nil {
-		return fmt.Errorf("couldn't open activity dump file: %w", err)
+		return fmt.Errorf("couldn't open security profile file: %w", err)
 	}
 	defer f.Close()
 

@@ -35,7 +35,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/probes"
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
-	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
@@ -158,7 +157,7 @@ type persistenceMetrics struct {
 	persistedProfiles *atomic.Uint64
 }
 
-type ManagerV2 struct {
+type Manager struct {
 	config        *config.Config
 	statsdClient  statsd.ClientInterface
 	resolvers     *resolvers.EBPFResolvers
@@ -332,10 +331,10 @@ type excludedCgroupEntry struct {
 	updatedAt time.Time
 }
 
-func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfManager *ebpfmanager.Manager, resolvers *resolvers.EBPFResolvers, kernelVersion *kernel.Version, dumpHandler backend.ActivityDumpHandler, sendAnomalyDetection func(*model.Event), triggerNopEvent func() error, hostname string, startTime time.Time, filterStore workloadfilter.Component) (*ManagerV2, error) {
-	// A disabled manager only holds its config, so every ProfileManager method must return early when V2 is disabled
-	if !cfg.RuntimeSecurity.SecurityProfileV2Enabled {
-		return &ManagerV2{config: cfg}, nil
+func NewManager(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfManager *ebpfmanager.Manager, resolvers *resolvers.EBPFResolvers, kernelVersion *kernel.Version, dumpHandler backend.ActivityDumpHandler, sendAnomalyDetection func(*model.Event), triggerNopEvent func() error, hostname string, startTime time.Time, filterStore workloadfilter.Component) (*Manager, error) {
+	// A disabled manager only holds its config, so every ProfileManager method must return early when disabled
+	if !cfg.RuntimeSecurity.SecurityProfileEnabled {
+		return &Manager{config: cfg}, nil
 	}
 
 	var excludedCgroupsMap cgroupExclusionMap
@@ -347,7 +346,7 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		excludedCgroupsMap = m
 	}
 	var syscallUsageMap pidUsageMap
-	if ebpfManager != nil && cfg.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
+	if ebpfManager != nil && cfg.RuntimeSecurity.SecurityProfileEnabledFor(model.SyscallsEventType) {
 		m, err := managerhelper.Map(ebpfManager, "syscall_usage")
 		if err != nil {
 			return nil, err
@@ -363,13 +362,13 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		}
 	}
 
-	if cfg.RuntimeSecurity.SecurityProfileV2ClearLocalProfilesOnStart {
-		if err := storage.ClearLocalProfilesOnStart(cfg.RuntimeSecurity.ActivityDumpLocalStorageDirectory); err != nil {
+	if cfg.RuntimeSecurity.SecurityProfileClearLocalProfilesOnStart {
+		if err := storage.ClearLocalProfilesOnStart(cfg.RuntimeSecurity.SecurityProfileLocalStorageDirectory); err != nil {
 			return nil, fmt.Errorf("couldn't clear local security profiles: %w", err)
 		}
 	}
 
-	localStorage, err := storage.NewDirectory(cfg.RuntimeSecurity.ActivityDumpLocalStorageDirectory, cfg.RuntimeSecurity.ActivityDumpLocalStorageMaxDumpsCount)
+	localStorage, err := storage.NewDirectory(cfg.RuntimeSecurity.SecurityProfileLocalStorageDirectory, cfg.RuntimeSecurity.SecurityProfileLocalStorageMaxDumpsCount)
 	if err != nil {
 		return nil, fmt.Errorf("couldn't instantiate the local storage: %w", err)
 	}
@@ -380,12 +379,12 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 	}
 
 	var configuredStorageRequests []config.StorageRequest
-	for _, format := range cfg.RuntimeSecurity.ActivityDumpLocalStorageFormats {
+	for _, format := range cfg.RuntimeSecurity.SecurityProfileLocalStorageFormats {
 		configuredStorageRequests = append(configuredStorageRequests, config.NewStorageRequest(
 			config.LocalStorage,
 			format,
-			cfg.RuntimeSecurity.ActivityDumpLocalStorageCompression,
-			cfg.RuntimeSecurity.ActivityDumpLocalStorageDirectory,
+			cfg.RuntimeSecurity.SecurityProfileLocalStorageCompression,
+			cfg.RuntimeSecurity.SecurityProfileLocalStorageDirectory,
 		))
 	}
 
@@ -414,12 +413,12 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		}
 	}
 
-	imgExcluder, err := newImageExcluder(cfg.RuntimeSecurity.SecurityProfileV2ExcludedImages)
+	imgExcluder, err := newImageExcluder(cfg.RuntimeSecurity.SecurityProfileExcludedImages)
 	if err != nil {
 		return nil, fmt.Errorf("couldn't build security profile v2 image excluder: %w", err)
 	}
 
-	m := &ManagerV2{
+	m := &Manager{
 		config:                      cfg,
 		statsdClient:                statsdClient,
 		resolvers:                   resolvers,
@@ -486,7 +485,7 @@ func enabledSampleMaps(cfg *config.Config, ebpfManager *ebpfmanager.Manager) (ma
 }
 
 // initMetricsMap initializes the event filtering and insertion error metrics maps
-func (m *ManagerV2) initMetricsMap() {
+func (m *Manager) initMetricsMap() {
 	for i := range model.MaxKernelEventType {
 		for _, errorType := range activity_tree.InsertionErrorTypes {
 			for _, outcome := range insertionErrorOutcomes {
@@ -508,13 +507,13 @@ func (m *ManagerV2) initMetricsMap() {
 // initEventMetrics precomputes the {source, event_type} tags and counters for every source and
 // every configured profile event type. Event types that are never captured by V2 profiles are
 // filtered out in ProcessEvent, so there's no point allocating counters for them.
-func (m *ManagerV2) initEventMetrics() {
+func (m *Manager) initEventMetrics() {
 	sources := [metricSourceCount]model.EventSource{
 		metricSourceRuntime: model.EventSourceRuntime,
 		metricSourceReplay:  model.EventSourceReplay,
 		metricSourceRelated: model.EventSourceRelated,
 	}
-	eventTypes := m.config.RuntimeSecurity.SecurityProfileV2EventTypes
+	eventTypes := m.config.RuntimeSecurity.SecurityProfileEventTypes
 	for src, sourceName := range sources {
 		m.eventMetrics[src] = make(map[model.EventType]*perEventTypeMetrics, len(eventTypes))
 		for _, et := range eventTypes {
@@ -531,7 +530,7 @@ func (m *ManagerV2) initEventMetrics() {
 // initPersistenceMetrics precomputes the statsd tags and counters for every configured
 // persistence bucket, keyed by (format, storage_type, compression). Buckets are derived from
 // the same storage requests used when persisting, so sendPersistenceMetrics always finds an entry.
-func (m *ManagerV2) initPersistenceMetrics() {
+func (m *Manager) initPersistenceMetrics() {
 	m.persistenceMetrics = make(map[persistenceMetricsKey]*persistenceMetrics)
 	for _, requests := range m.configuredStorageRequests {
 		for _, request := range requests {
@@ -559,7 +558,7 @@ func (m *ManagerV2) initPersistenceMetrics() {
 // eventMetricsFor returns the metric counters for the given source/event type, or nil if the
 // event type isn't one of the configured profile event types. The three known sources (runtime,
 // replay, related) each map to their own shard so related traffic isn't misreported as runtime.
-func (m *ManagerV2) eventMetricsFor(source model.EventSource, et model.EventType) *perEventTypeMetrics {
+func (m *Manager) eventMetricsFor(source model.EventSource, et model.EventType) *perEventTypeMetrics {
 	src := metricSourceRuntime
 	switch source {
 	case model.EventSourceReplay:
@@ -570,8 +569,8 @@ func (m *ManagerV2) eventMetricsFor(source model.EventSource, et model.EventType
 	return m.eventMetrics[src][et]
 }
 
-func (m *ManagerV2) Start(ctx context.Context) {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
+func (m *Manager) Start(ctx context.Context) {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled {
 		return
 	}
 
@@ -606,7 +605,7 @@ func (m *ManagerV2) Start(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	if m.config.RuntimeSecurity.SecurityProfileV2Enabled && m.resolvers != nil && m.resolvers.TagsResolver != nil {
+	if m.config.RuntimeSecurity.SecurityProfileEnabled && m.resolvers != nil && m.resolvers.TagsResolver != nil {
 		if err := m.resolvers.TagsResolver.SubscribeContainerTags(ctx, "security-profile-v2", m.onTagsUpdated); err != nil {
 			seclog.Debugf("tagger subscription unavailable for security profile v2: %v", err)
 		}
@@ -617,7 +616,7 @@ func (m *ManagerV2) Start(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			if m.config.RuntimeSecurity.SecurityProfileV2Enabled {
+			if m.config.RuntimeSecurity.SecurityProfileEnabled {
 				m.persistAllProfilesLocal()
 			}
 			return
@@ -636,17 +635,17 @@ func (m *ManagerV2) Start(ctx context.Context) {
 }
 
 // setupPersistenceTicker creates the ticker channel for periodic profile persistence
-func (m *ManagerV2) setupPersistenceTicker() <-chan time.Time {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
+func (m *Manager) setupPersistenceTicker() <-chan time.Time {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled {
 		return make(chan time.Time)
 	}
 
-	return time.NewTicker(m.config.RuntimeSecurity.ActivityDumpCgroupDumpTimeout).C
+	return time.NewTicker(m.config.RuntimeSecurity.SecurityProfilePeriod).C
 }
 
 // setupNodeEvictionTicker creates the ticker channel for periodic node eviction
-func (m *ManagerV2) setupNodeEvictionTicker() <-chan time.Time {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled || m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout <= 0 {
+func (m *Manager) setupNodeEvictionTicker() <-chan time.Time {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled || m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout <= 0 {
 		return make(chan time.Time)
 	}
 
@@ -654,8 +653,8 @@ func (m *ManagerV2) setupNodeEvictionTicker() <-chan time.Time {
 }
 
 // setupProfileCleanupTicker creates the ticker channel for periodic profile cleanup
-func (m *ManagerV2) setupProfileCleanupTicker() <-chan time.Time {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled || m.config.RuntimeSecurity.SecurityProfileCleanupDelay <= 0 {
+func (m *Manager) setupProfileCleanupTicker() <-chan time.Time {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled || m.config.RuntimeSecurity.SecurityProfileCleanupDelay <= 0 {
 		return make(chan time.Time)
 	}
 
@@ -664,8 +663,8 @@ func (m *ManagerV2) setupProfileCleanupTicker() <-chan time.Time {
 }
 
 // setupStalePurgesTicker creates the ticker channel for periodic purge of stale pending events
-func (m *ManagerV2) setupStalePurgeTicker() <-chan time.Time {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
+func (m *Manager) setupStalePurgeTicker() <-chan time.Time {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled {
 		return make(chan time.Time)
 	}
 
@@ -675,8 +674,8 @@ func (m *ManagerV2) setupStalePurgeTicker() <-chan time.Time {
 
 // setupCooldownExpiryTicker creates the ticker channel for the expiration of the anomaly event cooldowns.
 // Only the nodes fed by a kernel sampler hold sample cookies, so it doesn't run without one.
-func (m *ManagerV2) setupCooldownExpiryTicker() <-chan time.Time {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled || m.config.RuntimeSecurity.AnomalyDetectionEventCooldown <= 0 || len(m.sampleMaps) == 0 {
+func (m *Manager) setupCooldownExpiryTicker() <-chan time.Time {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled || m.config.RuntimeSecurity.AnomalyDetectionEventCooldown <= 0 || len(m.sampleMaps) == 0 {
 		return make(chan time.Time)
 	}
 
@@ -852,7 +851,7 @@ func (m *ManagerV2) excludeDisabledProfileCgroups(secprof *profile.Profile, even
 
 // onCGroupCreated excludes host/systemd cgroups from event samplers and un-excludes
 // container cgroups (defensive against cgroup inode reuse).
-func (m *ManagerV2) onCGroupCreated(cgce *cgroupModel.CacheEntry) {
+func (m *Manager) onCGroupCreated(cgce *cgroupModel.CacheEntry) {
 	inodes := cgce.GetCGroupInodes()
 	if cgce.IsContainerContextNull() {
 		m.excludeCgroups(inodes, config.ExcludedCgroupHost, false)
@@ -864,7 +863,7 @@ func (m *ManagerV2) onCGroupCreated(cgce *cgroupModel.CacheEntry) {
 }
 
 // onCGroupDeleted is called when a cgroup is deleted from the system
-func (m *ManagerV2) onCGroupDeleted(cgce *cgroupModel.CacheEntry) {
+func (m *Manager) onCGroupDeleted(cgce *cgroupModel.CacheEntry) {
 	cgroupID := cgce.GetCGroupID()
 
 	m.unexcludeCgroups(cgce.GetCGroupInodes())
@@ -917,7 +916,7 @@ func (m *ManagerV2) onCGroupDeleted(cgce *cgroupModel.CacheEntry) {
 }
 
 // cleanupPendingProfiles removes profiles that have been pending removal for longer than the cleanup delay
-func (m *ManagerV2) cleanupPendingProfiles() {
+func (m *Manager) cleanupPendingProfiles() {
 	cleanupDelay := m.config.RuntimeSecurity.SecurityProfileCleanupDelay
 	if cleanupDelay <= 0 {
 		return
@@ -993,7 +992,7 @@ func workloadProfileTags(imageName, imageTag, shortImage string, extra ...string
 }
 
 // sendWorkloadProfileCreated emits one workload_profile.created count for the workload profile of an image tag.
-func (m *ManagerV2) sendWorkloadProfileCreated(imageName, imageTag, shortImage string, enabled bool, source string) {
+func (m *Manager) sendWorkloadProfileCreated(imageName, imageTag, shortImage string, enabled bool, source string) {
 	tags := workloadProfileTags(imageName, imageTag, shortImage, "source:"+source, profileStatusTag(enabled))
 	if err := m.statsdClient.Count(metrics.MetricWorkloadProfileCreated, 1, tags, 1.0); err != nil {
 		seclog.Debugf("failed to send %s: %v", metrics.MetricWorkloadProfileCreated, err)
@@ -1001,7 +1000,7 @@ func (m *ManagerV2) sendWorkloadProfileCreated(imageName, imageTag, shortImage s
 }
 
 // sendWorkloadProfileRemoved emits one workload_profile.removed count for the workload profile of an image tag.
-func (m *ManagerV2) sendWorkloadProfileRemoved(imageName, imageTag, shortImage string, enabled bool, reason string) {
+func (m *Manager) sendWorkloadProfileRemoved(imageName, imageTag, shortImage string, enabled bool, reason string) {
 	tags := workloadProfileTags(imageName, imageTag, shortImage, "reason:"+reason, profileStatusTag(enabled))
 	if err := m.statsdClient.Count(metrics.MetricWorkloadProfileRemoved, 1, tags, 1.0); err != nil {
 		seclog.Debugf("failed to send %s: %v", metrics.MetricWorkloadProfileRemoved, err)
@@ -1009,13 +1008,13 @@ func (m *ManagerV2) sendWorkloadProfileRemoved(imageName, imageTag, shortImage s
 }
 
 // profileHasActiveInstances checks if a profile has any active workload instances
-func (m *ManagerV2) profileHasActiveInstances(prof *profile.Profile) bool {
+func (m *Manager) profileHasActiveInstances(prof *profile.Profile) bool {
 	prof.InstancesLock.Lock()
 	defer prof.InstancesLock.Unlock()
 	return len(prof.Instances) > 0
 }
 
-func (m *ManagerV2) snapshotProfiles() []*profile.Profile {
+func (m *Manager) snapshotProfiles() []*profile.Profile {
 	m.profilesLock.Lock()
 	defer m.profilesLock.Unlock()
 
@@ -1027,7 +1026,7 @@ func (m *ManagerV2) snapshotProfiles() []*profile.Profile {
 }
 
 // persistAllProfiles encodes and persists all profiles to configured storage backends
-func (m *ManagerV2) persistAllProfiles() {
+func (m *Manager) persistAllProfiles() {
 	profiles := m.snapshotProfiles()
 
 	m.persistLock.Lock()
@@ -1038,7 +1037,7 @@ func (m *ManagerV2) persistAllProfiles() {
 	}
 }
 
-func (m *ManagerV2) persistAllProfilesLocal() {
+func (m *Manager) persistAllProfilesLocal() {
 	profiles := m.snapshotProfiles()
 
 	m.persistLock.Lock()
@@ -1053,21 +1052,21 @@ func (m *ManagerV2) persistAllProfilesLocal() {
 // workloads use. Without the capable and netlink_capable hooks, the checks
 // against the initial user namespace are not recorded, which reads like a
 // workload that made none.
-func (m *ManagerV2) capabilitiesMonitored() bool {
+func (m *Manager) capabilitiesMonitored() bool {
 	if m.config == nil || m.config.Probe == nil || m.config.RuntimeSecurity == nil {
 		return false
 	}
 	return m.config.Probe.CapabilitiesMonitoringEnabled &&
 		m.config.Probe.CapabilitiesMonitoringHostUserNSEnabled &&
-		m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.CapabilitiesEventType)
+		m.config.RuntimeSecurity.SecurityProfileEnabledFor(model.CapabilitiesEventType)
 }
 
 // persistProfile encodes and persists a single profile to all configured storage backends
-func (m *ManagerV2) persistProfile(p *profile.Profile) error {
+func (m *Manager) persistProfile(p *profile.Profile) error {
 	return m.persistProfileWithOptions(p, false, true)
 }
 
-func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool, markSent bool) error {
+func (m *Manager) persistProfileWithOptions(p *profile.Profile, localOnly bool, markSent bool) error {
 	enabled := p.IsEnabled()
 
 	capabilitiesMonitored := m.capabilitiesMonitored()
@@ -1154,7 +1153,7 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 // persistence doesn't send an image tag whose nodes didn't change since its last periodic dump reached the backend;
 // an on-demand flush sends every image tag, and doesn't count as their last dump. The security profile itself isn't
 // changed. Returns the image tags whose dump was sent.
-func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest, periodic bool) ([]profile.VersionRef, error) {
+func (m *Manager) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest, periodic bool) ([]profile.VersionRef, error) {
 	// without a handler, the backend isn't configured: say so before encoding the dumps, even when there is none to send
 	if !m.remoteStorage.HasHandler() {
 		return nil, storage.ErrNoActivityDumpHandler
@@ -1188,7 +1187,7 @@ func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request 
 
 // sendWorkloadProfileDumpSent emits one workload_profile.dumps_sent count for the dump of an image tag that reached
 // the backend.
-func (m *ManagerV2) sendWorkloadProfileDumpSent(imageName, imageTag, shortImage string, format config.StorageFormat) {
+func (m *Manager) sendWorkloadProfileDumpSent(imageName, imageTag, shortImage string, format config.StorageFormat) {
 	tags := workloadProfileTags(imageName, imageTag, shortImage, "format:"+format.String())
 	if err := m.statsdClient.Count(metrics.MetricWorkloadProfileDumpsSent, 1, tags, 1.0); err != nil {
 		seclog.Debugf("failed to send %s: %v", metrics.MetricWorkloadProfileDumpsSent, err)
@@ -1197,8 +1196,8 @@ func (m *ManagerV2) sendWorkloadProfileDumpSent(imageName, imageTag, shortImage 
 
 // persistProfileToStorage persists profile data to a specific storage backend
 // should we send profiles that have not changed ? Just setting a proper time interval should be enough ?
-func (m *ManagerV2) persistProfileToStorage(p *profile.Profile, request config.StorageRequest, data *bytes.Buffer) error {
-	var storageBackend storage.ActivityDumpStorage
+func (m *Manager) persistProfileToStorage(p *profile.Profile, request config.StorageRequest, data *bytes.Buffer) error {
+	var storageBackend storage.SecurityProfileStorage
 	switch request.Type {
 	case config.LocalStorage:
 		storageBackend = m.localStorage
@@ -1219,7 +1218,7 @@ func (m *ManagerV2) persistProfileToStorage(p *profile.Profile, request config.S
 
 // sendPersistenceMetrics accumulates persistence metrics after successful profile persistence.
 // The counters are flushed once per SendStats cycle.
-func (m *ManagerV2) sendPersistenceMetrics(request config.StorageRequest, dataSize int) {
+func (m *Manager) sendPersistenceMetrics(request config.StorageRequest, dataSize int) {
 	pm := m.persistenceMetrics[persistenceMetricsKey{
 		format:      request.Format,
 		storageType: request.Type,
@@ -1233,16 +1232,16 @@ func (m *ManagerV2) sendPersistenceMetrics(request config.StorageRequest, dataSi
 	pm.persistedProfiles.Inc()
 }
 
-func (m *ManagerV2) withinProfilingStartupDelay(nowMono uint64) bool {
-	delay := m.config.RuntimeSecurity.SecurityProfileV2ProfilingStartupDelay
+func (m *Manager) withinProfilingStartupDelay(nowMono uint64) bool {
+	delay := m.config.RuntimeSecurity.SecurityProfileProfilingStartupDelay
 	if delay == 0 {
 		return false
 	}
 	return int64(nowMono)-m.startTimeMono < delay.Nanoseconds()
 }
 
-func (m *ManagerV2) ProcessEvent(event *model.Event) {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
+func (m *Manager) ProcessEvent(event *model.Event) {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled {
 		return
 	}
 
@@ -1268,7 +1267,7 @@ func (m *ManagerV2) ProcessEvent(event *model.Event) {
 
 	// Filter out events that are not in the configured V2 event types
 	eventType := profileEventType(event)
-	if !slices.Contains(m.config.RuntimeSecurity.SecurityProfileV2EventTypes, eventType) {
+	if !slices.Contains(m.config.RuntimeSecurity.SecurityProfileEventTypes, eventType) {
 		return
 	}
 
@@ -1276,7 +1275,7 @@ func (m *ManagerV2) ProcessEvent(event *model.Event) {
 	// containers, for SBOMs and compliance benchmarks. Their opens that reach
 	// system-probe only for profiling, which the rule engine skips as well,
 	// stay out of the profiles.
-	if eventType == model.FileOpenEventType && event.IsSavedByActivityDumps() && m.agentWorkload.Match(&event.ProcessContext.Process) {
+	if eventType == model.FileOpenEventType && event.IsSavedBySecurityProfile() && m.agentWorkload.Match(&event.ProcessContext.Process) {
 		m.agentOpensSkipped.Inc()
 		return
 	}
@@ -1324,7 +1323,7 @@ func isWorkloadTagsResolved(workloadTags []string, err error) bool {
 	return err == nil && len(workloadTags) != 0 && utils.GetTagValue("image_tag", workloadTags) != ""
 }
 
-func (m *ManagerV2) onTagsUpdated() {
+func (m *Manager) onTagsUpdated() {
 	if m.pendingProfiles.Load() == 0 {
 		return
 	}
@@ -1338,8 +1337,8 @@ func (m *ManagerV2) onTagsUpdated() {
 }
 
 // DrainPendingEvents resolves and drains any pending profile events whose workload tags have become available
-func (m *ManagerV2) DrainPendingEvents() {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
+func (m *Manager) DrainPendingEvents() {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled {
 		return
 	}
 	if m.nopWakeupPending.Load() {
@@ -1356,7 +1355,7 @@ type pendingWorkload struct {
 	workloadID containerutils.WorkloadID
 }
 
-func (m *ManagerV2) drainResolvedPendingEvents() {
+func (m *Manager) drainResolvedPendingEvents() {
 	if m.resolvers == nil || m.resolvers.TagsResolver == nil || m.pendingProfiles.Load() == 0 {
 		return
 	}
@@ -1386,7 +1385,7 @@ func (m *ManagerV2) drainResolvedPendingEvents() {
 }
 
 // purgeStalePendingEvents removes pending entries that have been waiting for tags for more than 60 seconds
-func (m *ManagerV2) purgeStalePendingEvents(currentTimestamp time.Time) {
+func (m *Manager) purgeStalePendingEvents(currentTimestamp time.Time) {
 	m.profilePendingEventsLock.Lock()
 	defer m.profilePendingEventsLock.Unlock()
 
@@ -1411,7 +1410,7 @@ func (m *ManagerV2) purgeStalePendingEvents(currentTimestamp time.Time) {
 
 // processEventWithResolvedTags handles events that have their tags resolved.
 // It also dequeues and processes any pending events for the same cgroup.
-func (m *ManagerV2) processEventWithResolvedTags(event *model.Event) {
+func (m *Manager) processEventWithResolvedTags(event *model.Event) {
 	cgroupID := event.ProcessContext.Process.CGroup.CGroupID
 
 	// Track cgroups with resolved tags (for cgroups_resolved gauge)
@@ -1423,7 +1422,7 @@ func (m *ManagerV2) processEventWithResolvedTags(event *model.Event) {
 	m.onEventTagsResolved(event)
 }
 
-func (m *ManagerV2) recordResolvedCgroup(cgroupID containerutils.CGroupID, workloadID containerutils.WorkloadID) {
+func (m *Manager) recordResolvedCgroup(cgroupID containerutils.CGroupID, workloadID containerutils.WorkloadID) {
 	m.resolvedCgroupsLock.Lock()
 	_, exists := m.resolvedCgroups[cgroupID]
 	m.resolvedCgroupsLock.Unlock()
@@ -1435,7 +1434,7 @@ func (m *ManagerV2) recordResolvedCgroup(cgroupID containerutils.CGroupID, workl
 	m.resolvedCgroupsLock.Unlock()
 }
 
-func (m *ManagerV2) drainPendingEventsForCgroup(cgroupID containerutils.CGroupID, workloadTags []string) {
+func (m *Manager) drainPendingEventsForCgroup(cgroupID containerutils.CGroupID, workloadTags []string) {
 	m.profilePendingEventsLock.Lock()
 	pendingEvents := m.profilePendingEvents[cgroupID]
 	if pendingEvents != nil {
@@ -1452,8 +1451,8 @@ func (m *ManagerV2) drainPendingEventsForCgroup(cgroupID containerutils.CGroupID
 	m.recordResolvedCgroup(cgroupID, pendingEvents.workloadID)
 
 	latency := time.Since(pendingEvents.firstSeen)
-	if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2TagResolutionLatency, latency.Seconds(), []string{}, 1.0); err != nil {
-		seclog.Warnf("couldn't send %s metric: %v", metrics.MetricSecurityProfileV2TagResolutionLatency, err)
+	if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileTagResolutionLatency, latency.Seconds(), []string{}, 1.0); err != nil {
+		seclog.Warnf("couldn't send %s metric: %v", metrics.MetricSecurityProfileTagResolutionLatency, err)
 	}
 
 	for e := pendingEvents.events.Front(); e != nil; e = e.Next() {
@@ -1464,7 +1463,7 @@ func (m *ManagerV2) drainPendingEventsForCgroup(cgroupID containerutils.CGroupID
 }
 
 // queueEventForTagResolution queues an event while waiting for tag resolution
-func (m *ManagerV2) queueEventForTagResolution(event *model.Event, em *perEventTypeMetrics) bool {
+func (m *Manager) queueEventForTagResolution(event *model.Event, em *perEventTypeMetrics) bool {
 	cgroupID := event.ProcessContext.Process.CGroup.CGroupID
 
 	m.profilePendingEventsLock.Lock()
@@ -1507,11 +1506,11 @@ func (m *ManagerV2) queueEventForTagResolution(event *model.Event, em *perEventT
 	}
 
 	// some containers never resolve tags (e.g. Docker-in-Docker), so the queue is bounded
-	if pendingEvents.events.Len() >= m.config.RuntimeSecurity.SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup {
+	if pendingEvents.events.Len() >= m.config.RuntimeSecurity.SecurityProfileTagResolutionMaxPendingEventsPerCgroup {
 		m.tagResolutionCappedCgroup.Inc()
 		return created
 	}
-	if m.queueSize.Load() >= uint64(m.config.RuntimeSecurity.SecurityProfileV2TagResolutionMaxPendingEvents) {
+	if m.queueSize.Load() >= uint64(m.config.RuntimeSecurity.SecurityProfileTagResolutionMaxPendingEvents) {
 		m.tagResolutionCappedTotal.Inc()
 		return created
 	}
@@ -1528,19 +1527,19 @@ func (m *ManagerV2) queueEventForTagResolution(event *model.Event, em *perEventT
 // has its own, during which the activity it adds is learned without being sent as an anomaly. It ends with the first
 // send of the profile that carries the version of the image tag, or, in the time based mode, once the version is
 // older than the reporting delay.
-func (m *ManagerV2) shouldSendAnomalyDetection(p *profile.Profile, imageTag string, now time.Time) bool {
-	if !m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayTimeBased {
+func (m *Manager) shouldSendAnomalyDetection(p *profile.Profile, imageTag string, now time.Time) bool {
+	if !m.config.RuntimeSecurity.SecurityProfileProfileReportingDelayTimeBased {
 		return p.HasVersionBeenSent(imageTag)
 	}
 
 	firstSeen := p.VersionFirstSeen(imageTag)
-	return firstSeen != 0 && now.Sub(time.Unix(0, int64(firstSeen))) >= m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayDuration
+	return firstSeen != 0 && now.Sub(time.Unix(0, int64(firstSeen))) >= m.config.RuntimeSecurity.SecurityProfileProfileReportingDelayDuration
 }
 
 // HasCooldownExpired reports whether an anomaly was already sent for one of these activity nodes and this image tag,
 // and that send is more than AnomalyDetectionEventCooldown old. The cooldown of an image tag doesn't apply to the
 // others. Callers must not hold p's lock.
-func (m *ManagerV2) HasCooldownExpired(p *profile.Profile, imageTag string, nodes []*activity_tree.NodeBase, now time.Time) bool {
+func (m *Manager) HasCooldownExpired(p *profile.Profile, imageTag string, nodes []*activity_tree.NodeBase, now time.Time) bool {
 	cooldown := m.config.RuntimeSecurity.AnomalyDetectionEventCooldown
 	// A zero cooldown disables re-emission. An activity that was learned without an anomaly being
 	// sent stays quiet.
@@ -1554,7 +1553,7 @@ func (m *ManagerV2) HasCooldownExpired(p *profile.Profile, imageTag string, node
 }
 
 // hasCooldownExpired is HasCooldownExpired for live nodes. Callers must hold the lock of their profile.
-func (m *ManagerV2) hasCooldownExpired(nodes []*activity_tree.NodeBase, imageTagID uint64, now time.Time) bool {
+func (m *Manager) hasCooldownExpired(nodes []*activity_tree.NodeBase, imageTagID uint64, now time.Time) bool {
 	cooldown := m.config.RuntimeSecurity.AnomalyDetectionEventCooldown
 	for _, node := range nodes {
 		lastSent, ok := node.GetLastAnomalySentForImageTag(imageTagID)
@@ -1581,7 +1580,7 @@ func liveNodes(nodes []*activity_tree.NodeBase) []*activity_tree.NodeBase {
 // anomaly. It re-evaluates the eligibility of a known activity under the profile lock, on the nodes that
 // hold it now: a merge may have folded the inserted nodes, and a concurrent emission may have claimed them.
 // Returns whether the anomaly should be sent.
-func (m *ManagerV2) claimAnomalyEmission(p *profile.Profile, imageTag string, eventType model.EventType, newActivity bool, nodes []*activity_tree.NodeBase, now time.Time) bool {
+func (m *Manager) claimAnomalyEmission(p *profile.Profile, imageTag string, eventType model.EventType, newActivity bool, nodes []*activity_tree.NodeBase, now time.Time) bool {
 	if len(nodes) == 0 {
 		return true
 	}
@@ -1621,7 +1620,7 @@ func sampleCookieFromEvent(event *model.Event) uint64 {
 // running for the image tag, so that their sample cookies of the image tag are removed when it
 // expires. Nodes that never sent an anomaly for the image tag aren't tracked: the kernel keeps their
 // sample keys, and they stay quiet. Callers must hold the lock of the profile of these nodes.
-func (m *ManagerV2) scheduleCooldownExpiry(eventType model.EventType, imageTag string, imageTagID uint64, nodes []*activity_tree.NodeBase, now time.Time) {
+func (m *Manager) scheduleCooldownExpiry(eventType model.EventType, imageTag string, imageTagID uint64, nodes []*activity_tree.NodeBase, now time.Time) {
 	cooldown := m.config.RuntimeSecurity.AnomalyDetectionEventCooldown
 	// Only event types that are affected by kernel sampling have cookies to be deleted
 	if cooldown <= 0 {
@@ -1668,7 +1667,7 @@ func (m *ManagerV2) scheduleCooldownExpiry(eventType model.EventType, imageTag s
 // has expired, from sampleCookieMap and from the kernel sample maps. The kernel then mints a new cookie
 // and sends a full event on the next occurrence of each of these sample keys. The cookies of the other
 // image tags of a node stay until their own cooldown expires.
-func (m *ManagerV2) expireCooldowns(now time.Time) {
+func (m *Manager) expireCooldowns(now time.Time) {
 	m.cooldownExpiriesLock.Lock()
 	var expired map[cooldownKey]model.EventType
 	for len(m.cooldownExpiryHeap) > 0 && now.After(m.cooldownExpiryHeap[0].expiresAt) {
@@ -1743,7 +1742,7 @@ func deleteKernelSamples(sampleMap *ebpf.Map, cookies map[uint64]struct{}) error
 }
 
 // onEventTagsResolved is called when an event has its tags resolved and is ready to be inserted into a profile
-func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
+func (m *Manager) onEventTagsResolved(event *model.Event) {
 	insertedImageTag, hasImageTag := eventImageTag(event)
 	profile, inserted, newForImageTag, activityNodes := m.insertEvent(event, insertedImageTag, hasImageTag)
 	now := event.ResolveEventTime()
@@ -1755,7 +1754,7 @@ func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 	// anomaly_detection.per_image_tag, when its image tag didn't have it yet, so that each image tag reports its own
 	// anomalies.
 	newActivity := inserted
-	if m.config.RuntimeSecurity.SecurityProfileV2AnomalyDetectionPerImageTag {
+	if m.config.RuntimeSecurity.SecurityProfileAnomalyDetectionPerImageTag {
 		newActivity = newForImageTag
 	}
 	if !newActivity && !m.HasCooldownExpired(profile, insertedImageTag, activityNodes, now) {
@@ -1809,16 +1808,16 @@ func profileStatusTag(enabled bool) string {
 	return "status:disabled"
 }
 
-func (m *ManagerV2) SendStats() error {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
+func (m *Manager) SendStats() error {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled {
 		return nil
 	}
 
 	// Tag resolution gauges
-	if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2TagResolutionEventsQueued, float64(m.queueSize.Load()), []string{}, 1.0); err != nil {
+	if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileTagResolutionEventsQueued, float64(m.queueSize.Load()), []string{}, 1.0); err != nil {
 		return err
 	}
-	if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2TagResolutionCgroupsPending, float64(m.pendingProfiles.Load()), []string{}, 1.0); err != nil {
+	if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileTagResolutionCgroupsPending, float64(m.pendingProfiles.Load()), []string{}, 1.0); err != nil {
 		return err
 	}
 
@@ -1826,7 +1825,7 @@ func (m *ManagerV2) SendStats() error {
 	m.resolvedCgroupsLock.Lock()
 	numResolved := len(m.resolvedCgroups)
 	m.resolvedCgroupsLock.Unlock()
-	if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2TagResolutionCgroupsResolved, float64(numResolved), []string{}, 1.0); err != nil {
+	if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileTagResolutionCgroupsResolved, float64(numResolved), []string{}, 1.0); err != nil {
 		return err
 	}
 
@@ -1875,49 +1874,49 @@ func (m *ManagerV2) SendStats() error {
 
 	// Sample refresh metrics
 	if value := m.sampleRefreshReceived.Swap(0); value > 0 {
-		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2SampleRefreshReceived, int64(value), []string{}, 1.0); err != nil {
+		if err := m.statsdClient.Count(metrics.MetricSecurityProfileSampleRefreshReceived, int64(value), []string{}, 1.0); err != nil {
 			return err
 		}
 	}
 	if value := m.sampleRefreshHits.Swap(0); value > 0 {
-		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2SampleRefreshHits, int64(value), []string{}, 1.0); err != nil {
+		if err := m.statsdClient.Count(metrics.MetricSecurityProfileSampleRefreshHits, int64(value), []string{}, 1.0); err != nil {
 			return err
 		}
 	}
 	if value := m.sampleRefreshMisses.Swap(0); value > 0 {
-		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2SampleRefreshMisses, int64(value), []string{}, 1.0); err != nil {
+		if err := m.statsdClient.Count(metrics.MetricSecurityProfileSampleRefreshMisses, int64(value), []string{}, 1.0); err != nil {
 			return err
 		}
 	}
 	if value := m.agentOpensSkipped.Swap(0); value > 0 {
-		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2AgentOpensSkipped, int64(value), []string{}, 1.0); err != nil {
+		if err := m.statsdClient.Count(metrics.MetricSecurityProfileAgentOpensSkipped, int64(value), []string{}, 1.0); err != nil {
 			return err
 		}
 	}
 
 	// Tag resolution, cleanup and eviction counters accumulated outside SendStats
 	if value := m.tagResolutionEventsDropped.Swap(0); value > 0 {
-		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionEventsDropped, int64(value), []string{"reason:cgroup_expired"}, 1.0); err != nil {
+		if err := m.statsdClient.Count(metrics.MetricSecurityProfileTagResolutionEventsDropped, int64(value), []string{"reason:cgroup_expired"}, 1.0); err != nil {
 			return err
 		}
 	}
 	if value := m.tagResolutionCgroupsExpired.Swap(0); value > 0 {
-		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionCgroupsExpired, int64(value), []string{}, 1.0); err != nil {
+		if err := m.statsdClient.Count(metrics.MetricSecurityProfileTagResolutionCgroupsExpired, int64(value), []string{}, 1.0); err != nil {
 			return err
 		}
 	}
 	if value := m.tagResolutionCappedCgroup.Swap(0); value > 0 {
-		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionEventsCapped, int64(value), []string{"limit:cgroup"}, 1.0); err != nil {
+		if err := m.statsdClient.Count(metrics.MetricSecurityProfileTagResolutionEventsCapped, int64(value), []string{"limit:cgroup"}, 1.0); err != nil {
 			return err
 		}
 	}
 	if value := m.tagResolutionCappedTotal.Swap(0); value > 0 {
-		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionEventsCapped, int64(value), []string{"limit:total"}, 1.0); err != nil {
+		if err := m.statsdClient.Count(metrics.MetricSecurityProfileTagResolutionEventsCapped, int64(value), []string{"limit:total"}, 1.0); err != nil {
 			return err
 		}
 	}
 	if value := m.evictionRuns.Swap(0); value > 0 {
-		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EvictionRuns, int64(value), []string{}, 1.0); err != nil {
+		if err := m.statsdClient.Count(metrics.MetricSecurityProfileEvictionRuns, int64(value), []string{}, 1.0); err != nil {
 			return err
 		}
 	}
@@ -1925,12 +1924,12 @@ func (m *ManagerV2) SendStats() error {
 	// Per-(format, storage_type, compression) persistence counters
 	for _, pm := range m.persistenceMetrics {
 		if value := pm.sizeInBytes.Swap(0); value > 0 {
-			if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2SizeInBytes, int64(value), pm.tags, 1.0); err != nil {
+			if err := m.statsdClient.Count(metrics.MetricSecurityProfileSizeInBytes, int64(value), pm.tags, 1.0); err != nil {
 				return err
 			}
 		}
 		if value := pm.persistedProfiles.Swap(0); value > 0 {
-			if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2PersistedProfiles, int64(value), pm.tags, 1.0); err != nil {
+			if err := m.statsdClient.Count(metrics.MetricSecurityProfilePersistedProfiles, int64(value), pm.tags, 1.0); err != nil {
 				return err
 			}
 		}
@@ -1954,7 +1953,7 @@ func (m *ManagerV2) SendStats() error {
 	for key, count := range m.insertionErrors {
 		if value := count.Swap(0); value > 0 {
 			tags := []string{"event_type:" + key.eventType.String(), "error_type:" + key.errorType, "outcome:" + key.outcome}
-			if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2InsertionErrors, int64(value), tags, 1.0); err != nil {
+			if err := m.statsdClient.Count(metrics.MetricSecurityProfileInsertionErrors, int64(value), tags, 1.0); err != nil {
 				return err
 			}
 		}
@@ -1965,20 +1964,20 @@ func (m *ManagerV2) SendStats() error {
 		for _, em := range m.eventMetrics[src] {
 			if value := em.eventsImmediate.Swap(0); value > 0 {
 				tags := append(slices.Clip(em.tags), "resolution:immediate")
-				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EventsReceived, int64(value), tags, 1.0); err != nil {
+				if err := m.statsdClient.Count(metrics.MetricSecurityProfileEventsReceived, int64(value), tags, 1.0); err != nil {
 					return err
 				}
 			}
 			if value := em.eventsDelayed.Swap(0); value > 0 {
 				tags := append(slices.Clip(em.tags), "resolution:delayed")
-				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EventsReceived, int64(value), tags, 1.0); err != nil {
+				if err := m.statsdClient.Count(metrics.MetricSecurityProfileEventsReceived, int64(value), tags, 1.0); err != nil {
 					return err
 				}
 			}
 			if value := em.eventsDropped.Swap(0); value > 0 {
 				// Clip prevents append from writing into em.tags' backing array.
 				tags := append(slices.Clip(em.tags), "reason:stale_timeout")
-				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionEventsDropped, int64(value), tags, 1.0); err != nil {
+				if err := m.statsdClient.Count(metrics.MetricSecurityProfileTagResolutionEventsDropped, int64(value), tags, 1.0); err != nil {
 					return err
 				}
 			}
@@ -1999,13 +1998,13 @@ func (m *ManagerV2) SendStats() error {
 			"storage:ram",
 			profileStatusTag(tp.enabled),
 		}, tp.shortImage)
-		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2ProfileSize, float64(tp.prof.ComputeHeapSize()), tags, 1.0); err != nil {
+		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileProfileSize, float64(tp.prof.ComputeHeapSize()), tags, 1.0); err != nil {
 			return err
 		}
 	}
 
 	// the profiles deleted from the disk; the profiles stored are the series of the disk profile size
-	m.localStorage.SendDeletedTelemetry(m.statsdClient, metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted)
+	m.localStorage.SendDeletedTelemetry(m.statsdClient, metrics.MetricSecurityProfileLocalStorageProfilesDeleted)
 
 	for selector, size := range m.localStorage.SizesBySelector() {
 		// Skip entries with an unresolved selector: the on-disk file is tracked for cleanup
@@ -2018,7 +2017,7 @@ func (m *ManagerV2) SendStats() error {
 			"profile_image_tag:" + selector.Tag,
 			"storage:disk",
 		}, shortImageBySelector[selector])
-		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2ProfileSize, float64(size), tags, 1.0); err != nil {
+		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileProfileSize, float64(size), tags, 1.0); err != nil {
 			return err
 		}
 	}
@@ -2036,7 +2035,7 @@ func eventImageTag(event *model.Event) (string, bool) {
 }
 
 // insertEventIntoProfile is insertEvent without the novelty of the activity for its image tag.
-func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile, bool, []*activity_tree.NodeBase) {
+func (m *Manager) insertEventIntoProfile(event *model.Event) (*profile.Profile, bool, []*activity_tree.NodeBase) {
 	imageTag, hasImageTag := eventImageTag(event)
 	p, inserted, _, activityNodes := m.insertEvent(event, imageTag, hasImageTag)
 	return p, inserted, activityNodes
@@ -2046,8 +2045,8 @@ func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile
 // profile, whether the event added new data to the tree, whether it added its activity to its image tag (see
 // ActivityTree.NewForImageTag), and the activity nodes the anomaly event cooldown is tracked on. imageTag is the
 // image tag of the event (eventImageTag), looked up once by the caller; hasImageTag is false for the latest fallback.
-func (m *ManagerV2) insertEvent(event *model.Event, imageTag string, hasImageTag bool) (*profile.Profile, bool, bool, []*activity_tree.NodeBase) {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
+func (m *Manager) insertEvent(event *model.Event, imageTag string, hasImageTag bool) (*profile.Profile, bool, bool, []*activity_tree.NodeBase) {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled {
 		return nil, false, false, nil
 	}
 
@@ -2094,10 +2093,10 @@ func (m *ManagerV2) insertEvent(event *model.Event, imageTag string, hasImageTag
 	}
 
 	// Check if profile has reached max size, measured against its estimated heap footprint
-	if secprof.ComputeHeapSize() >= int64(m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize()) {
+	if secprof.ComputeHeapSize() >= int64(m.config.RuntimeSecurity.SecurityProfileMaxDumpSize()) {
 		secprof.Disable()
 		m.excludeDisabledProfileCgroups(secprof, event, cacheEntry)
-		seclog.Infof("Activity dump of %s was stopped because it reached the maximum allowed size of %d.", secprof.GetSelectorStr(), int64(m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize()))
+		seclog.Infof("Security profile of %s was stopped because it reached the maximum allowed size of %d.", secprof.GetSelectorStr(), int64(m.config.RuntimeSecurity.SecurityProfileMaxDumpSize()))
 		m.incrementEventFilteringStat(event.GetEventType(), model.ProfileAtMaxSize, NA)
 		return nil, false, false, nil
 	}
@@ -2147,7 +2146,7 @@ func (m *ManagerV2) insertEvent(event *model.Event, imageTag string, hasImageTag
 
 // registerSampleCookie maps the event's sample cookie to its nodes. Callers must hold prof's lock.
 // File, bind and connect each contribute one activity node, which is where the cookie is stored.
-func (m *ManagerV2) registerSampleCookie(event *model.Event, prof *profile.Profile, processNode *activity_tree.ProcessNode, activityNodes []*activity_tree.NodeBase, imageTag string) {
+func (m *Manager) registerSampleCookie(event *model.Event, prof *profile.Profile, processNode *activity_tree.ProcessNode, activityNodes []*activity_tree.NodeBase, imageTag string) {
 	if processNode == nil {
 		return
 	}
@@ -2176,7 +2175,7 @@ func (m *ManagerV2) registerSampleCookie(event *model.Event, prof *profile.Profi
 }
 
 // buildWorkloadSelector creates a workload selector from the event's container tags
-func (m *ManagerV2) buildWorkloadSelector(event *model.Event) (cgroupModel.WorkloadSelector, error) {
+func (m *Manager) buildWorkloadSelector(event *model.Event) (cgroupModel.WorkloadSelector, error) {
 	imageName := utils.GetTagValue("image_name", event.ProcessContext.Process.ContainerContext.Tags)
 	return cgroupModel.NewWorkloadSelector(imageName, "*")
 }
@@ -2203,7 +2202,7 @@ func getWorkloadIDFromEvent(event *model.Event) containerutils.WorkloadID {
 
 // getCacheEntryForEvent resolves the live cgroup cache entry for an event's workloadID
 // without allocating a Workload object or filtering tags.
-func (m *ManagerV2) getCacheEntryForEvent(event *model.Event, workloadID containerutils.WorkloadID) *cgroupModel.CacheEntry {
+func (m *Manager) getCacheEntryForEvent(event *model.Event, workloadID containerutils.WorkloadID) *cgroupModel.CacheEntry {
 	cacheEntry := m.getCacheEntryForWorkload(workloadID)
 	if cacheEntry == nil && m.resolvers != nil && m.resolvers.CGroupResolver != nil {
 		if inode := event.ProcessContext.Process.CGroup.CGroupPathKey.Inode; inode != 0 {
@@ -2220,7 +2219,7 @@ func (m *ManagerV2) getCacheEntryForEvent(event *model.Event, workloadID contain
 }
 
 // getOrCreateWorkload creates a workload object from an event for tracking in profile Instances
-func (m *ManagerV2) getOrCreateWorkload(event *model.Event, selector cgroupModel.WorkloadSelector, workloadID containerutils.WorkloadID) *tags.Workload {
+func (m *Manager) getOrCreateWorkload(event *model.Event, selector cgroupModel.WorkloadSelector, workloadID containerutils.WorkloadID) *tags.Workload {
 	cacheEntry := m.getCacheEntryForEvent(event, workloadID)
 	if cacheEntry == nil {
 		return nil
@@ -2233,7 +2232,7 @@ func (m *ManagerV2) getOrCreateWorkload(event *model.Event, selector cgroupModel
 	}
 }
 
-func (m *ManagerV2) getCacheEntryForWorkload(workloadID containerutils.WorkloadID) *cgroupModel.CacheEntry {
+func (m *Manager) getCacheEntryForWorkload(workloadID containerutils.WorkloadID) *cgroupModel.CacheEntry {
 	if m.resolvers == nil || m.resolvers.CGroupResolver == nil {
 		return nil
 	}
@@ -2266,7 +2265,7 @@ func cacheEntryMatchesWorkloadID(cacheEntry *cgroupModel.CacheEntry, workloadID 
 	}
 }
 
-func (m *ManagerV2) isWorkloadActive(workloadID containerutils.WorkloadID) bool {
+func (m *Manager) isWorkloadActive(workloadID containerutils.WorkloadID) bool {
 	return m.getCacheEntryForWorkload(workloadID) != nil
 }
 
@@ -2284,7 +2283,7 @@ func workloadIDFromCacheEntry(cacheEntry *cgroupModel.CacheEntry) containerutils
 // For an already-tracked instance, it checks under InstancesLock + w.RLock() without
 // allocating or taking prof.Lock(); if its selector tag or instance tags changed, it
 // returns needsTagUpdate=true so the caller can merge them outside m.profilesLock.
-func (m *ManagerV2) trackWorkloadInstance(prof *profile.Profile, cacheEntry *cgroupModel.CacheEntry, selector cgroupModel.WorkloadSelector, rawTags []string) (linked bool, needsTagUpdate bool) {
+func (m *Manager) trackWorkloadInstance(prof *profile.Profile, cacheEntry *cgroupModel.CacheEntry, selector cgroupModel.WorkloadSelector, rawTags []string) (linked bool, needsTagUpdate bool) {
 	if cacheEntry == nil {
 		return false, false
 	}
@@ -2349,15 +2348,15 @@ func liveMountIDFromEvent(event *model.Event) uint32 {
 // pre-existing mounts from its base mount namespace and any non-base mount
 // namespace entered by the event's process. Later changes come from live mount
 // events.
-func (m *ManagerV2) seedMountsForWorkload(secprof *profile.Profile, workload *tags.Workload, event *model.Event, imageTag string) {
+func (m *Manager) seedMountsForWorkload(secprof *profile.Profile, workload *tags.Workload, event *model.Event, imageTag string) {
 	if workload == nil {
 		return
 	}
 	m.seedMountsForCGroup(secprof, workload.GCroupCacheEntry.GetCGroupInode(), event, imageTag)
 }
 
-func (m *ManagerV2) seedMountsForCGroup(secprof *profile.Profile, cgroupInode uint64, event *model.Event, imageTag string) {
-	if !m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.FileMountEventType) {
+func (m *Manager) seedMountsForCGroup(secprof *profile.Profile, cgroupInode uint64, event *model.Event, imageTag string) {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabledFor(model.FileMountEventType) {
 		return
 	}
 
@@ -2380,7 +2379,7 @@ func (m *ManagerV2) seedMountsForCGroup(secprof *profile.Profile, cgroupInode ui
 	}
 }
 
-func (m *ManagerV2) seedMountNamespace(secprof *profile.Profile, cgroupInode uint64, nsID uint32, pid uint32, skipMountID uint32, imageTag string) bool {
+func (m *Manager) seedMountNamespace(secprof *profile.Profile, cgroupInode uint64, nsID uint32, pid uint32, skipMountID uint32, imageTag string) bool {
 	var mounts []model.Mount
 	m.resolvers.MountResolver.IterateNamespace(nsID, pid, func(mnt *model.Mount) {
 		if skipMountID != 0 && mnt.MountID == skipMountID {
@@ -2389,7 +2388,7 @@ func (m *ManagerV2) seedMountNamespace(secprof *profile.Profile, cgroupInode uin
 		mounts = append(mounts, *mnt)
 	})
 
-	maxSize := int64(m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize())
+	maxSize := int64(m.config.RuntimeSecurity.SecurityProfileMaxDumpSize())
 	now := time.Now()
 	seeded := false
 	for i := range mounts {
@@ -2416,7 +2415,7 @@ func (m *ManagerV2) seedMountNamespace(secprof *profile.Profile, cgroupInode uin
 	return seeded
 }
 
-func (m *ManagerV2) replaceContainerWorkloadCGroup(prof *profile.Profile, deleted, replacement *cgroupModel.CacheEntry) bool {
+func (m *Manager) replaceContainerWorkloadCGroup(prof *profile.Profile, deleted, replacement *cgroupModel.CacheEntry) bool {
 	prof.InstancesLock.Lock()
 	defer prof.InstancesLock.Unlock()
 
@@ -2438,7 +2437,7 @@ func (m *ManagerV2) replaceContainerWorkloadCGroup(prof *profile.Profile, delete
 
 // unlinkWorkloadFromProfile removes a workload from a profile's Instances
 // Returns (removed, remainingInstances) - whether the workload was found and removed, and the remaining instance count
-func (m *ManagerV2) unlinkWorkloadFromProfile(prof *profile.Profile, cgce *cgroupModel.CacheEntry) (bool, int) {
+func (m *Manager) unlinkWorkloadFromProfile(prof *profile.Profile, cgce *cgroupModel.CacheEntry) (bool, int) {
 	var workloadID containerutils.WorkloadID
 	if !cgce.IsContainerContextNull() {
 		workloadID = cgce.GetContainerID()
@@ -2456,7 +2455,7 @@ func (m *ManagerV2) unlinkWorkloadFromProfile(prof *profile.Profile, cgce *cgrou
 
 // getOrCreateProfile retrieves an existing profile or creates a new one for the given selector.
 // It first tries to load the profile from local storage, and if not found, creates a new one.
-func (m *ManagerV2) getOrCreateProfile(selector cgroupModel.WorkloadSelector, event *model.Event, workload *tags.Workload) (*profile.Profile, error) {
+func (m *Manager) getOrCreateProfile(selector cgroupModel.WorkloadSelector, event *model.Event, workload *tags.Workload) (*profile.Profile, error) {
 	if workload == nil {
 		return m.getOrCreateProfileForEvent(selector, selector, event, nil, event.ProcessContext.Process.ContainerContext.Tags)
 	}
@@ -2467,7 +2466,7 @@ func (m *ManagerV2) getOrCreateProfile(selector cgroupModel.WorkloadSelector, ev
 	return m.getOrCreateProfileForEvent(selector, workload.Selector, event, workload.GCroupCacheEntry, rawTags)
 }
 
-func (m *ManagerV2) getOrCreateProfileForEvent(selector cgroupModel.WorkloadSelector, instanceSelector cgroupModel.WorkloadSelector, event *model.Event, cacheEntry *cgroupModel.CacheEntry, rawTags []string) (*profile.Profile, error) {
+func (m *Manager) getOrCreateProfileForEvent(selector cgroupModel.WorkloadSelector, instanceSelector cgroupModel.WorkloadSelector, event *model.Event, cacheEntry *cgroupModel.CacheEntry, rawTags []string) (*profile.Profile, error) {
 	secprof, linked, needsTagUpdate, creation, err := m.getOrCreateProfileLocked(selector, instanceSelector, event, cacheEntry, rawTags)
 	if err != nil {
 		if errors.Is(err, errWorkloadExcluded) {
@@ -2559,7 +2558,7 @@ func (m *ManagerV2) isWorkloadExcluded(selector cgroupModel.WorkloadSelector, ev
 }
 
 // getOrCreateProfileLocked returns the profile of selector, and how it was created when the manager didn't track it yet.
-func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelector, instanceSelector cgroupModel.WorkloadSelector, event *model.Event, cacheEntry *cgroupModel.CacheEntry, rawTags []string) (*profile.Profile, bool, bool, profileCreation, error) {
+func (m *Manager) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelector, instanceSelector cgroupModel.WorkloadSelector, event *model.Event, cacheEntry *cgroupModel.CacheEntry, rawTags []string) (*profile.Profile, bool, bool, profileCreation, error) {
 	m.profilesLock.Lock()
 	defer m.profilesLock.Unlock()
 
@@ -2614,26 +2613,26 @@ func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelect
 
 // pathPatternConfig returns the path-pattern merging configuration of v2
 // profiles: built-in defaults overridden by the user-facing settings.
-func (m *ManagerV2) pathPatternConfig() activity_tree.PathPatternConfig {
+func (m *Manager) pathPatternConfig() activity_tree.PathPatternConfig {
 	cfg := activity_tree.DefaultPathPatternConfig()
-	cfg.Enabled = m.config.RuntimeSecurity.SecurityProfileV2PathPatternsEnabled
-	cfg.MaxChildren = m.config.RuntimeSecurity.SecurityProfileV2PathPatternsMaxChildren
-	cfg.MinGroupSizeOnInsert = m.config.RuntimeSecurity.SecurityProfileV2PathPatternsMinGroupSizeOnInsert
-	cfg.MinGroupSize = m.config.RuntimeSecurity.SecurityProfileV2PathPatternsMinGroupSize
-	cfg.MinDateGroupSize = m.config.RuntimeSecurity.SecurityProfileV2PathPatternsMinDateGroupSize
+	cfg.Enabled = m.config.RuntimeSecurity.SecurityProfilePathPatternsEnabled
+	cfg.MaxChildren = m.config.RuntimeSecurity.SecurityProfilePathPatternsMaxChildren
+	cfg.MinGroupSizeOnInsert = m.config.RuntimeSecurity.SecurityProfilePathPatternsMinGroupSizeOnInsert
+	cfg.MinGroupSize = m.config.RuntimeSecurity.SecurityProfilePathPatternsMinGroupSize
+	cfg.MinDateGroupSize = m.config.RuntimeSecurity.SecurityProfilePathPatternsMinDateGroupSize
 	return cfg
 }
 
 // loadProfileFromStorage attempts to load a profile from local storage.
 // Returns the loaded profile and true if successful, otherwise nil and false. It also returns the number of
 // nodes evicted right after the load, when the node eviction timeout is set.
-func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector, event *model.Event) (*profile.Profile, bool, map[string]int) {
+func (m *Manager) loadProfileFromStorage(selector cgroupModel.WorkloadSelector, event *model.Event) (*profile.Profile, bool, map[string]int) {
 	// Create a base profile with the required options
 	secprof := profile.New(
 		profile.WithPathsReducer(m.pathsReducer),
-		profile.WithDifferentiateArgs(m.config.RuntimeSecurity.ActivityDumpCgroupDifferentiateArgs),
+		profile.WithDifferentiateArgs(m.config.RuntimeSecurity.SecurityProfileCgroupDifferentiateArgs),
 		profile.WithDNSMatchMaxDepth(m.config.RuntimeSecurity.SecurityProfileDNSMatchMaxDepth),
-		profile.WithEventTypes(m.config.RuntimeSecurity.SecurityProfileV2EventTypes),
+		profile.WithEventTypes(m.config.RuntimeSecurity.SecurityProfileEventTypes),
 		profile.WithWorkloadSelector(selector),
 		profile.WithObservedRollups(),
 		profile.WithUnattributedActivity(),
@@ -2663,7 +2662,7 @@ func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector
 	var evictedOnLoad map[string]int
 	if m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout > 0 {
 		workloadID := getWorkloadIDFromEvent(event)
-		containersOnly := !m.config.RuntimeSecurity.ActivityDumpTraceSystemdCgroups
+		containersOnly := !m.config.RuntimeSecurity.SecurityProfileTraceSystemdCgroups
 		filepathsInProcessCache := m.GetNodesInProcessCache(workloadID, containersOnly)
 		// the profile isn't shared yet, the lock only follows the contract of EvictUnusedNodesLocked
 		secprof.Lock()
@@ -2687,12 +2686,12 @@ func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector
 
 // createNewProfile initializes a new profile with all required metadata. The tags of the
 // workloads are held by the version contexts of the profile, see ensureVersionContext.
-func (m *ManagerV2) createNewProfile(selector cgroupModel.WorkloadSelector, event *model.Event) *profile.Profile {
+func (m *Manager) createNewProfile(selector cgroupModel.WorkloadSelector, event *model.Event) *profile.Profile {
 	secprof := profile.New(
 		profile.WithPathsReducer(m.pathsReducer),
-		profile.WithDifferentiateArgs(m.config.RuntimeSecurity.ActivityDumpCgroupDifferentiateArgs),
+		profile.WithDifferentiateArgs(m.config.RuntimeSecurity.SecurityProfileCgroupDifferentiateArgs),
 		profile.WithDNSMatchMaxDepth(m.config.RuntimeSecurity.SecurityProfileDNSMatchMaxDepth),
-		profile.WithEventTypes(m.config.RuntimeSecurity.SecurityProfileV2EventTypes),
+		profile.WithEventTypes(m.config.RuntimeSecurity.SecurityProfileEventTypes),
 		profile.WithWorkloadSelector(selector),
 		profile.WithObservedRollups(),
 		profile.WithUnattributedActivity(),
@@ -2710,7 +2709,7 @@ func (m *ManagerV2) createNewProfile(selector cgroupModel.WorkloadSelector, even
 		Arch:              utils.RuntimeArch(),
 		Name:              "activity-dump-" + utils.RandString(10),
 		ProtobufVersion:   profile.ProtobufVersion,
-		DifferentiateArgs: m.config.RuntimeSecurity.ActivityDumpCgroupDifferentiateArgs,
+		DifferentiateArgs: m.config.RuntimeSecurity.SecurityProfileCgroupDifferentiateArgs,
 		ContainerID:       event.ProcessContext.Process.ContainerContext.ContainerID,
 		CGroupContext:     event.ProcessContext.Process.CGroup,
 		Start:             eventTime,
@@ -2726,7 +2725,7 @@ func (m *ManagerV2) createNewProfile(selector cgroupModel.WorkloadSelector, even
 // resolveAndSaveSecurityContext resolves the container's declared SecurityContext
 // and saves it under its workload-template key. For Localhost seccomp profiles it
 // also resolves the effective filter from the node's kubelet seccomp directory.
-func (m *ManagerV2) resolveAndSaveSecurityContext(secprof *profile.Profile, id containerutils.ContainerID) {
+func (m *Manager) resolveAndSaveSecurityContext(secprof *profile.Profile, id containerutils.ContainerID) {
 	if m.resolvers == nil || m.resolvers.SecurityContextResolver == nil || len(id) == 0 {
 		return
 	}
@@ -2749,7 +2748,7 @@ func (m *ManagerV2) resolveAndSaveSecurityContext(secprof *profile.Profile, id c
 
 // ensureVersionContext creates a version context if needed and evicts surplus versions.
 // The tags of the workload that the version context doesn't hold yet are added to it.
-func (m *ManagerV2) ensureVersionContext(secprof *profile.Profile, selector cgroupModel.WorkloadSelector, tag string, workloadTags []string) {
+func (m *Manager) ensureVersionContext(secprof *profile.Profile, selector cgroupModel.WorkloadSelector, tag string, workloadTags []string) {
 	created, evicted := secprof.EnsureVersion(tag, workloadTags, m.config.RuntimeSecurity.SecurityProfileMaxImageTags)
 	if len(evicted) > 0 {
 		m.purgeCookiesForProfile(secprof, slices.Collect(maps.Keys(evicted))...)
@@ -2767,7 +2766,7 @@ func (m *ManagerV2) ensureVersionContext(secprof *profile.Profile, selector cgro
 	}
 }
 
-func (m *ManagerV2) incrementEventFilteringStat(eventType model.EventType, state model.EventFilteringProfileState, result EventFilteringResult) {
+func (m *Manager) incrementEventFilteringStat(eventType model.EventType, state model.EventFilteringProfileState, result EventFilteringResult) {
 	if entry, ok := m.eventFiltering[eventFilteringEntry{eventType, state, result}]; ok {
 		entry.Inc()
 	}
@@ -2775,7 +2774,7 @@ func (m *ManagerV2) incrementEventFilteringStat(eventType model.EventType, state
 
 // incrementInsertionError records an event error or an unexpected activity-tree insertion failure
 // for the given event type and outcome, categorizing err into a bounded error-type label.
-func (m *ManagerV2) incrementInsertionError(eventType model.EventType, err error, outcome string) {
+func (m *Manager) incrementInsertionError(eventType model.EventType, err error, outcome string) {
 	key := insertionErrorKey{eventType: eventType, errorType: activity_tree.InsertionErrorType(err), outcome: outcome}
 	if entry, ok := m.insertionErrors[key]; ok {
 		entry.Inc()
@@ -2784,7 +2783,7 @@ func (m *ManagerV2) incrementInsertionError(eventType model.EventType, err error
 
 // incrementEventWithError records an event carrying an error, labeled with the error that kept it out of the tree if
 // there is one
-func (m *ManagerV2) incrementEventWithError(event *model.Event, outcome string) {
+func (m *Manager) incrementEventWithError(event *model.Event, outcome string) {
 	err := activity_tree.EventInsertionError(event)
 	if err == nil {
 		err = event.Error
@@ -2793,18 +2792,18 @@ func (m *ManagerV2) incrementEventWithError(event *model.Event, outcome string) 
 }
 
 // evictUnusedNodes performs periodic eviction of non-touched nodes from all active profiles
-func (m *ManagerV2) evictUnusedNodes() {
+func (m *Manager) evictUnusedNodes() {
 	m.evictUnusedNodesBefore(time.Now().Add(-m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout))
 }
 
 // evictUnusedNodesBefore runs one node eviction cycle that evicts the image tags last seen before evictionTime
-func (m *ManagerV2) evictUnusedNodesBefore(evictionTime time.Time) {
+func (m *Manager) evictUnusedNodesBefore(evictionTime time.Time) {
 	// Accumulate eviction run count; flushed in SendStats
 	m.evictionRuns.Inc()
 
 	totalEvicted := 0
 
-	containersOnly := !m.config.RuntimeSecurity.ActivityDumpTraceSystemdCgroups
+	containersOnly := !m.config.RuntimeSecurity.SecurityProfileTraceSystemdCgroups
 	filepathsInProcessCache := m.GetNodesInProcessCache(nil, containersOnly)
 
 	// prof and evicted are set while profilesLock is held, shortImage once it is released.
@@ -2869,7 +2868,7 @@ const (
 // sendNodesEvicted emits the (node, image tag) entries evicted from the workload profile of an image tag for the
 // given reason. shortImage must be read by the caller outside profilesLock, since ShortImage takes the per-profile
 // lock.
-func (m *ManagerV2) sendNodesEvicted(imageName, imageTag, shortImage, reason string, evicted int) {
+func (m *Manager) sendNodesEvicted(imageName, imageTag, shortImage, reason string, evicted int) {
 	if evicted <= 0 {
 		return
 	}
@@ -2880,7 +2879,7 @@ func (m *ManagerV2) sendNodesEvicted(imageName, imageTag, shortImage, reason str
 }
 
 // GetNodesInProcessCache returns a map with ImageProcessKey as key and bool as value for filepaths in the process cache
-func (m *ManagerV2) GetNodesInProcessCache(workloadID containerutils.WorkloadID, containersOnly bool) map[activity_tree.ImageProcessKey]bool {
+func (m *Manager) GetNodesInProcessCache(workloadID containerutils.WorkloadID, containersOnly bool) map[activity_tree.ImageProcessKey]bool {
 	// If workloadID provided, do direct lookup for the given workload
 	if workloadID != nil {
 		return m.getNodesForSingleWorkload(workloadID, containersOnly)
@@ -2891,7 +2890,7 @@ func (m *ManagerV2) GetNodesInProcessCache(workloadID containerutils.WorkloadID,
 }
 
 // getNodesForSingleWorkload returns nodes for a specific workload by direct cache lookup
-func (m *ManagerV2) getNodesForSingleWorkload(workloadID containerutils.WorkloadID, containersOnly bool) map[activity_tree.ImageProcessKey]bool {
+func (m *Manager) getNodesForSingleWorkload(workloadID containerutils.WorkloadID, containersOnly bool) map[activity_tree.ImageProcessKey]bool {
 	result := make(map[activity_tree.ImageProcessKey]bool)
 
 	cgr := m.resolvers.CGroupResolver
@@ -2958,7 +2957,7 @@ func (m *ManagerV2) getNodesForSingleWorkload(workloadID containerutils.Workload
 }
 
 // getNodesForAllWorkloads returns nodes for all cgroups, optionally filtering by container type
-func (m *ManagerV2) getNodesForAllWorkloads(containersOnly bool) map[activity_tree.ImageProcessKey]bool {
+func (m *Manager) getNodesForAllWorkloads(containersOnly bool) map[activity_tree.ImageProcessKey]bool {
 	cgr := m.resolvers.CGroupResolver
 	pr := m.resolvers.ProcessResolver
 	tagsResolver := m.resolvers.TagsResolver
@@ -3037,8 +3036,8 @@ func (m *ManagerV2) getNodesForAllWorkloads(containersOnly bool) map[activity_tr
 
 // HandleSampleRefresh handles a sample refresh event from the kernel.
 // It updates the LastSeen timestamp of the process node associated with the given cookie.
-func (m *ManagerV2) HandleSampleRefresh(cookie uint64) {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
+func (m *Manager) HandleSampleRefresh(cookie uint64) {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled {
 		return
 	}
 
@@ -3092,7 +3091,7 @@ func (m *ManagerV2) HandleSampleRefresh(cookie uint64) {
 // retargetSampleCookies points the cookies of prof whose event node was
 // folded by a path-pattern merge at the node that absorbed it. Callers must
 // hold prof's lock since the merge.
-func (m *ManagerV2) retargetSampleCookies(prof *profile.Profile, moved map[*activity_tree.NodeBase]*activity_tree.NodeBase) {
+func (m *Manager) retargetSampleCookies(prof *profile.Profile, moved map[*activity_tree.NodeBase]*activity_tree.NodeBase) {
 	if len(moved) == 0 {
 		return
 	}
@@ -3112,7 +3111,7 @@ func (m *ManagerV2) retargetSampleCookies(prof *profile.Profile, moved map[*acti
 // retargetCooldownExpiries moves the cooldown expiries of the folded nodes of prof to the nodes that absorbed
 // them, which now hold their sample cookies, image tag by image tag. The expiry is computed again from the merged
 // last anomaly sent of the image tag. Callers must hold prof's lock.
-func (m *ManagerV2) retargetCooldownExpiries(prof *profile.Profile, moved map[*activity_tree.NodeBase]*activity_tree.NodeBase) {
+func (m *Manager) retargetCooldownExpiries(prof *profile.Profile, moved map[*activity_tree.NodeBase]*activity_tree.NodeBase) {
 	m.cooldownExpiriesLock.Lock()
 	retargeted := make(map[cooldownKey]model.EventType)
 	for from, to := range moved {
@@ -3136,7 +3135,7 @@ func (m *ManagerV2) retargetCooldownExpiries(prof *profile.Profile, moved map[*a
 
 // deleteCooldownExpiryLocked removes an expiry from cooldownExpiries, and its node once it has no other
 // image tag. Callers must hold cooldownExpiriesLock.
-func (m *ManagerV2) deleteCooldownExpiryLocked(expiry *cooldownExpiry) {
+func (m *Manager) deleteCooldownExpiryLocked(expiry *cooldownExpiry) {
 	byImageTag := m.cooldownExpiries[expiry.node]
 	delete(byImageTag, expiry.imageTag)
 	if len(byImageTag) == 0 {
@@ -3145,7 +3144,7 @@ func (m *ManagerV2) deleteCooldownExpiryLocked(expiry *cooldownExpiry) {
 }
 
 // purgeCookiesForProfile removes cookies for a profile, optionally restricted to the given versions.
-func (m *ManagerV2) purgeCookiesForProfile(prof *profile.Profile, imageTags ...string) {
+func (m *Manager) purgeCookiesForProfile(prof *profile.Profile, imageTags ...string) {
 	for _, key := range m.sampleCookieMap.Keys() {
 		if entry, ok := m.sampleCookieMap.Peek(key); ok && entry.profile == prof {
 			if len(imageTags) == 0 || slices.Contains(imageTags, entry.imageTag) {
@@ -3157,7 +3156,7 @@ func (m *ManagerV2) purgeCookiesForProfile(prof *profile.Profile, imageTags ...s
 
 // purgeOrphanedCookies removes sampleCookieMap entries whose target nodes have been
 // evicted. Returns the number of entries removed.
-func (m *ManagerV2) purgeOrphanedCookies() int {
+func (m *Manager) purgeOrphanedCookies() int {
 	var removed int
 	for _, key := range m.sampleCookieMap.Keys() {
 		entry, ok := m.sampleCookieMap.Peek(key)
@@ -3179,104 +3178,4 @@ func (m *ManagerV2) purgeOrphanedCookies() int {
 		}
 	}
 	return removed
-}
-
-// ListActivityDumps returns the in-memory profiles formatted as activity dump messages.
-func (m *ManagerV2) ListActivityDumps(_ *api.ActivityDumpListParams) (*api.ActivityDumpListMessage, error) {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
-		return &api.ActivityDumpListMessage{
-			Error: ErrSecurityProfileManagerDisabled.Error(),
-		}, ErrSecurityProfileManagerDisabled
-	}
-
-	m.profilesLock.Lock()
-	defer m.profilesLock.Unlock()
-
-	timeout := m.config.RuntimeSecurity.ActivityDumpCgroupDumpTimeout
-	var dumps []*api.ActivityDumpMessage
-	for _, p := range m.profiles {
-		dumps = append(dumps, p.ToSecurityActivityDumpMessage(timeout, m.configuredStorageRequests))
-	}
-	return &api.ActivityDumpListMessage{
-		Dumps: dumps,
-	}, nil
-}
-
-func profileMatchesStopParams(p *profile.Profile, params *api.ActivityDumpStopParams) bool {
-	p.Lock()
-	defer p.Unlock()
-
-	if name := params.GetName(); name != "" && p.Metadata.Name == name {
-		return true
-	}
-
-	p.InstancesLock.Lock()
-	defer p.InstancesLock.Unlock()
-
-	hasActiveInstances := len(p.Instances) > 0
-	if cid := containerutils.ContainerID(params.GetContainerID()); cid != "" {
-		for _, inst := range p.Instances {
-			if inst.GCroupCacheEntry.GetContainerID() == cid {
-				return true
-			}
-		}
-		if !hasActiveInstances && p.Metadata.ContainerID == cid {
-			return true
-		}
-	}
-	if cgid := containerutils.CGroupID(params.GetCGroupID()); cgid != "" {
-		for _, inst := range p.Instances {
-			if inst.GCroupCacheEntry.GetCGroupID() == cgid {
-				return true
-			}
-		}
-		if !hasActiveInstances && p.Metadata.CGroupContext.CGroupID == cgid {
-			return true
-		}
-	}
-	return false
-}
-
-// StopActivityDump flushes the matching profile to configured storage backends on demand without ending the profile's learning window.
-func (m *ManagerV2) StopActivityDump(params *api.ActivityDumpStopParams) (*api.ActivityDumpStopMessage, error) {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
-		return &api.ActivityDumpStopMessage{
-			Error: ErrSecurityProfileManagerDisabled.Error(),
-		}, ErrSecurityProfileManagerDisabled
-	}
-
-	if params.GetName() == "" && params.GetContainerID() == "" && params.GetCGroupID() == "" {
-		err := errors.New("you must specify one selector between name, containerID and cgroupID")
-		return &api.ActivityDumpStopMessage{Error: err.Error()}, err
-	}
-
-	m.profilesLock.Lock()
-	var matched *profile.Profile
-	for _, p := range m.profiles {
-		if profileMatchesStopParams(p, params) {
-			matched = p
-			break
-		}
-	}
-	m.profilesLock.Unlock()
-
-	if matched != nil {
-		m.persistLock.Lock()
-		err := m.persistProfileWithOptions(matched, false, false)
-		m.persistLock.Unlock()
-		if err != nil {
-			return &api.ActivityDumpStopMessage{Error: err.Error()}, err
-		}
-		return &api.ActivityDumpStopMessage{}, nil
-	}
-
-	var err error
-	if params.GetName() != "" {
-		err = fmt.Errorf("the activity dump manager does not contain any ActivityDump with the following name: %s", params.GetName())
-	} else if params.GetContainerID() != "" {
-		err = fmt.Errorf("the activity dump manager does not contain any ActivityDump with the following containerID: %s", params.GetContainerID())
-	} else {
-		err = fmt.Errorf("the activity dump manager does not contain any ActivityDump with the following cgroup ID: %s", params.GetCGroupID())
-	}
-	return &api.ActivityDumpStopMessage{Error: err.Error()}, err
 }

@@ -17,9 +17,9 @@ import (
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 )
 
-// ListSecurityProfiles lists the security profiles for the ManagerV2
-func (m *ManagerV2) ListSecurityProfiles(_ *api.SecurityProfileListParams) (*api.SecurityProfileListMessage, error) {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
+// ListSecurityProfiles lists the security profiles for the Manager
+func (m *Manager) ListSecurityProfiles(_ *api.SecurityProfileListParams) (*api.SecurityProfileListMessage, error) {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled {
 		return &api.SecurityProfileListMessage{
 			Error: ErrSecurityProfileManagerDisabled.Error(),
 		}, ErrSecurityProfileManagerDisabled
@@ -38,9 +38,9 @@ func (m *ManagerV2) ListSecurityProfiles(_ *api.SecurityProfileListParams) (*api
 	return &out, nil
 }
 
-// SaveSecurityProfile saves the requested security profile to disk for the ManagerV2
-func (m *ManagerV2) SaveSecurityProfile(params *api.SecurityProfileSaveParams) (*api.SecurityProfileSaveMessage, error) {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
+// SaveSecurityProfile saves the requested security profile to disk for the Manager
+func (m *Manager) SaveSecurityProfile(params *api.SecurityProfileSaveParams) (*api.SecurityProfileSaveMessage, error) {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled {
 		return &api.SecurityProfileSaveMessage{
 			Error: ErrSecurityProfileManagerDisabled.Error(),
 		}, ErrSecurityProfileManagerDisabled

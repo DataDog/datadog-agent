@@ -701,7 +701,7 @@ func (e *RuleEngine) HandleEvent(event *model.Event) {
 	}
 
 	// if the event should have been discarded in kernel space, we don't need to evaluate it
-	if event.IsSavedByActivityDumps() {
+	if event.IsSavedBySecurityProfile() {
 		return
 	}
 

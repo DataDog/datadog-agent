@@ -1370,7 +1370,7 @@ func TestStatsSendStatsEventProcessedTags(t *testing.T) {
 	assert.Equal(t, map[string]int64{
 		"tree_type:security_profile,event_type:open": 3,
 		"tree_type:security_profile,event_type:exec": 2,
-	}, recorder.counts[metrics.MetricActivityDumpEventProcessed])
+	}, recorder.counts[metrics.MetricSecurityProfileEventProcessed])
 }
 
 func TestInsertNewImageTagCountsAsAddedNode(t *testing.T) {

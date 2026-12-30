@@ -51,17 +51,17 @@ const (
 )
 
 // newWPManager returns a manager tracking every event type of a workload profile, and the anomalies it sends.
-func newWPManager(t testing.TB) (*ManagerV2, *[]*model.Event) {
+func newWPManager(t testing.TB) (*Manager, *[]*model.Event) {
 	t.Helper()
-	m, anomalies := newInsertionTestManagerV2(t)
-	m.config.RuntimeSecurity.SecurityProfileV2EventTypes = []model.EventType{
+	m, anomalies := newInsertionTestManager(t)
+	m.config.RuntimeSecurity.SecurityProfileEventTypes = []model.EventType{
 		model.ExecEventType, model.FileOpenEventType, model.DNSEventType, model.BindEventType, model.ConnectEventType,
 		model.SyscallsEventType, model.CapabilitiesEventType, model.FileMountEventType,
 	}
 	m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout = time.Hour
 	m.config.RuntimeSecurity.AnomalyDetectionEventCooldown = time.Minute
-	m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayTimeBased = true
-	m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayDuration = 0
+	m.config.RuntimeSecurity.SecurityProfileProfileReportingDelayTimeBased = true
+	m.config.RuntimeSecurity.SecurityProfileProfileReportingDelayDuration = 0
 	m.hostname = wpHost
 	if m.evictionRuns == nil {
 		m.evictionRuns = atomic.NewUint64(0)
@@ -111,7 +111,7 @@ func (h *wpDumpHandler) byTag() map[string]wpDump {
 
 // newWPDumpManager returns a manager tracking every event type of a workload profile, that sends its dumps to the
 // returned handler, and the anomalies it sends.
-func newWPDumpManager(t *testing.T) (*ManagerV2, *wpDumpHandler, *[]*model.Event) {
+func newWPDumpManager(t *testing.T) (*Manager, *wpDumpHandler, *[]*model.Event) {
 	t.Helper()
 	m, anomalies := newWPManager(t)
 	handler := &wpDumpHandler{t: t}
@@ -169,7 +169,7 @@ func wpMount(imageTag string, at time.Time, mountPoint string) *model.Event {
 	return event
 }
 
-func wpInsert(t testing.TB, m *ManagerV2, event *model.Event) *profile.Profile {
+func wpInsert(t testing.TB, m *Manager, event *model.Event) *profile.Profile {
 	t.Helper()
 	p, _, _ := m.insertEventIntoProfile(event)
 	require.NotNil(t, p, "the event should be inserted")
@@ -797,7 +797,7 @@ func TestWorkloadProfile_SentMarksTheVersionItCarried(t *testing.T) {
 	//	   ├─ / a       7.2 (first version, sent)
 	//	   └─ / b       7.2 (version created again after the eviction of 7.2: not sent)
 
-	evictAndRecreate := func(t *testing.T, m *ManagerV2, p *profile.Profile, at time.Time) {
+	evictAndRecreate := func(t *testing.T, m *Manager, p *profile.Profile, at time.Time) {
 		t.Helper()
 		_, evicted := p.EnsureVersion(wpTag2, nil, 1)
 		require.Contains(t, evicted, wpTag1, "7.4 evicts 7.2")
@@ -919,11 +919,11 @@ func TestWorkloadProfile_DumpSentAgainAfterAPatternMerge(t *testing.T) {
 	m, handler, _ := newWPDumpManager(t)
 	rs := m.config.RuntimeSecurity
 	patterns := activity_tree.DefaultPathPatternConfig()
-	rs.SecurityProfileV2PathPatternsEnabled = true
-	rs.SecurityProfileV2PathPatternsMaxChildren = patterns.MaxChildren
-	rs.SecurityProfileV2PathPatternsMinGroupSizeOnInsert = patterns.MinGroupSizeOnInsert
-	rs.SecurityProfileV2PathPatternsMinGroupSize = patterns.MinGroupSize
-	rs.SecurityProfileV2PathPatternsMinDateGroupSize = patterns.MinDateGroupSize
+	rs.SecurityProfilePathPatternsEnabled = true
+	rs.SecurityProfilePathPatternsMaxChildren = patterns.MaxChildren
+	rs.SecurityProfilePathPatternsMinGroupSizeOnInsert = patterns.MinGroupSizeOnInsert
+	rs.SecurityProfilePathPatternsMinGroupSize = patterns.MinGroupSize
+	rs.SecurityProfilePathPatternsMinDateGroupSize = patterns.MinDateGroupSize
 
 	now := time.Now()
 	p := wpInsert(t, m, wpOpen(wpTag2, now, "/tmp/sess-aaa/file"))
@@ -1093,7 +1093,7 @@ func TestWorkloadProfile_WaitingPeriodEndsWithTheDumpOfTheTag(t *testing.T) {
 	//	├─ header 7.2  →  dump 7.2 reaches the backend: 7.2 reports anomalies
 	//	└─ header 7.4  →  dump 7.4 rejected: 7.4 is still waiting, then reports anomalies after its dump
 	m, handler, anomalies := newWPDumpManager(t)
-	m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayTimeBased = false
+	m.config.RuntimeSecurity.SecurityProfileProfileReportingDelayTimeBased = false
 	base := time.Now().Add(-time.Hour)
 	wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
 	wpInsert(t, m, wpEvent(model.ExecEventType, wpTag2, base))
@@ -1255,7 +1255,7 @@ func TestWorkloadProfile_SentOnceADumpReachedTheBackend(t *testing.T) {
 	//	└─ tree
 	//	   └─ * /usr/bin/proc             (7.2 inserted, then evicted from the versions in the first case)
 
-	withLocal := func(t *testing.T, m *ManagerV2, handler backend.ActivityDumpHandler) *persistenceMetrics {
+	withLocal := func(t *testing.T, m *Manager, handler backend.ActivityDumpHandler) *persistenceMetrics {
 		local, err := storage.NewDirectory(t.TempDir(), 10)
 		require.NoError(t, err)
 		remote, err := storage.NewActivityDumpRemoteStorageForwarder(handler)
@@ -1581,7 +1581,7 @@ func TestWorkloadProfile_HeaderSyscallsOnlyFromSyscallNodes(t *testing.T) {
 	//	      └─ # bind                    adds bind, unless the syscalls event type is not collected
 
 	base := time.Now().Add(-time.Minute)
-	activities := func(t *testing.T, m *ManagerV2) *profile.Profile {
+	activities := func(t *testing.T, m *Manager) *profile.Profile {
 		p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
 		wpInsert(t, m, wpDNS(wpTag1, base.Add(time.Second), "replica.redis.local", 1))
 		wpInsert(t, m, wpBind(wpTag1, base.Add(2*time.Second), "0.0.0.0", 6379))
@@ -1601,7 +1601,7 @@ func TestWorkloadProfile_HeaderSyscallsOnlyFromSyscallNodes(t *testing.T) {
 
 	t.Run("syscalls not collected", func(t *testing.T) {
 		m, _ := newWPManager(t)
-		m.config.RuntimeSecurity.SecurityProfileV2EventTypes = slices.DeleteFunc(slices.Clone(m.config.RuntimeSecurity.SecurityProfileV2EventTypes), func(et model.EventType) bool {
+		m.config.RuntimeSecurity.SecurityProfileEventTypes = slices.DeleteFunc(slices.Clone(m.config.RuntimeSecurity.SecurityProfileEventTypes), func(et model.EventType) bool {
 			return et == model.SyscallsEventType
 		})
 		p := activities(t, m)

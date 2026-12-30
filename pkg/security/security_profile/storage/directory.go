@@ -390,7 +390,7 @@ func (d *Directory) SizesBySelector() map[cgroupModel.WorkloadSelector]int64 {
 	result := make(map[cgroupModel.WorkloadSelector]int64, len(selectorByName))
 	files, err := os.ReadDir(d.directoryPath)
 	if err != nil {
-		seclog.Warnf("couldn't list files in %s, %s metric may be inaccurate: %v", d.directoryPath, metrics.MetricSecurityProfileV2ProfileSize, err)
+		seclog.Warnf("couldn't list files in %s, %s metric may be inaccurate: %v", d.directoryPath, metrics.MetricSecurityProfileProfileSize, err)
 		return result
 	}
 
@@ -459,11 +459,11 @@ func compressWithGZip(filename string, rawBuf []byte) (*bytes.Buffer, error) {
 	zw.ModTime = time.Now()
 
 	if _, err := zw.Write(rawBuf); err != nil {
-		return nil, fmt.Errorf("couldn't compress activity dump: %w", err)
+		return nil, fmt.Errorf("couldn't compress security profile: %w", err)
 	}
 	// Closing the gzip stream also flushes it
 	if err := zw.Close(); err != nil {
-		return nil, fmt.Errorf("couldn't compress activity dump: %w", err)
+		return nil, fmt.Errorf("couldn't compress security profile: %w", err)
 	}
 
 	return &buf, nil

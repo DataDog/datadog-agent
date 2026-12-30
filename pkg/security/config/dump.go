@@ -12,8 +12,6 @@ import (
 	"fmt"
 	"path"
 	"strings"
-
-	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
 )
 
 // StorageRequest is used to request a type of storage for a dump
@@ -33,49 +31,6 @@ func NewStorageRequest(storageType StorageType, format StorageFormat, compressio
 		Format:          format,
 		Compression:     compression,
 		OutputDirectory: outputDirectory,
-	}
-}
-
-// ParseStorageRequests parses storage requests from a gRPC call
-func ParseStorageRequests(requests *api.StorageRequestParams) ([]StorageRequest, error) {
-	parsedRequests := make([]StorageRequest, 0, len(requests.GetRemoteStorageFormats())+len(requests.GetLocalStorageFormats()))
-	formats, err := ParseStorageFormats(requests.GetLocalStorageFormats())
-	if err != nil {
-		return nil, err
-	}
-	for _, format := range formats {
-		parsedRequests = append(parsedRequests, NewStorageRequest(
-			LocalStorage,
-			format,
-			requests.GetLocalStorageCompression(),
-			requests.GetLocalStorageDirectory(),
-		))
-	}
-
-	// add remote storage requests
-	formats, err = ParseStorageFormats(requests.GetRemoteStorageFormats())
-	if err != nil {
-		return nil, err
-	}
-	for _, format := range formats {
-		parsedRequests = append(parsedRequests, NewStorageRequest(
-			RemoteStorage,
-			format,
-			requests.GetRemoteStorageCompression(),
-			"",
-		))
-	}
-
-	return parsedRequests, nil
-}
-
-// ToStorageRequestMessage returns an api.StorageRequestMessage from the StorageRequest
-func (sr *StorageRequest) ToStorageRequestMessage(filename string) *api.StorageRequestMessage {
-	return &api.StorageRequestMessage{
-		Compression: sr.Compression,
-		Type:        sr.Type.String(),
-		Format:      sr.Format.String(),
-		File:        sr.GetOutputPath(filename),
 	}
 }
 

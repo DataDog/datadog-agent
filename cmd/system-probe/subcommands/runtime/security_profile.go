@@ -23,8 +23,11 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	secagent "github.com/DataDog/datadog-agent/pkg/security/agent"
+	secconfig "github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
+	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
+	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage/backend"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/ktime"
 )
@@ -32,9 +35,14 @@ import (
 type securityProfileCliParams struct {
 	*command.GlobalParams
 
-	file      string
-	imageName string
-	imageTag  string
+	file                     string
+	imageName                string
+	imageTag                 string
+	localStorageDirectory    string
+	localStorageFormats      []string
+	localStorageCompression  bool
+	remoteStorageFormats     []string
+	remoteStorageCompression bool
 }
 
 func securityProfileCommands(globalParams *command.GlobalParams) []*cobra.Command {
@@ -46,6 +54,7 @@ func securityProfileCommands(globalParams *command.GlobalParams) []*cobra.Comman
 	securityProfileCmd.AddCommand(securityProfileShowCommands(globalParams)...)
 	securityProfileCmd.AddCommand(listSecurityProfileCommands(globalParams)...)
 	securityProfileCmd.AddCommand(saveSecurityProfileCommands(globalParams)...)
+	securityProfileCmd.AddCommand(securityProfileGenerateCommands(globalParams)...)
 
 	return []*cobra.Command{securityProfileCmd}
 }
@@ -262,4 +271,188 @@ func saveSecurityProfile(_ log.Component, _ config.Component, _ secrets.Componen
 	}
 
 	return nil
+}
+
+func securityProfileGenerateCommands(globalParams *command.GlobalParams) []*cobra.Command {
+	generateCmd := &cobra.Command{
+		Use:   "generate",
+		Short: "generate command for security profiles",
+	}
+
+	generateCmd.AddCommand(securityProfileGenerateEncodingCommands(globalParams)...)
+
+	return []*cobra.Command{generateCmd}
+}
+
+func securityProfileGenerateEncodingCommands(globalParams *command.GlobalParams) []*cobra.Command {
+	cliParams := &securityProfileCliParams{
+		GlobalParams: globalParams,
+	}
+
+	generateEncodingCmd := &cobra.Command{
+		Use:   "encoding",
+		Short: "encode a security profile to the requested formats",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return fxutil.OneShot(generateEncodingFromSecurityProfile,
+				fx.Supply(cliParams),
+				fx.Supply(core.BundleParams{
+					ConfigParams: config.NewAgentParams(globalParams.DatadogConfFilePath()),
+					LogParams:    log.ForOneShot(command.LoggerName, "info", true)}),
+				core.Bundle(),
+			)
+		},
+	}
+
+	generateEncodingCmd.Flags().StringVar(
+		&cliParams.file,
+		"input",
+		"",
+		"path to the security profile file",
+	)
+	_ = generateEncodingCmd.MarkFlagRequired("input")
+	generateEncodingCmd.Flags().StringVar(
+		&cliParams.localStorageDirectory,
+		"output",
+		"/tmp/security_profiles/",
+		"local storage output directory",
+	)
+	generateEncodingCmd.Flags().BoolVar(
+		&cliParams.localStorageCompression,
+		"compression",
+		false,
+		"defines if the local storage output should be compressed before persisting the data to disk",
+	)
+	generateEncodingCmd.Flags().StringArrayVar(
+		&cliParams.localStorageFormats,
+		"format",
+		[]string{},
+		fmt.Sprintf("local storage output formats. Available options are %v.", secconfig.AllStorageFormats()),
+	)
+	generateEncodingCmd.Flags().BoolVar(
+		&cliParams.remoteStorageCompression,
+		"remote-compression",
+		true,
+		"defines if the remote storage output should be compressed before sending the data",
+	)
+	generateEncodingCmd.Flags().StringArrayVar(
+		&cliParams.remoteStorageFormats,
+		"remote-format",
+		[]string{},
+		fmt.Sprintf("remote storage output formats. Available options are %v.", secconfig.AllStorageFormats()),
+	)
+
+	return []*cobra.Command{generateEncodingCmd}
+}
+
+func buildStorageRequests(args *securityProfileCliParams) ([]secconfig.StorageRequest, error) {
+	localFormats, err := secconfig.ParseStorageFormats(args.localStorageFormats)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't parse local storage formats %v: %w", args.localStorageFormats, err)
+	}
+
+	remoteFormats, err := secconfig.ParseStorageFormats(args.remoteStorageFormats)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't parse remote storage formats %v: %w", args.remoteStorageFormats, err)
+	}
+
+	requests := make([]secconfig.StorageRequest, 0, len(localFormats)+len(remoteFormats))
+	for _, format := range localFormats {
+		requests = append(requests, secconfig.NewStorageRequest(
+			secconfig.LocalStorage,
+			format,
+			args.localStorageCompression,
+			args.localStorageDirectory,
+		))
+	}
+	for _, format := range remoteFormats {
+		requests = append(requests, secconfig.NewStorageRequest(
+			secconfig.RemoteStorage,
+			format,
+			args.remoteStorageCompression,
+			"",
+		))
+	}
+
+	return requests, nil
+}
+
+func generateEncodingFromSecurityProfile(_ log.Component, _ config.Component, _ secrets.Component, args *securityProfileCliParams) error {
+	// encoding request will be handled locally
+	p := profile.New()
+
+	// open and parse input file
+	if err := p.Decode(args.file); err != nil {
+		return err
+	}
+
+	storageRequests, err := buildStorageRequests(args)
+	if err != nil {
+		return fmt.Errorf("couldn't parse transcoding request for [%s]: %w", p.GetSelectorStr(), err)
+	}
+
+	cfg, err := secconfig.NewConfig()
+	if err != nil {
+		return fmt.Errorf("couldn't load configuration: %w", err)
+	}
+
+	persisted := make([]secconfig.StorageRequest, 0, len(storageRequests))
+
+	var localStorage storage.SecurityProfileStorage
+	var remoteStorage storage.SecurityProfileStorage
+	for _, storageRequest := range storageRequests {
+		switch storageRequest.Type {
+		case secconfig.LocalStorage:
+			if localStorage == nil {
+				localStorage, err = storage.NewDirectory(cfg.RuntimeSecurity.SecurityProfileLocalStorageDirectory, cfg.RuntimeSecurity.SecurityProfileLocalStorageMaxDumpsCount)
+				if err != nil {
+					return fmt.Errorf("couldn't instantiate local storage: %w", err)
+				}
+			}
+			data, err := p.Encode(storageRequest.Format)
+			if err != nil {
+				return fmt.Errorf("couldn't encode security profile: %w", err)
+			}
+			if err := localStorage.Persist(storageRequest, p, data); err != nil {
+				return fmt.Errorf("couldn't persist profile from %s to local storage: %w", args.file, err)
+			}
+			persisted = append(persisted, storageRequest)
+		case secconfig.RemoteStorage:
+			if remoteStorage == nil {
+				remoteBackend, err := backend.NewActivityDumpRemoteBackend()
+				if err != nil {
+					return fmt.Errorf("couldn't instantiate remote storage backend: %w", err)
+				}
+
+				remoteStorage, err = storage.NewActivityDumpRemoteStorageForwarder(remoteBackend)
+				if err != nil {
+					return fmt.Errorf("couldn't instantiate remote storage: %w", err)
+				}
+			}
+			data, err := p.Encode(storageRequest.Format)
+			if err != nil {
+				return fmt.Errorf("couldn't encode security profile: %w", err)
+			}
+			if err := remoteStorage.Persist(storageRequest, p, data); err != nil {
+				return fmt.Errorf("couldn't persist profile from %s to remote storage: %w", args.file, err)
+			}
+			persisted = append(persisted, storageRequest)
+		}
+	}
+
+	if len(persisted) > 0 {
+		fmt.Printf("encoding generation succeeded:\n")
+		for _, req := range persisted {
+			printStorageRequest("\t", req, p.Metadata.Name)
+		}
+	} else {
+		fmt.Println("encoding generation succeeded: empty output")
+	}
+	return nil
+}
+
+func printStorageRequest(prefix string, req secconfig.StorageRequest, name string) {
+	fmt.Printf("%s- file: %s\n", prefix, req.GetOutputPath(name))
+	fmt.Printf("%s  format: %s\n", prefix, req.Format.String())
+	fmt.Printf("%s  storage type: %s\n", prefix, req.Type.String())
+	fmt.Printf("%s  compression: %v\n", prefix, req.Compression)
 }

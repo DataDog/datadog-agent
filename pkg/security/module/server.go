@@ -513,7 +513,7 @@ func (a *APIServer) GetConfig(_ context.Context, _ *api.GetConfigParams) (*api.S
 		return &api.SecurityConfigMessage{
 			FIMEnabled:          a.cfg.FIMEnabled,
 			RuntimeEnabled:      a.cfg.RuntimeEnabled,
-			ActivityDumpEnabled: a.probe.IsActivityDumpEnabled(),
+			ActivityDumpEnabled: a.probe.IsSecurityProfileEnabled(),
 		}, nil
 	}
 	return &api.SecurityConfigMessage{}, nil

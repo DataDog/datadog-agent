@@ -39,7 +39,7 @@ func TestEventSamplingDefaults(t *testing.T) {
 
 func TestEventSamplingEnabledFor(t *testing.T) {
 	profiles := func(types ...model.EventType) RuntimeSecurityConfig {
-		return RuntimeSecurityConfig{SecurityProfileV2Enabled: true, SecurityProfileV2EventTypes: types}
+		return RuntimeSecurityConfig{SecurityProfileEnabled: true, SecurityProfileEventTypes: types}
 	}
 	withOpen := func(c RuntimeSecurityConfig) RuntimeSecurityConfig {
 		c.EventSamplingOpenEnabled = true

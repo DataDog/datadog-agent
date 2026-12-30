@@ -109,9 +109,9 @@ func (p *Probe) IsCapabilitiesMonitoringEnabled() bool {
 	return p.Config.Probe.CapabilitiesMonitoringEnabled
 }
 
-// IsActivityDumpEnabled returns whether activity dump is enabled
-func (p *Probe) IsActivityDumpEnabled() bool {
-	return p.Config.RuntimeSecurity.SecurityProfileV2Enabled
+// IsSecurityProfileEnabled returns whether security profile is enabled
+func (p *Probe) IsSecurityProfileEnabled() bool {
+	return p.Config.RuntimeSecurity.SecurityProfileEnabled
 }
 
 // StatsPollingInterval returns polling interval duration

@@ -324,9 +324,9 @@ func (e *Event) Init() {
 	e.initProcessEventTypes()
 }
 
-// IsSavedByActivityDumps return whether saved by AD
-func (e *Event) IsSavedByActivityDumps() bool {
-	return e.Flags&EventFlagsSavedByAD > 0
+// IsSavedBySecurityProfile returns whether saved by security profile
+func (e *Event) IsSavedBySecurityProfile() bool {
+	return e.Flags&EventFlagsSavedBySecurityProfile > 0
 }
 
 // IsInProfile return true if the event was found in the profile

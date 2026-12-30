@@ -22,9 +22,9 @@ func newProfilingConfig(runtimeEnabled bool) *config.Config {
 	return &config.Config{
 		Probe: &pconfig.Config{NetworkEnabled: true, CapabilitiesMonitoringEnabled: true, EventStreamUseSyscallTaskStorage: true},
 		RuntimeSecurity: &config.RuntimeSecurityConfig{
-			RuntimeEnabled:           runtimeEnabled,
-			SecurityProfileV2Enabled: true,
-			SysCtlEnabled:            true,
+			RuntimeEnabled:         runtimeEnabled,
+			SecurityProfileEnabled: true,
+			SysCtlEnabled:          true,
 		},
 	}
 }
@@ -36,7 +36,7 @@ func TestUpdateEventMonitorOptsDisablesProfilingWithoutRuntimeSecurity(t *testin
 	cfg := newProfilingConfig(false)
 	UpdateEventMonitorOpts(&eventmonitor.Opts{}, cfg)
 
-	assert.False(t, cfg.RuntimeSecurity.SecurityProfileV2Enabled)
+	assert.False(t, cfg.RuntimeSecurity.SecurityProfileEnabled)
 	assert.False(t, cfg.RuntimeSecurity.SysCtlEnabled)
 	assert.False(t, cfg.Probe.NetworkEnabled)
 	assert.False(t, cfg.Probe.CapabilitiesMonitoringEnabled)
@@ -48,7 +48,7 @@ func TestUpdateEventMonitorOptsKeepsProfilingWithRuntimeSecurity(t *testing.T) {
 	cfg := newProfilingConfig(true)
 	UpdateEventMonitorOpts(&eventmonitor.Opts{}, cfg)
 
-	assert.True(t, cfg.RuntimeSecurity.SecurityProfileV2Enabled)
+	assert.True(t, cfg.RuntimeSecurity.SecurityProfileEnabled)
 	assert.True(t, cfg.Probe.CapabilitiesMonitoringEnabled)
 	assert.True(t, cfg.Probe.EventStreamUseSyscallTaskStorage)
 }

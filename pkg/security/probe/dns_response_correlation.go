@@ -47,10 +47,10 @@ func needsDNSResponseCorrelation(event *model.Event) bool {
 	return process.ContainerContext.IsNull() || process.Source == model.ProcessCacheEntryFromPlaceholder
 }
 
-// correlateDNSResponseForActivityDump attributes a DNS response to the process that sent the request
+// correlateDNSResponseForSecurityProfile attributes a DNS response to the process that sent the request
 // and hands it to the profile manager. It skips DispatchEvent so that rules don't match the same
 // DNS request twice.
-func (p *EBPFProbe) correlateDNSResponseForActivityDump(dnsLayer *layers.DNS, ips []net.IPNet, cnames []string) {
+func (p *EBPFProbe) correlateDNSResponseForSecurityProfile(dnsLayer *layers.DNS, ips []net.IPNet, cnames []string) {
 	if p.profileManager == nil || p.dnsRequests == nil {
 		return
 	}

@@ -91,7 +91,7 @@ enum event_type
 enum
 {
     EVENT_FLAGS_ASYNC = 1 << 0, // async, mostly io_uring
-    EVENT_FLAGS_SAVED_BY_AD = 1 << 1, // event send because of activity dump
+    EVENT_FLAGS_SAVED_BY_SECURITY_PROFILE = 1 << 1, // event sent because of security profile
     // EventFlagsActivityDumpSample = 1 << 2 isn't used anymore
     // EventFlagsSecurityProfileInProfile = 1<<3 isn't used in kernel space
     // EventFlagsAnomalyDetectionEvent = 1 << 4 isn't used in kernel space
@@ -112,7 +112,7 @@ enum
 
 enum
 {
-    RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP = 1 << 1, // defines if the dentry should have been discarded, but was saved because of an activity dump
+    RESOLVER_FLAG_SAVED_BY_SECURITY_PROFILE = 1 << 1, // defines if the dentry should have been discarded, but was saved because of a security profile
     RESOLVER_FLAG_APPLY_DISCARDERS = 1 << 2, // defines whether to apply the discarders or not
     SAMPLE_REFRESH_NEEDED = 1 << 3, // a sample refresh event should be emitted for this dedup cookie
     RESOLVER_FLAG_SAMPLED = 1 << 4, // defines that the event was sampled, so it bypasses the discarders
