@@ -13,23 +13,17 @@ import manager "github.com/DataDog/ebpf-manager"
 func getSetSockOptProbe(fentry bool) []*manager.Probe {
 	var setsockoptProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_socket_setsockopt",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_socket_setsockopt",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_sk_attach_filter",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_sk_attach_filter",
 		},
 	}
 
 	setsockoptProbes = append(setsockoptProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "setsockopt",
 	}, fentry, EntryAndExit)...)
 	return setsockoptProbes

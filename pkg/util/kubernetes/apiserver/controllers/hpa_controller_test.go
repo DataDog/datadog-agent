@@ -8,7 +8,6 @@
 package controllers
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"reflect"
@@ -41,7 +40,6 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/errors"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/autoscalers"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -77,11 +75,9 @@ func newFakeConfigMapStore(t *testing.T, ns, name string, metrics map[string]cus
 
 func newFakeHorizontalPodAutoscaler(name, ns string, uid string, metricName string, labels map[string]string) *autoscalingv2.HorizontalPodAutoscaler {
 	return &autoscalingv2.HorizontalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: ns,
-			UID:       types.UID(uid),
-		},
+		Name:      name,
+		Namespace: ns,
+		UID:       types.UID(uid),
 		Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 			Metrics: []autoscalingv2.MetricSpec{
 				{
@@ -347,7 +343,7 @@ func TestAutoscalerController(t *testing.T) {
 					makePoints(penTime, 14.123),
 					makePoints(0, 25.12),
 				},
-				Scope: pointer.Ptr("foo:bar"),
+				Scope: new("foo:bar"),
 			},
 		}
 
@@ -427,11 +423,11 @@ func TestAutoscalerController(t *testing.T) {
 					makePoints(penTime, 1.01),
 					makePoints(0, 0.902),
 				},
-				Scope: pointer.Ptr("dcos_version:2.1.9"),
+				Scope: new("dcos_version:2.1.9"),
 			},
 		}
 		mockedHPA.Annotations = makeAnnotations("nginx.net.request_per_s", map[string]string{"dcos_version": "2.1.9"})
-		_, err = c.HorizontalPodAutoscalers(mockedHPA.Namespace).Update(context.TODO(), mockedHPA, metav1.UpdateOptions{})
+		_, err = c.HorizontalPodAutoscalers(mockedHPA.Namespace).Update(t.Context(), mockedHPA, metav1.UpdateOptions{})
 		require.NoError(t, err)
 		select {
 		case key := <-hctrl.autoscalers:
@@ -476,7 +472,7 @@ func TestAutoscalerController(t *testing.T) {
 		)
 		mockedHPA.Annotations = makeAnnotations("foo", map[string]string{"foo": "bar"})
 
-		_, err = c.HorizontalPodAutoscalers("nsfoo").Create(context.TODO(), newMockedHPA, metav1.CreateOptions{})
+		_, err = c.HorizontalPodAutoscalers("nsfoo").Create(t.Context(), newMockedHPA, metav1.CreateOptions{})
 		require.NoError(t, err)
 		select {
 		case key := <-hctrl.autoscalers:
@@ -486,11 +482,11 @@ func TestAutoscalerController(t *testing.T) {
 		}
 
 		// Verify that a Delete removes the Data from the Global Store and decreases metricsProcessdCount
-		err = c.HorizontalPodAutoscalers("nsfoo").Delete(context.TODO(), newMockedHPA.Name, metav1.DeleteOptions{})
+		err = c.HorizontalPodAutoscalers("nsfoo").Delete(t.Context(), newMockedHPA.Name, metav1.DeleteOptions{})
 		require.NoError(t, err)
 
 		// Verify that a Delete removes the Data from the Global Store
-		err = c.HorizontalPodAutoscalers("nsfoo").Delete(context.TODO(), mockedHPA.Name, metav1.DeleteOptions{})
+		err = c.HorizontalPodAutoscalers("nsfoo").Delete(t.Context(), mockedHPA.Name, metav1.DeleteOptions{})
 		require.NoError(t, err)
 
 		synctest.Wait()
@@ -665,15 +661,11 @@ func TestAutoscalerControllerGC(t *testing.T) {
 				},
 			},
 			hpa: &autoscalingv2.HorizontalPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "foo",
-					Namespace: "default",
-					UID:       "1111",
-				},
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "HorizontalPodAutoscaler",
-					APIVersion: "v2",
-				},
+				Name:       "foo",
+				Namespace:  "default",
+				UID:        "1111",
+				Kind:       "HorizontalPodAutoscaler",
+				APIVersion: "v2",
 				Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 					Metrics: []autoscalingv2.MetricSpec{
 						{

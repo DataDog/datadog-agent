@@ -58,13 +58,9 @@ func TestNewContainerImage(t *testing.T) {
 
 func TestECSTaskString(t *testing.T) {
 	task := ECSTask{
-		EntityID: EntityID{
-			Kind: KindECSTask,
-			ID:   "task-1-id",
-		},
-		EntityMeta: EntityMeta{
-			Name: "task-1",
-		},
+		Kind: KindECSTask,
+		ID:   "task-1-id",
+		Name: "task-1",
 		Containers: []OrchestratorContainer{
 			{
 				ID:   "container-1-id",
@@ -335,26 +331,18 @@ func compareTestOutput(t *testing.T, expected, actual string) {
 
 func TestMergeECSContainer(t *testing.T) {
 	container1 := Container{
-		EntityID: EntityID{
-			Kind: KindContainer,
-			ID:   "container-1-id",
-		},
-		EntityMeta: EntityMeta{
-			Name: "container-1",
-		},
-		PID: 123,
+		Kind: KindContainer,
+		ID:   "container-1-id",
+		Name: "container-1",
+		PID:  123,
 		ECSContainer: &ECSContainer{
 			DisplayName: "ecs-container-1",
 		},
 	}
 	container2 := Container{
-		EntityID: EntityID{
-			Kind: KindContainer,
-			ID:   "container-1-id",
-		},
-		EntityMeta: EntityMeta{
-			Name: "container-1",
-		},
+		Kind: KindContainer,
+		ID:   "container-1-id",
+		Name: "container-1",
 	}
 
 	err := container2.Merge(&container1)
@@ -372,13 +360,9 @@ func TestMergeECSContainer(t *testing.T) {
 
 func TestMergeGPU(t *testing.T) {
 	gpu1 := GPU{
-		EntityID: EntityID{
-			Kind: KindGPU,
-			ID:   "gpu-1-id",
-		},
-		EntityMeta: EntityMeta{
-			Name: "gpu-1",
-		},
+		Kind:             KindGPU,
+		ID:               "gpu-1-id",
+		Name:             "gpu-1",
 		Vendor:           "nvidia",
 		DriverVersion:    "460.32.03",
 		Device:           "",
@@ -386,13 +370,9 @@ func TestMergeGPU(t *testing.T) {
 		ChildrenGPUUUIDs: []string{"gpu-2-id", "gpu-3-id"},
 	}
 	gpu2 := GPU{
-		EntityID: EntityID{
-			Kind: KindGPU,
-			ID:   "gpu-1-id",
-		},
-		EntityMeta: EntityMeta{
-			Name: "gpu-1",
-		},
+		Kind:             KindGPU,
+		ID:               "gpu-1-id",
+		Name:             "gpu-1",
 		Vendor:           "nvidia",
 		DriverVersion:    "460.32.03",
 		Device:           "tesla",
@@ -480,8 +460,8 @@ func TestKubernetesPodAutoscalerTarget(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			pod := &KubernetesPod{
-				EntityMeta: EntityMeta{Namespace: "ns", Name: "pod", Labels: test.labels},
-				Owners:     test.owners,
+				Namespace: "ns", Name: "pod", Labels: test.labels,
+				Owners: test.owners,
 			}
 			target, found := pod.AutoscalerTarget()
 			assert.Equal(t, test.found, found)

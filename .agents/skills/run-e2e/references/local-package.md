@@ -1,6 +1,6 @@
 # Testing a local build
 
-`/doc/how-to/test/e2e/running.md` § "Test with Local Agent Packages" is the procedure. This file
+`/doc/dev/test/e2e/run.md` § "Test with Local Agent Packages" is the procedure. This file
 adds only the decisions you have to make as an agent.
 
 ## Decide whether a local package is needed
@@ -57,7 +57,7 @@ ends with `env ...`: `<run_prefix> E2E_PIPELINE_ID= dda inv -- new-e2e-tests.run
 
 ## Match the host to the package
 
-Follow `/doc/how-to/test/e2e/running.md` § "Match the host to the package". The call to make
+Follow `/doc/dev/test/e2e/run.md` § "Match the host to the package". The call to make
 yourself: read the suite's provisioner, because a suite that sets its own OS doesn't follow the
 package and ignores `-c ddinfra:osDescriptor`.
 

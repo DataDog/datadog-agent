@@ -138,13 +138,11 @@ func (c *testHACheck) IsHASupported() bool {
 
 func newHACheck(t *testing.T, id string, doErr bool, runFunc func(checkid.ID)) *testHACheck {
 	return &testHACheck{
-		testCheck: testCheck{
-			doErr:    doErr,
-			t:        t,
-			id:       id,
-			runFunc:  runFunc,
-			runCount: atomic.NewUint64(0),
-		},
+		doErr:    doErr,
+		t:        t,
+		id:       id,
+		runFunc:  runFunc,
+		runCount: atomic.NewUint64(0),
 	}
 }
 
@@ -196,7 +194,7 @@ func TestWorkerInitExpvarStats(t *testing.T) {
 			worker, err := NewWorker(aggregator.NewNoOpSenderManager(), haagentmock.NewMockHaAgent(), 1, idx, pendingChecksChan, checksTracker, mockShouldAddStatsFunc, 0)
 			assert.Nil(t, err)
 
-			worker.Run(context.Background())
+			worker.Run(t.Context())
 		}(i)
 	}
 
@@ -274,7 +272,7 @@ func TestWorkerExitsAfterIntervalZeroCheck(t *testing.T) {
 				require.NoError(t, err)
 				done := make(chan struct{})
 				go func() {
-					worker.Run(context.Background())
+					worker.Run(t.Context())
 					close(done)
 				}()
 				select {
@@ -566,12 +564,38 @@ func TestWorkerConcurrentCheckScheduling(t *testing.T) {
 	worker, err := NewWorker(aggregator.NewNoOpSenderManager(), haagentmock.NewMockHaAgent(), 100, 200, pendingChecksChan, checksTracker, mockShouldAddStatsFunc, 0)
 	require.Nil(t, err)
 
+	before := skippedAlreadyRunningCount(t, testCheck.String())
+
 	worker.Run(context.Background())
 
 	assert.Equal(t, 0, testCheck.RunCount())
 	assert.Equal(t, 0, int(expvars.GetRunsCount()))
 	assert.Equal(t, 0, int(expvars.GetErrorsCount()))
 	assert.Equal(t, 0, int(expvars.GetWarningsCount()))
+	assert.Equal(t, before+1, skippedAlreadyRunningCount(t, testCheck.String()))
+}
+
+// skippedAlreadyRunningCount returns the current value of the
+// checks.skipped_already_running counter for the given check name.
+func skippedAlreadyRunningCount(t *testing.T, checkName string) float64 {
+	t.Helper()
+
+	families, err := telemetryimpl.GetCompatComponent().Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+
+	for _, family := range families {
+		if family.GetName() != "checks__skipped_already_running" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "check_name" && label.GetValue() == checkName {
+					return metric.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return 0
 }
 
 func TestWorkerStatsAddition(t *testing.T) {
@@ -621,7 +645,7 @@ func TestWorkerStatsAddition(t *testing.T) {
 		worker, err := NewWorker(aggregator.NewNoOpSenderManager(), haagentmock.NewMockHaAgent(), 100, 200, pendingChecksChan, checksTracker, shouldAddStatsFunc, 0)
 		require.Nil(t, err)
 
-		worker.Run(context.Background())
+		worker.Run(t.Context())
 	}
 
 	for c, statsExpected := range map[check.Check]bool{
@@ -754,7 +778,7 @@ func TestShadowWorkerDoesNotSendServiceCheck(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	worker.Run(context.Background())
+	worker.Run(t.Context())
 
 	assert.Equal(t, 1, int(expvars.GetRunsCount()))
 	mockSender.AssertNumberOfCalls(t, "Commit", 0)
@@ -853,7 +877,7 @@ func TestWorkerSenderNil(t *testing.T) {
 	require.Nil(t, err)
 
 	// Implicit assertion that we don't panic
-	worker.Run(context.Background())
+	worker.Run(t.Context())
 
 	// Quick sanity check
 	assert.Equal(t, 1, int(expvars.GetRunsCount()))
@@ -896,7 +920,7 @@ func TestWorkerServiceCheckSendingLongRunningTasks(t *testing.T) {
 	)
 	require.Nil(t, err)
 
-	worker.Run(context.Background())
+	worker.Run(t.Context())
 
 	// Quick sanity check
 	assert.Equal(t, 1, int(expvars.GetRunsCount()))

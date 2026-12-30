@@ -1,0 +1,8 @@
+api_key: ggggg77777
+cluster_name: " test-cluster "
+otelcollector:
+  converter:
+    features: [zpages, pprof, datadog]
+  gateway:
+    mode: true
+    service: " monitoring/otel-agent-gateway "

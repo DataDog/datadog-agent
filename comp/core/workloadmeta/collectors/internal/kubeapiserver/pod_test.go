@@ -8,7 +8,6 @@
 package kubeapiserver
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +42,7 @@ func Test_CollectEventsWithFullPod(t *testing.T) {
 	}
 
 	createResource := func(cl *fake.Clientset) error {
-		_, err := cl.CoreV1().Pods(metav1.NamespaceAll).Create(context.TODO(), &corev1.Pod{ObjectMeta: objectMeta}, metav1.CreateOptions{})
+		_, err := cl.CoreV1().Pods(metav1.NamespaceAll).Create(t.Context(), &corev1.Pod{ObjectMeta: objectMeta}, metav1.CreateOptions{})
 		return err
 	}
 	expected := workloadmeta.EventBundle{
@@ -52,15 +51,11 @@ func Test_CollectEventsWithFullPod(t *testing.T) {
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesPod{
 					Containers: []workloadmeta.OrchestratorContainer{},
-					EntityID: workloadmeta.EntityID{
-						ID:   string(objectMeta.UID),
-						Kind: workloadmeta.KindKubernetesPod,
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:   objectMeta.Name,
-						Labels: objectMeta.Labels,
-					},
-					Owners: []workloadmeta.KubernetesPodOwner{},
+					ID:         string(objectMeta.UID),
+					Kind:       workloadmeta.KindKubernetesPod,
+					Name:       objectMeta.Name,
+					Labels:     objectMeta.Labels,
+					Owners:     []workloadmeta.KubernetesPodOwner{},
 				},
 				IsComplete: true,
 			},
@@ -86,7 +81,7 @@ func Test_CollectEventsWithMinimalPod(t *testing.T) {
 		fx.Provide(func() config.Component {
 			return config.NewMockWithOverrides(t, overrides)
 		}),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
@@ -135,16 +130,12 @@ func Test_CollectEventsWithMinimalPod(t *testing.T) {
 				Type: workloadmeta.EventTypeSet,
 				Entity: &workloadmeta.KubernetesPod{
 					Containers: []workloadmeta.OrchestratorContainer{},
-					EntityID: workloadmeta.EntityID{
-						ID:   string(objectMeta.UID),
-						Kind: workloadmeta.KindKubernetesPod,
-					},
-					EntityMeta: workloadmeta.EntityMeta{
-						Name:      objectMeta.Name,
-						Namespace: objectMeta.Namespace,
-						Labels:    objectMeta.Labels,
-					},
-					Owners: []workloadmeta.KubernetesPodOwner{},
+					ID:         string(objectMeta.UID),
+					Kind:       workloadmeta.KindKubernetesPod,
+					Name:       objectMeta.Name,
+					Namespace:  objectMeta.Namespace,
+					Labels:     objectMeta.Labels,
+					Owners:     []workloadmeta.KubernetesPodOwner{},
 				},
 				IsComplete: true,
 			},
@@ -161,30 +152,26 @@ func Test_MinimalPodDeepCopy(t *testing.T) {
 	alwaysRestart := corev1.ContainerRestartPolicyAlways
 
 	original := &MinimalPod{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "Pod",
-			APIVersion: "v1",
+		Kind:       "Pod",
+		APIVersion: "v1",
+		Name:       "test-pod",
+		Namespace:  "test-namespace",
+		UID:        types.UID("test-uid-12345"),
+		Labels: map[string]string{
+			"app": "test-app",
 		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "test-namespace",
-			UID:       types.UID("test-uid-12345"),
-			Labels: map[string]string{
-				"app": "test-app",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					Kind:       "ReplicaSet",
-					Name:       "test-rs",
-					UID:        types.UID("owner-uid"),
-					APIVersion: "apps/v1",
-				},
-			},
-			ResourceVersion: "12345",
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
 		},
+		OwnerReferences: []metav1.OwnerReference{
+			{
+				Kind:       "ReplicaSet",
+				Name:       "test-rs",
+				UID:        types.UID("owner-uid"),
+				APIVersion: "apps/v1",
+			},
+		},
+		ResourceVersion: "12345",
 		Spec: MinimalPodSpec{
 			InitContainers: []MinimalContainer{
 				{
@@ -294,23 +281,21 @@ func Test_ParsersProduceSameOutput(t *testing.T) {
 	alwaysRestart := corev1.ContainerRestartPolicyAlways
 
 	fullPod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "test-namespace",
-			UID:       types.UID("test-uid-12345"),
-			Labels: map[string]string{
-				"app":     "test-app",
-				"version": "v1",
-			},
-			Annotations: map[string]string{
-				"annotation-1": "value-1",
-			},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					Kind: "ReplicaSet",
-					Name: "test-rs",
-					UID:  types.UID("owner-uid"),
-				},
+		Name:      "test-pod",
+		Namespace: "test-namespace",
+		UID:       types.UID("test-uid-12345"),
+		Labels: map[string]string{
+			"app":     "test-app",
+			"version": "v1",
+		},
+		Annotations: map[string]string{
+			"annotation-1": "value-1",
+		},
+		OwnerReferences: []metav1.OwnerReference{
+			{
+				Kind: "ReplicaSet",
+				Name: "test-rs",
+				UID:  types.UID("owner-uid"),
 			},
 		},
 		Spec: corev1.PodSpec{
@@ -367,18 +352,14 @@ func Test_ParsersProduceSameOutput(t *testing.T) {
 			Volumes: []corev1.Volume{
 				{
 					Name: "data-volume",
-					VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-							ClaimName: "test-pvc",
-						},
+					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+						ClaimName: "test-pvc",
 					},
 				},
 				{
 					Name: "config-volume",
-					VolumeSource: corev1.VolumeSource{
-						ConfigMap: &corev1.ConfigMapVolumeSource{
-							LocalObjectReference: corev1.LocalObjectReference{Name: "test-cm"},
-						},
+					ConfigMap: &corev1.ConfigMapVolumeSource{
+						Name: "test-cm",
 					},
 				},
 			},
@@ -503,12 +484,10 @@ func TestPodParsersRayInferenceTags(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			pod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "ray-pod", UID: "ray-pod-uid",
-					Labels: map[string]string{
-						"ray.io/cluster": "nlq-mixed-nqlnx", "ray.io/serve": "true",
-						"ray.io/node-type": tt.nodeType, "ray.io/group": tt.group,
-					},
+				Name: "ray-pod", UID: "ray-pod-uid",
+				Labels: map[string]string{
+					"ray.io/cluster": "nlq-mixed-nqlnx", "ray.io/serve": "true",
+					"ray.io/node-type": tt.nodeType, "ray.io/group": tt.group,
 				},
 				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: tt.containerName, Image: tt.image}}},
 			}

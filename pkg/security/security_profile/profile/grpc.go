@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
@@ -172,7 +173,7 @@ func (p *Profile) ToSecurityProfileMessage(timeResolver *ktime.Resolver) *api.Se
 			FirstSeen:      ctx.FirstSeenNano,
 			LastSeen:       ctx.LastSeenNano,
 			EventTypeState: make(map[string]*api.EventTypeState),
-			Tags:           ctx.Tags,
+			Tags:           slices.Clone(ctx.Tags),
 		}
 		for et, state := range ctx.EventTypeState {
 			msgCtx.EventTypeState[et.String()] = &api.EventTypeState{
@@ -200,11 +201,13 @@ func (p *Profile) ToSecurityProfileMessage(timeResolver *ktime.Resolver) *api.Se
 	p.InstancesLock.Lock()
 	defer p.InstancesLock.Unlock()
 	for _, inst := range p.Instances {
+		inst.RLock()
 		msg.Instances = append(msg.Instances, &api.InstanceMessage{
 			ContainerID: string(inst.GCroupCacheEntry.GetContainerID()),
 			CGroupID:    string(inst.GCroupCacheEntry.GetCGroupID()),
-			Tags:        inst.Tags,
+			Tags:        slices.Clone(inst.Tags),
 		})
+		inst.RUnlock()
 	}
 	return msg
 }

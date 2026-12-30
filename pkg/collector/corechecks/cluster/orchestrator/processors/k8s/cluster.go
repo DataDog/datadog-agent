@@ -188,8 +188,9 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 			AgentVersion: ctx.GetAgentVersion(),
 		},
 	}
-	manifestMessages := []model.MessageBody{
-		clusterManifestMessage(pctx, []*model.Manifest{clusterManifest(pctx, clusterModel, yaml)}),
+	manifestMessages := []model.MessageBody{}
+	if ctx.IsManifestProducer() {
+		manifestMessages = append(manifestMessages, clusterManifestMessage(pctx, []*model.Manifest{clusterManifest(pctx, clusterModel, yaml)}))
 	}
 	processResult = processors.ProcessResult{
 		MetadataMessages: metadataMessages,

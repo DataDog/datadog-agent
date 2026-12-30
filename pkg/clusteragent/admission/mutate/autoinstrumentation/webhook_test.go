@@ -18,6 +18,7 @@ import (
 	admissioncommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 )
 
 func TestNewWebhookConfig(t *testing.T) {
@@ -63,7 +64,7 @@ func TestNewWebhookConfig(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			mockConfig := common.FakeConfigWithValues(t, test.config)
+			mockConfig := testutil.FakeConfigWithValues(t, test.config)
 			actual := autoinstrumentation.NewWebhookConfig(mockConfig)
 			require.Equal(t, test.expected, actual)
 		})
@@ -91,7 +92,7 @@ func TestWebhookIsEnabled(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			mockMutator := common.FakeMutator(t, false)
+			mockMutator := testutil.FakeMutator(t, false)
 			mockLabelSelectors := NewFakeLabelSelector()
 
 			webhook, err := autoinstrumentation.NewWebhook(test.config, mockMutator, mockLabelSelectors)
@@ -117,7 +118,7 @@ func TestWebhookEndpoint(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			mockMutator := common.FakeMutator(t, false)
+			mockMutator := testutil.FakeMutator(t, false)
 			mockLabelSelectors := NewFakeLabelSelector()
 
 			webhook, err := autoinstrumentation.NewWebhook(test.config, mockMutator, mockLabelSelectors)
@@ -178,8 +179,8 @@ func TestWebhookLabelSelectors(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			mockConfig := common.FakeConfigWithValues(t, test.config)
-			mockMutator := common.FakeMutator(t, false)
+			mockConfig := testutil.FakeConfigWithValues(t, test.config)
+			mockMutator := testutil.FakeMutator(t, false)
 
 			labelSelectors := autoinstrumentation.NewLabelSelectors(autoinstrumentation.NewLabelSelectorsConfig(mockConfig))
 			config := autoinstrumentation.NewWebhookConfig(mockConfig)
@@ -194,8 +195,8 @@ func TestWebhookLabelSelectors(t *testing.T) {
 }
 
 func TestWebhookResources(t *testing.T) {
-	mockConfig := common.FakeConfig(t)
-	mockMutator := common.FakeMutator(t, false)
+	mockConfig := testutil.FakeConfig(t)
+	mockMutator := testutil.FakeMutator(t, false)
 	mockLabelSelectors := NewFakeLabelSelector()
 
 	config := autoinstrumentation.NewWebhookConfig(mockConfig)
@@ -206,8 +207,8 @@ func TestWebhookResources(t *testing.T) {
 }
 
 func TestWebhookTimeout(t *testing.T) {
-	mockConfig := common.FakeConfig(t)
-	mockMutator := common.FakeMutator(t, false)
+	mockConfig := testutil.FakeConfig(t)
+	mockMutator := testutil.FakeMutator(t, false)
 	mockLabelSelectors := NewFakeLabelSelector()
 
 	config := autoinstrumentation.NewWebhookConfig(mockConfig)
@@ -218,8 +219,8 @@ func TestWebhookTimeout(t *testing.T) {
 }
 
 func TestWebhookOperations(t *testing.T) {
-	mockConfig := common.FakeConfig(t)
-	mockMutator := common.FakeMutator(t, false)
+	mockConfig := testutil.FakeConfig(t)
+	mockMutator := testutil.FakeMutator(t, false)
 	mockLabelSelectors := NewFakeLabelSelector()
 
 	config := autoinstrumentation.NewWebhookConfig(mockConfig)
@@ -230,8 +231,8 @@ func TestWebhookOperations(t *testing.T) {
 }
 
 func TestWebhookMatchConditions(t *testing.T) {
-	mockConfig := common.FakeConfig(t)
-	mockMutator := common.FakeMutator(t, false)
+	mockConfig := testutil.FakeConfig(t)
+	mockMutator := testutil.FakeMutator(t, false)
 	mockLabelSelectors := NewFakeLabelSelector()
 
 	config := autoinstrumentation.NewWebhookConfig(mockConfig)
@@ -242,8 +243,8 @@ func TestWebhookMatchConditions(t *testing.T) {
 }
 
 func TestWebhookName(t *testing.T) {
-	mockConfig := common.FakeConfig(t)
-	mockMutator := common.FakeMutator(t, false)
+	mockConfig := testutil.FakeConfig(t)
+	mockMutator := testutil.FakeMutator(t, false)
 	mockLabelSelectors := NewFakeLabelSelector()
 
 	config := autoinstrumentation.NewWebhookConfig(mockConfig)
@@ -254,8 +255,8 @@ func TestWebhookName(t *testing.T) {
 }
 
 func TestWebhookType(t *testing.T) {
-	mockConfig := common.FakeConfig(t)
-	mockMutator := common.FakeMutator(t, false)
+	mockConfig := testutil.FakeConfig(t)
+	mockMutator := testutil.FakeMutator(t, false)
 	mockLabelSelectors := NewFakeLabelSelector()
 
 	config := autoinstrumentation.NewWebhookConfig(mockConfig)
@@ -266,15 +267,15 @@ func TestWebhookType(t *testing.T) {
 }
 
 func TestWebhookFunc(t *testing.T) {
-	mockConfig := common.FakeConfig(t)
-	mockMutator := common.FakeMutator(t, false)
+	mockConfig := testutil.FakeConfig(t)
+	mockMutator := testutil.FakeMutator(t, false)
 	mockLabelSelectors := NewFakeLabelSelector()
 
 	config := autoinstrumentation.NewWebhookConfig(mockConfig)
 	webhook, err := autoinstrumentation.NewWebhook(config, mockMutator, mockLabelSelectors)
 	require.NoError(t, err)
 
-	pod := common.FakePod("foo")
+	pod := testutil.FakePod("foo")
 	b, err := json.Marshal(pod)
 	require.NoError(t, err)
 

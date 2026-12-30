@@ -25,7 +25,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
 
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
 	fakeintake "github.com/DataDog/datadog-agent/test/fakeintake/client"
@@ -1665,8 +1664,8 @@ func (suite *k8sSuite) TestAdmissionControllerExcludesSystemNamespaces() {
 func (suite *k8sSuite) TestContainerImage() {
 	sendEvent := func(alertType, text string) {
 		suite.postEvent(&datadog.Event{
-			Title: pointer.Ptr(suite.T().Name()),
-			Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+			Title: new(suite.T().Name()),
+			Text: new(fmt.Sprintf(`%%%%%%
 `+"```"+`
 %s
 `+"```"+`
@@ -1740,8 +1739,8 @@ func (suite *k8sSuite) TestContainerImage() {
 func (suite *k8sSuite) TestSBOM() {
 	sendEvent := func(alertType, text string) {
 		suite.postEvent(&datadog.Event{
-			Title: pointer.Ptr(suite.T().Name()),
-			Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+			Title: new(suite.T().Name()),
+			Text: new(fmt.Sprintf(`%%%%%%
 `+"```"+`
 %s
 `+"```"+`
@@ -1850,8 +1849,8 @@ func (suite *k8sSuite) TestSBOM() {
 func (suite *k8sSuite) TestContainerLifecycleEvents() {
 	sendEvent := func(alertType, text string) {
 		suite.postEvent(&datadog.Event{
-			Title: pointer.Ptr(suite.T().Name()),
-			Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+			Title: new(suite.T().Name()),
+			Text: new(fmt.Sprintf(`%%%%%%
 `+"```"+`
 %s
 `+"```"+`
@@ -1974,8 +1973,8 @@ func (suite *k8sSuite) testHPA(namespace, deployment string) {
 	suite.Run(fmt.Sprintf("hpa   kubernetes_state.deployment.replicas_available{kube_namespace:%s,kube_deployment:%s}", namespace, deployment), func() {
 		sendEvent := func(alertType, text string, time *int) {
 			suite.postEvent(&datadog.Event{
-				Title: pointer.Ptr(fmt.Sprintf("testHPA %s/%s", namespace, deployment)),
-				Text: pointer.Ptr(fmt.Sprintf(`%%%%%%
+				Title: new(fmt.Sprintf("testHPA %s/%s", namespace, deployment)),
+				Text: new(fmt.Sprintf(`%%%%%%
 %s
  %%%%%%`, text)),
 				Time:      time,
@@ -2050,11 +2049,11 @@ func (suite *k8sSuite) testHPA(namespace, deployment string) {
 					}
 
 					if point.Value > prevValue+0.5 {
-						sendEvent("success", "Scale up detected.", pointer.Ptr(int(point.Timestamp)))
+						sendEvent("success", "Scale up detected.", new(int(point.Timestamp)))
 						scaled = true
 						break outer
 					} else if point.Value < prevValue-0.5 {
-						sendEvent("success", "Scale down detected.", pointer.Ptr(int(point.Timestamp)))
+						sendEvent("success", "Scale down detected.", new(int(point.Timestamp)))
 						scaled = true
 						break outer
 					}

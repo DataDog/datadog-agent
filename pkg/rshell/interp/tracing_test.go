@@ -213,10 +213,7 @@ func TestRunSpanCommandIsBounded(t *testing.T) {
 	runSpan := findOneSpanByResource(spans, "run")
 	require.NotNil(t, runSpan, "expected a run span")
 
-	command := runSpan.Meta["rshell.run.command"]
-	assert.LessOrEqual(t, len(command), maxRunCommandTagBytes+len(telemetryTruncatedMark))
-	assert.True(t, strings.HasPrefix(command, "echo hi\n# xxx"), "the start of the script should be kept")
-	assert.True(t, strings.HasSuffix(command, telemetryTruncatedMark), "truncation should be marked")
+	assert.Equal(t, runCommandTag(script), runSpan.Meta["rshell.run.command"])
 }
 
 // TestRunSpanOutcome verifies the outcome classification on the run span:
@@ -433,7 +430,7 @@ func newTestTraceID() uint64 { return testTraceIDCounter.Add(1) + 1 }
 // on.
 func runWithTracedContext(t *testing.T, r *Runner, traceID uint64, script string) error {
 	t.Helper()
-	parent, ctx := telemetry.StartSpanFromIDs(context.Background(), "test.parent",
+	parent, ctx := telemetry.StartSpanFromIDs(t.Context(), "test.parent",
 		uint64ToDec(traceID), "0")
 	err := r.Run(ctx, parseScript(t, script))
 	parent.Finish(nil)

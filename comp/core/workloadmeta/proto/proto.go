@@ -576,6 +576,10 @@ func protoKubernetesPodFromWorkloadmetaKubernetesPod(kubernetesPod *workloadmeta
 		KubeServices:               kubernetesPod.KubeServices,
 		NamespaceLabels:            kubernetesPod.NamespaceLabels,
 		SecurityContext:            toProtoPodSecurityContext(kubernetesPod.SecurityContext),
+		HostNetwork:                kubernetesPod.HostNetwork,
+		HostPID:                    kubernetesPod.HostPID,
+		HostIPC:                    kubernetesPod.HostIPC,
+		HostUsers:                  kubernetesPod.HostUsers,
 	}, nil
 }
 
@@ -1295,6 +1299,10 @@ func toWorkloadmetaKubernetesPod(protoKubernetesPod *pb.KubernetesPod) (*workloa
 		KubeServices:               protoKubernetesPod.KubeServices,
 		NamespaceLabels:            protoKubernetesPod.NamespaceLabels,
 		SecurityContext:            toWorkloadmetaPodSecurityContext(protoKubernetesPod.SecurityContext),
+		HostNetwork:                protoKubernetesPod.HostNetwork,
+		HostPID:                    protoKubernetesPod.HostPID,
+		HostIPC:                    protoKubernetesPod.HostIPC,
+		HostUsers:                  protoKubernetesPod.HostUsers,
 	}, nil
 }
 

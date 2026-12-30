@@ -12,9 +12,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/metrics"
 	"strconv"
 	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/metrics"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"

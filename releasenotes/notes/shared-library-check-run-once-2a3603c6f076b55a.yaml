@@ -1,0 +1,6 @@
+---
+upgrade:
+  - |
+    Shared library checks now honor ``run_once: true``, as Python checks do. An
+    explicit ``min_collection_interval: 0`` no longer runs a shared library
+    check once; it uses the default collection interval.

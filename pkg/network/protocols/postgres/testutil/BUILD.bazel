@@ -1,0 +1,23 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "testutil",
+    srcs = [
+        "pgx_testclient.go",
+        "server.go",
+        "testutils.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/postgres/testutil",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/network/protocols/http/testutil",
+        "//pkg/util/testutil",
+        "//pkg/util/testutil/docker",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_stretchr_testify//require",
+        "@com_github_uptrace_bun//:bun",
+        "@com_github_uptrace_bun_dialect_pgdialect//:pgdialect",
+        "@com_github_uptrace_bun_driver_pgdriver//:pgdriver",
+    ],
+)

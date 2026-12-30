@@ -60,12 +60,10 @@ func (p autoscalerParser) Parse(obj interface{}) workloadmeta.Entity {
 
 	return &workloadmeta.KubernetesAutoscaler{
 		EntityID: workloadmeta.GenerateKubernetesAutoscalerEntityID(kind, u.GetNamespace(), u.GetName()),
-		EntityMeta: workloadmeta.EntityMeta{
-			// Only the fields needed to identify the autoscaler. Labels,
-			// annotations are left out on purpose.
-			Name:      u.GetName(),
-			Namespace: u.GetNamespace(),
-		},
+		// Only the fields needed to identify the autoscaler. Labels,
+		// annotations are left out on purpose.
+		Name:           u.GetName(),
+		Namespace:      u.GetNamespace(),
 		AutoscalerKind: kind,
 		TargetKind:     autoscalerTargetKind,
 		TargetName:     targetName,

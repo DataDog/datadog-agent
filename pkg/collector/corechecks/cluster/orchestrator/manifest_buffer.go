@@ -84,13 +84,11 @@ func NewManifestBuffer(chk *OrchestratorCheck) *ManifestBuffer {
 // on the buffered manifest flush path.
 func (cb *ManifestBuffer) newFlushContext() *processors.K8sProcessorContext {
 	return &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:          cb.chk.orchestratorConfig,
-			MsgGroupID:   cb.Cfg.MsgGroupRef.Inc(),
-			ClusterID:    cb.chk.clusterID,
-			AgentVersion: cb.chk.agentVersion,
-		},
-		APIClient: cb.chk.apiClient,
+		Cfg:          cb.chk.orchestratorConfig,
+		MsgGroupID:   cb.Cfg.MsgGroupRef.Inc(),
+		ClusterID:    cb.chk.clusterID,
+		AgentVersion: cb.chk.agentVersion,
+		APIClient:    cb.chk.apiClient,
 	}
 }
 

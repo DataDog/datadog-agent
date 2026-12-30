@@ -8,7 +8,7 @@
 package orchestrator
 
 import (
-	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -18,10 +18,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/atomic"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	crdfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8sdiscovery "k8s.io/client-go/discovery"
@@ -65,6 +67,7 @@ func createMockAPIClient() *apiserver.APIClient {
 			{Group: "datadoghq.com", Version: "v1alpha2", Resource: "datadogpodautoscalers"}:   "DatadogPodAutoscalerList",
 			{Group: "datadoghq.com", Version: "v2alpha1", Resource: "datadogagents"}:           "DatadogAgentList",
 			{Group: "datadoghq.com", Version: "v1alpha1", Resource: "datadoginstrumentations"}: "DatadogInstrumentationList",
+			{Group: "datadoghq.com", Version: "v1alpha1", Resource: "datadoggenericresources"}: "DatadogGenericResourceList",
 			// Third-party resources
 			{Group: "argoproj.io", Version: "v1alpha1", Resource: "rollouts"}: "RolloutList",
 		})
@@ -94,6 +97,7 @@ func TestImportBuiltinCollectors(t *testing.T) {
 			{GroupVersion: "datadoghq.com/v1alpha2", Kind: "datadogpodautoscalers"}:   {},
 			{GroupVersion: "datadoghq.com/v2alpha1", Kind: "datadogagents"}:           {},
 			{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadoginstrumentations"}: {},
+			{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadoggenericresources"}: {},
 		},
 		Groups: []*v1.APIGroup{
 			{
@@ -120,9 +124,7 @@ func TestImportBuiltinCollectors(t *testing.T) {
 		},
 		inventory: inventory.NewCollectorInventory(cfg, nil, nil),
 		runCfg: &collectors.CollectorRunConfig{
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-				APIClient: createMockAPIClient(),
-			},
+			APIClient: createMockAPIClient(),
 		},
 	}
 
@@ -144,6 +146,7 @@ func TestImportBuiltinCollectors(t *testing.T) {
 		"datadoghq.com/v1alpha2/datadogpodautoscalers", // preferred version selected
 		"datadoghq.com/v2alpha1/datadogagents",
 		"datadoghq.com/v1alpha1/datadoginstrumentations",
+		"datadoghq.com/v1alpha1/datadoggenericresources",
 	}
 	require.ElementsMatch(t, expected, names)
 }
@@ -158,9 +161,7 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 		collectorDiscovery: collectorDiscovery,
 		inventory:          inventory.NewCollectorInventory(mockconfig.New(t), nil, nil),
 		runCfg: &collectors.CollectorRunConfig{
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-				APIClient: createMockAPIClient(),
-			},
+			APIClient: createMockAPIClient(),
 		},
 	}
 
@@ -177,14 +178,16 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 			hasCrdCollectors: true,
 			supportedResources: discovery.DiscoveryCache{
 				CollectorForVersion: map[discovery.CollectorVersion]struct{}{
-					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogmetrics"}:        {},
-					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogmonitors"}:       {},
-					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogslos"}:           {},
-					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogdashboards"}:     {},
-					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogagentprofiles"}:  {},
-					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogpodautoscalers"}: {},
-					{GroupVersion: "datadoghq.com/v1alpha2", Kind: "datadogpodautoscalers"}: {},
-					{GroupVersion: "datadoghq.com/v2alpha1", Kind: "datadogagents"}:         {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadoginstrumentations"}: {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadoggenericresources"}: {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogmetrics"}:          {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogmonitors"}:         {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogslos"}:             {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogdashboards"}:       {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogagentprofiles"}:    {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogpodautoscalers"}:   {},
+					{GroupVersion: "datadoghq.com/v1alpha2", Kind: "datadogpodautoscalers"}:   {},
+					{GroupVersion: "datadoghq.com/v2alpha1", Kind: "datadogagents"}:           {},
 				},
 				Groups: []*v1.APIGroup{
 					{
@@ -202,6 +205,8 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 				},
 			},
 			expected: []string{
+				"datadoghq.com/v1alpha1/datadoginstrumentations",
+				"datadoghq.com/v1alpha1/datadoggenericresources",
 				"datadoghq.com/v1alpha1/datadogmetrics",
 				"datadoghq.com/v1alpha1/datadogmonitors",
 				"datadoghq.com/v1alpha1/datadogslos",
@@ -254,11 +259,13 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 			hasCrdCollectors: true,
 			supportedResources: discovery.DiscoveryCache{
 				CollectorForVersion: map[discovery.CollectorVersion]struct{}{
-					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogmetrics"}:        {},
-					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogmonitors"}:       {},
-					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogpodautoscalers"}: {},
-					{GroupVersion: "datadoghq.com/v1alpha2", Kind: "datadogpodautoscalers"}: {},
-					{GroupVersion: "datadoghq.com/v2alpha1", Kind: "datadogagents"}:         {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadoginstrumentations"}: {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadoggenericresources"}: {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogmetrics"}:          {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogmonitors"}:         {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogpodautoscalers"}:   {},
+					{GroupVersion: "datadoghq.com/v1alpha2", Kind: "datadogpodautoscalers"}:   {},
+					{GroupVersion: "datadoghq.com/v2alpha1", Kind: "datadogagents"}:           {},
 				},
 				Groups: []*v1.APIGroup{
 					{
@@ -283,11 +290,13 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 			hasCrdCollectors: false,
 			supportedResources: discovery.DiscoveryCache{
 				CollectorForVersion: map[discovery.CollectorVersion]struct{}{
-					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogmetrics"}:        {},
-					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogmonitors"}:       {},
-					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogpodautoscalers"}: {},
-					{GroupVersion: "datadoghq.com/v1alpha2", Kind: "datadogpodautoscalers"}: {},
-					{GroupVersion: "datadoghq.com/v2alpha1", Kind: "datadogagents"}:         {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadoginstrumentations"}: {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadoggenericresources"}: {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogmetrics"}:          {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogmonitors"}:         {},
+					{GroupVersion: "datadoghq.com/v1alpha1", Kind: "datadogpodautoscalers"}:   {},
+					{GroupVersion: "datadoghq.com/v1alpha2", Kind: "datadogpodautoscalers"}:   {},
+					{GroupVersion: "datadoghq.com/v2alpha1", Kind: "datadogagents"}:           {},
 				},
 				Groups: []*v1.APIGroup{
 					{
@@ -404,6 +413,7 @@ func TestNewBuiltinCRDConfigs(t *testing.T) {
 		"datadoghq.com/v1alpha1/datadogmonitors",
 		"datadoghq.com/v1alpha1/datadogmetrics",
 		"datadoghq.com/v1alpha1/datadoginstrumentations",
+		"datadoghq.com/v1alpha1/datadoggenericresources",
 
 		// Argo
 		"argoproj.io/v1alpha1/rollouts",
@@ -444,6 +454,11 @@ func TestNewBuiltinCRDConfigs(t *testing.T) {
 
 		// KubeAI
 		"kubeai.org/v1/models",
+
+		// Dynamic Resource Allocation
+		"resource.k8s.io/v1/resourceclaims",
+		"resource.k8s.io/v1/resourceslices",
+		"resource.k8s.io/v1/deviceclasses",
 
 		// KServe
 		"serving.kserve.io/v1alpha1/clusterstoragecontainers",
@@ -1262,11 +1277,9 @@ func TestCollectorBundleInitialize(t *testing.T) {
 		collectors:            []k8s.Collector{k8s.MustBuiltinCollector(utilTypes.DeploymentName, utilTypes.DeploymentVersion, registry.Dependencies{})},
 		initializedCollectors: map[string]struct{}{},
 		runCfg: &collectors.CollectorRunConfig{
-			Config: &orchcfg.OrchestratorConfig{},
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-				APIClient:                   apiClient,
-				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
-			},
+			Config:                      &orchcfg.OrchestratorConfig{},
+			APIClient:                   apiClient,
+			OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 		},
 		startedInformers: map[cache.Store]struct{}{},
 		stopCh:           stopCh,
@@ -1481,11 +1494,9 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 			extraSyncTimeout:      defaultExtraSyncTimeout,
 			initializedCollectors: map[string]struct{}{},
 			runCfg: &collectors.CollectorRunConfig{
-				Config: &orchcfg.OrchestratorConfig{},
-				K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-					APIClient:                   apiClient,
-					OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
-				},
+				Config:                      &orchcfg.OrchestratorConfig{},
+				APIClient:                   apiClient,
+				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 			},
 			startedInformers: map[cache.Store]struct{}{},
 			stopCh:           stopCh,
@@ -1496,7 +1507,7 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 		require.False(t, cb.crdsChanged.Load())
 
 		crd := &apiextensionsv1.CustomResourceDefinition{
-			ObjectMeta: v1.ObjectMeta{Name: "datadogmetrics.datadoghq.com"},
+			Name: "datadogmetrics.datadoghq.com",
 			Spec: apiextensionsv1.CustomResourceDefinitionSpec{
 				Group:    "datadoghq.com",
 				Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{Name: "v1alpha1", Served: true}},
@@ -1505,7 +1516,7 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 				Conditions: []apiextensionsv1.CustomResourceDefinitionCondition{{Type: apiextensionsv1.Established, Status: apiextensionsv1.ConditionTrue}},
 			},
 		}
-		_, err := crdClient.ApiextensionsV1().CustomResourceDefinitions().Create(context.Background(), crd, v1.CreateOptions{})
+		_, err := crdClient.ApiextensionsV1().CustomResourceDefinitions().Create(t.Context(), crd, v1.CreateOptions{})
 		require.NoError(t, err)
 
 		// Waits until the informer delivered the event and every bubble goroutine is idle.
@@ -1591,9 +1602,7 @@ func newRetryTestBundle(t *testing.T, configured []string, discoverCollectors bo
 		discoveryRetrier:   newRetrier(collectionInterval, maxDiscoveryRetryDelay),
 		inventory:          inventory.NewCollectorInventory(cfg, nil, nil),
 		runCfg: &collectors.CollectorRunConfig{
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-				APIClient: createMockAPIClient(),
-			},
+			APIClient: createMockAPIClient(),
 		},
 	}
 }
@@ -1655,7 +1664,7 @@ func TestInitializeSendsDeletedNodes(t *testing.T) {
 
 func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
 	synctest.Test(t, func(t *testing.T) {
-		node := &corev1.Node{ObjectMeta: v1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}}
+		node := &corev1.Node{Name: "node", UID: "node-uid", ResourceVersion: "1"}
 		client := k8sfake.NewClientset(node)
 		apiClient := &apiserver.APIClient{Cl: client, InformerCl: client}
 		stopCh := make(chan struct{})
@@ -1675,11 +1684,9 @@ func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
 			}
 		}
 		runCfg := &collectors.CollectorRunConfig{
-			Config: &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-				APIClient:                   apiClient,
-				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
-			},
+			Config:                      &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
+			APIClient:                   apiClient,
+			OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient, ""),
 		}
 		terminatedResources := NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{})
 		terminatedResources.Enable()
@@ -1754,7 +1761,7 @@ func TestInitializeHandlesEventSources(t *testing.T) {
 		cb.Initialize()
 		synctest.Wait()
 		for _, handler := range source.handlers {
-			handler.OnDelete(&corev1.Pod{ObjectMeta: v1.ObjectMeta{Name: "pod"}})
+			handler.OnDelete(&corev1.Pod{Name: "pod"})
 		}
 
 		type result struct {
@@ -1778,8 +1785,8 @@ func TestInitializeRunsThePodDeletionSource(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := k8sfake.NewClientset()
 		runCfg := &collectors.CollectorRunConfig{
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{APIClient: &apiserver.APIClient{Cl: client}},
-			Config:                &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
+			APIClient: &apiserver.APIClient{Cl: client},
+			Config:    &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
 		}
 		cb := CollectorBundle{
 			collectors:               []k8s.Collector{k8s.MustBuiltinCollector(utilTypes.TerminatedPodName, utilTypes.PodVersion, registry.Dependencies{})},
@@ -1835,4 +1842,99 @@ func TestRunKeepsTheCacheStatsOfStoredCollectors(t *testing.T) {
 
 	stats, _ := orchestrator.KubernetesResourceCache.Get(pkgorchestratormodel.BuildStatsKey(orchestrator.K8sPod))
 	assert.Equal(t, pkgorchestratormodel.CheckStats{CacheHits: 2, CacheMiss: 1, NodeType: orchestrator.K8sPod}, stats)
+}
+
+// TestDDGRCollectionSource checks that both collector paths emit the full DDGR
+// manifest with the same scrubbing behavior and without duplicate collection.
+func TestDDGRCollectionSource(t *testing.T) {
+	const groupVersion = "datadoghq.com/v1alpha1"
+	const name = "datadoggenericresources"
+	for _, tt := range []struct {
+		name      string
+		explicit  bool
+		ootb      bool
+		collected bool
+	}{
+		{name: "automatic", ootb: true, collected: true},
+		{name: "explicit with OOTB", explicit: true, ootb: true, collected: true},
+		{name: "explicit without OOTB", explicit: true, collected: true},
+		{name: "disabled"},
+	} {
+		for _, scrubbing := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/scrubbing=%t", tt.name, scrubbing), func(t *testing.T) {
+				cfg := mockconfig.New(t)
+				cfg.SetInTest("orchestrator_explorer.custom_resources.ootb.enabled", tt.ootb)
+				instance := &OrchestratorInstance{Collectors: []string{utilTypes.CrdName}}
+				if tt.explicit {
+					instance.CRDCollectors = []string{groupVersion + "/" + name}
+				}
+				dc := &discovery.DiscoveryCollector{}
+				dc.SetCache(discovery.DiscoveryCache{
+					CollectorForVersion: map[discovery.CollectorVersion]struct{}{
+						{GroupVersion: groupVersion, Kind: name}:                           {},
+						{GroupVersion: "apiextensions.k8s.io/v1", Kind: utilTypes.CrdName}: {},
+					},
+					Groups:    []*v1.APIGroup{{Name: "datadoghq.com", Versions: []v1.GroupVersionForDiscovery{{Version: "v1alpha1"}}}},
+					Resources: []*v1.APIResourceList{{GroupVersion: groupVersion, APIResources: []v1.APIResource{{Name: name, Kind: "DatadogGenericResource", Namespaced: true}}}},
+				})
+				oc := orchcfg.NewDefaultOrchestratorConfig(nil)
+				oc.IsScrubbingEnabled = scrubbing
+				oc.IsManifestCollectionEnabled = true
+				cb := CollectorBundle{
+					check:               &OrchestratorCheck{CheckBase: core.NewCheckBase(CheckName), instance: instance, orchestratorConfig: oc},
+					collectorDiscovery:  dc,
+					inventory:           inventory.NewCollectorInventory(cfg, nil, nil),
+					activatedCollectors: make(map[string]struct{}),
+					runCfg: &collectors.CollectorRunConfig{
+						Config:      oc,
+						MsgGroupRef: atomic.NewInt32(0),
+						APIClient:   createMockAPIClient(),
+					},
+				}
+				cb.selectCollectors()
+				var selected []k8s.Collector
+				for _, c := range cb.collectors {
+					if c.Metadata().Name == name {
+						selected = append(selected, c)
+					}
+				}
+				if !tt.collected {
+					require.Empty(t, selected)
+					return
+				}
+				require.Len(t, selected, 1, "explicit and automatic collection must not duplicate DDGR")
+				uid := t.Name()
+				orchestrator.KubernetesResourceCache.Delete(uid)
+				t.Cleanup(func() { orchestrator.KubernetesResourceCache.Delete(uid) })
+				obj := &unstructured.Unstructured{Object: map[string]interface{}{
+					"apiVersion": groupVersion, "kind": "DatadogGenericResource",
+					"metadata": map[string]interface{}{
+						"name": "example", "namespace": "default", "uid": uid, "resourceVersion": "1", "generation": int64(2),
+						"annotations": map[string]interface{}{"example.com/config": "opaque-annotation"},
+					},
+					"spec":   map[string]interface{}{"type": "monitor", "jsonSpec": `{"arbitrary":"opaque-json","password":"collector-secret"}`},
+					"status": map[string]interface{}{"syncStatus": "OK", "id": "resource-id"},
+				}}
+				original := obj.DeepCopy()
+				result, err := selected[0].Process(cb.runCfg, []runtime.Object{obj})
+				require.NoError(t, err)
+				require.Len(t, result.Result.ManifestMessages, 1)
+				message, ok := result.Result.ManifestMessages[0].(*model.CollectorManifestCR)
+				require.True(t, ok)
+				require.Len(t, message.Manifest.Manifests, 1)
+				var got map[string]interface{}
+				require.NoError(t, json.Unmarshal(message.Manifest.Manifests[0].Content, &got))
+				wantObject := original.DeepCopy()
+				if scrubbing {
+					wantObject.Object["spec"].(map[string]interface{})["jsonSpec"] = `{"arbitrary":"opaque-json","password":"********"}`
+				}
+				encoded, err := json.Marshal(wantObject)
+				require.NoError(t, err)
+				var want map[string]interface{}
+				require.NoError(t, json.Unmarshal(encoded, &want))
+				assert.Equal(t, want, got, "both collection paths must retain the full manifest and honor scrubbing")
+				assert.Equal(t, original, obj, "processing must not modify the informer object")
+			})
+		}
+	}
 }

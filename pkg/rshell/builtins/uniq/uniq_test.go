@@ -598,7 +598,7 @@ func TestUniqNilStdin(t *testing.T) {
 func TestUniqContextCancellation(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "in.txt", "a\na\nb\n")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	_, _, code := runScriptCtx(ctx, t, "uniq in.txt", dir, interp.AllowedPaths([]string{dir}))
 	assert.Equal(t, 0, code)
@@ -668,4 +668,53 @@ func TestUniqOverflowCheckCharsClamped(t *testing.T) {
 	stdout, _, code := cmdRun(t, "uniq -d -u -w340282366920938463463374607431768211456 in.txt", dir)
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "", stdout)
+}
+
+func TestUniqOverriddenInvalidCounts(t *testing.T) {
+	cases := []struct {
+		name       string
+		script     string
+		wantStderr string
+	}{
+		{
+			name:       "skip-fields overridden by valid",
+			script:     "printf 'a\\na\\n' | uniq -f wrong -f 0",
+			wantStderr: "uniq: wrong: invalid number of fields to skip\n",
+		},
+		{
+			name:       "skip-chars overridden by valid",
+			script:     "printf 'a\\na\\n' | uniq -s wrong -s 0",
+			wantStderr: "uniq: wrong: invalid number of bytes to skip\n",
+		},
+		{
+			name:       "check-chars overridden by valid",
+			script:     "printf 'a\\na\\n' | uniq -w wrong -w 1",
+			wantStderr: "uniq: wrong: invalid number of bytes to compare\n",
+		},
+		{
+			name:       "skip-chars error before skip-fields error",
+			script:     "printf 'a\\na\\n' | uniq -s bad -f nope",
+			wantStderr: "uniq: bad: invalid number of bytes to skip\n",
+		},
+		{
+			name:       "check-chars error before skip-fields error",
+			script:     "printf 'a\\na\\n' | uniq -w bad -f nope",
+			wantStderr: "uniq: bad: invalid number of bytes to compare\n",
+		},
+		{
+			name:       "overridden invalid count before help",
+			script:     "uniq -f wrong -f 0 --help",
+			wantStderr: "uniq: wrong: invalid number of fields to skip\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stdout, stderr, code := cmdRun(t, tc.script, dir)
+			assert.Equal(t, 1, code)
+			assert.Empty(t, stdout)
+			assert.Equal(t, tc.wantStderr, stderr)
+		})
+	}
 }

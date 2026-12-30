@@ -10,6 +10,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -120,21 +121,23 @@ func TestRetryHTTPRequest_StopsAtMaxElapsedTime(t *testing.T) {
 }
 
 func TestRetryHTTPRequest_StopsOnContextCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	var calls atomic.Int32
-	go func() {
-		// Cancel after a few attempts.
-		for calls.Load() < 2 {
-			time.Sleep(1 * time.Millisecond)
-		}
-		cancel()
-	}()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		var calls atomic.Int32
+		go func() {
+			// Cancel after a few attempts.
+			for calls.Load() < 2 {
+				time.Sleep(1 * time.Millisecond)
+			}
+			cancel()
+		}()
 
-	_, err := RetryHTTPRequest(ctx, func() (string, int, error) {
-		calls.Add(1)
-		return "", 500, errors.New("transient")
-	}, fastTestOpts(0)) // unbounded, only ctx exits
+		_, err := RetryHTTPRequest(ctx, func() (string, int, error) {
+			calls.Add(1)
+			return "", 500, errors.New("transient")
+		}, fastTestOpts(0)) // unbounded, only ctx exits
 
-	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
 }

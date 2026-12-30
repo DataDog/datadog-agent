@@ -16,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 
@@ -40,6 +41,10 @@ func securityContextToProto(sc *securitycontext.SecurityContext) *adprotov1.Secu
 		RunAsNonRoot:             copyBoolPtr(sc.RunAsNonRoot),
 		AllowPrivilegeEscalation: copyBoolPtr(sc.AllowPrivilegeEscalation),
 		ReadOnlyRootFilesystem:   copyBoolPtr(sc.ReadOnlyRootFilesystem),
+		HostUsers:                copyBoolPtr(sc.HostUsers),
+		HostNetwork:              sc.HostNetwork,
+		HostPid:                  sc.HostPID,
+		HostIpc:                  sc.HostIPC,
 	}
 }
 
@@ -55,6 +60,10 @@ func protoToSecurityContext(sc *adprotov1.SecurityContext) *securitycontext.Secu
 		RunAsNonRoot:             copyBoolPtr(sc.RunAsNonRoot),
 		AllowPrivilegeEscalation: copyBoolPtr(sc.AllowPrivilegeEscalation),
 		ReadOnlyRootFilesystem:   copyBoolPtr(sc.ReadOnlyRootFilesystem),
+		HostUsers:                copyBoolPtr(sc.HostUsers),
+		HostNetwork:              sc.GetHostNetwork(),
+		HostPID:                  sc.GetHostPid(),
+		HostIPC:                  sc.GetHostIpc(),
 	}
 }
 
@@ -255,15 +264,52 @@ func profileToSecDumpProto(p *Profile) *adprotov1.SecDump {
 
 	pad := adprotov1.SecDumpFromVTPool()
 	*pad = adprotov1.SecDump{
-		Host:                 p.Header.Host,
-		Service:              p.Header.Service,
-		Source:               p.Header.Source,
-		Metadata:             mtdt.ToProto(&p.Metadata),
-		Tags:                 p.getDumpTags(),
-		Tree:                 activity_tree.ToProto(p.ActivityTree),
-		SecurityContexts:     securityContextsToProto(p.SecurityContexts),
-		Mounts:               activity_tree.MountsToProto(p.ActivityTree),
-		UnattributedActivity: activity_tree.UnattributedActivityToProto(p.ActivityTree),
+		Host:                   p.Header.Host,
+		Service:                p.Header.Service,
+		Source:                 p.Header.Source,
+		Metadata:               mtdt.ToProto(&p.Metadata),
+		Tags:                   p.getDumpTags(),
+		Tree:                   activity_tree.ToProto(p.ActivityTree),
+		SecurityContexts:       securityContextsToProto(p.SecurityContexts),
+		Mounts:                 activity_tree.MountsToProto(p.ActivityTree),
+		UnattributedActivity:   activity_tree.UnattributedActivityToProto(p.ActivityTree),
+		CapabilitiesMonitoring: p.CapabilitiesMonitoring,
+	}
+
+	return pad
+}
+
+// profileToSecDumpProtoForImageTag converts the profile of one image tag of a Profile to a SecDump protobuf object.
+// The dump carries the header of the image tag: the service of its workloads, its tags, its first and last seen as
+// the start and end of the dump, and its syscalls.
+func profileToSecDumpProtoForImageTag(p *Profile, imageTag string, versionTags []string) *adprotov1.SecDump {
+	if p == nil {
+		return nil
+	}
+
+	metadata := p.Metadata
+	var tags []string
+	var syscalls []uint32
+	if ctx, ok := p.versionContexts[imageTag]; ok {
+		metadata.Start = time.Unix(0, int64(ctx.FirstSeenNano))
+		metadata.End = time.Unix(0, int64(ctx.LastEditNano))
+		tags = versionTags
+		syscalls = slices.Clone(ctx.Syscalls)
+	}
+
+	pad := adprotov1.SecDumpFromVTPool()
+	*pad = adprotov1.SecDump{
+		Host:                   p.Header.Host,
+		Service:                p.serviceForImageTagLocked(imageTag),
+		Source:                 p.Header.Source,
+		Metadata:               mtdt.ToProto(&metadata),
+		Tags:                   tags,
+		Tree:                   activity_tree.ToProtoForImageTag(p.ActivityTree, imageTag),
+		SecurityContexts:       securityContextsToProto(p.SecurityContexts),
+		Mounts:                 activity_tree.MountsToProtoForImageTag(p.ActivityTree, imageTag),
+		UnattributedActivity:   activity_tree.UnattributedActivityToProtoForImageTag(p.ActivityTree, imageTag),
+		Syscalls:               syscalls,
+		CapabilitiesMonitoring: p.CapabilitiesMonitoring,
 	}
 
 	return pad
@@ -280,13 +326,28 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 	p.Header.Source = ad.Source
 	p.Metadata = mtdt.ProtoMetadataToMetadata(ad.Metadata)
 	p.SecurityContexts = protoToSecurityContexts(ad.SecurityContexts)
+	p.CapabilitiesMonitoring = ad.CapabilitiesMonitoring
 
 	p.tags = make([]string, len(ad.Tags))
 	copy(p.tags, ad.Tags)
+	p.recomputeTagsHeapSizeLocked()
 
 	activity_tree.ProtoDecodeActivityTree(p.ActivityTree, ad.Tree)
 	activity_tree.ProtoDecodeMounts(p.ActivityTree, ad.Mounts)
 	activity_tree.ProtoDecodeUnattributedActivity(p.ActivityTree, ad.UnattributedActivity)
+}
+
+// encodeSecDumpProtobufForImageTagLocked encodes the profile of one image tag of a Profile to its SecDump protobuf
+// binary representation. The caller holds p's lock, and synced the tree.
+func (p *Profile) encodeSecDumpProtobufForImageTagLocked(imageTag string, versionTags []string) (*bytes.Buffer, error) {
+	pad := profileToSecDumpProtoForImageTag(p, imageTag, versionTags)
+	defer pad.ReturnToVTPool()
+
+	raw, err := pad.MarshalVT()
+	if err != nil {
+		return nil, fmt.Errorf("couldn't encode in protobuf: %v", err)
+	}
+	return bytes.NewBuffer(raw), nil
 }
 
 // EncodeSecDumpProtobuf encodes a Profile to its SecDump protobuf binary representation
@@ -369,37 +430,57 @@ func profileToSecurityProfileProto(p *Profile) (*adprotov1.SecurityProfile, erro
 	if p == nil {
 		return nil, errors.New("imput == nil")
 	}
+	// the encoded tree must hold the invariants: sync under the same lock as the encoding
+	if p.ActivityTree != nil {
+		p.ActivityTree.SyncLastSeen()
+	}
+	return profileToSecurityProfileProtoForImageTag(p, "")
+}
+
+// profileToSecurityProfileProtoForImageTag creates a protobuf SecurityProfile object holding the nodes and the
+// profile context of one image tag of the given Profile, or of all of them when imageTag is empty. The caller synced
+// the tree.
+func profileToSecurityProfileProtoForImageTag(p *Profile, imageTag string) (*adprotov1.SecurityProfile, error) {
+	if p == nil {
+		return nil, errors.New("imput == nil")
+	}
 
 	if !p.selector.IsReady() {
 		return nil, errors.New("can't get profile selector, tags shouldn't be resolved yet")
 	}
 
-	// the encoded tree must hold the invariants: sync under the same lock as the encoding
-	if p.ActivityTree != nil {
-		p.ActivityTree.SyncLastSeen()
-	}
-
 	output := adprotov1.SecurityProfile{
-		Metadata:             mtdt.ToProto(&p.Metadata),
-		ProfileContexts:      make(map[string]*adprotov1.ProfileContext),
-		Tree:                 activity_tree.ToProto(p.ActivityTree),
-		Mounts:               activity_tree.MountsToProto(p.ActivityTree),
-		Selector:             cgroupModel.WorkloadSelectorToProto(&p.selector),
-		Disabled:             !p.isEnabled,
-		SecurityContexts:     securityContextsToProto(p.SecurityContexts),
-		UnattributedActivity: activity_tree.UnattributedActivityToProto(p.ActivityTree),
+		Metadata:         mtdt.ToProto(&p.Metadata),
+		ProfileContexts:  make(map[string]*adprotov1.ProfileContext),
+		Selector:         cgroupModel.WorkloadSelectorToProto(&p.selector),
+		Disabled:         !p.isEnabled,
+		SecurityContexts: securityContextsToProto(p.SecurityContexts),
+	}
+	if imageTag == "" {
+		output.Tree = activity_tree.ToProto(p.ActivityTree)
+		output.Mounts = activity_tree.MountsToProto(p.ActivityTree)
+		output.UnattributedActivity = activity_tree.UnattributedActivityToProto(p.ActivityTree)
+	} else {
+		output.Tree = activity_tree.ToProtoForImageTag(p.ActivityTree, imageTag)
+		output.Mounts = activity_tree.MountsToProtoForImageTag(p.ActivityTree, imageTag)
+		output.UnattributedActivity = activity_tree.UnattributedActivityToProtoForImageTag(p.ActivityTree, imageTag)
 	}
 
-	var syscallsByImageTagID map[uint64][]uint32
-	if p.observedRollups {
-		syscallsByImageTagID = p.ActivityTree.SyscallsByImageTagID()
-	}
-
+	needShortImage := !p.isEnabled && p.shortImage != ""
 	for key, ctx := range p.versionContexts {
+		if imageTag != "" && key != imageTag {
+			continue
+		}
 		syscalls := ctx.Syscalls
-		if p.observedRollups {
-			imageTagID := p.ActivityTree.GetImageTagID(key)
-			syscalls = syscallsByImageTagID[imageTagID]
+		persistedTags := FilterOutInstanceTags(ctx.Tags)
+		// Disable() clears ctx.Tags to free RAM, but short_image has no dedicated protobuf field
+		// and is recovered from ProfileContexts[*].Tags on startup scan and reload. Retain only
+		// that single bounded tag on one context so disabled profiles keep profile_short_image telemetry.
+		if needShortImage {
+			if utils.GetTagValue("short_image", persistedTags) == "" {
+				persistedTags = append(persistedTags, "short_image:"+p.shortImage)
+			}
+			needShortImage = false
 		}
 
 		outCtx := &adprotov1.ProfileContext{
@@ -407,7 +488,7 @@ func profileToSecurityProfileProto(p *Profile) (*adprotov1.SecurityProfile, erro
 			LastSeen:       ctx.LastSeenNano,
 			EventTypeState: make(map[uint32]*adprotov1.EventTypeState),
 			Syscalls:       make([]uint32, len(syscalls)),
-			Tags:           make([]string, len(ctx.Tags)),
+			Tags:           persistedTags,
 		}
 		for evtType, evtState := range ctx.EventTypeState {
 			outCtx.EventTypeState[uint32(evtType)] = &adprotov1.EventTypeState{
@@ -416,7 +497,6 @@ func profileToSecurityProfileProto(p *Profile) (*adprotov1.SecurityProfile, erro
 			}
 		}
 		copy(outCtx.Syscalls, syscalls)
-		copy(outCtx.Tags, ctx.Tags)
 		output.ProfileContexts[key] = outCtx
 	}
 
@@ -429,6 +509,10 @@ func (p *Profile) EncodeSecurityProfileProtobuf() (*bytes.Buffer, error) {
 	defer p.Unlock()
 
 	profileProto, err := profileToSecurityProfileProto(p)
+	return encodeSecurityProfileProto(profileProto, err)
+}
+
+func encodeSecurityProfileProto(profileProto *adprotov1.SecurityProfile, err error) (*bytes.Buffer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Error while encoding security dump: %v", err)
 	}
@@ -451,12 +535,18 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 	output.SecurityContexts = protoToSecurityContexts(input.SecurityContexts)
 
 	for key, ctx := range input.ProfileContexts {
+		output.learnShortImage(ctx.Tags)
+		var loadedTags []string
+		if output.isEnabled {
+			loadedTags = FilterOutInstanceTags(ctx.Tags)
+		}
 		outCtx := &VersionContext{
 			FirstSeenNano:  ctx.FirstSeen,
 			LastSeenNano:   ctx.LastSeen,
+			LastEditNano:   ctx.LastSeen,
 			EventTypeState: make(map[model.EventType]*EventTypeState),
 			Syscalls:       make([]uint32, len(ctx.Syscalls)),
-			Tags:           make([]string, len(ctx.Tags)),
+			Tags:           loadedTags,
 		}
 		for evtType, evtState := range ctx.EventTypeState {
 			outCtx.EventTypeState[model.EventType(evtType)] = &EventTypeState{
@@ -465,10 +555,9 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 			}
 		}
 		copy(outCtx.Syscalls, ctx.Syscalls)
-		copy(outCtx.Tags, ctx.Tags)
-		output.learnShortImage(outCtx.Tags)
 		output.versionContexts[key] = outCtx
 	}
+	output.recomputeTagsHeapSizeLocked()
 
 	activity_tree.ProtoDecodeActivityTree(output.ActivityTree, input.Tree)
 	activity_tree.ProtoDecodeMounts(output.ActivityTree, input.Mounts)
@@ -515,6 +604,13 @@ func (p *Profile) DecodeSecurityProfileProtobuf(reader io.Reader) error {
 	inter := &adprotov1.SecurityProfile{}
 	if err := inter.UnmarshalVT(raw); err != nil {
 		return fmt.Errorf("couldn't decode protobuf activity dump file: %w", err)
+	}
+
+	// a workload profile written in an older format is dropped, and learned again from scratch
+	if p.observedRollups {
+		if err := validateWorkloadProfileProto(inter); err != nil {
+			return fmt.Errorf("%w: %w", ErrIncompatibleProfile, err)
+		}
 	}
 
 	protoToSecurityProfile(p, inter)

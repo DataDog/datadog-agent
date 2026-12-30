@@ -14,20 +14,14 @@ func getBindProbes(fentry bool) []*manager.Probe {
 	var bindProbes []*manager.Probe
 	bindProbes = appendSyscallProbes(bindProbes, fentry, EntryAndExit, false, "bind")
 	bindProbes = append(bindProbes, &manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID:          SecurityAgentUID,
-			EBPFFuncName: "hook_security_socket_bind",
-		},
+		UID:          SecurityAgentUID,
+		EBPFFuncName: "hook_security_socket_bind",
 	}, &manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID:          SecurityAgentUID,
-			EBPFFuncName: "hook_io_bind",
-		},
+		UID:          SecurityAgentUID,
+		EBPFFuncName: "hook_io_bind",
 	}, &manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID:          SecurityAgentUID,
-			EBPFFuncName: "rethook_io_bind",
-		},
+		UID:          SecurityAgentUID,
+		EBPFFuncName: "rethook_io_bind",
 	},
 	)
 

@@ -36,10 +36,8 @@ import (
 func TestNetworkPolicyHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.NetworkPolicy{}
 	resource := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-networkpolicy",
-			Namespace: "test-ns",
-		},
+		Name:      "test-networkpolicy",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("networking.k8s.io", "networkpolicies")
@@ -74,18 +72,16 @@ func TestNetworkPolicyProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sNetworkPolicy,
-			Kind:             "NetworkPolicy",
-			APIVersion:       "networking.k8s.io/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sNetworkPolicy,
+		Kind:             "NetworkPolicy",
+		APIVersion:       "networking.k8s.io/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process network policies
@@ -146,19 +142,17 @@ func createTestNetworkPolicy(name, namespace string) *networkingv1.NetworkPolicy
 	protocol := v1.Protocol("TCP")
 
 	return &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Name:            name,
-			Namespace:       namespace,
-			ResourceVersion: "1213",
-			UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Name:            name,
+		Namespace:       namespace,
+		ResourceVersion: "1213",
+		UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
 		Spec: networkingv1.NetworkPolicySpec{
 			PodSelector: metav1.LabelSelector{
 				MatchLabels: map[string]string{

@@ -21,7 +21,7 @@ import (
 const (
 	// AmbientDefaultVersion is the Istio chart version installed by NewAmbientHelmInstallation
 	AmbientDefaultVersion = "1.32.2"
-	gatewayAPIVersion     = "v1.7.0"
+	gatewayAPIVersion     = "v1.7.1"
 	istioChartsRepo       = "https://blob.istio.io/istio-release/charts"
 )
 

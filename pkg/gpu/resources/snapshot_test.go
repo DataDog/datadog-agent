@@ -20,13 +20,12 @@ import (
 )
 
 func TestSnapshotUsesCachedAttributes(t *testing.T) {
-	physical := &safenvml.PhysicalDevice{DeviceInfo: safenvml.DeviceInfo{
+	physical := &safenvml.PhysicalDevice{
 		UUID: testUUID, Name: "Tesla T4", Architecture: nvml.DEVICE_ARCH_TURING,
 		SMVersion: 75, CoreCount: 2560, Memory: 16 << 30, PCIBusID: "10000:01:00.0",
 		DriverVersion: "580.1", VirtualizationModeName: "none", MemoryBusWidth: 256,
 		BoardSerial: "BOARD", ChassisSerial: "CHASSIS", FabricGUID: "0x00000000000000ab",
-		FabricClusterUUID: "01020304-0506-0708-090a-0b0c0d0e0f10",
-	}}
+		FabricClusterUUID: "01020304-0506-0708-090a-0b0c0d0e0f10"}
 	snap := snapshot("canonical-host", []safenvml.Device{physical, &safenvml.MIGDevice{}}, nil)
 	require.Len(t, snap, 1)
 	d := snap[0]
@@ -39,7 +38,7 @@ func TestSnapshotUsesCachedAttributes(t *testing.T) {
 	require.Equal(t, d.FabricClusterUUID+":0", d.NVLinkPartition)
 	tags := taglist.NewTagList()
 	collectors.ExtractGPUTags(&workloadmeta.GPU{
-		EntityID: workloadmeta.EntityID{ID: testUUID}, Vendor: "nvidia", Device: "Tesla T4", PCIBusID: physical.PCIBusID,
+		ID: testUUID, Vendor: "nvidia", Device: "Tesla T4", PCIBusID: physical.PCIBusID,
 		BoardSerial: physical.BoardSerial, ChassisSerial: physical.ChassisSerial,
 		FabricGUID: physical.FabricGUID, FabricClusterUUID: physical.FabricClusterUUID,
 	}, tags)
@@ -56,7 +55,7 @@ func TestSnapshotUsesCachedAttributes(t *testing.T) {
 }
 
 func TestSnapshotExcludesVirtualDevices(t *testing.T) {
-	physical := &safenvml.PhysicalDevice{DeviceInfo: safenvml.DeviceInfo{VirtualizationMode: nvml.GPU_VIRTUALIZATION_MODE_VGPU}}
+	physical := &safenvml.PhysicalDevice{VirtualizationMode: nvml.GPU_VIRTUALIZATION_MODE_VGPU}
 	require.Empty(t, snapshot("canonical-host", []safenvml.Device{physical, &safenvml.MIGDevice{}}, nil))
 }
 
@@ -71,9 +70,8 @@ func TestSnapshotFabricMembership(t *testing.T) {
 		{name: "full NVML range", clique: 4294967295, partition: cluster + ":4294967295"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			device := &safenvml.PhysicalDevice{DeviceInfo: safenvml.DeviceInfo{
-				FabricClusterUUID: cluster, FabricCliqueID: tc.clique,
-			}}
+			device := &safenvml.PhysicalDevice{
+				FabricClusterUUID: cluster, FabricCliqueID: tc.clique}
 			result := snapshot("canonical-host", []safenvml.Device{device}, nil)
 			require.Equal(t, &tc.clique, result[0].FabricCliqueID)
 			require.Equal(t, tc.partition, result[0].NVLinkPartition)
@@ -86,7 +84,7 @@ func TestSnapshotFabricMembership(t *testing.T) {
 
 func TestSnapshotPlacementFacts(t *testing.T) {
 	numa, c2c := 1, true
-	gb200 := &safenvml.PhysicalDevice{DeviceInfo: safenvml.DeviceInfo{
+	gb200 := &safenvml.PhysicalDevice{
 		UUID: testUUID, PCIBusID: "0018:01:00.0", PCIDeviceID: 0x294110de, PCISubsystemID: 0x20ca10de,
 		BoardPartNumber: "699-2G548-0200-000", BAR1TotalBytes: 128 << 30, NVLinkLinkCount: 18,
 		NUMANode: &numa, PCIePath: []string{"0018:00:00.0"},
@@ -94,8 +92,7 @@ func TestSnapshotPlacementFacts(t *testing.T) {
 		HostLink: safenvml.HostLinkInfo{
 			C2CEnabled: &c2c, C2CLinkCount: 10, C2CMaxBandwidthMBps: 44712,
 			PCIeMaxGeneration: 6, PCIeGPUMaxGeneration: 6, PCIeMaxWidth: 16,
-		},
-	}}
+		}}
 	d := snapshot("canonical-host", []safenvml.Device{gb200}, nil)[0]
 	require.Equal(t, "294110de", d.PCIDeviceID)
 	require.Equal(t, "20ca10de", d.PCISubsystemID)
@@ -125,13 +122,12 @@ func TestSnapshotPlacementFacts(t *testing.T) {
 
 func TestSnapshotHGXHostWithoutChassis(t *testing.T) {
 	numa, c2c := 0, false
-	b200 := &safenvml.PhysicalDevice{DeviceInfo: safenvml.DeviceInfo{
+	b200 := &safenvml.PhysicalDevice{
 		UUID: testUUID, PCIBusID: "0000:8d:00.0", NUMANode: &numa,
 		PCIePath: []string{"0000:8b:01.0", "0000:8a:00.0", "0000:89:00.0"},
 		// NVML placeholders without an identified chassis.
 		SlotNumber: 255, TrayIndex: 255, ModuleID: 7, HostID: 1,
-		HostLink: safenvml.HostLinkInfo{C2CEnabled: &c2c, PCIeMaxGeneration: 5, PCIeGPUMaxGeneration: 6, PCIeMaxWidth: 16},
-	}}
+		HostLink: safenvml.HostLinkInfo{C2CEnabled: &c2c, PCIeMaxGeneration: 5, PCIeGPUMaxGeneration: 6, PCIeMaxWidth: 16}}
 	d := snapshot("canonical-host", []safenvml.Device{b200}, nil)[0]
 	require.Equal(t, 0, *d.NUMANode, "node 0 is valid")
 	require.Equal(t, []string{"0000:8b:01.0", "0000:8a:00.0", "0000:89:00.0"}, *d.PCIePath)
@@ -146,13 +142,12 @@ func TestSnapshotHGXHostWithoutChassis(t *testing.T) {
 }
 
 func TestSnapshotUnknownPlacementFactsAreAbsent(t *testing.T) {
-	d := snapshot("canonical-host", []safenvml.Device{&safenvml.PhysicalDevice{DeviceInfo: safenvml.DeviceInfo{
-		UUID: testUUID, HostLink: safenvml.HostLinkInfo{PCIeMaxGeneration: 99, PCIeMaxWidth: 16},
-	}}}, nil)[0]
+	d := snapshot("canonical-host", []safenvml.Device{&safenvml.PhysicalDevice{
+		UUID: testUUID, HostLink: safenvml.HostLinkInfo{PCIeMaxGeneration: 99, PCIeMaxWidth: 16}}}, nil)[0]
 	require.Equal(t, &HostLink{Protocol: "pcie", PCIeMaxGeneration: 99, PCIeMaxWidth: 16}, d.HostLink,
 		"PCIe when C2C is unknown, with no bandwidth for an unknown generation")
 
-	d = snapshot("canonical-host", []safenvml.Device{&safenvml.PhysicalDevice{DeviceInfo: safenvml.DeviceInfo{UUID: testUUID}}}, nil)[0]
+	d = snapshot("canonical-host", []safenvml.Device{&safenvml.PhysicalDevice{UUID: testUUID}}, nil)[0]
 	encoded, err := json.Marshal(d)
 	require.NoError(t, err)
 	var fields map[string]any
@@ -168,9 +163,8 @@ func TestSnapshotUnknownPlacementFactsAreAbsent(t *testing.T) {
 
 func TestSnapshotPublishesKnownEmptyPCIePath(t *testing.T) {
 	// A GPU directly on the root complex (e.g. VM passthrough) has no bridges.
-	d := snapshot("canonical-host", []safenvml.Device{&safenvml.PhysicalDevice{DeviceInfo: safenvml.DeviceInfo{
-		UUID: testUUID, PCIBusID: "0000:00:05.0", PCIePath: []string{},
-	}}}, nil)[0]
+	d := snapshot("canonical-host", []safenvml.Device{&safenvml.PhysicalDevice{
+		UUID: testUUID, PCIBusID: "0000:00:05.0", PCIePath: []string{}}}, nil)[0]
 	encoded, err := json.Marshal(d)
 	require.NoError(t, err)
 	var fields map[string]any

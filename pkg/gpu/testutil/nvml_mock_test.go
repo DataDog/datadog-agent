@@ -149,3 +149,17 @@ func TestMockNVMLGPUCores(t *testing.T) {
 	require.Equal(t, nvml.SUCCESS, ret)
 	require.Equal(t, uint32(16384/128/2), attrs.MultiprocessorCount)
 }
+
+func TestMockNVMLLinkRecoveryEventsNeedNVLink5(t *testing.T) {
+	for generation, supported := range map[int]bool{0: true, 4: false, 6: false, 7: true} {
+		mock := NewMockNVML(WithDeviceOptions(0, WithNVLinkGeneration(generation)))
+		values := []nvml.FieldValue{{FieldId: nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS}}
+		require.Equal(t, nvml.SUCCESS, mock.Device(0).GetFieldValues(values))
+
+		expected := nvml.ERROR_NOT_SUPPORTED
+		if supported {
+			expected = nvml.SUCCESS
+		}
+		require.Equal(t, uint32(expected), values[0].NvmlReturn, "NVLink generation %d", generation)
+	}
+}

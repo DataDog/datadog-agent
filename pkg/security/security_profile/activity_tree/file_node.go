@@ -250,8 +250,11 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 			currentPath = currentPath[nextParentIndex:]
 			currentRawPath = currentRawPath[nextRawParentIndex:]
 			if !dryRun {
+				// only the file itself counts as an added node: a directory gains the tag of its files
 				if lastComponent {
-					currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
+					if currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
+						stats.markTagAdded()
+					}
 				} else {
 					currentFn.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
 				}
@@ -357,4 +360,12 @@ func (fn *FileNode) evictImageTag(imageTagID uint64) (bool, int64) {
 		return true, removed + fn.size()
 	}
 	return false, removed
+}
+
+// eachNodeBase calls fn on the base node of the file and of every node below it.
+func (fn *FileNode) eachNodeBase(visit func(*NodeBase)) {
+	visit(&fn.NodeBase)
+	for _, child := range fn.Children {
+		child.eachNodeBase(visit)
+	}
 }

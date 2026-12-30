@@ -1626,7 +1626,7 @@ anomaly_detection:
 }
 
 func TestMetricPipelineTypeFilterAndIntersection(t *testing.T) {
-	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	pipelineMask := pipeline.supportedMetricTypes()
 
@@ -1704,7 +1704,7 @@ func TestMetricTypeFilterRunsBeforeServiceFilter(t *testing.T) {
 	filter, err := newDefaultMetricsFilterRules()
 	require.NoError(t, err)
 	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
-	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	filter.setPipelineTypeFilter(pipeline.supportedMetricTypes())
 
@@ -1715,12 +1715,10 @@ func TestMetricTypeFilterRunsBeforeServiceFilter(t *testing.T) {
 	h.initTelemetryHandles()
 
 	sample := &typedTagsTrackingMetric{
-		tagsTrackingMetric: tagsTrackingMetric{
-			name:      "http.request.duration",
-			value:     12.5,
-			tags:      []string{"service:api"},
-			timestamp: 1000,
-		},
+		name:       "http.request.duration",
+		value:      12.5,
+		tags:       []string{"service:api"},
+		timestamp:  1000,
 		metricType: metrics.HistogramType,
 	}
 	assert.False(t, h.ObserveMetricAndReportDrop(sample, 42))

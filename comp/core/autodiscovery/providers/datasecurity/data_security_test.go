@@ -6,7 +6,6 @@
 package datasecurity
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -148,7 +147,7 @@ const scanTaskPartialConfig = `{
 // scanTaskConfig once the local postgres connection has been resolved. The
 // scanning rule (with its license) is forwarded verbatim.
 const wantCheckInstance = `
-min_collection_interval: 0
+run_once: true
 task_id: task-1
 scanning_rules:
   - id: rule-1
@@ -465,7 +464,7 @@ func TestControllerSchedulesMySQLSubTasks(t *testing.T) {
   ]
 }`
 	const want = `
-min_collection_interval: 0
+run_once: true
 task_id: task-1
 scanning_rules:
   - id: rule-1
@@ -483,7 +482,7 @@ scan_data:
     connection: {host: localhost, port: 3306, dbname: shop, username: datadog, password: secret, ssl: verify-full, ssl_root_cert: /etc/mysql/ca.pem}
 `
 	rc, provider := newTestController(t, []integration.Config{postgresIntegration(), mysqlIntegration()})
-	changes := provider.(types.StreamingConfigProvider).Stream(context.Background())
+	changes := provider.(types.StreamingConfigProvider).Stream(t.Context())
 	receiveChanges(t, changes)
 
 	statuses := map[string]state.ApplyStatus{}
@@ -611,7 +610,7 @@ func TestControllerUpdate(t *testing.T) {
 
 			streaming, ok := provider.(types.StreamingConfigProvider)
 			require.True(t, ok, "controller should be a streaming config provider")
-			changes := streaming.Stream(context.Background())
+			changes := streaming.Stream(t.Context())
 
 			// drain the initial empty snapshot pushed on creation
 			receiveChanges(t, changes)

@@ -1,0 +1,19 @@
+---
+upgrade:
+  - |
+    The FIPS flavors of the Agent now configure the OpenSSL FIPS provider with
+    ``openssl fipsinstall -pedantic``, which turns on the run-time checks that the
+    provider's FIPS 140-3 security policy requires for the Approved mode of operation.
+    As a result, integrations that use the embedded OpenSSL, such as Python checks,
+    can no longer:
+
+    - open TLS 1.2 connections to servers that don't support Extended Master Secret
+      (RFC 7627); Go components of the FIPS Agent already required it,
+    - use TLS 1.2 cipher suites with RSA key exchange,
+    - use RSA PKCS#1 v1.5 encryption, RSA-PSS signatures with a salt longer than
+      the digest, or DSA signing.
+security:
+  - |
+    The OpenSSL FIPS provider in the FIPS flavors of the Agent now enforces the
+    settings its FIPS 140-3 security policy requires for the Approved mode of
+    operation, including ``tls1-prf-ems-check`` and ``drbg-no-trunc-md``.

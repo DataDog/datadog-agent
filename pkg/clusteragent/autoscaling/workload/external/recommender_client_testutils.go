@@ -26,14 +26,10 @@ func newFakeWLMPodEvent(ns, deployment, podName string, containerNames []string)
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   podName,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      podName,
-			Namespace: ns,
-		},
+		Kind:       workloadmeta.KindKubernetesPod,
+		ID:         podName,
+		Name:       podName,
+		Namespace:  ns,
 		Owners:     []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: deployment + "-766dbb7846"}},
 		Containers: containers,
 		Ready:      true,

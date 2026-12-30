@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -59,12 +58,11 @@ func (f *fakeK8sCollector) Run(*collectors.CollectorRunConfig) (*collectors.Coll
 func (f *fakeK8sCollector) Process(*collectors.CollectorRunConfig, interface{}) (*collectors.CollectorRunResult, error) {
 	return f.processResult, nil
 }
-func (f *fakeK8sCollector) Source() sources.EventSource { return f.source }
-func (f *fakeK8sCollector) GVR() schema.GroupVersionResource {
-	return schema.GroupVersionResource{}
-}
-func (f *fakeK8sCollector) ClusterScoped() bool          { return false }
-func (f *fakeK8sCollector) List() ([]interface{}, error) { return nil, nil }
+func (f *fakeK8sCollector) Source() sources.EventSource      { return f.source }
+func (f *fakeK8sCollector) GVR() schema.GroupVersionResource { return schema.GroupVersionResource{} }
+func (f *fakeK8sCollector) List() ([]interface{}, error)     { return nil, nil }
+func (f *fakeK8sCollector) ClusterScoped() bool              { return false }
+func (f *fakeK8sCollector) SetClusterScoped(bool)            {}
 
 // TestDisableDoesNotBlockWithStoppedManifestBuffer proves that Disable
 // completes even when the ManifestBuffer goroutine is not running.
@@ -121,7 +119,7 @@ func TestDisableDoesNotBlockWithStoppedManifestBuffer(t *testing.T) {
 
 	tb.mu.Lock()
 	tb.terminatedResources[collector] = []interface{}{
-		&appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "deleted-rs"}},
+		&appsv1.ReplicaSet{Name: "deleted-rs"},
 	}
 	tb.mu.Unlock()
 
@@ -169,7 +167,7 @@ func TestFlushSendsDeletedResourcesOfRegistryCollectors(t *testing.T) {
 	require.NoError(t, err)
 	customResources := k8s.NewResourceCollector(datadogMetrics, datadogMetrics.Versions[0], registry.Dependencies{})
 	deployment := func(name string) *appsv1.Deployment {
-		return &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: types.UID(name), ResourceVersion: "1"}}
+		return &appsv1.Deployment{Name: name, Namespace: "default", UID: types.UID(name), ResourceVersion: "1"}
 	}
 	customResource := &unstructured.Unstructured{}
 	customResource.SetAPIVersion("datadoghq.com/v1alpha1")

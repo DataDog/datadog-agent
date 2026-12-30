@@ -649,7 +649,8 @@ func TestStructuredMessagePreserved(t *testing.T) {
 //     to validate that if there is a race condition, the goroutine will exit cleanly
 func TestNoGoLeakWithNonBlockingStop(t *testing.T) {
 	// Ignore all goroutines that exist before the test starts (background workers from logging, caching, etc.)
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	// On Windows, Go pools idle workers for synchronous file I/O.
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent(), goleak.IgnoreTopFunction("internal/poll.(*syncIOWorkerState).run"))
 
 	testDir := t.TempDir()
 	testPath := filepath.Join(testDir, "tailer.log")
@@ -886,6 +887,58 @@ func TestWaitForRotationDrain(t *testing.T) {
 			require.LessOrEqual(t, elapsed, tt.wantMax)
 		})
 	}
+}
+
+func TestForwardMessagesMessageTagsAliasEncodedTags(t *testing.T) {
+	configmock.New(t).SetInTest("logs_config.quota_enforcement.enabled", true)
+	source := sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Tags: []string{"env:prod"}})
+	dec := decoder.NewMockDecoder()
+	outputChan := make(chan *message.Message, 1)
+	tailer := NewTailer(&TailerOptions{
+		OutputChan:      outputChan,
+		File:            NewFile("/tmp/x.log", source, false),
+		Decoder:         dec,
+		Info:            status.NewInfoRegistry(),
+		CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+		Registry:        auditor.NewMockRegistry(),
+		FileOpener:      opener.NewFileOpener(),
+	})
+	parsingTags := []string{"stream:stdout"}
+	dec.OutputChan() <- message.NewMessageWithParsingExtra([]byte("hello"), nil, message.StatusInfo, 0,
+		message.ParsingExtra{Tags: parsingTags})
+	close(dec.OutputChan())
+	tailer.forwardMessages()
+
+	msg := <-outputChan
+	parsingTags[0] = "stream:stderr"
+	require.NoError(t, message.CheckTagSnapshot(msg.Origin))
+	_, msgTags, _ := msg.Origin.TagSnapshot()
+	require.Equal(t, []string{"stream:stdout"}, msgTags)
+}
+
+func TestForwardMessagesWithoutSnapshotWhenQuotaEnforcementDisabled(t *testing.T) {
+	configmock.New(t)
+	source := sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Tags: []string{"env:prod"}})
+	dec := decoder.NewMockDecoder()
+	outputChan := make(chan *message.Message, 1)
+	tailer := NewTailer(&TailerOptions{
+		OutputChan:      outputChan,
+		File:            NewFile("/tmp/x.log", source, false),
+		Decoder:         dec,
+		Info:            status.NewInfoRegistry(),
+		CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+		Registry:        auditor.NewMockRegistry(),
+		FileOpener:      opener.NewFileOpener(),
+	})
+	dec.OutputChan() <- message.NewMessageWithParsingExtra([]byte("hello"), nil, message.StatusInfo, 0,
+		message.ParsingExtra{Tags: []string{"stream:stdout"}})
+	close(dec.OutputChan())
+	tailer.forwardMessages()
+
+	msg := <-outputChan
+	_, _, ok := msg.Origin.TagSnapshot()
+	require.False(t, ok)
+	require.Equal(t, []string{"stream:stdout", "env:prod"}, msg.Origin.Tags())
 }
 
 func TestAdaptiveSamplerFileCheckpoint(t *testing.T) {

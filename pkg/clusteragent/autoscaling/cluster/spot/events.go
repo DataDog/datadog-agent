@@ -12,7 +12,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/record"
 
@@ -59,7 +58,7 @@ func (e *spotEventRecorder) schedulingDisabled(ref objectRef, disabledUntil time
 }
 
 func podRef(namespace, name string) *corev1.Pod {
-	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
+	return &corev1.Pod{Namespace: namespace, Name: name}
 }
 
 func workloadRef(ref objectRef) (runtime.Object, error) {

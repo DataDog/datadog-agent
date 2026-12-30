@@ -67,6 +67,15 @@ def _compatible_with():
         "//conditions:default": ["@platforms//:incompatible"],
     })
 
+def _linux_headers_for_target(core):
+    if core:
+        return None
+    return select({
+        "@platforms//cpu:aarch64": "@linux_headers_aarch64//:all",
+        "@platforms//cpu:x86_64": "@linux_headers_x86_64//:all",
+        "//conditions:default": None,
+    })
+
 def _ebpf_prog_impl(ctx):
     toolchain = ctx.toolchains[_TOOLCHAIN_TYPE]
     if not toolchain:
@@ -120,14 +129,13 @@ def _ebpf_prog_impl(ctx):
 
     if target_arch == "aarch64":
         kernel_header_dirs = _KHD_AARCH64
-        kernel_header_files = ctx.files._linux_headers_aarch64
     else:
         kernel_header_dirs = _KHD_X86_64
-        kernel_header_files = ctx.files._linux_headers_x86_64
 
     # Kernel headers for prebuilt programs
     kernel_header_inputs = []
     if not ctx.attr.core and kernel_header_dirs:
+        kernel_header_files = ctx.files.linux_headers
         kernel_header_inputs = kernel_header_files
 
         # Resolve the external repository root from the installed package layout.
@@ -272,13 +280,9 @@ _ebpf_prog = rule(
         ),
         "_aarch64_constraint": attr.label(default = "@platforms//cpu:aarch64"),
         "_x86_64_constraint": attr.label(default = "@platforms//cpu:x86_64"),
-        "_linux_headers_x86_64": attr.label(
-            default = "@linux_headers_x86_64//:all",
+        "linux_headers": attr.label(
             allow_files = True,
-        ),
-        "_linux_headers_aarch64": attr.label(
-            default = "@linux_headers_aarch64//:all",
-            allow_files = True,
+            doc = "Kernel header files for prebuilt eBPF compilation (unused in CO-RE mode).",
         ),
     },
     exec_groups = {
@@ -298,6 +302,7 @@ def _ebpf_prog_macro_impl(name, visibility, src, deps, core, debug, extra_flags)
         core = core,
         debug = debug,
         extra_flags = extra_flags,
+        linux_headers = _linux_headers_for_target(core),
         target_compatible_with = _compatible_with(),
     )
     _stripped_ebpf(
@@ -337,6 +342,7 @@ def _ebpf_program_suite_impl(name, visibility, src, deps, core, extra_flags):
         core = core,
         debug = False,
         extra_flags = extra_flags,
+        linux_headers = _linux_headers_for_target(core),
         target_compatible_with = _compatible_with(),
     )
     _stripped_ebpf(
@@ -353,6 +359,7 @@ def _ebpf_program_suite_impl(name, visibility, src, deps, core, extra_flags):
         core = core,
         debug = True,
         extra_flags = extra_flags,
+        linux_headers = _linux_headers_for_target(core),
         target_compatible_with = _compatible_with(),
     )
     _stripped_ebpf(

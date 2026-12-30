@@ -25,37 +25,38 @@ import (
 func TestParsePod(t *testing.T) {
 	creationTimestamp := time.Date(2025, time.January, 1, 12, 0, 0, 0, time.UTC)
 	conditionTransitionTime := creationTimestamp.Add(30 * time.Second)
+	containerStartedAt := creationTimestamp.Add(time.Minute)
 	controller := true
+	hostUsers := false
 
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "test-pod",
-			Namespace:         "test-namespace",
-			UID:               types.UID("pod-uid"),
-			CreationTimestamp: metav1.NewTime(creationTimestamp),
-			Annotations:       map[string]string{"annotationKey": "annotationValue"},
-			Labels:            map[string]string{"labelKey": "labelValue"},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					APIVersion: "apps/v1",
-					Kind:       "ReplicaSet",
-					Name:       "deployment-hashrs",
-					UID:        types.UID("owner-uid"),
-					Controller: &controller,
-				},
+		Name:              "test-pod",
+		Namespace:         "test-namespace",
+		UID:               types.UID("pod-uid"),
+		CreationTimestamp: metav1.NewTime(creationTimestamp),
+		Annotations:       map[string]string{"annotationKey": "annotationValue"},
+		Labels:            map[string]string{"labelKey": "labelValue"},
+		OwnerReferences: []metav1.OwnerReference{
+			{
+				APIVersion: "apps/v1",
+				Kind:       "ReplicaSet",
+				Name:       "deployment-hashrs",
+				UID:        types.UID("owner-uid"),
+				Controller: &controller,
 			},
 		},
 		Spec: corev1.PodSpec{
 			NodeName:          "test-node",
 			HostNetwork:       true,
+			HostPID:           true,
+			HostIPC:           true,
+			HostUsers:         &hostUsers,
 			PriorityClassName: "priorityClass",
 			Volumes: []corev1.Volume{
 				{
 					Name: "pvcVol",
-					VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-							ClaimName: "pvcName",
-						},
+					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+						ClaimName: "pvcName",
 					},
 				},
 			},
@@ -109,7 +110,7 @@ func TestParsePod(t *testing.T) {
 					ImageID:     "5dbe7e1b6b9c",
 					ContainerID: "docker://containerID",
 					Ready:       true,
-					State:       corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+					State:       corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(containerStartedAt)}},
 				},
 			},
 		},
@@ -143,6 +144,10 @@ func TestParsePod(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", podEntity.IP)
 	assert.Equal(t, "192.168.1.10", podEntity.HostIP)
 	assert.True(t, podEntity.HostNetwork)
+	assert.True(t, podEntity.HostPID)
+	assert.True(t, podEntity.HostIPC)
+	require.NotNil(t, podEntity.HostUsers)
+	assert.False(t, *podEntity.HostUsers)
 	assert.Equal(t, "priorityClass", podEntity.PriorityClass)
 	assert.Equal(t, "Guaranteed", podEntity.QOSClass)
 	assert.Equal(t, "test-node", podEntity.NodeName)
@@ -175,6 +180,8 @@ func TestParsePod(t *testing.T) {
 	assert.Equal(t, map[string]string{"DD_ENV": "prod"}, container.EnvVars)
 	assert.True(t, container.State.Running)
 	assert.Equal(t, workloadmeta.ContainerStatusRunning, container.State.Status)
+	assert.Equal(t, containerStartedAt, container.State.StartedAt, "StartedAt should be reported as-is")
+	assert.True(t, container.State.CreatedAt.IsZero(), "CreatedAt should stay zero, the Kubernetes API does not report it")
 	assert.Equal(t, workloadmeta.ContainerHealthHealthy, container.State.Health)
 	assert.Equal(t, &podEntityID, container.Owner)
 	assert.Equal(t, workloadmeta.ContainerImage{
@@ -295,7 +302,7 @@ func TestParsePodContainers_Ports(t *testing.T) {
 
 func TestParsePod_SkipsContainerWithoutID(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", UID: types.UID("pod-uid")},
+		Name: "test-pod", UID: types.UID("pod-uid"),
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: "not-yet-created"}},
 		},
@@ -319,12 +326,10 @@ func TestParsePod_SkipsContainerWithoutID(t *testing.T) {
 // point to it under that UID.
 func TestParsePod_StaticPod(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        "kube-apiserver-node",
-			Namespace:   "kube-system",
-			UID:         types.UID("85a6cc02-4460-4f8a-b5f0-0123456789ab"),
-			Annotations: map[string]string{mirrorPodAnnotation: "9b3c1a2d4e5f60718293a4b5c6d7e8f9"},
-		},
+		Name:        "kube-apiserver-node",
+		Namespace:   "kube-system",
+		UID:         types.UID("85a6cc02-4460-4f8a-b5f0-0123456789ab"),
+		Annotations: map[string]string{mirrorPodAnnotation: "9b3c1a2d4e5f60718293a4b5c6d7e8f9"},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: "kube-apiserver"}},
 		},
@@ -398,13 +403,11 @@ func TestParsePod_StaticPodOwners(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:            "kube-apiserver-test-node",
-					Namespace:       "kube-system",
-					UID:             types.UID("85a6cc02-4460-4f8a-b5f0-0123456789ab"),
-					Annotations:     tt.annotations,
-					OwnerReferences: tt.owners,
-				},
+				Name:            "kube-apiserver-test-node",
+				Namespace:       "kube-system",
+				UID:             types.UID("85a6cc02-4460-4f8a-b5f0-0123456789ab"),
+				Annotations:     tt.annotations,
+				OwnerReferences: tt.owners,
 			}
 
 			events := parsePod(pod, false)
@@ -419,11 +422,9 @@ func TestParsePod_StaticPodOwners(t *testing.T) {
 func TestParsePod_DeletionTimestamp(t *testing.T) {
 	deletionTime := metav1.NewTime(time.Date(2025, time.January, 2, 0, 0, 0, 0, time.UTC))
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "test-pod",
-			UID:               types.UID("pod-uid"),
-			DeletionTimestamp: &deletionTime,
-		},
+		Name:              "test-pod",
+		UID:               types.UID("pod-uid"),
+		DeletionTimestamp: &deletionTime,
 	}
 
 	events := parsePod(pod, false)
@@ -439,7 +440,7 @@ func TestParsePod_DeletionTimestamp(t *testing.T) {
 // than a zero-valued one.
 func TestParsePod_ReadyWithoutTransitionTime(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", UID: types.UID("pod-uid")},
+		Name: "test-pod", UID: types.UID("pod-uid"),
 		Status: corev1.PodStatus{
 			Phase: corev1.PodRunning,
 			Conditions: []corev1.PodCondition{
@@ -462,14 +463,12 @@ func TestParsePod_ReadyWithoutTransitionTime(t *testing.T) {
 // include_ephemeral_containers gate.
 func TestParsePod_EphemeralContainers(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", UID: types.UID("pod-uid")},
+		Name: "test-pod", UID: types.UID("pod-uid"),
 		Spec: corev1.PodSpec{
 			EphemeralContainers: []corev1.EphemeralContainer{
 				{
-					EphemeralContainerCommon: corev1.EphemeralContainerCommon{
-						Name:  "debugger",
-						Image: "busybox:1.36",
-					},
+					Name:  "debugger",
+					Image: "busybox:1.36",
 				},
 			},
 		},

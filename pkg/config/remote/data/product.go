@@ -50,6 +50,8 @@ const (
 	ProductDataSecurityDBScanTasks Product = "DATA_SECURITY_DB_SCAN_TASKS"
 	// ProductNDMConfig carries Network Device Monitoring configuration documents
 	ProductNDMConfig Product = "NDM_CONFIG"
+	// ProductAgentQuotasLogs is to receive log quota enforcement rules for the logs agent
+	ProductAgentQuotasLogs Product = "AGENT_QUOTAS_LOGS"
 )
 
 // ProductListToString converts a product list to string list

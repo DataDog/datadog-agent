@@ -15,7 +15,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
 	v4 "github.com/DataDog/datadog-agent/pkg/util/ecs/metadata/v3or4"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestConvertEcsNetworkStats(t *testing.T) {
@@ -41,11 +40,11 @@ func TestConvertEcsNetworkStats(t *testing.T) {
 			},
 			want: &provider.ContainerNetworkStats{
 				Timestamp:   testTime,
-				Interfaces:  map[string]provider.InterfaceNetStats{"eth1": {BytesRcvd: pointer.Ptr(2398415937.0), PacketsRcvd: pointer.Ptr(1898631.0), BytesSent: pointer.Ptr(1259037719.0), PacketsSent: pointer.Ptr(428002.0)}},
-				BytesRcvd:   pointer.Ptr(2398415937.0),
-				PacketsRcvd: pointer.Ptr(1898631.0),
-				BytesSent:   pointer.Ptr(1259037719.0),
-				PacketsSent: pointer.Ptr(428002.0),
+				Interfaces:  map[string]provider.InterfaceNetStats{"eth1": {BytesRcvd: new(2398415937.0), PacketsRcvd: new(1898631.0), BytesSent: new(1259037719.0), PacketsSent: new(428002.0)}},
+				BytesRcvd:   new(2398415937.0),
+				PacketsRcvd: new(1898631.0),
+				BytesSent:   new(1259037719.0),
+				PacketsSent: new(428002.0),
 			},
 		},
 		{
@@ -62,13 +61,13 @@ func TestConvertEcsNetworkStats(t *testing.T) {
 			want: &provider.ContainerNetworkStats{
 				Timestamp: testTime,
 				Interfaces: map[string]provider.InterfaceNetStats{
-					"eth0": {BytesRcvd: pointer.Ptr(2398415937.0), PacketsRcvd: pointer.Ptr(1898631.0), BytesSent: pointer.Ptr(1259037719.0), PacketsSent: pointer.Ptr(428002.0)},
-					"eth1": {BytesSent: pointer.Ptr(2398415936.0), PacketsSent: pointer.Ptr(1898630.0), BytesRcvd: pointer.Ptr(1259037718.0), PacketsRcvd: pointer.Ptr(428001.0)},
+					"eth0": {BytesRcvd: new(2398415937.0), PacketsRcvd: new(1898631.0), BytesSent: new(1259037719.0), PacketsSent: new(428002.0)},
+					"eth1": {BytesSent: new(2398415936.0), PacketsSent: new(1898630.0), BytesRcvd: new(1259037718.0), PacketsRcvd: new(428001.0)},
 				},
-				BytesRcvd:   pointer.Ptr(3657453655.0),
-				PacketsRcvd: pointer.Ptr(2326632.0),
-				BytesSent:   pointer.Ptr(3657453655.0),
-				PacketsSent: pointer.Ptr(2326632.0),
+				BytesRcvd:   new(3657453655.0),
+				PacketsRcvd: new(2326632.0),
+				BytesSent:   new(3657453655.0),
+				PacketsSent: new(2326632.0),
 			},
 		},
 	}
@@ -170,21 +169,21 @@ func TestConvertEcsStats(t *testing.T) {
 			want: &provider.ContainerStats{
 				Timestamp: testTime,
 				CPU: &provider.ContainerCPUStats{
-					Total:  pointer.Ptr(1137691504.0),
-					System: pointer.Ptr(80000000.0),
-					User:   pointer.Ptr(810000000.0),
+					Total:  new(1137691504.0),
+					System: new(80000000.0),
+					User:   new(810000000.0),
 				},
 				Memory: &provider.ContainerMemStats{
-					UsageTotal: pointer.Ptr(6504448.0),
-					RSS:        pointer.Ptr(4669440.0),
-					Cache:      pointer.Ptr(651264.0),
-					Pgfault:    pointer.Ptr(42.0),
+					UsageTotal: new(6504448.0),
+					RSS:        new(4669440.0),
+					Cache:      new(651264.0),
+					Pgfault:    new(42.0),
 				},
 				IO: &provider.ContainerIOStats{
-					ReadBytes:       pointer.Ptr(638976.0),
-					WriteBytes:      pointer.Ptr(0.0),
-					ReadOperations:  pointer.Ptr(12.0),
-					WriteOperations: pointer.Ptr(0.0),
+					ReadBytes:       new(638976.0),
+					WriteBytes:      new(0.0),
+					ReadOperations:  new(12.0),
+					WriteOperations: new(0.0),
 				},
 			},
 		},
@@ -213,10 +212,10 @@ func TestFillFromSpec(t *testing.T) {
 	fillFromSpec(containerStats, testSpec)
 	assert.EqualValues(t, &provider.ContainerStats{
 		CPU: &provider.ContainerCPUStats{
-			Limit: pointer.Ptr(50.0),
+			Limit: new(50.0),
 		},
 		Memory: &provider.ContainerMemStats{
-			Limit: pointer.Ptr(4294967296.0),
+			Limit: new(4294967296.0),
 		},
 	}, containerStats)
 
@@ -224,16 +223,16 @@ func TestFillFromSpec(t *testing.T) {
 	containerStats = &provider.ContainerStats{
 		CPU: &provider.ContainerCPUStats{},
 		Memory: &provider.ContainerMemStats{
-			Limit: pointer.Ptr(1024.0),
+			Limit: new(1024.0),
 		},
 	}
 	fillFromSpec(containerStats, testSpec)
 	assert.EqualValues(t, &provider.ContainerStats{
 		CPU: &provider.ContainerCPUStats{
-			Limit: pointer.Ptr(50.0),
+			Limit: new(50.0),
 		},
 		Memory: &provider.ContainerMemStats{
-			Limit: pointer.Ptr(1024.0),
+			Limit: new(1024.0),
 		},
 	}, containerStats)
 }

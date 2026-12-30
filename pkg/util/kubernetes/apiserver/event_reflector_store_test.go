@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func makeStore() (*eventReflectorStore, *[]*v1.Event) {
@@ -27,7 +26,7 @@ func makeStore() (*eventReflectorStore, *[]*v1.Event) {
 }
 
 func eventWithRV(rv string) *v1.Event {
-	return &v1.Event{ObjectMeta: metav1.ObjectMeta{ResourceVersion: rv}}
+	return &v1.Event{ResourceVersion: rv}
 }
 
 // TestParseResourceVersion verifies valid, empty, and non-numeric inputs.

@@ -63,21 +63,21 @@ func TestNVLinkFECCollectorScopesAndBuckets(t *testing.T) {
 	}
 
 	require.Equal(t, &Metric{
-		baseSample:          baseSample{priority: Medium, tags: []string{"nvlink_port:1"}},
+		priority: Medium, tags: []string{"nvlink_port:1"},
 		Name:                nvlinkFECNoErrorsMetricName,
 		Type:                metrics.GaugeType,
 		Value:               100,
 		RateCalculationMode: PerSecondRateCalculation,
 	}, collectedMetrics[len(nvlinkFECHistoryFieldIDs)])
 	require.Equal(t, &Metric{
-		baseSample:          baseSample{priority: Medium, tags: []string{"nvlink_port:1"}},
+		priority: Medium, tags: []string{"nvlink_port:1"},
 		Name:                nvlinkFECLightErrorsMetricName,
 		Type:                metrics.GaugeType,
 		Value:               expectedLightErrors,
 		RateCalculationMode: PerSecondRateCalculation,
 	}, collectedMetrics[len(nvlinkFECHistoryFieldIDs)+1])
 	require.Equal(t, &Metric{
-		baseSample:          baseSample{priority: Medium, tags: []string{"nvlink_port:1"}},
+		priority: Medium, tags: []string{"nvlink_port:1"},
 		Name:                nvlinkFECHeavyErrorsMetricName,
 		Type:                metrics.GaugeType,
 		Value:               expectedHeavyErrors,

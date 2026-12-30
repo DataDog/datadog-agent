@@ -228,12 +228,30 @@ func (m *macosInstallSuite) macosWaitForHealthyAgent(client *common.MacOSTestCli
 	waitForHealthyMacosAgent(m.T(), client, 20*time.Second)
 }
 
-// macosRestartDaemon kickstarts restartTarget; logs rather than aborts on failure so later
-// cleanup steps still run.
-func (m *macosInstallSuite) macosRestartDaemon(client *common.MacOSTestClient, restartTarget string) {
-	if _, err := client.Execute("sudo launchctl kickstart -k " + restartTarget); err != nil {
-		m.T().Logf("cleanup: failed to restart %s: %v", restartTarget, err)
+// macosRestartStableLaunchDaemons restarts the installed runtime services in their load order.
+// TODO(WINA-2879): Replace this fan-out when macOS service management restarts dependent services
+// with the Agent: https://datadoghq.atlassian.net/browse/WINA-2879
+func (m *macosInstallSuite) macosRestartStableLaunchDaemons(client *common.MacOSTestClient) error {
+	var failures []string
+	for _, label := range macosStableLaunchDaemons {
+		target := "system/" + label
+		if _, err := client.Execute("sudo launchctl kickstart -k " + target); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", target, err))
+		}
 	}
+	if len(failures) > 0 {
+		return fmt.Errorf("failed to restart stable macOS LaunchDaemons: %s", strings.Join(failures, "; "))
+	}
+	return nil
+}
+
+// macosWaitForDogStatsDOrDataPlane waits for the service section that owns the DogStatsD listener
+// to be registered with the Core Agent before a test inspects status or sends metrics.
+func (m *macosInstallSuite) macosWaitForDogStatsDOrDataPlane(client *common.MacOSTestClient) {
+	m.EventuallyWithT(func(c *assert.CollectT) {
+		status := client.MustExecuteOn(c, macosAgentStatusCmd)
+		assert.Regexp(c, `DogStatsD|Agent Data Plane`, status)
+	}, 20*time.Second, time.Second)
 }
 
 // macosAppendConfigBlock idempotently appends a marker+block to confFilePath via a quoted
@@ -257,23 +275,27 @@ func (m *macosInstallSuite) macosRevertConfigBlock(client *common.MacOSTestClien
 	}
 }
 
-// macosPatchConfigAndRestart appends a config block, kickstarts restartTarget, and waits for
-// health, reverting on cleanup. Both cleanups are registered before the mutating calls
-// (MustExecuteOn aborts on failure, which would skip cleanup registered after it). LIFO order:
-// restart+wait registered first, revert second, so the revert runs before the restart that's
-// meant to pick it up.
-func (m *macosInstallSuite) macosPatchConfigAndRestart(client *common.MacOSTestClient, confFilePath, marker, block, restartTarget string) {
+// macosPatchConfigAndRestart appends a config block, restarts all stable Agent LaunchDaemons, and
+// waits for the Core Agent and DogStatsD-owning service to be ready. It reverts the config during
+// cleanup and restarts the services again to pick up the restored configuration. Both cleanups are
+// registered before the mutating calls (MustExecuteOn aborts on failure, which would skip cleanup
+// registered after it). LIFO order: revert runs before restart+wait.
+func (m *macosInstallSuite) macosPatchConfigAndRestart(client *common.MacOSTestClient, confFilePath, marker, block string) {
 	m.T().Cleanup(func() {
-		m.macosRestartDaemon(client, restartTarget)
+		if err := m.macosRestartStableLaunchDaemons(client); err != nil {
+			m.T().Logf("cleanup: %v", err)
+		}
 		m.macosWaitForHealthyAgent(client)
+		m.macosWaitForDogStatsDOrDataPlane(client)
 	})
 	m.T().Cleanup(func() {
 		m.macosRevertConfigBlock(client, confFilePath, marker, block)
 	})
 
 	m.macosAppendConfigBlock(client, confFilePath, marker, block)
-	client.MustExecuteOn(m.T(), "sudo launchctl kickstart -k "+restartTarget)
+	require.NoError(m.T(), m.macosRestartStableLaunchDaemons(client))
 	m.macosWaitForHealthyAgent(client)
+	m.macosWaitForDogStatsDOrDataPlane(client)
 }
 
 // macosGUIAuthenticatedClient performs the GUI login handshake (an intent token fetched from
@@ -312,10 +334,10 @@ func macosLaunchdPID(t require.TestingT, client *common.MacOSTestClient, label s
 	out, err := client.Execute("sudo launchctl print " + label)
 	require.NoError(t, err)
 
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "pid = ") {
-			pid, err := strconv.Atoi(strings.TrimPrefix(line, "pid = "))
+		if pidText, ok := strings.CutPrefix(line, "pid = "); ok {
+			pid, err := strconv.Atoi(pidText)
 			require.NoError(t, err)
 			return pid
 		}
@@ -420,7 +442,7 @@ func (m *macosInstallSuite) TestAgentStatusAndConfig() {
 
 	// set a distinctive, verifiable config value and reload
 	m.macosPatchConfigAndRestart(macosTestClient, confFilePath, macosStatusAndConfigMarker,
-		"tags:\n  - "+macosStatusAndConfigSanityTag, "system/com.datadoghq.agent")
+		"tags:\n  - "+macosStatusAndConfigSanityTag)
 
 	// Status: functional signals, not just "the command didn't error".
 	statusOutput, err := macosTestClient.Execute(macosAgentBinary + " status")
@@ -429,7 +451,8 @@ func (m *macosInstallSuite) TestAgentStatusAndConfig() {
 	assert.NotContains(m.T(), statusOutput, "ERROR")
 	assert.Contains(m.T(), statusOutput, "Forwarder")
 	assert.Contains(m.T(), statusOutput, "Host Info")
-	assert.Contains(m.T(), statusOutput, "DogStatsD")
+	// ADP is on by default, so the core Agent shows an Agent Data Plane section instead of DogStatsD.
+	assert.Regexp(m.T(), `DogStatsD|Agent Data Plane`, statusOutput)
 	assert.Contains(m.T(), statusOutput, macosStatusAndConfigSanityTag)
 
 	// poll since the first check cycle may not have completed right after restart (mirrors CheckAgentBehaviour on Linux/Windows)
@@ -510,7 +533,7 @@ func (m *macosInstallSuite) TestCpuReportsSignalMetrics() {
 	fakeIntakeURL := m.Env().FakeIntake.URL
 
 	m.macosPatchConfigAndRestart(macosTestClient, confFilePath, macosCPUMetricsMarker,
-		"dd_url: "+fakeIntakeURL, "system/com.datadoghq.agent")
+		"dd_url: "+fakeIntakeURL)
 
 	// async delivery, so poll rather than assert once
 	m.EventuallyWithT(func(c *assert.CollectT) {
@@ -535,7 +558,7 @@ func (m *macosInstallSuite) TestDogstatsdListening() {
 	assert.Contains(m.T(), boundPorts, "agent", "the agent process should be bound to UDP 8125")
 
 	m.macosPatchConfigAndRestart(macosTestClient, confFilePath, macosDogstatsdMarker,
-		"dd_url: "+fakeIntakeURL, "system/com.datadoghq.agent")
+		"dd_url: "+fakeIntakeURL)
 
 	const metricName = "e2e.macos.dogstatsd.sanity"
 	macosTestClient.MustExecuteOn(m.T(), fmt.Sprintf(
@@ -562,7 +585,7 @@ func (m *macosInstallSuite) TestDogstatsdMetricEndToEnd() {
 	fakeIntakeURL := m.Env().FakeIntake.URL
 
 	m.macosPatchConfigAndRestart(macosTestClient, confFilePath, macosDogstatsdE2EMarker,
-		"dd_url: "+fakeIntakeURL, "system/com.datadoghq.agent")
+		"dd_url: "+fakeIntakeURL)
 
 	const (
 		gaugeMetric     = "e2e.macos.dogstatsd.gauge"
@@ -627,8 +650,7 @@ func (m *macosInstallSuite) TestProcessAgentReportsProcessData() {
 	// process check submits to process_config.process_dd_url, not the generic dd_url
 	// (pkg/process/runner/endpoint/endpoints.go's GetAPIEndpoints), so set it explicitly
 	m.macosPatchConfigAndRestart(macosTestClient, confFilePath, macosProcessAgentDataMarker,
-		fmt.Sprintf("dd_url: %s\nprocess_config:\n  process_dd_url: %s\n  process_collection:\n    enabled: true", fakeIntakeURL, fakeIntakeURL),
-		"system/com.datadoghq.agent")
+		fmt.Sprintf("dd_url: %s\nprocess_config:\n  process_dd_url: %s\n  process_collection:\n    enabled: true", fakeIntakeURL, fakeIntakeURL))
 
 	// registered before creation (mirrors macosPatchConfigAndRestart); launchctl remove is
 	// idempotent even if submit below fails
@@ -687,7 +709,7 @@ func (m *macosInstallSuite) TestAPMTraceEndToEnd() {
 	// trace-agent submits to apm_config.apm_dd_url, not the generic dd_url
 	// (pkg/config/setup/apm_settings.go), so set it explicitly
 	m.macosPatchConfigAndRestart(macosTestClient, confFilePath, macosAPMTraceMarker,
-		"apm_config:\n  apm_dd_url: "+fakeIntakeURL, "system/com.datadoghq.agent")
+		"apm_config:\n  apm_dd_url: "+fakeIntakeURL)
 
 	// also wait for the trace receiver specifically -- it's a separate embedded HTTP server
 	m.EventuallyWithT(func(c *assert.CollectT) {
@@ -750,9 +772,11 @@ func (m *macosInstallSuite) TestNPMTracesConnection() {
 	processBlock := fmt.Sprintf("dd_url: %s\nprocess_config:\n  process_dd_url: %s\n  process_collection:\n    enabled: true", fakeIntakeURL, fakeIntakeURL)
 
 	m.T().Cleanup(func() {
-		m.macosRestartDaemon(macosTestClient, "system/com.datadoghq.sysprobe")
-		m.macosRestartDaemon(macosTestClient, "system/com.datadoghq.agent")
+		if err := m.macosRestartStableLaunchDaemons(macosTestClient); err != nil {
+			m.T().Logf("cleanup: %v", err)
+		}
 		m.macosWaitForHealthyAgent(macosTestClient)
+		m.macosWaitForDogStatsDOrDataPlane(macosTestClient)
 	})
 	m.T().Cleanup(func() {
 		m.macosRevertConfigBlock(macosTestClient, confFilePath, macosNPMProcessConfigMarker, processBlock)
@@ -763,14 +787,14 @@ func (m *macosInstallSuite) TestNPMTracesConnection() {
 
 	m.macosAppendConfigBlock(macosTestClient, sysprobeConfFilePath, macosNPMConfigMarker, sysprobeBlock)
 	m.macosAppendConfigBlock(macosTestClient, confFilePath, macosNPMProcessConfigMarker, processBlock)
-	macosTestClient.MustExecuteOn(m.T(), "sudo launchctl kickstart -k system/com.datadoghq.sysprobe")
-	macosTestClient.MustExecuteOn(m.T(), "sudo launchctl kickstart -k system/com.datadoghq.agent")
+	require.NoError(m.T(), m.macosRestartStableLaunchDaemons(macosTestClient))
 
 	// Wait for sysprobe and the agent to come back healthy after the config changes.
 	m.EventuallyWithT(func(c *assert.CollectT) {
 		macosLaunchdPID(c, macosTestClient, "system/com.datadoghq.sysprobe")
 		macosTestClient.MustExecuteOn(c, macosAgentStatusCmd)
 	}, 30*time.Second, 2*time.Second)
+	m.macosWaitForDogStatsDOrDataPlane(macosTestClient)
 
 	// keep opening fresh connections while polling, since a one-shot connection could age out
 	// before the next check run
@@ -807,7 +831,7 @@ func (m *macosInstallSuite) TestIntegrationsCommand() {
 	assert.NoError(m.T(), err)
 	freezeEntry := regexp.MustCompile(`^([a-zA-Z0-9._-]+)==`)
 	var sawFreezeEntry, sawBasePackage bool
-	for _, line := range strings.Split(freezeOutput, "\n") {
+	for line := range strings.SplitSeq(freezeOutput, "\n") {
 		matches := freezeEntry.FindStringSubmatch(strings.TrimSpace(line))
 		if matches == nil {
 			continue

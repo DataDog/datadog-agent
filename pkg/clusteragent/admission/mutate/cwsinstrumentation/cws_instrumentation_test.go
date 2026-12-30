@@ -37,6 +37,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
@@ -98,9 +99,7 @@ func (mvpg *MockV1PodsGetter) Get(_ context.Context, _ string, _ metav1.GetOptio
 		return nil, errors.New("mocked V1PodsGetter error")
 	}
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: mvpg.annotations,
-		},
+		Annotations: mvpg.annotations,
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{
@@ -119,10 +118,8 @@ type MockV1NodesGetter struct {
 // Get looks up a node based on user input
 func (mvng *MockV1NodesGetter) Get(_ context.Context, _ string, _ metav1.GetOptions) (*corev1.Node, error) {
 	return &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Labels: map[string]string{
-				"kubernetes.io/arch": "amd64",
-			},
+		Labels: map[string]string{
+			"kubernetes.io/arch": "amd64",
 		},
 	}, nil
 }
@@ -628,7 +625,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "all namespaces, image name",
 			args: args{
-				pod:                          common.FakePod("my-pod"),
+				pod:                          testutil.FakePod("my-pod"),
 				ns:                           "my-namespace",
 				include:                      []string{"kube_namespace:.*"},
 				cwsInjectorImageName:         "my-image",
@@ -652,7 +649,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "all namespaces, image name, image tag",
 			args: args{
-				pod:                          common.FakePod("my-pod"),
+				pod:                          testutil.FakePod("my-pod"),
 				ns:                           "my-namespace",
 				include:                      []string{"kube_namespace:.*"},
 				cwsInjectorImageName:         "my-image",
@@ -676,7 +673,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "all namespaces, image name, image tag, image registry",
 			args: args{
-				pod:                          common.FakePod("my-pod"),
+				pod:                          testutil.FakePod("my-pod"),
 				ns:                           "my-namespace",
 				include:                      []string{"kube_namespace:.*"},
 				cwsInjectorImageName:         "my-image",
@@ -700,7 +697,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "no namespace, image name",
 			args: args{
-				pod:                          common.FakePod("my-pod"),
+				pod:                          testutil.FakePod("my-pod"),
 				ns:                           "my-namespace",
 				exclude:                      []string{"kube_namespace:.*"},
 				cwsInjectorImageName:         "my-image",
@@ -712,7 +709,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "my-namespace, image name",
 			args: args{
-				pod:                          common.FakePod("my-pod"),
+				pod:                          testutil.FakePod("my-pod"),
 				ns:                           "my-namespace",
 				include:                      []string{"kube_namespace:my-namespace"},
 				cwsInjectorImageName:         "my-image",
@@ -736,7 +733,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "missing my-namespace, image name",
 			args: args{
-				pod:                          common.FakePod("my-pod"),
+				pod:                          testutil.FakePod("my-pod"),
 				ns:                           "my-namespace",
 				include:                      []string{"kube_namespace:my-namespace2"},
 				exclude:                      []string{"kube_namespace:.*"},
@@ -749,7 +746,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "my-namespace skipped, image name",
 			args: args{
-				pod:                          common.FakePod("my-pod"),
+				pod:                          testutil.FakePod("my-pod"),
 				ns:                           "my-namespace",
 				exclude:                      []string{"kube_namespace:my-namespace"},
 				cwsInjectorImageName:         "my-image",
@@ -762,7 +759,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "my-namespace skipped, all namespaces, image name",
 			args: args{
-				pod:                          common.FakePod("my-pod"),
+				pod:                          testutil.FakePod("my-pod"),
 				ns:                           "my-namespace",
 				exclude:                      []string{"kube_namespace:my-namespace"},
 				cwsInjectorImageName:         "my-image",
@@ -775,7 +772,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "my-namespace skipped and selected, image name",
 			args: args{
-				pod:                          common.FakePod("my-pod"),
+				pod:                          testutil.FakePod("my-pod"),
 				ns:                           "my-namespace",
 				include:                      []string{"kube_namespace:my-namespace"},
 				exclude:                      []string{"kube_namespace:my-namespace"},
@@ -800,7 +797,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "all namespaces, image name, CWS instrumentation ready",
 			args: args{
-				pod: common.FakePodWithAnnotations(map[string]string{
+				pod: testutil.FakePodWithAnnotations(map[string]string{
 					cwsInstrumentationPodAnotationStatus: cwsInstrumentationPodAnotationReady,
 				}),
 				ns:                           "my-namespace",
@@ -816,7 +813,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "all namespaces, image name, CWS instrumentation",
 			args: args{
-				pod: common.FakePodWithAnnotations(map[string]string{
+				pod: testutil.FakePodWithAnnotations(map[string]string{
 					cwsInstrumentationPodAnotationStatus: "hello",
 				}),
 				ns:                           "my-namespace",
@@ -842,7 +839,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "all namespaces, image name, remote copy, no volume",
 			args: args{
-				pod:                                 common.FakePod("my-pod"),
+				pod:                                 testutil.FakePod("my-pod"),
 				ns:                                  "my-namespace",
 				include:                             []string{"kube_namespace:.*"},
 				cwsInjectorImageName:                "my-image",
@@ -857,7 +854,7 @@ func Test_injectCWSPodInstrumentation(t *testing.T) {
 		{
 			name: "all namespaces, image name, remote copy, no volume",
 			args: args{
-				pod:                                 common.FakePod("my-pod"),
+				pod:                                 testutil.FakePod("my-pod"),
 				ns:                                  "my-namespace",
 				include:                             []string{"kube_namespace:.*"},
 				cwsInjectorImageName:                "my-image",

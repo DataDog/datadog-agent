@@ -134,11 +134,11 @@ func (c *nvlinkFECCollector) getPortMetrics(port int) ([]Sample, error) {
 
 		histBounds := [2]float64{float64(bucket), float64(bucket)}
 		sample := &HistogramSample{
-			baseSample: baseSample{priority: Medium, tags: []string{nvlinkPortTag(port)}},
-			Name:       nvlinkFECHistoryMetricName,
-			Value:      int64(count),
-			Bounds:     histBounds,
-			Monotonic:  true,
+			priority: Medium, tags: []string{nvlinkPortTag(port)},
+			Name:      nvlinkFECHistoryMetricName,
+			Value:     int64(count),
+			Bounds:    histBounds,
+			Monotonic: true,
 		}
 
 		fecSamples = append(fecSamples, sample)
@@ -170,7 +170,7 @@ func (c *nvlinkFECCollector) fecSeveritySamples(port int, counts []float64) []Sa
 
 func (c *nvlinkFECCollector) fecSeverityMetric(name string, port int, count float64) *Metric {
 	return &Metric{
-		baseSample:          baseSample{priority: Medium, tags: []string{nvlinkPortTag(port)}},
+		priority: Medium, tags: []string{nvlinkPortTag(port)},
 		Name:                name,
 		Type:                metrics.GaugeType,
 		Value:               count,

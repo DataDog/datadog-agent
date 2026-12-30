@@ -108,8 +108,8 @@ func TestScanDockerImageByID(t *testing.T) {
 	})
 	latest.ID = latestID
 	imgMeta := &workloadmeta.ContainerImageMetadata{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: oldID},
-		EntityMeta: workloadmeta.EntityMeta{Name: "alpine"},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: oldID,
+		Name: "alpine",
 	}
 	newClient := func() *refClient {
 		return &refClient{images: map[string]dimage.InspectResponse{

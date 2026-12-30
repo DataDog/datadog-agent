@@ -641,6 +641,25 @@ api_key:
 #
 # gpu:
 
+#   # @param resources - custom object - optional
+#   # GPU inventory publication settings.
+#
+#   resources:
+
+#     # @param enabled - boolean - optional - default: false
+#     # @env DD_GPU_RESOURCES_ENABLED - boolean - optional - default: false
+#     # Publish physical NVIDIA GPU inventory.
+#
+#     enabled: false
+
+#     # @param ttl - string - optional - default: "15m"
+#     # @env DD_GPU_RESOURCES_TTL - string - optional - default: "15m"
+#     # How long GPU inventory remains available without an update.
+#     # TTL cannot be shorter than three collection intervals. If it is,
+#     # it is automatically modified to satisfy that restriction.
+#
+#     ttl: "15m"
+
 #   # @param enabled - boolean - optional - default: false
 #   # @env DD_GPU_ENABLED - boolean - optional - default: false
 #   # Set to true to enable the GPU check in the core Agent.
@@ -651,6 +670,13 @@ api_key:
 #   # until NVML initializes or gpu.readiness_timeout expires (one minute by default).
 #
 #   enabled: false
+
+#   # @param legacy_host_metadata - boolean - optional - default: false
+#   # @env DD_GPU_LEGACY_HOST_METADATA - boolean - optional - default: false
+#   # Set to true to enable the deprecated legacy GPU host metadata payload.
+#   # Inventory metadata collection must also be enabled.
+#
+#   legacy_host_metadata: false
 
 #   # @param readiness_timeout - duration - optional - default: "1m"
 #   # @env DD_GPU_READINESS_TIMEOUT - duration - optional - default: "1m"
@@ -1234,6 +1260,25 @@ api_key:
 #     # Default is 0.1 (10%) for safety. Set to 1.0 to trace all operations.
 #
 #     sample_rate: 0.1
+
+#   # @param autoscaler_tags - custom object - optional
+#   # Settings for tagging workloads with the autoscalers that target them.
+#
+#   autoscaler_tags:
+
+#     # @param enabled - boolean - optional - default: false
+#     # @env DD_CLUSTER_AGENT_AUTOSCALER_TAGS_ENABLED - boolean - optional - default: false
+#     # Set to true to make the Cluster Agent collect which workloads
+#     # (Deployments, StatefulSets and Argo Rollouts) are targeted by an
+#     # autoscaler (HorizontalPodAutoscaler, VerticalPodAutoscaler,
+#     # WatermarkPodAutoscaler, DatadogPodAutoscaler or KEDA), and expose it
+#     # as the kube_autoscaler_kind tag (horizontalpodautoscaler,
+#     # verticalpodautoscaler, watermarkpodautoscaler, datadogpodautoscaler,
+#     # keda) on their pods, containers and KSM metrics. The Cluster Agent
+#     # needs permissions to list and watch these autoscaler resources. It
+#     # also collects pods, which uses more memory on large clusters.
+#
+#     enabled: false
 
 #################################
 ## Cluster check Configuration ##

@@ -144,6 +144,13 @@ else
     log "No cached wheel found for pydantic==$PYDANTIC_VERSION — building pydantic-core from source"
     log "Cache directory: $WHEEL_CACHE_DIR"
 
+    # pydantic-core's isolated build environment otherwise resolves the latest
+    # maturin in its range. maturin 1.17.x pulls rustix 1.1.6, whose termios
+    # code does not compile on AIX. Keep the build isolated while constraining
+    # maturin to the AIX-compatible version used by the other Rust builds.
+    BUILD_CONSTRAINTS_FILE="$BUILD_DIR/.pydantic-build-constraints.txt"
+    echo "maturin==1.16.0" > "$BUILD_CONSTRAINTS_FILE"
+
     # Throwaway pip cache: the default one may hold a wheel built by an older
     # Rust SDK, skipping the fresh build. Scraped below, then removed.
     PIP_CACHE_DIR="$BUILD_DIR/buildtmp/pip-cache-$STAGE_NAME"
@@ -153,7 +160,10 @@ else
     RUSTFLAGS="-C link-arg=-bbigtoc" \
     ARFLAGS="" \
     PIP_CACHE_DIR="$PIP_CACHE_DIR" \
-        $PIP install "pydantic==$PYDANTIC_VERSION" --no-binary pydantic-core
+        $PIP install --build-constraint "$BUILD_CONSTRAINTS_FILE" \
+            "pydantic==$PYDANTIC_VERSION" --no-binary pydantic-core
+
+    rm -f "$BUILD_CONSTRAINTS_FILE"
 
     log "pydantic-core build complete"
 

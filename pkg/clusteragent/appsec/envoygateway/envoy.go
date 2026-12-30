@@ -27,7 +27,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 )
 
 const (
@@ -280,51 +279,41 @@ func (e *envoyGatewayInjectionPattern) createEnvoyExtensionPolicy(ctx context.Co
 func (e *envoyGatewayInjectionPattern) newPolicy(namespace string) egv1a1.EnvoyExtensionPolicy {
 	backendRefs := []egv1a1.BackendRef{
 		{
-			BackendObjectReference: gwapiv1.BackendObjectReference{
-				Name:      gwapiv1.ObjectName(e.config.Processor.ServiceName),
-				Namespace: ptr.To(gwapiv1.Namespace(e.config.Processor.Namespace)),
-				Port:      ptr.To(gwapiv1.PortNumber(e.config.Processor.Port)),
-			},
+			Name:      gwapiv1.ObjectName(e.config.Processor.ServiceName),
+			Namespace: new(gwapiv1.Namespace(e.config.Processor.Namespace)),
+			Port:      new(gwapiv1.PortNumber(e.config.Processor.Port)),
 		},
 	}
 	if e.Mode() == appsecconfig.InjectionModeSidecar {
 		backendRefs = []egv1a1.BackendRef{
 			{
-				BackendObjectReference: gwapiv1.BackendObjectReference{
-					Group: ptr.To(gwapiv1.Group("gateway.envoyproxy.io")),
-					Kind:  ptr.To(gwapiv1.Kind("Backend")),
-					Name:  gwapiv1.ObjectName(extProcName),
-				},
+				Group: new(gwapiv1.Group("gateway.envoyproxy.io")),
+				Kind:  new(gwapiv1.Kind("Backend")),
+				Name:  gwapiv1.ObjectName(extProcName),
 			},
 		}
 	}
 
 	return egv1a1.EnvoyExtensionPolicy{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "gateway.envoyproxy.io/v1alpha1",
-			Kind:       "EnvoyExtensionPolicy",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        extProcName,
-			Namespace:   namespace,
-			Labels:      e.config.CommonLabels,
-			Annotations: e.config.CommonAnnotations,
-		},
+		APIVersion:  "gateway.envoyproxy.io/v1alpha1",
+		Kind:        "EnvoyExtensionPolicy",
+		Name:        extProcName,
+		Namespace:   namespace,
+		Labels:      e.config.CommonLabels,
+		Annotations: e.config.CommonAnnotations,
 		Spec: egv1a1.EnvoyExtensionPolicySpec{
 			PolicyTargetReferences: egv1a1.PolicyTargetReferences{
 				TargetSelectors: []egv1a1.TargetSelector{
 					{
 						Kind:  "Gateway",
-						Group: ptr.To(gwapiv1.Group("gateway.networking.k8s.io")),
+						Group: new(gwapiv1.Group("gateway.networking.k8s.io")),
 					},
 				},
 			},
 			ExtProc: []egv1a1.ExtProc{
 				{
-					FailOpen: ptr.To(true),
-					BackendCluster: egv1a1.BackendCluster{
-						BackendRefs: backendRefs,
-					},
+					FailOpen:    new(true),
+					BackendRefs: backendRefs,
 					ProcessingMode: &egv1a1.ExtProcProcessingMode{
 						AllowModeOverride: true,
 						Request:           &egv1a1.ProcessingModeOptions{},

@@ -57,10 +57,8 @@ func ParseV4Task(task v3or4.Task, seen map[workloadmeta.EntityID]struct{}) []wor
 	daemonARN := BuildDaemonARN(clusterName, daemonName, awsAccountID, region)
 
 	entity := &workloadmeta.ECSTask{
-		EntityID: entityID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: taskID,
-		},
+		EntityID:                entityID,
+		Name:                    taskID,
 		ClusterName:             clusterName,
 		ClusterARN:              clusterARN,
 		AWSAccountID:            awsAccountID,
@@ -153,10 +151,8 @@ func ParseV4TaskContainers(
 
 		containerEvent := &workloadmeta.Container{
 			EntityID: entityID,
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:   container.DockerName,
-				Labels: container.Labels,
-			},
+			Name:     container.DockerName,
+			Labels:   container.Labels,
 			State: workloadmeta.ContainerState{
 				Running:  container.KnownStatus == "RUNNING",
 				Status:   ContainerStatusFromKnownStatus(container.KnownStatus),

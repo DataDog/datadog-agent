@@ -164,6 +164,10 @@ runtime_security_config:
       - {{. -}}
       {{- end}}
 {{end}}
+{{if .AnomalyDetectionPerImageTag}}
+      anomaly_detection:
+        per_image_tag: true
+{{end}}
     node_eviction_timeout: {{ .SecurityProfileNodeEvictionTimeout }}
     anomaly_detection:
       enabled: {{ .EnableAnomalyDetection }}
@@ -1207,7 +1211,7 @@ type eventKeyValueFilter struct {
 //
 //nolint:unused
 func waitForProbeEvent(test *testModule, action func() error, eventType model.EventType, filters ...eventKeyValueFilter) error {
-	return test.GetProbeEvent(action, func(event *model.Event) bool {
+	return test.GetProbeEvent(test.t.Context(), action, func(event *model.Event) bool {
 		// Events forwarded solely for activity dumps are skipped by the rule engine, so they must
 		// not satisfy probe-event assertions either. Security profile v2 force-enables open/connect
 		// sampling, which would otherwise deliver approver-discarded events here and break negative checks.

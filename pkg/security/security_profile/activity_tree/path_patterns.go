@@ -821,11 +821,15 @@ func groupChildrenBySignature(children map[string]*FileNode) []signatureBucket {
 // mergeInto folds src into fn in place: unions NodeBase observations,
 // Children, MatchedRules, Open flags/mode, and keeps the more
 // authoritative GenerationType. fn.Name is left to the caller. Every node
-// dropped on the way is recorded in stats as moved to its new owner.
+// dropped on the way is recorded in stats as moved to its new owner. The image
+// tags of src and of its subtree, and the ones of fn, which the merge changes,
+// are recorded as edited.
 func (fn *FileNode) mergeInto(src *FileNode, stats *Stats) {
 	if src == nil {
 		return
 	}
+	stats.recordEditedSubtree(src)
+	stats.recordEditedNode(&fn.NodeBase)
 	stats.recordMovedNode(&src.NodeBase, &fn.NodeBase)
 	fn.absorb(&src.NodeBase)
 
@@ -900,6 +904,8 @@ func collapseBucket(children map[string]*FileNode, template string, members []st
 		sizeBefore += fileSubtreeSizeBytes(existing)
 	}
 
+	// the head is renamed with its subtree
+	stats.recordEditedSubtree(head)
 	head.Name = template
 	head.IsPattern = true
 	head.pattern = nil

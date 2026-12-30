@@ -144,7 +144,8 @@ type SBOMUsage struct {
 	// ObservedSince is when the recording of the workload started, in unix
 	// seconds.
 	ObservedSince int64 `protobuf:"varint,5,opt,name=ObservedSince,proto3" json:"ObservedSince,omitempty"`
-	// Truncated reports that the recorder reached its bound of keys.
+	// Truncated reports that the recorder left runs out, so that a file absent
+	// from Keys may have run.
 	Truncated     bool                 `protobuf:"varint,6,opt,name=Truncated,proto3" json:"Truncated,omitempty"`
 	KeyKind       uint32               `protobuf:"varint,7,opt,name=KeyKind,proto3" json:"KeyKind,omitempty"`
 	ImageID       string               `protobuf:"bytes,8,opt,name=ImageID,proto3" json:"ImageID,omitempty"`

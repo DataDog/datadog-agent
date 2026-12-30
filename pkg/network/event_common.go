@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 	"unique"
@@ -153,10 +154,8 @@ type Connections struct {
 // NewConnections create a new Connections object
 func NewConnections(buffer *ClientBuffer) *Connections {
 	return &Connections{
-		BufferedData: BufferedData{
-			Conns:  buffer.Connections(),
-			buffer: buffer,
-		},
+		Conns:  buffer.Connections(),
+		buffer: buffer,
 	}
 }
 
@@ -423,12 +422,7 @@ func (c *ConnectionStats) hasInternedTag(tag *intern.Value) bool {
 	if c == nil {
 		return false
 	}
-	for _, existing := range c.Tags {
-		if existing == tag {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.Tags, tag)
 }
 
 func (c *ConnectionStats) addInternedTag(tag *intern.Value) {

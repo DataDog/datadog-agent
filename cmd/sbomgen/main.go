@@ -24,6 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log/slog"
 	"github.com/DataDog/datadog-agent/pkg/util/log/slog/formatters"
 	"github.com/DataDog/datadog-agent/pkg/util/log/slog/handlers"
+	xos "github.com/aquasecurity/trivy/pkg/x/os"
 	"github.com/spf13/cobra"
 )
 
@@ -129,6 +130,12 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Error: error closing:", cerr)
 			err = errors.Join(err, cerr)
 		}
+	}
+	// Trivy writes the temporary files of the scan to a directory of the
+	// process and leaves its removal to the caller.
+	if cerr := xos.Cleanup(); cerr != nil {
+		fmt.Fprintln(os.Stderr, "Error: error removing the temporary files:", cerr)
+		err = errors.Join(err, cerr)
 	}
 	if err != nil {
 		os.Exit(1)

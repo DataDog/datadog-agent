@@ -32,12 +32,15 @@ import (
 	admisconfig "github.com/DataDog/datadog-agent/comp/healthplatform/issues/ad-misconfiguration"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/admissionprobe"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/docker"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment/sysprobedata"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpupodresources"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidconfig"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidsysprobeconfig"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missedbytes"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missingclcrunners"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/rofspermissions"
+	remotehealthdef "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/def"
+	remotehealthfx "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/fx"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
 	runnerfx "github.com/DataDog/datadog-agent/comp/healthplatform/runner/fx"
 	schedulerdef "github.com/DataDog/datadog-agent/comp/healthplatform/scheduler/def"
@@ -76,6 +79,7 @@ func Bundle(options ...Option) fxutil.BundleOptions {
 	return fxutil.Bundle(
 		admissionprobe.Module(),
 		docker.Module(),
+		sysprobedata.Module(),
 		gpupodresources.Module(),
 		invalidconfig.Module(),
 		invalidsysprobeconfig.Module(),
@@ -84,6 +88,7 @@ func Bundle(options ...Option) fxutil.BundleOptions {
 		rofspermissions.Module(),
 		fx.Provide(newSelfIdent),
 		registryfx.Module(),
+		remotehealthfx.Module(),
 		runnerfx.Module(),
 		schedulerfx.Module(),
 		forwarderfx.Module(),
@@ -128,6 +133,7 @@ func bootstrapBuiltInHealthChecks(
 	scheduler schedulerdef.Component,
 	store storedef.Component,
 	_ egressdef.Component,
+	_ remotehealthdef.Component,
 	lc fx.Lifecycle,
 ) {
 	if !cfg.GetBool("health_platform.enabled") {

@@ -428,7 +428,7 @@ func TestSockDiagMatchesProcNet(t *testing.T) {
 	// allow a few attempts to get a consistent pair.
 	var sd map[string]portlist.TCPListener
 	var diff string
-	for attempt := 0; attempt < 5; attempt++ {
+	for range 5 {
 		pf := procNetListenInodes(t)
 		sd = dumpByInode(t)
 		if diff = setDiff(pf, sd); diff == "" {
@@ -458,7 +458,7 @@ func TestSockDiagMatchesProcNet(t *testing.T) {
 	for _, includeLocalhost := range []bool{true, false} {
 		t.Run(fmt.Sprintf("includeLocalhost=%v", includeLocalhost), func(t *testing.T) {
 			var pfList, sdList []string
-			for attempt := 0; attempt < 5; attempt++ {
+			for range 5 {
 				pfList = pollList(t, includeLocalhost, false)
 				sdList = pollList(t, includeLocalhost, true)
 				if slices.Equal(pfList, sdList) {
@@ -648,7 +648,7 @@ func TestSockDiagLatch(t *testing.T) {
 				return nil, tc.err
 			}
 			const polls = 3
-			for i := 0; i < polls; i++ {
+			for range polls {
 				if _, err := TCPListeners(); err == nil {
 					t.Fatal("expected an error")
 				}
@@ -678,7 +678,7 @@ func TestSockDiagRequiresTCPDiag(t *testing.T) {
 		calls++
 		return nil, nil
 	}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		if _, err := TCPListeners(); err != errNoTCPDiag {
 			t.Fatalf("err = %v, want errNoTCPDiag", err)
 		}
@@ -707,16 +707,14 @@ func TestSockDiagLatchConcurrent(t *testing.T) {
 		return nil, fmt.Errorf("sock_diag request: %w", unix.ENOENT)
 	}
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 5; j++ {
+	for range 8 {
+		wg.Go(func() {
+			for range 5 {
 				if _, err := TCPListeners(); err == nil {
 					t.Error("expected an error")
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if !sockDiagOff.Load() {
@@ -808,7 +806,7 @@ func openConns(n int) (fds []int, err error) {
 		}
 		fds = append(fds, ls[i].fd)
 	}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		c, s, err := connectPair(ls[i%listeners], lo4)
 		if err != nil {
 			return fds, fmt.Errorf("connection %d: %w", i, err)

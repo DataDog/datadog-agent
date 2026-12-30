@@ -161,6 +161,7 @@ type getStackParams struct {
 	UpTimeout          time.Duration
 	DestroyTimeout     time.Duration
 	CancelTimeout      time.Duration
+	NoReCreate         bool
 }
 
 // GetStackOption is a function that sets a parameter for GetStack function
@@ -212,6 +213,15 @@ func WithDestroyTimeout(destroyTimeout time.Duration) GetStackOption {
 func WithCancelTimeout(cancelTimeout time.Duration) GetStackOption {
 	return func(p *getStackParams) {
 		p.CancelTimeout = cancelTimeout
+	}
+}
+
+// WithoutReCreate makes a failed stack up never destroy and recreate the stack, even on errors
+// whose retry strategy is ReCreate: the error is returned instead. Use it when the stack resources
+// are already in use and must not be replaced, e.g. when updating an environment tests depend on.
+func WithoutReCreate() GetStackOption {
+	return func(p *getStackParams) {
+		p.NoReCreate = true
 	}
 }
 
@@ -546,6 +556,10 @@ func (sm *StackManager) getStack(ctx context.Context, name string, deployFunc pu
 		retryStrategy, changedOpts := sm.GetRetryStrategyFrom(upError, upCount)
 		if ctx.Err() != nil {
 			fmt.Fprintf(logger, "Not retrying stack up, as %v\n", context.Cause(ctx))
+			retryStrategy = NoRetry
+		}
+		if retryStrategy == ReCreate && params.NoReCreate {
+			fmt.Fprint(logger, "Not recreating stack on error during stack up, as its resources are in use\n")
 			retryStrategy = NoRetry
 		}
 		sendEventToDatadog(params.DatadogEventSender, fmt.Sprintf("[E2E] Stack %s : error on Pulumi stack up", name), upError.Error(), []string{"operation:up", "result:fail", fmt.Sprintf("retry:%s", retryStrategy), "stack:" + stack.Name(), fmt.Sprintf("retries:%d", upCount)})

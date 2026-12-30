@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
@@ -52,11 +51,10 @@ func TestModelHandlers(t *testing.T) {
 
 	cfg := config.NewDefaultOrchestratorConfig([]string{"extra:tag"})
 	cfg.KubeClusterName = "cluster"
-	ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+	ctx := &processors.K8sProcessorContext{
 		Cfg: cfg, ClusterID: "cluster-id", MsgGroupID: 3, CollectorTags: []string{"kube_api_version:apps/v1"},
-		CollectorGroup: "apps", CollectorName: "deployments", Kind: "Deployment",
-	}}
-	deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "name", Namespace: "default"}}
+		CollectorGroup: "apps", CollectorName: "deployments", Kind: "Deployment"}
+	deployment := &appsv1.Deployment{Name: "name", Namespace: "default"}
 	deployment.Spec.Template.Spec.Containers = []corev1.Container{{Name: "app", Env: []corev1.EnvVar{{Name: "DB_PASSWORD", Value: "secret"}}}}
 	envValue := func() string { return deployment.Spec.Template.Spec.Containers[0].Env[0].Value }
 

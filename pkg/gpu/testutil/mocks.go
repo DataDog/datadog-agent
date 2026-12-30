@@ -45,10 +45,8 @@ func GetWorkloadMetaMockWithDefaultGPUs(t testing.TB) workloadmetamock.Mock {
 	wmeta := GetWorkloadMetaMock(t)
 	for _, uuid := range GPUUUIDs {
 		wmeta.Set(&workloadmeta.GPU{
-			EntityID: workloadmeta.EntityID{
-				ID:   uuid,
-				Kind: workloadmeta.KindGPU,
-			},
+			ID:   uuid,
+			Kind: workloadmeta.KindGPU,
 		})
 	}
 	return wmeta

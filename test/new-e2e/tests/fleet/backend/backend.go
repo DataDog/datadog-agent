@@ -230,12 +230,10 @@ func getCatalog(t *testing.T, upgradeHistory bool) (*Catalog, error) {
 			return nil, err
 		}
 		catalog.packages = append(catalog.packages, catalogEntry{
-			PackageEntry: daemon.PackageEntry{
-				Package: "datadog-agent",
-				Version: version,
-				URL:     source.pkg.URL(),
-			},
-			branch: source.branch,
+			Package: "datadog-agent",
+			Version: version,
+			URL:     source.pkg.URL(),
+			branch:  source.branch,
 		})
 	}
 	sort.Slice(catalog.packages, func(i, j int) bool {

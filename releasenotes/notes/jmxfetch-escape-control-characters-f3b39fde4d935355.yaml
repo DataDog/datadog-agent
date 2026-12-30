@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Control characters in Agent log messages, such as terminal escape
+    sequences and carriage returns, and bidirectional formatting characters
+    are now written as ``\uXXXX`` escapes in log files, console and syslog
+    output. This includes JMXFetch output and the output of the ``agent jmx``
+    and ``agent check`` commands for JMX checks. Tabs, newlines and carriage
+    returns that end a line are kept.

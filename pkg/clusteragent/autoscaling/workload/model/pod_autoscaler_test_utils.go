@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
@@ -80,11 +79,9 @@ func (f FakePodAutoscalerInternal) Build() PodAutoscalerInternal {
 	upstreamCR := f.UpstreamCR
 	if upstreamCR == nil && f.Spec != nil {
 		upstreamCR = &datadoghq.DatadogPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: f.Namespace,
-				Name:      f.Name,
-			},
-			Spec: *f.Spec,
+			Namespace: f.Namespace,
+			Name:      f.Name,
+			Spec:      *f.Spec,
 		}
 	}
 
@@ -93,10 +90,8 @@ func (f FakePodAutoscalerInternal) Build() PodAutoscalerInternal {
 	if f.PreviewAnnotationKey != "" {
 		if upstreamCR == nil {
 			upstreamCR = &datadoghq.DatadogPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: f.Namespace,
-					Name:      f.Name,
-				},
+				Namespace: f.Namespace,
+				Name:      f.Name,
 			}
 		}
 		if upstreamCR.Annotations == nil {

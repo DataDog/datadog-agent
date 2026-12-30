@@ -9,7 +9,6 @@ import (
 	"maps"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 )
 
@@ -51,7 +50,7 @@ func WithInstancetype(instanceType string) VMOption {
 // Version defaults to latest
 func WithOSArch(osDesc os.Descriptor, arch os.Architecture) VMOption {
 	return func(p *vmArgs) error {
-		p.osInfo = utils.Pointer(osDesc.WithArch(arch))
+		p.osInfo = new(osDesc.WithArch(arch))
 		return nil
 	}
 }

@@ -339,14 +339,12 @@ func connectToHost(ctx context.Context, ipAddress string, auth ncmconfig.AuthCre
 		return nil, err
 	}
 	sshConfig := &ssh.ClientConfig{
-		User:            auth.Username,
-		Auth:            methods,
-		HostKeyCallback: callback,
-		Timeout:         auth.SSH.Timeout,
-		Config: ssh.Config{
-			Ciphers:      auth.SSH.Ciphers,
-			KeyExchanges: auth.SSH.KeyExchanges,
-		},
+		User:              auth.Username,
+		Auth:              methods,
+		HostKeyCallback:   callback,
+		Timeout:           auth.SSH.Timeout,
+		Ciphers:           auth.SSH.Ciphers,
+		KeyExchanges:      auth.SSH.KeyExchanges,
 		HostKeyAlgorithms: auth.SSH.HostKeyAlgorithms,
 	}
 

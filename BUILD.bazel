@@ -51,6 +51,11 @@ exports_files(glob(
     allow_empty = True,
 ))
 
+exports_files(
+    [".golangci.yml"],
+    visibility = ["//internal/tools/depguard:__pkg__"],
+)
+
 exports_files([
     "go.mod",
     "LICENSE",
@@ -158,7 +163,6 @@ alias(
 # bazel run //:go_work_tidy -- -x
 go_shim(
     name = "go_work_tidy",
-    go = "@go_fast",  #TODO(agent-build): drop when golang/go#77889 is addressed
     tool = "//bazel/rules/go_work_tidy",
 )
 
