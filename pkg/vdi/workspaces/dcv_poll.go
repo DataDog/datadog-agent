@@ -339,9 +339,13 @@ func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycl
 	if st.Connections == nil {
 		st.Connections = make(map[string]dcvConnection)
 	}
-	windowsSessionUID := c.WindowsSessionUID
-	if connected {
-		windowsSessionUID = t.linkedWindowsSession(rec.DCVSessionID)
+	var windowsSessionUID string
+	// Personal reuses console, and its binding does not identify individual connections.
+	if rec.DCVSessionID != "console" {
+		windowsSessionUID = c.WindowsSessionUID
+		if connected {
+			windowsSessionUID = t.linkedWindowsSession(rec.DCVSessionID)
+		}
 	}
 	st.Seq++
 	st.Connections[connectionUID] = dcvConnection{Connected: connected, Seq: st.Seq, WindowsSessionUID: windowsSessionUID}

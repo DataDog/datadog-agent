@@ -418,7 +418,44 @@ func TestDCVDoesNotLinkStaleRotationRecords(t *testing.T) {
 	require.Len(t, events, 1)
 }
 
-func TestDCVPersonalDisconnectKeepsOriginalWindowsLifetime(t *testing.T) {
+func TestDCVPersonalConnectionDoesNotUsePriorWindowsLifetime(t *testing.T) {
+	tracker := newTracker(t, "", fixtureBoot)
+	started := applyAll(t, tracker, fixtures(t)[0])[0]
+	log := &fixtureDCVLog{file: "fixture-log"}
+	var events []lifecycleevents.Event
+	enqueue := func(ev lifecycleevents.Event) error {
+		events = append(events, ev)
+		return nil
+	}
+	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+	log.add(strings.Replace(dcvBindingLine, dcvSession, "console", 1))
+	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+	require.Len(t, events, 1)
+	require.Equal(t, started.SessionUID, events[0].SessionUID)
+	require.Equal(t, lifecycleevents.ActionDCVLinked, events[0].Action)
+
+	// The next user's connection arrives before Event Log and the new DCV binding.
+	tracker.now = func() time.Time { return fixtureBoot.Add(5 * time.Minute) }
+	log.add(dcvPersonalConnect)
+	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+	require.Len(t, events, 2)
+	require.Equal(t, "connection.connected", events[1].EventType)
+	require.Empty(t, events[1].WindowsSessionUID)
+
+	connectionUID := events[1].ConnectionUID
+	connection := tracker.state.DCV.Connections[connectionUID]
+	connection.WindowsSessionUID = started.SessionUID
+	tracker.state.DCV.Connections[connectionUID] = connection
+	tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+	log.add(dcvPersonalDisconnect)
+	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+	require.Len(t, events, 3)
+	require.Equal(t, "connection.disconnected", events[2].EventType)
+	require.Equal(t, connectionUID, events[2].ConnectionUID)
+	require.Empty(t, events[2].WindowsSessionUID)
+}
+
+func TestDCVDisconnectKeepsOriginalWindowsLifetime(t *testing.T) {
 	tracker := newTracker(t, "", fixtureBoot)
 	now := fixtureBoot.Add(time.Minute)
 	tracker.now = func() time.Time { return now }
@@ -431,8 +468,7 @@ func TestDCVPersonalDisconnectKeepsOriginalWindowsLifetime(t *testing.T) {
 		return nil
 	}
 	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
-	binding := strings.Replace(dcvBindingLine, dcvSession, "console", 1)
-	log.add(binding, dcvPersonalConnect)
+	log.add(dcvBindingLine, dcvOldConnect)
 	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 	require.Len(t, events, 2)
 	require.Equal(t, first.SessionUID, events[1].WindowsSessionUID)
@@ -444,14 +480,14 @@ func TestDCVPersonalDisconnectKeepsOriginalWindowsLifetime(t *testing.T) {
 	start.OccurredAt = now.Add(-10 * time.Second).UnixMilli()
 	start.Account.Name = "fixture-next-user"
 	second := applyAll(t, tracker, start)[0]
-	log.add(strings.Replace(binding, dcvBindingTime, now.Add(-time.Second).In(time.Local).Format(dcvLogTimeLayout), 1), dcvPersonalReconnect)
+	log.add(strings.Replace(dcvBindingLine, dcvBindingTime, now.Add(-time.Second).In(time.Local).Format(dcvLogTimeLayout), 1), dcvNewConnect)
 	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 	require.Len(t, events, 4)
 	require.Equal(t, second.SessionUID, events[3].WindowsSessionUID)
 
 	tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
 	tracker.now = func() time.Time { return now }
-	log.add(dcvPersonalDisconnect, strings.Replace(dcvPersonalDisconnect, "Client 260 ", "Client 261 ", 1))
+	log.add(dcvOldDisconnect, strings.Replace(dcvOldDisconnect, "Client 3 ", "Client 4 ", 1))
 	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 	require.Len(t, events, 6)
 	require.Equal(t, events[1].ConnectionUID, events[4].ConnectionUID)

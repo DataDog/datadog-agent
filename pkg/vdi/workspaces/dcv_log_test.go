@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/stretchr/testify/require"
 )
@@ -126,6 +127,36 @@ func TestParseDCVServerLogLineRejects(t *testing.T) {
 			rec, err := ParseDCVServerLogLine([]byte(tc.line))
 			require.ErrorIs(t, err, tc.want)
 			require.Equal(t, DCVRecord{}, rec)
+		})
+	}
+}
+
+func TestParseDCVLinkRejectsDSTGapAndOverlap(t *testing.T) {
+	location, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	_, msg, found := strings.Cut(dcvBindingLine, "agentlauncher - ")
+	require.True(t, found)
+	for _, tc := range []struct {
+		name string
+		wall string
+		utc  string
+	}{
+		{"spring gap", "2026-03-08 02:30:00,125000", ""},
+		{"fall overlap", "2026-11-01 01:30:00,125000", ""},
+		{"before overlap", "2026-11-01 00:59:59,125000", "2026-11-01T04:59:59.125Z"},
+		{"after overlap", "2026-11-01 02:00:00,125000", "2026-11-01T07:00:00.125Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, err := parseDCVLink(tc.wall, msg, location)
+			if tc.utc == "" {
+				require.ErrorIs(t, err, errInvalidDCVRecord)
+				require.Zero(t, rec)
+				return
+			}
+			require.NoError(t, err)
+			want, err := time.Parse(time.RFC3339Nano, tc.utc)
+			require.NoError(t, err)
+			require.Equal(t, want.UnixMilli(), rec.BindingAt)
 		})
 	}
 }

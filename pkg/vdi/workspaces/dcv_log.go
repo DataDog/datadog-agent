@@ -78,7 +78,7 @@ func ParseDCVServerLogLine(line []byte) (DCVRecord, error) {
 	case level == "INFO" && logger == "session-manager" && dcvClientPrefix.MatchString(msg):
 		return parseDCVClient(at, msg)
 	case level == "INFO" && logger == "agentlauncher" && strings.HasPrefix(msg, "Agent of session '"):
-		return parseDCVLink(at, msg)
+		return parseDCVLink(at, msg, time.Local)
 	}
 	return DCVRecord{}, ErrIgnoredDCVRecord
 }
@@ -108,7 +108,7 @@ func parseDCVClient(at, msg string) (DCVRecord, error) {
 	return DCVRecord{Kind: kind, Time: at, DCVSessionID: m[2], ConnectionID: id, ConnectionKey: uid("", m[3])}, nil
 }
 
-func parseDCVLink(at, msg string) (DCVRecord, error) {
+func parseDCVLink(at, msg string, loc *time.Location) (DCVRecord, error) {
 	m := dcvBinding.FindStringSubmatch(msg)
 	if m == nil {
 		return DCVRecord{}, errInvalidDCVRecord
@@ -124,9 +124,24 @@ func parseDCVLink(at, msg string) (DCVRecord, error) {
 		return DCVRecord{}, ErrIgnoredDCVRecord
 	}
 	// DCV and the Agent share the host's local clock. Pilot log clock format is unverified.
-	binding, err := time.ParseInLocation(dcvLogTimeLayout, at, time.Local)
-	if err != nil || (lifecycleevents.DCV{SessionID: m[1]}).ValidateSessionID() != nil {
+	binding, err := time.ParseInLocation(dcvLogTimeLayout, at, loc)
+	if err != nil || binding.Format(dcvLogTimeLayout) != at || (lifecycleevents.DCV{SessionID: m[1]}).ValidateSessionID() != nil {
 		return DCVRecord{}, errInvalidDCVRecord
+	}
+	// An offset decrease repeats wall times on both sides of the transition.
+	start, end := binding.ZoneBounds()
+	_, offset := binding.Zone()
+	if !start.IsZero() {
+		_, before := start.Add(-time.Second).Zone()
+		if binding.Sub(start) < time.Duration(before-offset)*time.Second {
+			return DCVRecord{}, errInvalidDCVRecord
+		}
+	}
+	if !end.IsZero() {
+		_, after := end.Zone()
+		if end.Sub(binding) <= time.Duration(offset-after)*time.Second {
+			return DCVRecord{}, errInvalidDCVRecord
+		}
 	}
 	return DCVRecord{Kind: DCVLinked, Time: at, DCVSessionID: m[1], WindowsSessionID: uint32(id), BindingAt: binding.UnixMilli()}, nil
 }
