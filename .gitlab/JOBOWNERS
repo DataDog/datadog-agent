@@ -122,6 +122,7 @@ dev_master*                            @Datadog/agent-delivery
 dev_nightly*                           @Datadog/agent-delivery
 dev_branch-host-profiler-standalone    @DataDog/profiling-full-host
 dev_deploy-host-profiler-devtest       @DataDog/profiling-full-host
+start_host_profiler_devtest            @DataDog/profiling-full-host
 qa_agent*                              @DataDog/agent-devx
 qa_ot_agent*                           @DataDog/agent-devx
 qa_cws_instrumentation*                @DataDog/agent-devx
@@ -140,6 +141,7 @@ deploy_agent*                          @DataDog/agent-delivery
 deploy_host_profiler_to_reliability_env_*  @DataDog/profiling-full-host
 deploy_installer*                      @DataDog/agent-delivery
 deploy_ddot_oci*                       @DataDog/agent-delivery
+sign_*_oci                             @DataDog/agent-delivery
 deploy_packages*                       @DataDog/agent-delivery
 deploy_macos_install_script            @DataDog/agent-delivery
 deploy_staging*                        @DataDog/agent-delivery
