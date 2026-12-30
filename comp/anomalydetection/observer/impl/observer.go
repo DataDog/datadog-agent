@@ -499,6 +499,9 @@ func readStablePipelineConfig(cfg config.Component) (*StablePipelineConfig, erro
 		}
 		if cfg.IsConfigured(gatePrefix + "ttl") {
 			gateCfg.TTL = cfg.GetInt(gatePrefix + "ttl")
+			if gateCfg.TTL < 1 {
+				return nil, fmt.Errorf("calm_series_gate.ttl must be >= 1, got %d", gateCfg.TTL)
+			}
 		}
 		if cfg.IsConfigured(gatePrefix + "mad_multiplier") {
 			gateCfg.MADMultiplier = cfg.GetFloat64(gatePrefix + "mad_multiplier")

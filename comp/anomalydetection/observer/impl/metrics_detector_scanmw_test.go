@@ -624,3 +624,30 @@ func TestScanMWDetector_CalmGate_ConstantAndNoisyAndLifecycle(t *testing.T) {
 	require.Len(t, replayAnomalies, 1)
 	assert.Equal(t, noisyAnomalies[0].Timestamp, replayAnomalies[0].Timestamp)
 }
+
+func TestScanMWDetector_CalmGate_MinPointsBelowDoubleMinSegment(t *testing.T) {
+	// MinPoints=20 < 2*MinSegment=24 must not panic or read stale workspace bounds.
+	cfg := DefaultScanMWConfig()
+	cfg.MinPoints = 20
+	cfg.MinSegment = 12
+
+	for _, enabled := range []bool{true, false} {
+		det := NewScanMWDetector(cfg)
+		gateCfg := DefaultCalmSeriesGateConfig()
+		gateCfg.Enabled = &enabled
+		det.calmGate = NewCalmSeriesGate(gateCfg, 0.05, det.config.MinSegment)
+
+		storage := newTimeSeriesStorage()
+		var smallRef observer.SeriesRef
+		for ts := int64(1); ts <= 30; ts++ {
+			storage.Add("ns", "large.series", 100.0, ts, nil)
+		}
+		for ts := int64(1); ts <= 21; ts++ {
+			smallRef = storage.Add("ns", "small.series", 50.0, ts, nil).Ref
+		}
+		require.NotPanics(t, func() {
+			det.Detect(storage, 20, observer.DetectionFilter{})
+		})
+		assert.False(t, det.calmGate.IsSleeping(smallRef))
+	}
+}

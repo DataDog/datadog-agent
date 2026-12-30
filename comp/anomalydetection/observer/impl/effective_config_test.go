@@ -501,6 +501,16 @@ anomaly_detection:
 `)
 	_, err = readStablePipelineConfig(badCfg)
 	require.Error(t, err)
+
+	zeroTTLCfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  metric_pipeline:
+    stable:
+      calm_series_gate:
+        ttl: 0
+`)
+	_, err = readStablePipelineConfig(zeroTTLCfg)
+	require.Error(t, err)
 }
 
 func TestLinearPipelineEffectiveConfigRoundTrip(t *testing.T) {

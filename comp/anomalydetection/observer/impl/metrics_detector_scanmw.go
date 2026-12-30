@@ -255,10 +255,7 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 			anomaly.SourceRef = &seriesRef
 			allAnomalies = append(allAnomalies, anomaly)
 			state.segmentStartTime = d.scanBuf[changeIdx].Timestamp - 1
-			if d.calmGate != nil {
-				d.calmGate.Wake(ref)
-			}
-		} else if d.calmGate != nil {
+		} else if d.calmGate.IsEnabled() && d.config.MinSegment > 0 && d.config.MinSegment <= len(d.scanBuf)/2 {
 			if bounds, ok := d.calmGate.computeBounds(d.workspace.indexed[:len(d.scanBuf)], d.workspace.values[:len(d.scanBuf)], bestZAbs); ok {
 				d.calmGate.PutToSleep(ref, bounds, d.scanBuf[len(d.scanBuf)-1].Timestamp)
 			}

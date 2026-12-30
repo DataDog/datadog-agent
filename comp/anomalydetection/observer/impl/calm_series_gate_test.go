@@ -249,6 +249,7 @@ func TestCalmSeriesGateLifecycleAndCheckSleeping(t *testing.T) {
 	assert.True(t, gate.IsSleeping(refC))
 	gate.Reset()
 	assert.False(t, gate.IsSleeping(refC))
+	assert.Equal(t, calmGateTelemetrySnapshot{}, gate.drainTelemetry())
 }
 
 type fallbackOnlyStorageReader struct {

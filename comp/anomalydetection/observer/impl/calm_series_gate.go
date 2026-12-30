@@ -339,6 +339,12 @@ func (gate *CalmSeriesGate) Reset() {
 	clear(gate.sleeping)
 	gate.entries = gate.entries[:0]
 	gate.sleepingGauge.Store(0)
+	gate.skippedUpdates.Store(0)
+	gate.entriesConst.Store(0)
+	gate.entriesRelBox.Store(0)
+	gate.entriesMAD.Store(0)
+	gate.wakeupsBound.Store(0)
+	gate.wakeupsTTL.Store(0)
 }
 
 // CheckSleeping advances sleep checks up to dataTime and wakes series that breach bounds or TTL.
