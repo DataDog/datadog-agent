@@ -39,10 +39,20 @@ namespace Datadog.CustomActions.Rollback
                 session.Log($"Staging directory \"{StagingPath}\" not found, skipping restore.");
                 return;
             }
+            var stagingWrapper = Path.GetDirectoryName(StagingPath);
             if (Directory.Exists(OriginalPath))
             {
-                session.Log($"Target directory \"{OriginalPath}\" already exists, deleting before restore.");
-                Directory.Delete(OriginalPath, true);
+                // A partial replacement (e.g. from a failed repair) occupies the name. Rename it into the
+                // staging wrapper rather than deleting it: a rename is all-or-nothing and can be retried
+                // like the restore itself. The commit sweep of a later transaction deletes it.
+                var aside = Path.Combine(stagingWrapper ?? Path.GetDirectoryName(OriginalPath),
+                    $"{Path.GetFileName(OriginalPath)}.partial-{Guid.NewGuid():N}");
+                session.Log($"Target directory \"{OriginalPath}\" already exists, moving it to \"{aside}\" before restore.");
+                if (!PythonDistributionCustomAction.MoveDirectoryWithRetry(
+                        session, OriginalPath, aside, Path.GetFileName(OriginalPath), RestoreRetryTimeout))
+                {
+                    throw new IOException($"Could not move \"{OriginalPath}\" out of the way to restore \"{StagingPath}\": directory still in use after {RestoreRetryTimeout.TotalSeconds:F0}s");
+                }
             }
 
             var parent = Path.GetDirectoryName(OriginalPath);
@@ -58,8 +68,7 @@ namespace Datadog.CustomActions.Rollback
                 throw new IOException($"Could not restore \"{StagingPath}\" to \"{OriginalPath}\": directory still in use after {RestoreRetryTimeout.TotalSeconds:F0}s");
             }
 
-            // Clean up the now-empty staging wrapper folder (e.g. .dd-remove-<guid>).
-            var stagingWrapper = Path.GetDirectoryName(StagingPath);
+            // Clean up the staging wrapper folder (e.g. .dd-remove-<guid>) if it is now empty.
             if (!string.IsNullOrEmpty(stagingWrapper) &&
                 Directory.Exists(stagingWrapper) &&
                 Path.GetFileName(stagingWrapper).StartsWith(PythonDistributionCustomAction.StagingDirPrefix, StringComparison.OrdinalIgnoreCase))

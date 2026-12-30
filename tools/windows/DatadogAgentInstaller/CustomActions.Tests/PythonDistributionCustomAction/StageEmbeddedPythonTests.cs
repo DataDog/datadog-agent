@@ -115,15 +115,10 @@ namespace CustomActions.Tests.PythonDistributionCustomAction
             CreateSut().StageEmbeddedPython(TimeSpan.FromSeconds(2)).Should().Be(ActionResult.Success);
             Directory.Exists(embedded3).Should().BeFalse();
 
-            // Simulate partial/new embedded3 left behind by a failed repair before rollback
-            Directory.CreateDirectory(embedded3);
-            File.WriteAllText(Path.Combine(embedded3, "partial.txt"), "new");
-
             CreateSut().StageEmbeddedPythonRollback().Should().Be(ActionResult.Success);
 
             Directory.Exists(embedded3).Should().BeTrue();
             File.ReadAllText(Path.Combine(embedded3, "marker.txt")).Should().Be("original");
-            File.Exists(Path.Combine(embedded3, "partial.txt")).Should().BeFalse();
             Directory.GetDirectories(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}*").Should().BeEmpty();
         }
 
@@ -209,6 +204,47 @@ namespace CustomActions.Tests.PythonDistributionCustomAction
 
             File.ReadAllText(Path.Combine(embedded3, "marker.txt")).Should().Be("original");
             Directory.GetDirectories(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}*").Should().BeEmpty();
+        }
+
+        [Fact]
+        public void Rollback_WhenLockedPartialReplacementExists_MovesItAsideAndRestores()
+        {
+            var embedded3 = CreateEmbeddedDir("embedded3", "marker.txt", "original");
+            CreateSut().StageEmbeddedPython(TimeSpan.FromSeconds(2)).Should().Be(ActionResult.Success);
+
+            // Simulate a partial embedded3 left by a failed repair, with a briefly locked file.
+            var partial = CreateEmbeddedDir("embedded3", "partial.txt", "partial");
+            var partialFile = Path.Combine(partial, "partial.txt");
+
+            var previous = Datadog.CustomActions.Rollback.DirectoryMoveRollbackData.RestoreRetryTimeout;
+            Datadog.CustomActions.Rollback.DirectoryMoveRollbackData.RestoreRetryTimeout = TimeSpan.FromSeconds(10);
+            try
+            {
+                var handle = new FileStream(partialFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(2500);
+                    handle.Dispose();
+                });
+
+                CreateSut().StageEmbeddedPythonRollback().Should().Be(ActionResult.Success);
+            }
+            finally
+            {
+                Datadog.CustomActions.Rollback.DirectoryMoveRollbackData.RestoreRetryTimeout = previous;
+            }
+
+            File.ReadAllText(Path.Combine(embedded3, "marker.txt")).Should().Be("original");
+            File.Exists(Path.Combine(embedded3, "partial.txt")).Should().BeFalse();
+
+            // The partial copy is left in a staging folder for the next commit sweep.
+            var wrappers = Directory.GetDirectories(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}*");
+            wrappers.Should().ContainSingle();
+            Directory.GetFiles(wrappers.Single(), "partial.txt", SearchOption.AllDirectories).Should().ContainSingle();
+
+            Datadog.CustomActions.PythonDistributionCustomAction.DeleteStagedEmbeddedPython(_session.Object);
+            Directory.GetDirectories(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}*").Should().BeEmpty();
+            Directory.Exists(embedded3).Should().BeTrue();
         }
 
         [Fact]
