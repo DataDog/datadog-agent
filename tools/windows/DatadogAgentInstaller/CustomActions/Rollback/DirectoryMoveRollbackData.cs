@@ -71,7 +71,7 @@ namespace Datadog.CustomActions.Rollback
             // Clean up the staging wrapper folder (e.g. .dd-remove-<guid>) if it is now empty.
             if (!string.IsNullOrEmpty(stagingWrapper) &&
                 Directory.Exists(stagingWrapper) &&
-                Path.GetFileName(stagingWrapper).StartsWith(PythonDistributionCustomAction.StagingDirPrefix, StringComparison.OrdinalIgnoreCase))
+                PythonDistributionCustomAction.IsStagingDirectoryName(Path.GetFileName(stagingWrapper)))
             {
                 try
                 {

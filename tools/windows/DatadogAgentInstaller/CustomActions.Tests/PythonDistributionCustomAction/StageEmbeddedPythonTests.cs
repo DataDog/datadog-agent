@@ -250,16 +250,43 @@ namespace CustomActions.Tests.PythonDistributionCustomAction
         [Fact]
         public void DeleteStagedEmbeddedPython_RemovesStaleStagingDirsOnly()
         {
-            var stale = Path.Combine(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}stale123");
+            var stale = Path.Combine(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}{Guid.NewGuid():N}");
             Directory.CreateDirectory(stale);
             File.WriteAllText(Path.Combine(stale, "old.txt"), "x");
+            var unrelated = Path.Combine(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}backup");
+            Directory.CreateDirectory(unrelated);
+            File.WriteAllText(Path.Combine(unrelated, "keep.txt"), "y");
             var keep = CreateEmbeddedDir("embedded3");
 
             Datadog.CustomActions.PythonDistributionCustomAction.DeleteStagedEmbeddedPython(_session.Object)
                 .Should().Be(ActionResult.Success);
 
             Directory.Exists(stale).Should().BeFalse();
+            Directory.Exists(unrelated).Should().BeTrue();
             Directory.Exists(keep).Should().BeTrue();
+        }
+
+        [Fact]
+        public void DeleteStagedEmbeddedPython_DeletesPathsExceedingMaxPath()
+        {
+            var embedded3 = CreateEmbeddedDir("embedded3");
+            var deepDir = Path.Combine(
+                embedded3,
+                "Lib", "site-packages",
+                new string('a', 60),
+                new string('b', 60),
+                new string('c', 60));
+            var extendedDeepDir = @"\\?\" + Path.GetFullPath(deepDir);
+            Directory.CreateDirectory(extendedDeepDir);
+            var deepFile = Path.Combine(extendedDeepDir, "wheels-builder.6b1e80c4.link");
+            File.WriteAllText(deepFile, "deep");
+            deepFile.Length.Should().BeGreaterThan(260);
+
+            CreateSut().StageEmbeddedPython(TimeSpan.FromSeconds(2)).Should().Be(ActionResult.Success);
+            Datadog.CustomActions.PythonDistributionCustomAction.DeleteStagedEmbeddedPython(_session.Object)
+                .Should().Be(ActionResult.Success);
+
+            Directory.Exists(_projectLocation).Should().BeFalse();
         }
 
         [Fact]

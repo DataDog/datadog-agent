@@ -7,7 +7,9 @@ package installtest
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
@@ -101,8 +103,18 @@ func (s *testInstallCrossVolumeSuite) TestInstallCrossVolume() {
 	s.Run("uninstall rollback restores embedded3 on alternate volume", func() {
 		productCode, err := windowsAgent.GetDatadogAgentProductCode(vm)
 		s.Require().NoError(err)
-		err = windowsCommon.UninstallMSI(vm, productCode, "WIXFAILWHENDEFERRED=1", filepath.Join(s.SessionOutputDir(), "uninstall-rollback.log"))
+		logFile := filepath.Join(s.SessionOutputDir(), "uninstall-rollback.log")
+		err = windowsCommon.UninstallMSI(vm, productCode, "WIXFAILWHENDEFERRED=1", logFile)
 		s.Require().Error(err, "expected uninstall with WIXFAILWHENDEFERRED=1 to fail and roll back")
+
+		logBytes, err := os.ReadFile(logFile)
+		s.Require().NoError(err)
+		logBytes, err = windowsCommon.ConvertUTF16ToUTF8(logBytes)
+		s.Require().NoError(err)
+		logText := string(logBytes)
+		s.Require().True(strings.Contains(logText, "FailWhenDeferred"), "expected injected deferred failure to be reached")
+		s.Require().True(strings.Contains(logText, "StageEmbeddedPythonRollback"), "expected StageEmbeddedPythonRollback to run")
+		s.Require().True(strings.Contains(logText, "Restoring \""), "expected staged embedded3 to be restored during rollback")
 
 		out, err := vm.Execute(fmt.Sprintf(`& "%s\embedded3\python.exe" -c "import datadog_checks.base; print('ok')"`, installPath))
 		s.Require().NoError(err, "embedded3 Python should remain usable after uninstall rollback")

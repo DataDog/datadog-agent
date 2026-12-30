@@ -471,7 +471,7 @@ namespace Datadog.CustomActions
             }
 
             var stagingWrapper = Path.Combine(projectLocation, $"{StagingDirPrefix}{Guid.NewGuid():N}");
-            bool wrapperCreated = false;
+            var wrapperCreated = false;
 
             try
             {
@@ -527,9 +527,9 @@ namespace Datadog.CustomActions
         internal static bool MoveDirectoryWithRetry(ISession session, string srcPath, string dstPath, string dirName, TimeSpan retryTimeout)
         {
             var sw = Stopwatch.StartNew();
-            int attempts = 0;
-            bool sentProgressMessage = false;
-            int delayMs = 100;
+            var attempts = 0;
+            var sentProgressMessage = false;
+            var delayMs = 100;
 
             while (true)
             {
@@ -545,8 +545,8 @@ namespace Datadog.CustomActions
                 }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                 {
-                    int win32Error = Marshal.GetLastWin32Error();
-                    int hr = Marshal.GetHRForException(e);
+                    var win32Error = Marshal.GetLastWin32Error();
+                    var hr = Marshal.GetHRForException(e);
                     if (sw.Elapsed >= retryTimeout)
                     {
                         session.Log($"Failed to move \"{srcPath}\" after {attempts} attempts ({sw.Elapsed.TotalSeconds:F2}s). Win32Error={win32Error}, HResult=0x{hr:X8}: {e.Message}");
@@ -601,6 +601,19 @@ namespace Datadog.CustomActions
             return ActionResult.Success;
         }
 
+        /// <summary>
+        /// Returns true only for installer-generated staging directory names (<c>.dd-remove-&lt;32-hex-guid&gt;</c>).
+        /// </summary>
+        internal static bool IsStagingDirectoryName(string dirName)
+        {
+            if (string.IsNullOrEmpty(dirName) || !dirName.StartsWith(StagingDirPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            var suffix = dirName.Substring(StagingDirPrefix.Length);
+            return suffix.Length == 32 && Guid.TryParseExact(suffix, "N", out _);
+        }
+
         internal static void SweepStagedDirectories(ISession session, string projectLocation)
         {
             if (string.IsNullOrEmpty(projectLocation) || !Directory.Exists(projectLocation))
@@ -611,6 +624,11 @@ namespace Datadog.CustomActions
             {
                 foreach (var dir in Directory.EnumerateDirectories(projectLocation, $"{StagingDirPrefix}*"))
                 {
+                    if (!IsStagingDirectoryName(Path.GetFileName(dir)))
+                    {
+                        session.Log($"Skipping non-staging directory \"{dir}\".");
+                        continue;
+                    }
                     TryDeleteDirectory(session, dir);
                 }
             }
@@ -618,6 +636,25 @@ namespace Datadog.CustomActions
             {
                 session.Log($"Error enumerating staged directories under \"{projectLocation}\": {e}");
             }
+        }
+
+        /// <summary>
+        /// Converts a local or UNC path to a Win32 extended-length path (<c>\\?\</c>) so recursive
+        /// deletion on .NET Framework 4.7.2 does not fail when deeply nested files (e.g. pip/wheel
+        /// artifacts inside <c>.dd-remove-&lt;guid&gt;\embedded3</c>) exceed MAX_PATH (260 chars).
+        /// </summary>
+        private static string ToExtendedLengthPath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || path.StartsWith(@"\\?\", StringComparison.Ordinal))
+            {
+                return path;
+            }
+            var fullPath = Path.GetFullPath(path);
+            if (fullPath.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                return @"\\?\UNC\" + fullPath.Substring(2);
+            }
+            return @"\\?\" + fullPath;
         }
 
         private static void TryDeleteDirectory(ISession session, string path)
@@ -629,7 +666,7 @@ namespace Datadog.CustomActions
             try
             {
                 session.Log($"Deleting staged directory \"{path}\"");
-                Directory.Delete(path, true);
+                Directory.Delete(ToExtendedLengthPath(path), true);
             }
             catch (Exception e)
             {
