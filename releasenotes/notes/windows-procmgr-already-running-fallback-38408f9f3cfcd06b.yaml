@@ -1,11 +1,11 @@
 ---
 fixes:
   - |
-    On Windows, the Agent no longer falls back to the legacy Windows services
-    (for example ``datadog-process-agent``) when ``dd-procmgr-service`` is started
-    by another caller at the same moment as the Agent, such as when the Agent is
-    restarted with ``Restart-Service DatadogAgent -Force``. Previously, the Agent
-    could treat the "service already running" error as a Process Manager start
-    failure and start the legacy service next to the process started by the
-    Process Manager. The legacy service then failed to bind its port and was
+    On Windows, starting an Agent service no longer fails with "An instance of the
+    service is already running" when another caller starts the same service at the
+    same moment. In particular, the Agent no longer falls back to the legacy Windows
+    services (for example ``datadog-process-agent``) when ``dd-procmgr-service`` is
+    started at the same time as the Agent, such as when the Agent is restarted with
+    ``Restart-Service DatadogAgent -Force``. Previously, the legacy service could run
+    next to the process started by the Process Manager, fail to bind its port, and be
     restarted by the Windows service recovery settings every 60 seconds.

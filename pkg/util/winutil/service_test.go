@@ -120,6 +120,7 @@ type StartStopServiceRaceConditionTestSuite struct {
 	onInvokeStartServiceTimes           int
 	onInvokeNameOfStoppingService       string
 	onInvokeNameOfStartingService       string
+	onInvokeStartBeforeStartService     bool
 }
 
 func (s *StartStopServiceRaceConditionTestSuite) SetupSuite() {
@@ -227,6 +228,7 @@ func (s *StartStopServiceRaceConditionTestSuite) SetupTest() {
 	s.onInvokeStartServiceTimes = 0
 	s.onInvokeNameOfStoppingService = ""
 	s.onInvokeNameOfStartingService = ""
+	s.onInvokeStartBeforeStartService = false
 }
 
 // stop all services which may be running after each test
@@ -268,6 +270,15 @@ func (s *StartStopServiceRaceConditionTestSuite) afterDependentsEnumeration() {
 	// if we should start service before is notificatthe check
 	if s.onInvokeStartService && s.onInvokeType == onAfterEnumDependentServices {
 		s.onStopServiceInvoke()
+	}
+}
+
+// starts the service between doStartService's state query and its Start call,
+// like another caller (for example Restart-Service) winning the race
+func (s *StartStopServiceRaceConditionTestSuite) beforeStartService(serviceName string) {
+	if s.onInvokeStartBeforeStartService && serviceName == s.mainSvcName {
+		err := s.mainSvc.Start()
+		assert.Nil(s.T(), err, "Failed to start `main` service before doStartService's Start: %v", err)
 	}
 }
 
@@ -587,6 +598,21 @@ func (s *StartStopServiceRaceConditionTestSuite) TestStopServiceAfterStopService
 	// successfully without any error
 	err = StopService(s.mainSvcName)
 	assert.Nil(s.T(), err, "`Main` service should stop successfully: %v", err)
+}
+
+// Test starting a service that another caller starts after the state query. The
+// Start call then fails with ERROR_SERVICE_ALREADY_RUNNING, which should be
+// treated as success, the same as finding the service running in the query.
+func (s *StartStopServiceRaceConditionTestSuite) TestStartServiceWhenStartedAfterQuery() {
+	s.onInvokeStartBeforeStartService = true
+
+	err := doStartService(s.mainSvc, s)
+	assert.Nil(s.T(), err, "`Main` service should start successfully: %v", err)
+
+	status, err := s.mainSvc.Query()
+	assert.Nil(s.T(), err, "Unexpected error getting `main` service status: %v", err)
+	assert.True(s.T(), status.State == svc.StartPending || status.State == svc.Running,
+		"`Main` service should be starting or running: %v", status)
 }
 
 func TestStartStopServiceRaceConditionTestSuite(t *testing.T) {

@@ -8,13 +8,11 @@ package run
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
-	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 
 	"github.com/DataDog/datadog-agent/pkg/config/model"
@@ -141,7 +139,7 @@ func (s *Servicedef) Start() error {
 	// we use the winutil StartService because it opens the service
 	// with the correct permissions for us and not the default of SC_MANAGER_ALL
 	// that the svc package uses
-	return startWindowsService(s.serviceName)
+	return winutil.StartService(s.serviceName)
 }
 
 // Stop stops the service
@@ -284,16 +282,8 @@ func startProcmgrIfEnabled(ctx context.Context, procmgr Servicedef) bool {
 	}
 	log.Debugf("Attempting to start service: %s", procmgr.name)
 	if err := procmgr.Start(); err != nil {
-		// winutil.StartService queries the state before calling Start. If another caller
-		// starts the service in between (for example, Restart-Service restarting the
-		// dependents it stopped), Start fails with ERROR_SERVICE_ALREADY_RUNNING even
-		// though procmgr is coming up. Treating that as a failure would start the legacy
-		// services next to procmgr's children, so let the startup wait decide instead.
-		if !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
-			log.Warnf("Failed to start services %s: %s", procmgr.name, err.Error())
-			return false
-		}
-		log.Debugf("Service %s was started concurrently by another caller: %s", procmgr.name, err.Error())
+		log.Warnf("Failed to start services %s: %s", procmgr.name, err.Error())
+		return false
 	}
 	if waitForProcmgrStartupOutcome(ctx, procmgr.serviceName) {
 		log.Debugf("Started service %s", procmgr.name)
@@ -352,9 +342,6 @@ func stopDependentServices(coreConf model.Reader, sysprobeConf model.Reader) {
 
 // waitForServiceStartPendingExit is overridable in tests.
 var waitForServiceStartPendingExit = winutil.WaitForPendingStateChange
-
-// startWindowsService is overridable in tests.
-var startWindowsService = winutil.StartService
 
 // procmgrStartupTimeout bounds how long the startup pass waits for dd-procmgr-service to
 // leave StartPending before deciding whether to suppress the legacy services.

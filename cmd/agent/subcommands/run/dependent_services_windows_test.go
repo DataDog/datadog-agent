@@ -10,7 +10,6 @@ package run
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -256,51 +254,6 @@ func TestStartProcmgrIfEnabled(t *testing.T) {
 	assert.False(t, startProcmgrIfEnabled(context.Background(), Servicedef{name: "procmgr"}))
 }
 
-func TestStartProcmgrIfEnabled_startOutcome(t *testing.T) {
-	// winutil.StartService wraps the Start error with %w, so errors.Is must still match.
-	alreadyRunning := fmt.Errorf("could not start service dd-procmgr-service, preceding state 1: %w", windows.ERROR_SERVICE_ALREADY_RUNNING)
-	accessDenied := fmt.Errorf("could not start service dd-procmgr-service, preceding state 1: %w", windows.ERROR_ACCESS_DENIED)
-
-	tests := []struct {
-		name       string
-		startErr   error
-		finalState svc.State
-		wantWait   bool
-		want       bool
-	}{
-		{name: "started and running", startErr: nil, finalState: svc.Running, wantWait: true, want: true},
-		// Restart-Service starts the dependents it stopped, so it can start procmgr between
-		// the agent's state query and its Start call.
-		{name: "already running and running", startErr: alreadyRunning, finalState: svc.Running, wantWait: true, want: true},
-		{name: "already running but stopped", startErr: alreadyRunning, finalState: svc.Stopped, wantWait: true, want: false},
-		{name: "other start error", startErr: accessDenied, wantWait: false, want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := configmock.New(t)
-			cfg.Set("process_manager.enabled", true, model.SourceDefault)
-			procmgr := Servicedef{
-				name:        "procmgr",
-				serviceName: "dd-procmgr-service",
-				configKeys:  map[string]model.Reader{"process_manager.enabled": cfg},
-			}
-
-			stubStartWindowsService(t, func(serviceName string, _ ...string) error {
-				assert.Equal(t, "dd-procmgr-service", serviceName)
-				return tt.startErr
-			})
-			waited := false
-			stubStartPendingExit(t, func(context.Context, string, svc.State) (svc.State, error) {
-				waited = true
-				return tt.finalState, nil
-			})
-
-			assert.Equal(t, tt.want, startProcmgrIfEnabled(context.Background(), procmgr))
-			assert.Equal(t, tt.wantWait, waited)
-		})
-	}
-}
-
 func TestWaitForProcmgrStartupOutcome(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -379,15 +332,6 @@ func stubStartPendingExit(t *testing.T, fn func(context.Context, string, svc.Sta
 	waitForServiceStartPendingExit = fn
 	t.Cleanup(func() {
 		waitForServiceStartPendingExit = prev
-	})
-}
-
-func stubStartWindowsService(t *testing.T, fn func(string, ...string) error) {
-	t.Helper()
-	prev := startWindowsService
-	startWindowsService = fn
-	t.Cleanup(func() {
-		startWindowsService = prev
 	})
 }
 
