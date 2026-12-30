@@ -6,6 +6,7 @@ import sys
 from invoke import Exit, UnexpectedExit
 
 from tasks.libs.ciproviders.github_api import GithubAPI
+from tasks.libs.common.auth import running_in_bits_code
 from tasks.libs.common.color import Color, color_message
 from tasks.libs.common.constants import (
     AGENT_VERSION_CACHE_NAME,
@@ -264,11 +265,14 @@ def _get_release_version_from_release_json(release_json, version_re, release_jso
 def _load_agent_version_cache(ctx, pipeline_id=None, project_name=None):
     """Return parsed agent-version.cache contents, or None if unavailable.
 
-    A local cache file is used whenever it exists. S3 is only contacted when the
+    Bits Code builds use the mounted checkout's actual history. Otherwise,
+    a local cache file is used whenever it exists. S3 is only contacted when the
     file is missing and CI coordinates are present. This matters for Omnibus:
     its sanitized environment omits CI_PIPELINE_ID, so Windows package builds
     cannot re-fetch the cache, but they do copy the file into the source tree.
     """
+    if running_in_bits_code():
+        return None
     if project_name is None:
         project_name = os.getenv("CI_PROJECT_NAME")
     try:
@@ -395,7 +399,7 @@ def query_version_cached(ctx, major_version):
     """Like `query_version`, but in CI reads the pipeline's agent-version cache, so jobs don't need tags."""
     pipeline_id = os.getenv("CI_PIPELINE_ID")
     # Outside CI a leftover cache file may describe an older checkout.
-    if not pipeline_id:
+    if running_in_bits_code() or not pipeline_id:
         return query_version(ctx, major_version)
     # No git fallback: CI checkouts are shallow, and setup_agent_version always publishes the cache.
     cache = _load_agent_version_cache(ctx, pipeline_id=pipeline_id)
@@ -417,7 +421,13 @@ def query_version(ctx, major_version, git_sha_length=7, release=False):
         cmd += f" --abbrev={git_sha_length}"
     try:
         described_version = ctx.run(cmd, hide=True).stdout.strip()
-    except UnexpectedExit:
+    except UnexpectedExit as error:
+        if running_in_bits_code():
+            raise Exit(
+                f"Bits Code could not describe HEAD with a {major_version}.* tag. "
+                "Fetch the release tags and missing history on the sandbox host, then retry.",
+                code=1,
+            ) from error
         # In CI, a missing tag is a real error — re-raise so packaging/release jobs don't
         # silently produce artifacts under a fabricated version.
         if os.getenv("CI_PIPELINE_ID") or os.getenv("CI"):

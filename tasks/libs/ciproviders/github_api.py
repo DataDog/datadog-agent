@@ -9,6 +9,7 @@ from string import Template
 import requests
 from invoke import Context
 
+from tasks.libs.common.auth import require_workstation_auth, running_in_bits_code
 from tasks.libs.common.color import Color, color_message
 from tasks.libs.common.constants import GITHUB_REPO_NAME
 from tasks.libs.common.git import get_default_branch
@@ -105,7 +106,7 @@ class GithubAPI:
         Perform a GraphQL query against the Github API.
         """
 
-        headers = {"Authorization": "Bearer " + self._auth.token, "Content-Type": "application/json"}
+        headers = {"Authorization": "Bearer " + self._token, "Content-Type": "application/json"}
         res = requests.post(
             "https://api.github.com/graphql",
             headers=headers,
@@ -261,7 +262,7 @@ class GithubAPI:
             protection_url = f"{self.repo.url}/branches/{branch_name}/protection"
             headers = {
                 "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {self._auth.token}",
+                "Authorization": f"Bearer {self._token}",
                 "X-GitHub-Api-Version": "2022-11-28",
             }
             payload = self.protection_to_payload(current_protection.raw_data)
@@ -514,7 +515,7 @@ class GithubAPI:
         )
         # The update ref API endpoint is not available in PyGithub, so we need to use the raw API
         data = {"sha": commit.sha, "force": False}
-        headers = {"Authorization": "Bearer " + self._auth.token, "Content-Type": "application/json"}
+        headers = {"Authorization": "Bearer " + self._token, "Content-Type": "application/json"}
         res = requests.patch(
             url=f"{self._repository.url}/git/refs/heads/{branch_name}", json=data, headers=headers, timeout=10
         )
@@ -522,9 +523,16 @@ class GithubAPI:
             return res.json()
         raise Exit(f"Failed to update the reference {branch_name} with commit {commit.sha}: {res.text}")
 
+    @property
+    def _token(self):
+        if self._auth is None:
+            raise Exit("Anonymous GitHub access in Bits Code does not support this operation.", code=1)
+        return self._auth.token
+
     def _chose_auth(self, public_repo):
         """
         Attempt to find a working authentication, in order:
+            - In Bits Code, allow only explicitly requested anonymous public reads.
             - Locally:
               - Short lived token generated locally
             - On CI:
@@ -535,6 +543,10 @@ class GithubAPI:
                 This is required for Gitlab CI.
         """
         from tasks.libs.common.utils import running_in_ci
+
+        if public_repo and running_in_bits_code():
+            return None
+        require_workstation_auth("GitHub")
 
         if not running_in_ci():
             return Auth.Token(generate_local_github_token(Context()))
@@ -735,6 +747,7 @@ def generate_local_github_token(ctx):
     Generates a github token locally.
     """
 
+    require_workstation_auth("GitHub")
     try:
         token = ctx.run('ddtool auth github token', hide=True).stdout.strip()
 
