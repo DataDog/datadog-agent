@@ -74,6 +74,7 @@ type FakeCore struct {
 	order         []uint64
 	notifications []Notification
 	counts        []SenderCounts
+	stats         CoreStats
 	timers        []TimerCall
 
 	clockNanos uint64
@@ -630,6 +631,21 @@ func (c *FakeCore) SenderStats(sender SenderID) SenderCounts {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.counts[sender]
+}
+
+// Stats reports what SetStats last stored; FakeCore keeps no rule store of its
+// own. Like the library's, it enters no sender's region.
+func (c *FakeCore) Stats() CoreStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stats
+}
+
+// SetStats stores what Stats reports, standing in for the library's tables.
+func (c *FakeCore) SetStats(stats CoreStats) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stats = stats
 }
 
 // HandleTimer feeds back a timer. RotateStream on the current stream closes it

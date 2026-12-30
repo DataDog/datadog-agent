@@ -189,7 +189,7 @@ func foldspaceDrivers(
 	}
 
 	drivers := make([]*foldspace.Driver, 0, numberOfPipelines)
-	for _, core := range cores {
+	for i, core := range cores {
 		drivers = append(drivers, foldspace.NewDriver(foldspace.DriverOptions{
 			Core:              core,
 			Transport:         foldspace.NewGRPCTransport(dest, secretsComp),
@@ -206,6 +206,7 @@ func foldspaceDrivers(
 			DualShip:          dualShip,
 			Config:            cfg,
 			MRFRoute:          mrfRoute,
+			Pipeline:          i,
 		}))
 	}
 	return drivers

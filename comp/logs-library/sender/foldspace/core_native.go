@@ -275,6 +275,31 @@ func (c *nativeCore) SenderStats(sender SenderID) SenderCounts {
 	}
 }
 
+// Stats reads the library's buffer pool and rule store figures. Like
+// SenderStats, it enters no sender's region.
+func (c *nativeCore) Stats() CoreStats {
+	var out C.foldspace_core_stats
+	must(C.foldspace_stats(c.client, &out))
+	return CoreStats{
+		MaskEvictions:              uint64(out.mask_evictions),
+		OpenBuffers:                uint64(out.open_buffers),
+		OldestOpenBufferIdlePushes: uint64(out.oldest_open_buffer_idle_pushes),
+		StoreEntries:               uint64(out.store_entries),
+		RetiredEntries:             uint64(out.retired_entries),
+		RetiredBytes:               uint64(out.retired_bytes),
+		SentEntries:                uint64(out.sent_entries),
+		Retractions:                uint64(out.retractions),
+		PatternEntries:             uint64(out.pattern_entries),
+		PatternBytes:               uint64(out.pattern_bytes),
+		PatternCandidates:          uint64(out.pattern_candidates),
+		PatternCandidateBytes:      uint64(out.pattern_candidate_bytes),
+		DictionaryEntries:          uint64(out.dictionary_entries),
+		DictionaryBytes:            uint64(out.dictionary_bytes),
+		DictionaryCandidates:       uint64(out.dictionary_candidates),
+		DictionaryCandidateBytes:   uint64(out.dictionary_candidate_bytes),
+	}
+}
+
 // Close frees the library. Calling it twice is harmless; calling anything else
 // afterwards is not.
 func (c *nativeCore) Close() {

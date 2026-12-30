@@ -111,7 +111,24 @@ func TestNativeCoreRoundTrip(t *testing.T) {
 	}
 	require.NotNil(t, durable, "a durable payload should be announced")
 	require.Equal(t, []uint64{42}, durable.MetadataIDs)
-	require.Equal(t, uint64(1), core.SenderStats(0).SentRecords, "the acknowledged record is counted sent")
+	sent := core.SenderStats(0)
+	require.Equal(t, uint64(1), sent.SentRecords, "the acknowledged record is counted sent")
+	require.NotZero(t, sent.SentBytes, "the acknowledged payload's bytes are counted sent")
+
+	// foldspace_core_stats lays out sixteen counters; reading them back checks
+	// the struct crosses the ABI at the offsets the header declares. The
+	// record's tags are rules the destination was told, and nothing was
+	// retired or retracted.
+	stats := core.Stats()
+	t.Logf("core stats: %+v", stats)
+	require.NotZero(t, stats.StoreEntries, "the record's tags are held as rules")
+	require.Equal(t, stats.PatternEntries+stats.DictionaryEntries, stats.StoreEntries,
+		"the store counts patterns and dictionary entries together")
+	require.NotZero(t, stats.SentEntries, "the rules were told to the destination")
+	require.LessOrEqual(t, stats.SentEntries, stats.StoreEntries, "one sender is told each rule at most once")
+	require.Zero(t, stats.RetiredEntries)
+	require.Zero(t, stats.RetiredBytes, "retired bytes are zero when no rule is retired")
+	require.Zero(t, stats.Retractions)
 }
 
 // TestNativeCoresShareTokenizer builds cores concurrently from the one
