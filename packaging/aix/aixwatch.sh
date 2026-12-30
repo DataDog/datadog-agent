@@ -115,20 +115,18 @@ log "aixwatch started (pid $$, warn=$WARN pages, force=$FORCE pages, dryrun=$DRY
 
 while :; do
     f=$(free_ps_pages)
-    case $f in
-        ''|*[!0-9]*)
-            # svmon unreadable, usually under the pressure we guard
-            # against: act only if the kernel flagged SIGDANGER.
-            if [ "$DANGER_TRIP" = 1 ]; then
-                warn "free_ps unreadable but SIGDANGER received - acting"
-                # SIGDANGER is warn-level: land in the TERM band.
-                f=$((WARN - 1))
-            else
-                warn "free_ps unreadable - heartbeat skipped"
-                f=
-            fi
-            ;;
-    esac
+    # Empty or non-numeric reading: svmon unreadable, usually under the
+    # pressure we guard against. Act only if the kernel flagged SIGDANGER.
+    if [ -z "$f" ] || ! [ "$f" -ge 0 ] 2>/dev/null; then
+        if [ "$DANGER_TRIP" = 1 ]; then
+            warn "free_ps unreadable but SIGDANGER received - acting"
+            # SIGDANGER is warn-level: land in the TERM band.
+            f=$((WARN - 1))
+        else
+            warn "free_ps unreadable - heartbeat skipped"
+            f=
+        fi
+    fi
     if [ "$DANGER_TRIP" = 1 ]; then
         warn "SIGDANGER received (free_ps=${f:-unreadable})"
         DANGER_TRIP=0
