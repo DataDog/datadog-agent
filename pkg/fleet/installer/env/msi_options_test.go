@@ -59,6 +59,13 @@ func TestMSIOptionsCoverDefaultSetupScriptInputs(t *testing.T) {
 		envProcessConfigProcessDiscoveryEnabled,
 		envProcessAgentProcessDiscoveryEnabled,
 		envApmLibrariesLegacy,
+		envAPMEnabled,
+		envAPMDDURL,
+		envLogsDDURL,
+		envProcessDDURL,
+		envCmdPort,
+		envHostnameFQDN,
+		envEC2UseWindowsPrefixDetection,
 	} {
 		require.Contains(t, options, MSIOption{Name: name}, "%s is read or reported by the default setup script", name)
 	}

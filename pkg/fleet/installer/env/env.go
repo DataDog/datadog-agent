@@ -99,6 +99,16 @@ const (
 	envRumClientToken              = "DD_RUM_CLIENT_TOKEN"
 	envRumRemoteConfigurationID    = "DD_RUM_REMOTE_CONFIGURATION_ID"
 	envRumSite                     = "DD_RUM_SITE"
+
+	// Agent settings persisted by the default setup script. The Windows MSI maps its
+	// legacy configuration properties to these names.
+	envAPMEnabled                   = "DD_APM_ENABLED"
+	envAPMDDURL                     = "DD_APM_DD_URL"
+	envLogsDDURL                    = "DD_LOGS_CONFIG_LOGS_DD_URL"
+	envProcessDDURL                 = "DD_PROCESS_CONFIG_PROCESS_DD_URL"
+	envCmdPort                      = "DD_CMD_PORT"
+	envHostnameFQDN                 = "DD_HOSTNAME_FQDN"
+	envEC2UseWindowsPrefixDetection = "DD_EC2_USE_WINDOWS_PREFIX_DETECTION"
 )
 
 // Windows MSI options

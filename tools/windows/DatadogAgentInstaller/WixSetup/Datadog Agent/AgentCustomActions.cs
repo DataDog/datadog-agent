@@ -18,7 +18,7 @@ namespace WixSetup.Datadog_Agent
 
         public ManagedAction EnsureSecureConfigRootUI { get; }
 
-        public ManagedAction ReadConfig { get; }
+        public ManagedAction DetectConfig { get; }
 
         public ManagedAction PatchInstaller { get; set; }
 
@@ -26,7 +26,7 @@ namespace WixSetup.Datadog_Agent
 
         public ManagedAction EnsureGeneratedFilesRemoved { get; }
 
-        public ManagedAction WriteConfig { get; }
+        public ManagedAction CopyExampleConfigs { get; }
 
         public ManagedAction ReadInstallState { get; }
 
@@ -57,6 +57,10 @@ namespace WixSetup.Datadog_Agent
         public ManagedAction CleanupInstallDirAfterUninstall { get; }
 
         public ManagedAction ConfigureUser { get; }
+
+        public ManagedAction ConfigureFilePermissions { get; }
+
+        public ManagedAction ConfigureFilePermissionsRollback { get; }
 
         public ManagedAction ConfigureUserRollback { get; }
 
@@ -126,7 +130,7 @@ namespace WixSetup.Datadog_Agent
             // See PrerequisitesCustomActions.EnsureSecureConfigRoot.
             //
             // After InstallValidate and before InstallInitialize, so rejection happens before the
-            // transaction starts. ReadConfig independently validates ownership before importing settings.
+            // transaction starts. DetectConfig independently validates ownership before checking for datadog.yaml.
             //
             // Runs unconditionally, including on uninstall and on removal for an upgrade: this only
             // asserts (never creates or modifies) the directory, so it cannot leave a partial
@@ -176,12 +180,14 @@ namespace WixSetup.Datadog_Agent
 
             // We need to explicitly set the ID since that we are going to reference before the Build* call.
             // See <see cref="WixSharp.WixEntity.Id" /> for more information.
-            ReadConfig = new CustomAction<CustomActions>(
-                    new Id(nameof(ReadConfig)),
-                    CustomActions.ReadConfig,
+            // Detects existing configuration for the UI and normalizes legacy APIKEY/SITE into DD_API_KEY/DD_SITE
+            // before the dialogs run, so a value entered in the GUI wins.
+            DetectConfig = new CustomAction<CustomActions>(
+                    new Id(nameof(DetectConfig)),
+                    CustomActions.DetectConfig,
                     Return.ignore,
                     When.After,
-                    // The directory is resolved here; ReadConfig validates its owner before reading.
+                    // The directory is resolved here; DetectConfig validates its owner before checking it.
                     Step.CostFinalize,
                     // Not needed during uninstall, but since it runs before InstallValidate the recommended
                     // REMOVE=ALL condition does not work, so always run it.
@@ -236,9 +242,11 @@ namespace WixSetup.Datadog_Agent
                 .SetProperties(
                     "PROJECTLOCATION=[PROJECTLOCATION], APPLICATIONDATADIRECTORY=[APPLICATIONDATADIRECTORY]");
 
-            WriteConfig = new CustomAction<CustomActions>(
-                    new Id(nameof(WriteConfig)),
-                    CustomActions.WriteConfig,
+            // Byte-for-byte copies of missing auxiliary config files from their packaged examples.
+            // datadog.yaml is created and formatted by datadog-installer setup (InstallOciPackages).
+            CopyExampleConfigs = new CustomAction<CustomActions>(
+                    new Id(nameof(CopyExampleConfigs)),
+                    CustomActions.CopyExampleConfigs,
                     Return.check,
                     When.Before,
                     Step.InstallServices,
@@ -248,32 +256,7 @@ namespace WixSetup.Datadog_Agent
                 Execute = Execute.deferred,
                 Impersonate = false
             }
-                .SetProperties(
-                    "APPLICATIONDATADIRECTORY=[APPLICATIONDATADIRECTORY], " +
-                    "PROJECTLOCATION=[PROJECTLOCATION], " +
-                    "SYSPROBE_PRESENT=[SYSPROBE_PRESENT], " +
-                    "APIKEY=[APIKEY], " +
-                    "TAGS=[TAGS], " +
-                    "HOSTNAME=[HOSTNAME], " +
-                    "PROXY_HOST=[PROXY_HOST], " +
-                    "PROXY_PORT=[PROXY_PORT], " +
-                    "PROXY_USER=[PROXY_USER], " +
-                    "PROXY_PASSWORD=[PROXY_PASSWORD], " +
-                    "LOGS_ENABLED=[LOGS_ENABLED], " +
-                    "APM_ENABLED=[APM_ENABLED], " +
-                    "PROCESS_ENABLED=[PROCESS_ENABLED], " +
-                    "PROCESS_DISCOVERY_ENABLED=[PROCESS_DISCOVERY_ENABLED], " +
-                    "CMD_PORT=[CMD_PORT], " +
-                    "SITE=[SITE], " +
-                    "DD_URL=[DD_URL], " +
-                    "LOGS_DD_URL=[LOGS_DD_URL], " +
-                    "PROCESS_DD_URL=[PROCESS_DD_URL], " +
-                    "TRACE_DD_URL=[TRACE_DD_URL], " +
-                    "PYVER=[PYVER], " +
-                    "HOSTNAME_FQDN_ENABLED=[HOSTNAME_FQDN_ENABLED], " +
-                    "NPM=[NPM], " +
-                    "EC2_USE_WINDOWS_PREFIX_DETECTION=[EC2_USE_WINDOWS_PREFIX_DETECTION]")
-                .HideTarget(true);
+                .SetProperties("APPLICATIONDATADIRECTORY=[APPLICATIONDATADIRECTORY]");
 
             // Cleanup leftover files on rollback. DecompressPythonDistributions must be sequenced
             // after every rollback cleanup action so a decompression failure still runs them all.
@@ -284,7 +267,7 @@ namespace WixSetup.Datadog_Agent
                     CustomActions.CleanupFiles,
                     Return.check,
                     When.After,
-                    new Step(WriteConfig.Id),
+                    new Step(CopyExampleConfigs.Id),
                     Conditions.FirstInstall | Conditions.Upgrading | Conditions.Maintenance
                 )
             {
@@ -590,7 +573,7 @@ namespace WixSetup.Datadog_Agent
                 Execute = Execute.rollback,
                 Impersonate = false
             }
-                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION],SITE=[SITE],APIKEY=[APIKEY]")
+                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION],DD_SITE=[DD_SITE],DD_API_KEY=[DD_API_KEY]")
                 .HideTarget(true);
 
             PurgeOciPackages = new CustomAction<CustomActions>(
@@ -608,7 +591,7 @@ namespace WixSetup.Datadog_Agent
                 Execute = Execute.deferred,
                 Impersonate = false
             }
-                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION],SITE=[SITE],APIKEY=[APIKEY],KEEP_INSTALLED_PACKAGES=[KEEP_INSTALLED_PACKAGES],FLEET_INSTALL=[FLEET_INSTALL]")
+                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION],DD_SITE=[DD_SITE],DD_API_KEY=[DD_API_KEY],KEEP_INSTALLED_PACKAGES=[KEEP_INSTALLED_PACKAGES],FLEET_INSTALL=[FLEET_INSTALL]")
                 .HideTarget(true);
 
             WriteInstallInfo = new CustomAction<CustomActions>(
@@ -846,6 +829,42 @@ namespace WixSetup.Datadog_Agent
                                "FLEET_INSTALL=[FLEET_INSTALL], " +
                                "APPLICATIONDATADIRECTORY=[APPLICATIONDATADIRECTORY]")
                 .HideTarget(true);
+
+            // Applies the Agent user's configuration file permissions after setup and the post-install
+            // hook have created the configuration files. Split from ConfigureUser, which must run before
+            // InstallServices. Reads the previous Agent user from the registry, so WriteInstallState runs after it.
+            ConfigureFilePermissions = new CustomAction<CustomActions>(
+                    new Id(nameof(ConfigureFilePermissions)),
+                    CustomActions.ConfigureFilePermissions,
+                    Return.check,
+                    When.After,
+                    new Step(RunPostInstallHook.Id),
+                    Condition.NOT(Conditions.Uninstalling | Conditions.RemovingForUpgrade)
+                )
+            {
+                Execute = Execute.deferred,
+                Impersonate = false
+            }
+                .SetProperties("APPLICATIONDATADIRECTORY=[APPLICATIONDATADIRECTORY], " +
+                               "PROJECTLOCATION=[PROJECTLOCATION], " +
+                               "DDAGENTUSER_PROCESSED_FQ_NAME=[DDAGENTUSER_PROCESSED_FQ_NAME], " +
+                               "DDAGENTUSER_SID=[DDAGENTUSER_SID], " +
+                               "WIX_UPGRADE_DETECTED=[WIX_UPGRADE_DETECTED]");
+            WriteInstallState.When = When.After;
+            WriteInstallState.Step = new Step(ConfigureFilePermissions.Id);
+
+            ConfigureFilePermissionsRollback = new CustomAction<CustomActions>(
+                    new Id(nameof(ConfigureFilePermissionsRollback)),
+                    CustomActions.ConfigureFilePermissionsRollback,
+                    Return.check,
+                    When.Before,
+                    new Step(ConfigureFilePermissions.Id),
+                    Condition.NOT(Conditions.Uninstalling | Conditions.RemovingForUpgrade)
+                )
+            {
+                Execute = Execute.rollback,
+                Impersonate = false,
+            };
 
             ConfigureAutoLogger = new CustomAction<CustomActions>(
                     new Id(nameof(ConfigureAutoLogger)),

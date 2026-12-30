@@ -59,16 +59,30 @@ func (s *testUpgradeSuite) TestUpgrade() {
 		s.Require().NoError(err)
 	}
 
-	// upgrade to the new version
+	configBefore, err := s.readAgentConfig(vm)
+	s.Require().NoError(err)
+
+	// upgrade to the new version, passing a legacy MSI configuration option
+	const upgradeHostname = "win-upgrade-legacy-hostname"
 	if !s.Run("upgrade to "+s.AgentPackage.AgentVersion(), func() {
 		_, err := s.InstallAgent(vm,
 			windowsAgent.WithPackage(s.AgentPackage),
 			windowsAgent.WithInstallLogFile(filepath.Join(s.SessionOutputDir(), "upgrade.log")),
+			windowsAgent.WithHostname(upgradeHostname),
 		)
 		s.Require().NoError(err, "should upgrade to agent %s", s.AgentPackage.AgentVersion())
 	}) {
 		s.Require().FailNow("stopping test after a required assertion or subtest failed")
 	}
+
+	// Legacy MSI options apply on upgrade like DD_* options; settings not supplied are kept.
+	s.Run("legacy option applied on upgrade", func() {
+		config, err := s.readAgentConfig(vm)
+		s.Require().NoError(err)
+		s.Assert().Equal(upgradeHostname, config["hostname"], "HOSTNAME should be applied on upgrade")
+		s.Assert().Equal(configBefore["api_key"], config["api_key"], "api_key should be preserved")
+		s.Assert().Equal(configBefore["site"], config["site"], "site should be preserved")
+	})
 
 	// dd-procmgr-service runs as LocalSystem, so it stays enabled even when the upgrade
 	// does not provide DDAGENTUSER_PASSWORD. Local accounts already behaved this way

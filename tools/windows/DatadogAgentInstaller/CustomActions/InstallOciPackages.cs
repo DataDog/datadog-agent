@@ -28,8 +28,8 @@ namespace Datadog.CustomActions
             _ignoredOptionNames = ignoredOptionNames ?? Array.Empty<string>();
             _msiOptions = DecodeMsiOptions(session.Property("MSI_OPTIONS"));
             var installDir = Option("PROJECTLOCATION");
-            _site = Option("SITE");
-            _apiKey = Option("APIKEY");
+            _site = Option("DD_SITE");
+            _apiKey = Option("DD_API_KEY");
             _installerExecutable = System.IO.Path.Combine(installDir, "bin", "datadog-installer.exe");
         }
 
@@ -53,6 +53,46 @@ namespace Datadog.CustomActions
             return Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
         }
 
+        /// <summary>
+        /// Collects the options handed to setup and the installer hooks: the catalogued DD_* properties,
+        /// the DD_* equivalents of the legacy MSI configuration properties, and the MSI lifecycle values.
+        /// </summary>
+        /// <exception cref="ArgumentException">A legacy property has an invalid value.</exception>
+        public static Dictionary<string, string> CollectMsiOptions(
+            Func<string, string> property,
+            IEnumerable<string> catalogNames,
+            string[] ignoredOptionNames,
+            Action<string> log)
+        {
+            var values = new Dictionary<string, string>();
+            foreach (var name in catalogNames)
+            {
+                var value = property(name);
+                if (IsIgnoredMsiEnvironmentOption(name, ignoredOptionNames))
+                {
+                    if (!string.IsNullOrEmpty(value))
+                    {
+                        var reason = IsMsiUiOption(name)
+                            ? "use the MSI UI option instead"
+                            : "the MSI owns this Agent setting";
+                        log($"Ignoring {name} in the MSI-to-installer handoff; {reason}.");
+                    }
+                    continue;
+                }
+                values[name] = value;
+            }
+
+            LegacyMsiOptions.Apply(property, values);
+
+            // MSI lifecycle values read by the deferred actions, not forwarded to setup.
+            foreach (var name in new[] { "PROJECTLOCATION", "FLEET_INSTALL" })
+            {
+                values[name] = property(name);
+            }
+
+            return values;
+        }
+
         private static Dictionary<string, string> DecodeMsiOptions(string encoded)
         {
             if (string.IsNullOrEmpty(encoded))
@@ -69,8 +109,6 @@ namespace Datadog.CustomActions
         {
             switch (name)
             {
-                case "DD_API_KEY":
-                case "DD_SITE":
                 case "DD_PROJECTLOCATION":
                 case "DD_APPLICATIONDATADIRECTORY":
                 case "DD_AGENT_USER_NAME":
@@ -109,22 +147,13 @@ namespace Datadog.CustomActions
 
             // Skip agent installation - we only want the OCI packages
             env["DD_NO_AGENT_INSTALL"] = "true";
+            // Without an explicit key, setup keeps the existing configuration value. Clear any
+            // DD_API_KEY inherited from the MSI process so it cannot replace that value.
+            env["DD_API_KEY"] = "";
 
-            var apiKeyFromConfig = Option("APIKEY_FROM_CONFIG") == "1";
-            if (apiKeyFromConfig || !string.IsNullOrEmpty(_apiKey))
-            {
-                // Keep the existing YAML key instead of overwriting it with an imported value.
-                // Clear any inherited DD_API_KEY as well when there is no explicit override.
-                env["DD_API_KEY"] = apiKeyFromConfig ? "" : _apiKey;
-            }
-            if (!string.IsNullOrEmpty(_site))
-            {
-                env["DD_SITE"] = _site;
-            }
-
-            // Forward catalogued options except MSI UI properties and selectors supplied
-            // by the generated ignore list. Empty values are omitted; non-empty values
-            // are applied verbatim, including semicolons.
+            // Forward the DD_* options collected by CollectMsiOptions, except MSI UI properties and
+            // selectors supplied by the generated ignore list. Empty values are omitted; non-empty
+            // values are applied verbatim, including semicolons.
             foreach (var option in _msiOptions)
             {
                 if (!IsIgnoredMsiEnvironmentOption(option.Key, _ignoredOptionNames) &&

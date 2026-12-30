@@ -28,8 +28,8 @@ namespace Datadog.CustomActions.Rollback
             var installerExecutable = System.IO.Path.Combine(installDir, "bin", "datadog-installer.exe");
 
             var installerEnvVariables = new Dictionary<string, string>();
-            installerEnvVariables["DD_API_KEY"] = session.Property("APIKEY");
-            installerEnvVariables["DD_SITE"] = session.Property("SITE");
+            installerEnvVariables["DD_API_KEY"] = session.Property("DD_API_KEY");
+            installerEnvVariables["DD_SITE"] = session.Property("DD_SITE");
             // set the environment variable to prevent the agent from being uninstalled
             // as the MSI will handle the agent installation and state
             installerEnvVariables["DD_NO_AGENT_UNINSTALL"] = "true";

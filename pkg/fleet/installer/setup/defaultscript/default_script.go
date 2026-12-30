@@ -84,6 +84,13 @@ var (
 		"DD_PROCESS_AGENT_CONTAINER_COLLECTION_ENABLED",
 		"DD_PROCESS_CONFIG_PROCESS_DISCOVERY_ENABLED",
 		"DD_PROCESS_AGENT_PROCESS_DISCOVERY_ENABLED",
+		"DD_APM_ENABLED",
+		"DD_APM_DD_URL",
+		"DD_LOGS_CONFIG_LOGS_DD_URL",
+		"DD_PROCESS_CONFIG_PROCESS_DD_URL",
+		"DD_CMD_PORT",
+		"DD_HOSTNAME_FQDN",
+		"DD_EC2_USE_WINDOWS_PREFIX_DETECTION",
 	}
 )
 
@@ -106,6 +113,9 @@ func SetupDefaultScript(s *common.Setup) error {
 		return err
 	}
 	if err := setConfigProcessAgent(s); err != nil {
+		return err
+	}
+	if err := setConfigAgentOptions(s); err != nil {
 		return err
 	}
 
@@ -219,6 +229,48 @@ func processToggle(names ...string) (*bool, error) {
 		return nil, fmt.Errorf("invalid boolean value %q for %s: %w", val, names[0], err)
 	}
 	return config.BoolToPtr(enabled), nil
+}
+
+// setConfigAgentOptions persists Agent settings that installs (notably the Windows MSI) can
+// pass to setup. Empty values are treated as unset so they never clear an existing setting.
+func setConfigAgentOptions(s *common.Setup) error {
+	cfg := &s.Config.DatadogYAML
+	var err error
+	if cfg.APMConfig.Enabled, err = nonEmptyBoolEnv("DD_APM_ENABLED"); err != nil {
+		return err
+	}
+	if cfg.HostnameFQDN, err = nonEmptyBoolEnv("DD_HOSTNAME_FQDN"); err != nil {
+		return err
+	}
+	if cfg.EC2UseWindowsPrefix, err = nonEmptyBoolEnv("DD_EC2_USE_WINDOWS_PREFIX_DETECTION"); err != nil {
+		return err
+	}
+	if v := os.Getenv("DD_APM_DD_URL"); v != "" {
+		cfg.APMConfig.APMDDURL = v
+	}
+	if v := os.Getenv("DD_LOGS_CONFIG_LOGS_DD_URL"); v != "" {
+		cfg.LogsConfig.LogsDDURL = v
+	}
+	if v := os.Getenv("DD_PROCESS_CONFIG_PROCESS_DD_URL"); v != "" {
+		cfg.ProcessConfig.ProcessDDURL = v
+	}
+	if v := os.Getenv("DD_CMD_PORT"); v != "" {
+		// Range is left to the Agent: values such as -1 have a meaning there.
+		port, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("invalid integer %q for DD_CMD_PORT: %w", v, err)
+		}
+		cfg.CmdPort = port
+	}
+	return nil
+}
+
+// nonEmptyBoolEnv parses name as a boolean, returning nil when it is unset or empty.
+func nonEmptyBoolEnv(name string) (*bool, error) {
+	if os.Getenv(name) == "" {
+		return nil, nil
+	}
+	return processToggle(name)
 }
 
 // lookupEnvAny returns the value of the first environment variable in names that is set.

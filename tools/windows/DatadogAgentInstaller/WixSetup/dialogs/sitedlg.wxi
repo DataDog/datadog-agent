@@ -1,5 +1,5 @@
 <Include xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <ComboBox Property="SITE">
+  <ComboBox Property="DD_SITE">
     <ListItem Text="datadoghq.com" Value="datadoghq.com"/>
     <ListItem Text="datadoghq.eu" Value="datadoghq.eu"/>
     <ListItem Text="us3.datadoghq.com" Value="us3.datadoghq.com"/>
@@ -9,7 +9,7 @@
     <ListItem Text="ap2.datadoghq.com" Value="ap2.datadoghq.com"/>
   </ComboBox>
   <Dialog Id="SiteDlg" Width="370" Height="270" Title="!(loc.SiteDialog_Title)">
-    <Control Id="SiteFromDefault" Type="ComboBox" ComboList="no" Height="15" Width="320" X="25" Y="148" Property="SITE"/>
+    <Control Id="SiteFromDefault" Type="ComboBox" ComboList="no" Height="15" Width="320" X="25" Y="148" Property="DD_SITE"/>
     <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17"
              Text="Back">
 

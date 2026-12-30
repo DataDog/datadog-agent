@@ -73,8 +73,9 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="APM\ApmConfigTests.cs" />
     <Compile Include="ConfigTrustTests.cs" />
+    <Compile Include="CopyExampleConfigsTests.cs" />
+    <Compile Include="LegacyMsiOptionsTests.cs" />
     <Compile Include="InstallOciPackagesTests.cs" />
     <Compile Include="InstallerHooksCustomActionTests.cs" />
     <Compile Include="ConfigureUserCustomActions\ConfigureUserAccountRightsTests.cs" />
@@ -84,13 +85,9 @@
     <Compile Include="InstallState\InstallStateTestSetup.cs" />
     <Compile Include="ProcessUserCustomActions\BaseProcessUserCustomActionsDomainTests.cs" />
     <Compile Include="Flare\FlareUnitTests.cs" />
-    <Compile Include="IntegrationTests\TestConfig.cs" />
-    <Compile Include="Logs\ProcessConfigTests.cs" />
     <Compile Include="Native\DomainControllerDetectionTests.cs" />
     <Compile Include="Native\SecureDirectoryTests.cs" />
     <Compile Include="ProcessUserCustomActions\TestDelegate.cs" />
-    <Compile Include="Process\ProcessConfigTests.cs" />
-    <Compile Include="Proxy\ProcessConfigTests.cs" />
     <Compile Include="Service\ProcmgrStartTypeTests.cs" />
     <Compile Include="Service\ServiceCustomActionTests.cs" />
     <Compile Include="Service\ServiceStartupTests.cs" />
@@ -101,7 +98,6 @@
     <Compile Include="ProcessUserCustomActions\ProcessUserCustomActionsDomainControllerTests.cs" />
     <Compile Include="ProcessUserCustomActions\ProcessUserCustomActionsTestSetup.cs" />
     <Compile Include="ProcessUserCustomActions\UserCustomActionsTests.cs" />
-    <Compile Include="WriteConfigUnitTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="YamlAssertions\YamlAssertionsTests.cs" />
     <Compile Include="Helpers\Elevation.cs" />

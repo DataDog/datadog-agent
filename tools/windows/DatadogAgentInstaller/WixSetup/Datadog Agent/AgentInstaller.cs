@@ -70,25 +70,6 @@ namespace WixSetup.Datadog_Agent
                 MinimumSupportedWindowsVersion.Windows10,
                 new Property("MsiLogging", "iwearucmop!"),
                 new Property("MSIRESTARTMANAGERCONTROL", "Disable"),
-                new Property("APIKEY")
-                {
-                    AttributesDefinition = "Hidden=yes;Secure=yes"
-                },
-                // The site dialog sets SITE in the UI sequence; it must survive the
-                // client-to-server handoff for MarshalMsiOptions in the execute sequence.
-                new Property("SITE")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                // Preserve the source of APIKEY across the UI and execute sequences.
-                new Property("APIKEY_FROM_CONFIG")
-                {
-                    AttributesDefinition = "Secure=yes"
-                },
-                new Property("PROXY_PASSWORD")
-                {
-                    AttributesDefinition = "Hidden=yes;Secure=yes"
-                },
                 new Property("DDAGENTUSER_NAME")
                 {
                     AttributesDefinition = "Secure=yes"
@@ -189,6 +170,16 @@ namespace WixSetup.Datadog_Agent
             foreach (var name in MsiOptionCatalog.Names)
             {
                 var isHidden = MsiOptionCatalog.Secrets.Contains(name);
+                project.AddProperty(new Property(name)
+                {
+                    AttributesDefinition = isHidden ? "Hidden=yes;Secure=yes" : "Secure=yes"
+                });
+            }
+            // Legacy configuration properties are converted to DD_* options by MarshalMsiOptions in the
+            // execute sequence, so they must also cross the client-to-server boundary.
+            foreach (var name in LegacyMsiOptions.PropertyNames)
+            {
+                var isHidden = LegacyMsiOptions.SecretPropertyNames.Contains(name);
                 project.AddProperty(new Property(name)
                 {
                     AttributesDefinition = isHidden ? "Hidden=yes;Secure=yes" : "Secure=yes"

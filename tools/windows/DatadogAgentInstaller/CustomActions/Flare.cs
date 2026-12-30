@@ -31,7 +31,30 @@ namespace Datadog.CustomActions
         public void Send(string email)
         {
             var agentVersion = CiInfo.PackageVersion;
-            var apikey = _session["APIKEY"];
+            var apikey = _session["DD_API_KEY"];
+            if (string.IsNullOrEmpty(apikey))
+            {
+                apikey = _session["APIKEY"];
+            }
+            var site = _session["DD_SITE"];
+            if (string.IsNullOrEmpty(site))
+            {
+                site = _session["SITE"];
+            }
+            if ((string.IsNullOrEmpty(apikey) || string.IsNullOrEmpty(site)) &&
+                ConfigFilesCustomActions.TryReadApiKeyAndSite(_session, out var configApiKey, out var configSite))
+            {
+                // The install no longer imports these from datadog.yaml, so read them on demand.
+                // They are used only for this report and are never set as install properties.
+                if (string.IsNullOrEmpty(apikey))
+                {
+                    apikey = configApiKey;
+                }
+                if (string.IsNullOrEmpty(site))
+                {
+                    site = configSite;
+                }
+            }
             var wixLogLocation = _session["MsiLogFileLocation"];
             var log = "";
             try
@@ -56,7 +79,6 @@ namespace Datadog.CustomActions
                 _session.Log($"Error retrieving install logs: {e}");
             }
 
-            var site = _session["SITE"];
             if (string.IsNullOrEmpty(site))
             {
                 site = DefaultSite;
