@@ -126,6 +126,33 @@ The help text displays options for the default type. In order to see options for
 dda env dev start -t linux-container -h
 ```
 
+### Bits Code
+
+Bits Code runs the Linux development container inside its sandbox. The host keeps the Git credentials and mounts the checkout into the container. DDA uses container exec instead of SSH. Changes in the container are immediately visible on the host.
+
+To enable this workflow, the repository's `CI_IMAGE_LINUX` pin must identify a pipeline that published the corresponding `bits-code-` image with a DDA release that supports `--headless` and `DDA_TELEMETRY_ENABLED`. In the [repository environment settings](https://docs.datadoghq.com/bits_ai/bits_code/setup/#configure-repository-environment), enable containers and set the following environment variables for both setup and execution.
+
+| Variable | Value |
+|---|---|
+| `DDA_CONFIG` | A dedicated absolute path outside the checkout, such as `/workspace/.agent-dev/config.toml`. |
+| `DDA_INTERACTIVE` | `0` |
+| `DDA_TELEMETRY_ENABLED` | `0` |
+
+Set the setup command to `bash tools/bits-code/setup.sh`. It pulls the pinned image, installs the host CLI version from the image label using `uv`, configures DDA and fetches reachable Agent tags. The session needs network access to the registry and build dependencies. Preserve TLS verification and the configured network policy.
+
+From the checkout root, pass the absolute path of the `container-development` skill's `scripts/prepare_trust.py` to `bash tools/bits-code/start.sh`. The script verifies the pinned CLI and generated configuration before preparing the public system and JVM certificates outside the checkout and mounting them read-only. If the image, CLI, or configuration is missing or has changed, repeat setup. Run `dda env dev run -- dda inv test --targets ./pkg/util/log` to verify the environment.
+
+If startup fails after preparing certificates, check `dda env dev status` in the same sandbox. The first-start script can reuse the prepared certificates. Removing a container discards changes outside mounted directories.
+
+| State | Recovery |
+|---|---|
+| `nonexistent` | Retry the first-start script. |
+| `stopped` | Run `dda env dev start` to reuse the saved settings and mounts. |
+| `error` | Run `dda env dev remove`, correct the cause, and retry the script. |
+| `starting` | Wait for initialization. If it stalls, run `dda env dev stop -r` before retrying the script. |
+
+Before changing trust paths, remove the old container with `dda env dev remove` if stopped or `dda env dev stop -r` if running. After sandbox replacement or a change of proxy CA, repeat setup with a fresh directory for `DDA_CONFIG` and prepare new trust. Never overwrite an active trust mount.
+
 ## Environment status
 
 You can check the status of an environment by running the following command.
