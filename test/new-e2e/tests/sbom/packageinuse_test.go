@@ -167,9 +167,10 @@ agents:
 }
 
 // cwsHelmValues turns on, with CWS:
-//   - the runtime usage enrichment (DD_SBOM_ENRICHMENT_USAGE_ENABLED), in
-//     system-probe, which records the files that run, and in the core agent,
-//     which stamps their usage on the Trivy SBOMs, and
+//   - the runtime usage enrichment, left to its default: the core agent
+//     resolves sbom.enrichment.usage.enabled to true for the SBOMs it scans,
+//     and config streaming, turned on here, hands the value to system-probe,
+//     which records the files that run next to CWS, and
 //   - the SBOM resolver of CWS, for the containers and the host
 //     (DD_RUNTIME_SECURITY_CONFIG_SBOM_ENABLED and
 //     DD_RUNTIME_SECURITY_CONFIG_SBOM_HOST_ENABLED), for the package fields of
@@ -180,6 +181,8 @@ agents:
 // defaults.
 func cwsHelmValues() string {
 	return `datadog:
+  configStream:
+    enabled: true
   securityAgent:
     runtime:
       enabled: true
@@ -187,20 +190,11 @@ agents:
   containers:
     agent:
       env:
-        - name: DD_SBOM_ENRICHMENT_USAGE_ENABLED
-          value: "true"
         # Must live on the agent container: streaming wipes the security-agent's own env.
         - name: DD_RUNTIME_SECURITY_CONFIG_ENABLED
           value: "true"
     systemProbe:
       env:
-        # The UsageConsumer that registers the SBOMCollector gRPC stream the core
-        # agent consumes is created by system-probe only when it sees
-        # sbom.enrichment.usage.enabled, so this must be set on the system-probe
-        # container too (not just the core agent), else the agent's collector gets
-        # "unknown service datadog.sbom.SBOMCollector".
-        - name: DD_SBOM_ENRICHMENT_USAGE_ENABLED
-          value: "true"
         - name: DD_RUNTIME_SECURITY_CONFIG_SBOM_ENABLED
           value: "true"
         - name: DD_RUNTIME_SECURITY_CONFIG_SBOM_HOST_ENABLED
@@ -274,11 +268,12 @@ func packageInUseProvisioner(helmValues string) provisioners.TypedProvisioner[en
 }
 
 // TestSBOMPackageInUseKubeadmSuite provisions the same RHEL 10 single-node
-// kubeadm cluster as TestSBOMKubeadmSuite, but additionally enables the CWS SBOM
-// resolver and the core-agent usage enrichment, then verifies the "package in
-// use" feature end to end across package formats, ubi9 (rpm), ubuntu (dpkg) and
-// alpine (apk). A package goes from not in use, to in use once a service runs
-// its binary, and back to stale once the service stops.
+// kubeadm cluster as TestSBOMKubeadmSuite, but additionally enables CWS, which
+// turns the usage enrichment on by default, and the CWS SBOM resolver, then
+// verifies the "package in use" feature end to end across package formats,
+// ubi9 (rpm), ubuntu (dpkg) and alpine (apk). A package goes from not in use,
+// to in use once a service runs its binary, and back to stale once the service
+// stops.
 func TestSBOMPackageInUseKubeadmSuite(t *testing.T) {
 	e2e.Run(t, &packageInUseSuite{}, e2e.WithProvisioner(packageInUseProvisioner(cwsHelmValues())))
 }
@@ -314,11 +309,21 @@ func (s *packageInUseSuite) Test00UpAndRunning() {
 	}
 }
 
-// assertCWSDeployment checks the premise of the CWS suite: system-probe brings
-// up the usage consumer and the usage recorder next to the CWS consumer.
+// assertCWSDeployment checks the premise of the CWS suite: the usage enrichment
+// runs on its default, system-probe takes its configuration from the config
+// stream, and it brings up the usage consumer and the usage recorder next to
+// the CWS consumer.
 func (s *packageInUseSuite) assertCWSDeployment() {
+	agent := s.nodeAgent(s.T())
+	for _, c := range agent.Spec.Containers {
+		for _, env := range c.Env {
+			s.NotEqualf("DD_SBOM_ENRICHMENT_USAGE_ENABLED", env.Name, "container %s sets %s=%s", c.Name, env.Name, env.Value)
+		}
+	}
+
 	s.EventuallyWithTf(func(c *assert.CollectT) {
 		log := s.systemProbeLog(c, 0)
+		assert.Truef(c, strings.Contains(log, "configstreamconsumer[system-probe]: first snapshot applied"), "system-probe took no config stream")
 		assert.Truef(c, strings.Contains(log, "event monitoring cws consumer initialized"), "system-probe logged no CWS consumer")
 		assert.Truef(c, strings.Contains(log, "event monitoring usage consumer initialized"), "system-probe logged no usage consumer")
 		assert.Truef(c, strings.Contains(log, "usage recorder started (host: true)"), "system-probe logged no recorder of the host usage")

@@ -20,7 +20,8 @@ import (
 // CWS and the usage recorder. CWS sets the resolver and its index of the host
 // packages in system-probe.yaml. Runtime usage enrichment sets the recorder in
 // datadog.yaml, where the usage of the host also needs the host SBOM that takes
-// it.
+// it. While the setting of the enrichment is unset, CWS turns it on for the
+// SBOMs the Agent scans.
 func TestSBOMResolverGates(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -73,8 +74,24 @@ func TestSBOMResolverGates(t *testing.T) {
 			usage:     true,
 			usageHost: true,
 		},
+		{
+			name:      "CWS with the host SBOM",
+			sysprobe:  []string{"runtime_security_config.enabled"},
+			core:      []string{"sbom.enabled", "sbom.host.enabled"},
+			usage:     true,
+			usageHost: true,
+		},
+		{
+			name:     "CWS with container image SBOMs",
+			sysprobe: []string{"runtime_security_config.enabled"},
+			core:     []string{"sbom.enabled", "sbom.container_image.enabled"},
+			usage:    true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// The default of the enrichment reads the environment of the runner.
+			t.Setenv("ECS_FARGATE", "")
+			t.Setenv("AWS_EXECUTION_ENV", "")
 			core := configmock.New(t)
 			sysprobe := configmock.NewSystemProbe(t)
 			for _, key := range tc.core {
