@@ -10,8 +10,8 @@ namespace Datadog.CustomActions
     public class CleanUpFilesCustomAction
     {
         /// <summary>
-        /// Removes generated install artifacts (embedded2/embedded3, python-scripts, session-generated paths).
-        /// Used before InstallFiles, during uninstall, and on rollback.
+        /// Removes generated install artifacts (embedded3, python-scripts, session-generated paths).
+        /// Used before InstallFiles, during uninstall (after StageEmbeddedPython has moved embedded3 aside), and on rollback.
         /// </summary>
         public static ActionResult CleanupFiles(Session session)
         {
@@ -34,7 +34,7 @@ namespace Datadog.CustomActions
             return RemoveEmptyInstallDirAfterUninstall(new SessionWrapper(session));
         }
 
-        private static ActionResult CleanupFiles(ISession session)
+        internal static ActionResult CleanupFiles(ISession session)
         {
             RemoveGeneratedArtifactPaths(session, session.Property("PROJECTLOCATION"));
             return ActionResult.Success;
@@ -57,7 +57,6 @@ namespace Datadog.CustomActions
             var toDelete = new[]
             {
                 // may contain python files created outside of install
-                Path.Combine(projectLocation, "embedded2"),
                 Path.Combine(projectLocation, "embedded3"),
                 Path.Combine(projectLocation, "python-scripts"),
                 // fleet postinst writes processes.d/*.yaml (untracked by MSI); RemoveFolderEx owns
@@ -95,7 +94,7 @@ namespace Datadog.CustomActions
             }
         }
 
-        private static void TryRemoveEmptyInstallDir(ISession session, string projectLocation)
+        internal static void TryRemoveEmptyInstallDir(ISession session, string projectLocation)
         {
             if (string.IsNullOrEmpty(projectLocation))
             {

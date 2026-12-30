@@ -48,6 +48,12 @@ namespace WixSetup.Datadog_Agent
 
         public ManagedAction DecompressPythonDistributions { get; }
 
+        public ManagedAction StageEmbeddedPython { get; }
+
+        public ManagedAction StageEmbeddedPythonRollback { get; }
+
+        public ManagedAction DeleteStagedEmbeddedPython { get; }
+
         public ManagedAction CleanupOnRollback { get; }
 
         public ManagedAction RemoveEmptyInstallDirOnRollback { get; }
@@ -225,6 +231,8 @@ namespace WixSetup.Datadog_Agent
                 Return.check,
                 When.Before,
                 Step.InstallFiles,
+                // On Maintenance, StageEmbeddedPython (before RemoveFiles) has already moved embedded3 aside,
+                // so this only deletes a stray embedded3 on first install / upgrade.
                 Conditions.FirstInstall | Conditions.Upgrading | Conditions.Maintenance
             )
             {
@@ -368,13 +376,59 @@ namespace WixSetup.Datadog_Agent
                 .SetProperties(
                     "PROJECTLOCATION=[PROJECTLOCATION], FLEET_INSTALL=[FLEET_INSTALL], DATABASE=[DATABASE]");
 
-            // Cleanup leftover files on uninstall
+            // Stage embedded3 via atomic rename inside PROJECTLOCATION for uninstall, upgrade removal, and maintenance.
+            StageEmbeddedPython = new CustomAction<CustomActions>(
+                    new Id(nameof(StageEmbeddedPython)),
+                    CustomActions.StageEmbeddedPython,
+                    Return.check,
+                    When.Before,
+                    Step.RemoveFiles,
+                    Conditions.Uninstalling | Conditions.RemovingForUpgrade | Conditions.Maintenance
+                )
+            {
+                Execute = Execute.deferred,
+                Impersonate = false
+            }
+                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION]");
+
+            StageEmbeddedPythonRollback = new CustomAction<CustomActions>(
+                    new Id(nameof(StageEmbeddedPythonRollback)),
+                    CustomActions.StageEmbeddedPythonRollback,
+                    Return.check,
+                    When.Before,
+                    new Step(StageEmbeddedPython.Id),
+                    Conditions.Uninstalling | Conditions.RemovingForUpgrade | Conditions.Maintenance
+                )
+            {
+                Execute = Execute.rollback,
+                Impersonate = false
+            };
+
+            // Commit-only: delete every <PROJECTLOCATION>\.dd-remove-* (this transaction's staging folder and any
+            // leftovers), then remove PROJECTLOCATION if empty. Commit-only so an in-flight major upgrade never
+            // deletes the old product's staged embedded3 before the outer transaction commits.
+            DeleteStagedEmbeddedPython = new CustomAction<CustomActions>(
+                    new Id(nameof(DeleteStagedEmbeddedPython)),
+                    CustomActions.DeleteStagedEmbeddedPython,
+                    Return.ignore,
+                    When.After,
+                    Step.InstallFiles,
+                    Condition.Always
+                )
+            {
+                Execute = Execute.commit,
+                Impersonate = false
+            }
+                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION]");
+
+            // Cleanup leftover files on uninstall. Must run after StageEmbeddedPython so embedded3 has already
+            // been moved aside (restorable on rollback) instead of deleted in place.
             CleanupOnUninstall = new CustomAction<CustomActions>(
                     new Id(nameof(CleanupOnUninstall)),
                     CustomActions.CleanupFiles,
                     Return.check,
-                    When.Before,
-                    Step.RemoveFiles,
+                    When.After,
+                    new Step(StageEmbeddedPython.Id),
                     Conditions.Uninstalling
                 )
             {
@@ -403,7 +457,7 @@ namespace WixSetup.Datadog_Agent
                     CustomActions.RunPreRemovePythonScript,
                     Return.ignore,
                     When.Before,
-                    new Step(CleanupOnUninstall.Id),
+                    new Step(StageEmbeddedPythonRollback.Id),
                     Conditions.RemovingForUpgrade | Conditions.Maintenance | Conditions.Uninstalling
                 )
             {

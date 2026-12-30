@@ -6,12 +6,18 @@ using WixToolset.Dtf.WindowsInstaller;
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace Datadog.CustomActions
 {
 
     public class PythonDistributionCustomAction
     {
+        public const string StagingDirPrefix = ".dd-remove-";
+        internal static readonly string[] EmbeddedDirNames = { "embedded3" };
+        internal static readonly TimeSpan DefaultRenameRetryTimeout = TimeSpan.FromSeconds(60);
+
         private readonly ISession _session;
         private readonly IFileSystemServices _fileSystemServices;
         private readonly IServiceController _serviceController;
@@ -44,12 +50,22 @@ namespace Datadog.CustomActions
             string rollbackDataName,
             IFileSystemServices fileSystemServices,
             IServiceController serviceController)
+            : this(session, rollbackDataName, fileSystemServices, serviceController, null)
+        {
+        }
+
+        internal PythonDistributionCustomAction(
+            ISession session,
+            string rollbackDataName,
+            IFileSystemServices fileSystemServices,
+            IServiceController serviceController,
+            string customRollbackStorageRoot)
         {
             _session = session;
             _fileSystemServices = fileSystemServices;
             _serviceController = serviceController;
 
-            _rollbackDataStore = new RollbackDataStore(session, rollbackDataName, _fileSystemServices, _serviceController);
+            _rollbackDataStore = new RollbackDataStore(session, rollbackDataName, _fileSystemServices, _serviceController, customRollbackStorageRoot);
         }
 
         public PythonDistributionCustomAction(ISession session, string rollbackDataName)
@@ -438,6 +454,206 @@ namespace Datadog.CustomActions
         public static ActionResult RunPreRemovePythonScriptRollback(Session session)
         {
             return new PythonDistributionCustomAction(new SessionWrapper(session), "pythonDistribution").RunPreRemovePythonScriptRollback();
+        }
+
+        /// <summary>
+        /// Atomically renames embedded3 into a sibling staging folder
+        /// inside PROJECTLOCATION so MSI does not enumerate, back up, or delete ~14,500 files individually.
+        /// Retries up to <paramref name="retryTimeout"/> on locked files; fails cleanly if still locked.
+        /// </summary>
+        internal ActionResult StageEmbeddedPython(TimeSpan retryTimeout)
+        {
+            var projectLocation = _session.Property("PROJECTLOCATION");
+            if (string.IsNullOrEmpty(projectLocation) || !Directory.Exists(projectLocation))
+            {
+                _session.Log($"PROJECTLOCATION \"{projectLocation}\" not found, skipping embedded Python staging.");
+                return ActionResult.Success;
+            }
+
+            var stagingWrapper = Path.Combine(projectLocation, $"{StagingDirPrefix}{Guid.NewGuid():N}");
+            bool wrapperCreated = false;
+
+            try
+            {
+                foreach (var dirName in EmbeddedDirNames)
+                {
+                    var srcPath = Path.Combine(projectLocation, dirName);
+                    if (!Directory.Exists(srcPath))
+                    {
+                        _session.Log($"{srcPath} not found, skipping staging.");
+                        continue;
+                    }
+
+                    if (!wrapperCreated)
+                    {
+                        Directory.CreateDirectory(stagingWrapper);
+                        wrapperCreated = true;
+                    }
+
+                    var dstPath = Path.Combine(stagingWrapper, dirName);
+                    _session.Log($"Staging \"{srcPath}\" -> \"{dstPath}\"");
+
+                    if (!MoveDirectoryWithRetry(srcPath, dstPath, dirName, retryTimeout))
+                    {
+                        // Clean up wrapper if nothing was staged into it yet
+                        if (wrapperCreated && Directory.Exists(stagingWrapper) && Directory.GetFileSystemEntries(stagingWrapper).Length == 0)
+                        {
+                            try { Directory.Delete(stagingWrapper, false); } catch { }
+                        }
+                        return ActionResult.Failure;
+                    }
+
+                    _rollbackDataStore.Add(new DirectoryMoveRollbackData(srcPath, dstPath));
+                }
+
+                return ActionResult.Success;
+            }
+            catch (Exception e)
+            {
+                _session.Log($"Error staging embedded Python: {e}");
+                return ActionResult.Failure;
+            }
+            finally
+            {
+                // Always store (even if empty) so rollback/commit never read stale data from a prior run.
+                try
+                {
+                    _rollbackDataStore.Store();
+                }
+                catch (Exception e)
+                {
+                    _session.Log($"Error storing embedded Python rollback data: {e}");
+                }
+            }
+        }
+
+        private bool MoveDirectoryWithRetry(string srcPath, string dstPath, string dirName, TimeSpan retryTimeout)
+        {
+            var sw = Stopwatch.StartNew();
+            int attempts = 0;
+            bool sentProgressMessage = false;
+            int delayMs = 100;
+
+            while (true)
+            {
+                attempts++;
+                try
+                {
+                    Directory.Move(srcPath, dstPath);
+                    if (attempts > 1)
+                    {
+                        _session.Log($"Staged \"{srcPath}\" after {attempts} attempts ({sw.Elapsed.TotalSeconds:F2}s).");
+                    }
+                    return true;
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                {
+                    int win32Error = Marshal.GetLastWin32Error();
+                    int hr = Marshal.GetHRForException(e);
+                    if (sw.Elapsed >= retryTimeout)
+                    {
+                        _session.Log($"Failed to stage \"{srcPath}\" after {attempts} attempts ({sw.Elapsed.TotalSeconds:F2}s). Win32Error={win32Error}, HResult=0x{hr:X8}: {e.Message}");
+                        return false;
+                    }
+
+                    if (!sentProgressMessage)
+                    {
+                        sentProgressMessage = true;
+                        _session.Log($"Directory \"{srcPath}\" is in use (Win32Error={win32Error}, HResult=0x{hr:X8}: {e.Message}); retrying for up to {retryTimeout.TotalSeconds:F0}s...");
+                        try
+                        {
+                            using var actionRecord = new Record(
+                                "StageEmbeddedPython",
+                                $"Waiting for files in use in {dirName}...",
+                                ""
+                            );
+                            _session.Message(InstallMessage.ActionStart, actionRecord);
+                        }
+                        catch
+                        {
+                            // Progress message is best-effort
+                        }
+                    }
+
+                    var remainingMs = (int)Math.Max(1, (retryTimeout - sw.Elapsed).TotalMilliseconds);
+                    Thread.Sleep(Math.Min(delayMs, remainingMs));
+                    delayMs = Math.Min(delayMs * 2, 1000);
+                }
+            }
+        }
+
+        internal ActionResult StageEmbeddedPythonRollback()
+        {
+            if (_rollbackDataStore.Exists())
+            {
+                RunRollbackDataRestore();
+            }
+            return ActionResult.Success;
+        }
+
+        /// <summary>
+        /// Commit action: deletes every <PROJECTLOCATION>\.dd-remove-* directory (the one staged by this
+        /// transaction and any left behind by an interrupted prior run), then removes PROJECTLOCATION if
+        /// it is now empty (only true after a full uninstall).
+        /// </summary>
+        internal static ActionResult DeleteStagedEmbeddedPython(ISession session)
+        {
+            var projectLocation = session.Property("PROJECTLOCATION");
+            SweepStagedDirectories(session, projectLocation);
+            CleanUpFilesCustomAction.TryRemoveEmptyInstallDir(session, projectLocation);
+            return ActionResult.Success;
+        }
+
+        internal static void SweepStagedDirectories(ISession session, string projectLocation)
+        {
+            if (string.IsNullOrEmpty(projectLocation) || !Directory.Exists(projectLocation))
+            {
+                return;
+            }
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories(projectLocation, $"{StagingDirPrefix}*"))
+                {
+                    TryDeleteDirectory(session, dir);
+                }
+            }
+            catch (Exception e)
+            {
+                session.Log($"Error enumerating staged directories under \"{projectLocation}\": {e}");
+            }
+        }
+
+        private static void TryDeleteDirectory(ISession session, string path)
+        {
+            if (string.IsNullOrEmpty(path) || !Directory.Exists(path))
+            {
+                return;
+            }
+            try
+            {
+                session.Log($"Deleting staged directory \"{path}\"");
+                Directory.Delete(path, true);
+            }
+            catch (Exception e)
+            {
+                // Commit actions cannot fail the transaction; log and leave for the next committed install sweep.
+                session.Log($"Error deleting staged directory \"{path}\": {e}");
+            }
+        }
+
+        public static ActionResult StageEmbeddedPython(Session session)
+        {
+            return new PythonDistributionCustomAction(new SessionWrapper(session), "stageEmbeddedPython").StageEmbeddedPython(DefaultRenameRetryTimeout);
+        }
+
+        public static ActionResult StageEmbeddedPythonRollback(Session session)
+        {
+            return new PythonDistributionCustomAction(new SessionWrapper(session), "stageEmbeddedPython").StageEmbeddedPythonRollback();
+        }
+
+        public static ActionResult DeleteStagedEmbeddedPython(Session session)
+        {
+            return DeleteStagedEmbeddedPython(new SessionWrapper(session));
         }
     }
 }

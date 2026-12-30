@@ -61,6 +61,7 @@
   <ItemGroup>
     <Compile Include="AgentVersionTests.cs" />
     <Compile Include="ConfigTrustSequenceTests.cs" />
+    <Compile Include="EmbeddedPythonRemovalSequenceTests.cs" />
     <Compile Include="ServiceStartupSequenceTests.cs" />
     <Compile Include="SensitiveCustomActionDataTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
@@ -69,6 +70,14 @@
     <None Include="app.config" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\CustomActions\CustomActions.csproj">
+      <Project>{461ce844-4b07-47ba-b2d2-5415abd36792}</Project>
+      <Name>CustomActions</Name>
+    </ProjectReference>
+    <ProjectReference Include="..\AgentCustomActions\AgentCustomActions.csproj">
+      <Project>{d04c5101-6d66-4649-9075-30d74a17e79c}</Project>
+      <Name>AgentCustomActions</Name>
+    </ProjectReference>
     <ProjectReference Include="..\WixSetup\WixSetup.csproj">
       <Project>{168321da-c4c0-4361-94c6-105346ec0fc5}</Project>
       <Name>WixSetup</Name>
