@@ -133,9 +133,9 @@ unsafe extern "system" fn ctrl_handler(
 }
 
 /// Best-effort write to the Windows Application event log under `SERVICE_NAME`.
-/// Used when SCM startup fails before file logging is initialized, where SCM-launched
-/// processes have no stderr handle.
-fn report_startup_error_to_event_log(message: &str) {
+/// SCM-launched processes have no stderr handle, and the log file may not be open, so without this
+/// a failed start can leave no explanation.
+fn report_error_to_event_log(message: &str) {
     let source = service_name_wide();
     let handle = unsafe { RegisterEventSourceW(std::ptr::null(), source.as_ptr()) };
     if handle.is_null() {
@@ -174,7 +174,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
         use std::io::Write as _;
         let error = unsafe { GetLastError() };
         let msg = format!("dd-procmgrd: RegisterServiceCtrlHandlerExW failed: {error}");
-        report_startup_error_to_event_log(&msg);
+        report_error_to_event_log(&msg);
         let _ = writeln!(std::io::stderr(), "{msg}");
         return;
     }
@@ -182,11 +182,26 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
 
     set_service_status(SERVICE_START_PENDING, 0, NO_ERROR, 0, 10_000);
 
-    match run_service_inner() {
-        Ok(code) => set_service_stopped(code),
+    finish_service(
+        run_service_inner(),
+        report_error_to_event_log,
+        set_service_stopped,
+    );
+}
+
+/// Reports the outcome of the service. The event is written before SERVICE_STOPPED, because the
+/// process can exit as soon as SCM sees that state.
+fn finish_service(
+    result: Result<i32>,
+    report_error: impl FnOnce(&str),
+    set_stopped: impl FnOnce(i32),
+) {
+    match result {
+        Ok(code) => set_stopped(code),
         Err(e) => {
             error!("service failed: {e:#}");
-            set_service_stopped(1);
+            report_error(&format!("dd-procmgrd: {e:#}"));
+            set_stopped(1);
         }
     }
 }
@@ -285,7 +300,7 @@ pub fn run_as_service() -> Result<i32> {
     }
 
     let msg = format!("StartServiceCtrlDispatcherW failed: error {err}");
-    report_startup_error_to_event_log(&format!("dd-procmgrd: {msg}"));
+    report_error_to_event_log(&format!("dd-procmgrd: {msg}"));
     bail!("{msg}");
 }
 
@@ -341,6 +356,35 @@ mod tests {
     fn test_stopped_exit_codes_critical_child() {
         assert_eq!(stopped_exit_codes(42), (ERROR_SERVICE_SPECIFIC_ERROR, 42));
         assert_eq!(stopped_exit_codes(1), (ERROR_SERVICE_SPECIFIC_ERROR, 1));
+    }
+
+    /// Runs `finish_service` and returns its calls in order.
+    fn finish_calls(result: Result<i32>) -> Vec<String> {
+        let calls = std::cell::RefCell::new(Vec::new());
+        finish_service(
+            result,
+            |msg| calls.borrow_mut().push(format!("event: {msg}")),
+            |code| calls.borrow_mut().push(format!("stopped: {code}")),
+        );
+        calls.into_inner()
+    }
+
+    #[test]
+    fn a_service_failure_is_reported_before_the_stopped_status() {
+        let err = anyhow::anyhow!("access denied").context("failed to create tokio runtime");
+        assert_eq!(
+            finish_calls(Err(err)),
+            [
+                "event: dd-procmgrd: failed to create tokio runtime: access denied",
+                "stopped: 1"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_service_exit_code_is_not_reported_as_a_failure() {
+        assert_eq!(finish_calls(Ok(0)), ["stopped: 0"]);
+        assert_eq!(finish_calls(Ok(42)), ["stopped: 42"]);
     }
 
     /// Whether `notify` holds a permit. Consumes it.
