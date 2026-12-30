@@ -61,6 +61,7 @@ type Compressor struct {
 	header              []byte // json header to print at the beginning of the payload
 	footer              []byte // json footer to append at the end of the payload
 	uncompressedWritten int    // uncompressed bytes written
+	unflushed           int    // bytes written to the zipper but not flushed yet
 	firstItem           bool   // tells if the first item has been written
 	repacks             int    // numbers of time we had to pack this payload
 	maxUnzippedItemSize int
@@ -93,6 +94,7 @@ func NewCompressor(input, output *bytes.Buffer, maxPayloadSize, maxUncompressedS
 	n, err := c.zipper.Write(header)
 	c.maxZippedItemSize = maxUncompressedSize - c.strategy.CompressBound(len(footer)+len(header))
 	c.uncompressedWritten += n
+	c.unflushed = n
 
 	return c, err
 }
@@ -114,7 +116,8 @@ func (c *Compressor) hasRoomForItem(item []byte) bool {
 	if !c.firstItem {
 		uncompressedDataSize += len(c.separator)
 	}
-	return c.strategy.CompressBound(uncompressedDataSize) <= c.remainingSpace() && c.uncompressedWritten+uncompressedDataSize <= c.maxUncompressedSize
+	// The header stays in the zipper until the first pack.
+	return c.strategy.CompressBound(c.unflushed+uncompressedDataSize) <= c.remainingSpace() && c.uncompressedWritten+uncompressedDataSize <= c.maxUncompressedSize
 }
 
 // pack flushes the temporary uncompressed buffer input to the compression writer
@@ -127,6 +130,7 @@ func (c *Compressor) pack() error {
 	}
 	c.uncompressedWritten += int(n)
 	c.zipper.Flush()
+	c.unflushed = 0
 	c.input.Reset()
 	return nil
 }
