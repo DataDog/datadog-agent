@@ -317,6 +317,9 @@ func (s *testRepairSuite) TestRepair() {
 	err = t.host.RemoveAll(filepath.Join(configRoot, "runtime-security.d"))
 	s.Require().NoError(err)
 
+	configBefore, err := s.readAgentConfig(t.host)
+	s.Require().NoError(err)
+
 	// Run Repair through the MSI
 	if !s.Run("repair install", func() {
 		err = s.RepairAllAgent(t.host, "", filepath.Join(s.SessionOutputDir(), "repair.log"))
@@ -324,6 +327,25 @@ func (s *testRepairSuite) TestRepair() {
 	}) {
 		s.Require().FailNow("stopping test after a required assertion or subtest failed")
 	}
+
+	// msiexec /f does not accept public properties, so pass a legacy MSI configuration
+	// option through a maintenance reinstall. It applies like a DD_* option and keeps
+	// settings that are not supplied.
+	const reinstallHostname = "win-reinstall-legacy-hostname"
+	s.Run("legacy option applied on reinstall", func() {
+		_, err := s.InstallAgent(t.host,
+			windowsAgent.WithPackage(s.AgentPackage),
+			windowsAgent.WithInstallLogFile(filepath.Join(s.SessionOutputDir(), "reinstall.log")),
+			windowsAgent.WithMSIArg("REINSTALL=ALL"),
+			windowsAgent.WithMSIArg("REINSTALLMODE=omus"),
+			windowsAgent.WithHostname(reinstallHostname),
+		)
+		s.Require().NoError(err)
+		config, err := s.readAgentConfig(t.host)
+		s.Require().NoError(err)
+		s.Assert().Equal(reinstallHostname, config["hostname"], "HOSTNAME should be applied on reinstall")
+		s.Assert().Equal(configBefore["api_key"], config["api_key"], "api_key should be preserved")
+	})
 
 	// run tests, agent should function normally after repair
 	if !t.TestInstallExpectations(s.T()) {
@@ -353,26 +375,30 @@ func (s *testInstallOptsSuite) TestInstallOpts() {
 
 	cmdPort := 4999
 	const (
-		directAPIKey   = "dd-api-key-canary-direct-7f4d2a"
+		legacyAPIKey   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		directAPIKey   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 		appKeyCanary   = "dd-app-key-canary-7f4d2a"
 		rumTokenCanary = "dd-rum-token-canary-7f4d2a"
 	)
 	installLog := filepath.Join(s.SessionOutputDir(), "install.log")
 
 	installOpts := []windowsAgent.InstallAgentOption{
-		windowsAgent.WithAPIKey("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+		windowsAgent.WithAPIKey(legacyAPIKey),
 		windowsAgent.WithPackage(s.AgentPackage),
 		windowsAgent.WithInstallLogFile(installLog),
 		windowsAgent.WithVerboseInstallLog(),
 		windowsAgent.WithTags("k1:v1,k2:v2"),
 		windowsAgent.WithHostname("win-installopts"),
-		// Direct DD_* options are passed to setup after WriteConfig applies legacy MSI
-		// options, so non-empty values win for the same config key.
+		// Legacy MSI options are converted to DD_* options for setup; a non-empty direct
+		// DD_* option wins for the same setting, including the APIKEY/SITE aliases.
 		windowsAgent.WithMSIArg("DD_TAGS=dk1:dv1,dk2:dv2"),
 		windowsAgent.WithMSIArg("DD_HOSTNAME=win-installopts-dd"),
-		// APIKEY and SITE are MSI-owned; their direct aliases are ignored.
 		windowsAgent.WithMSIArg("DD_API_KEY=" + directAPIKey),
 		windowsAgent.WithMSIArg("DD_SITE=datadoghq.com"),
+		// Legacy options that setup now persists itself.
+		windowsAgent.WithMSIArg("APM_ENABLED=true"),
+		windowsAgent.WithMSIArg("HOSTNAME_FQDN_ENABLED=true"),
+		windowsAgent.WithMSIArg("EC2_USE_WINDOWS_PREFIX_DETECTION=true"),
 		windowsAgent.WithMSIArg("DD_APP_KEY=" + appKeyCanary),
 		windowsAgent.WithMSIArg("DD_RUM_CLIENT_TOKEN=" + rumTokenCanary),
 		windowsAgent.WithCmdPort(strconv.Itoa(cmdPort)),
@@ -400,13 +426,15 @@ func (s *testInstallOptsSuite) TestInstallOpts() {
 	assert.Contains(s.T(), confYaml, "hostname")
 	assert.Equal(s.T(), "win-installopts-dd", confYaml["hostname"], "DD_HOSTNAME should take precedence over HOSTNAME")
 	assert.Contains(s.T(), confYaml, "api_key")
-	assert.Equal(s.T(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", confYaml["api_key"], "api_key should match")
+	assert.Equal(s.T(), directAPIKey, confYaml["api_key"], "DD_API_KEY should take precedence over APIKEY")
 	assert.Contains(s.T(), confYaml, "tags")
 	assert.ElementsMatch(s.T(), []string{"dk1:dv1", "dk2:dv2"}, confYaml["tags"], "DD_TAGS should take precedence over TAGS")
 	assert.Contains(s.T(), confYaml, "cmd_port")
 	assert.Equal(s.T(), cmdPort, confYaml["cmd_port"], "cmd_port should match")
 	assert.Contains(s.T(), confYaml, "site")
-	assert.Equal(s.T(), "eu", confYaml["site"], "SITE should take precedence over the ignored DD_SITE")
+	assert.Equal(s.T(), "datadoghq.com", confYaml["site"], "DD_SITE should take precedence over SITE")
+	assert.Equal(s.T(), true, confYaml["hostname_fqdn"], "hostname_fqdn should match")
+	assert.Equal(s.T(), true, confYaml["ec2_use_windows_prefix_detection"], "ec2_use_windows_prefix_detection should match")
 	assert.Equal(s.T(), "staging", confYaml["env"], "env should match")
 	assert.Contains(s.T(), confYaml, "dd_url")
 	assert.Equal(s.T(), "https://someurl.datadoghq.com", confYaml["dd_url"], "dd_url should match")
@@ -437,6 +465,7 @@ func (s *testInstallOptsSuite) TestInstallOpts() {
 		apmConf := confYaml["apm_config"].(map[string]interface{})
 		assert.Contains(s.T(), apmConf, "apm_dd_url")
 		assert.Equal(s.T(), "https://trace.someurl.datadoghq.com", apmConf["apm_dd_url"], "apm_dd_url should match")
+		assert.Equal(s.T(), true, apmConf["enabled"], "apm_config.enabled should match")
 	}
 
 	assert.Contains(s.T(), confYaml, "remote_updates")
@@ -451,7 +480,7 @@ func (s *testInstallOptsSuite) TestInstallOpts() {
 	s.Require().NoError(err, "should decode the UTF-16LE MSI log")
 	msiLog := string(decodedLog)
 	s.Require().Contains(msiLog, "win-installopts-dd", "verbose MSI logs should include non-secret option values")
-	for _, secret := range []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", directAPIKey, appKeyCanary, rumTokenCanary} {
+	for _, secret := range []string{legacyAPIKey, directAPIKey, appKeyCanary, rumTokenCanary, "ppass"} {
 		s.Require().NotContains(msiLog, secret, "MSI logs must not expose secret option values")
 	}
 

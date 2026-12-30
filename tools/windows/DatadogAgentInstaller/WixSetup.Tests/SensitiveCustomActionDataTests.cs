@@ -14,7 +14,7 @@ namespace WixSetup.Tests
         public void ActionsPassingSecretsHideTheirCustomActionData()
         {
             var actions = new AgentCustomActions();
-            var secretReference = new Regex(@"\[(APIKEY|DD_APP_KEY|[A-Z_]*PASSWORD[A-Z_]*|dd_msi_options)\]");
+            var secretReference = new Regex(@"\[(APIKEY|DD_API_KEY|DD_APP_KEY|[A-Z_]*PASSWORD[A-Z_]*|dd_msi_options)\]");
             var checkedActions = new List<string>();
 
             foreach (var property in typeof(AgentCustomActions).GetProperties(BindingFlags.Public | BindingFlags.Instance))
@@ -40,7 +40,6 @@ namespace WixSetup.Tests
                 nameof(AgentCustomActions.InstallOciPackages),
                 nameof(AgentCustomActions.RollbackOciPackages),
                 nameof(AgentCustomActions.PurgeOciPackages),
-                nameof(AgentCustomActions.WriteConfig),
                 nameof(AgentCustomActions.ConfigureServices)
             });
         }

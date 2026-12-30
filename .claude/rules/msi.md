@@ -40,21 +40,26 @@ If neither can be justified, make the change in `pkg/fleet/installer` instead.
 Wiring that hands work off to the Go installer is expected and does not need
 elaborate justification.
 
-- **Passing flags into existing custom actions.** For example, adding a new
-  property to the MSI `InstallOCIPackages` custom action (like
-  `DD_OTELCOLLECTOR_ENABLED`) is totally fine: it enables installing DDOT, while
-  the actual install operations are done by the Go fleet automation installer in
-  `pkg/fleet/installer`. The MSI just passes the flag through; the real work
-  lives in Go.
+- **Wiring Go installer hooks or MSI-only control properties.** Options passed
+  to `datadog-installer.exe` (such as `DD_OTELCOLLECTOR_ENABLED`) do **not**
+  need MSI edits — register them in the Go MSI option catalog
+  (`pkg/fleet/installer/env/msi_options.go`, see [Adding MSI options](#adding-msi-options))
+  and the generated catalog handles authoring and forwarding them to
+  `InstallOciPackages` and the installer hooks automatically. Only touch the MSI
+  for plumbing that genuinely requires MSI-side handling (e.g. a new hook
+  invocation or an MSI-only control property).
 - **Adding a new file or directory under `PROJECTLOCATION`** (the install dir,
   i.e. the agent binaries). These are managed only by the MSI today, so adding
   to them in the MSI is fine.
 
 ## What is NOT okay in the MSI
 
-- **New config files under `APPLICATIONDATADIRECTORY`, or new
-  `ConfigCustomActions`** (`CustomActions/ConfigCustomActions.cs`). Config
-  file/layout setup should be done via `pkg/fleet/installer/setup` instead.
+- **Writing or formatting Agent YAML, or new config files under
+  `APPLICATIONDATADIRECTORY`.** `datadog-installer setup`
+  (`pkg/fleet/installer/setup`) is the only code that writes Agent YAML. The MSI
+  only checks whether configuration exists, byte-copies packaged `.example` files
+  to missing active files, and secures the directory
+  (`CustomActions/ConfigFilesCustomActions.cs`). Do not add config handling there.
 - **New Windows SCM services must be justified.** Prefer `procmgr` — see
   `pkg/fleet/installer/packages/processmanager`. procmgr already handles
   restart/recovery, dependency ordering, run-as account, and supervision, and
@@ -64,12 +69,12 @@ elaborate justification.
 ## Rule of thumb
 
 - Installation/uninstallation **operations** → `pkg/fleet/installer` (postinst / prerm hooks).
-- **Config files / layout** (`APPLICATIONDATADIRECTORY`) → `pkg/fleet/installer/setup`, not `ConfigCustomActions`.
+- **Config files / layout** (`APPLICATIONDATADIRECTORY`) → `pkg/fleet/installer/setup`, not the MSI.
 - **Managed processes / services** → `procmgr` (`pkg/fleet/installer/packages/processmanager`), not new SCM services (justify any exception).
 - **New installable component (new binary/feature)** → deliver as an **agent extension** (version-locked to the agent, flag-gated; model on DDOT's `ddot` extension) or a **standalone OCI package** (independent version; model on `datadog-apm-inject`).
 - **Install-dir binaries/files** (`PROJECTLOCATION`) → MSI is fine.
-- MSI **plumbing** to trigger or configure Go-installer operations (properties, passing
-  flags into `InstallOCIPackages`, etc.) → MSI is fine.
+- **Options passed to `datadog-installer.exe`** (`DD_*`) → add to the Go MSI option catalog (`pkg/fleet/installer/env/msi_options.go`), not `AgentInstaller.cs` or `InstallOciPackages`.
+- MSI **plumbing** that cannot live in the Go catalog (MSI-only control properties, invoking Go-installer hooks, etc.) → MSI is fine.
 
 ## Adding MSI options
 
@@ -77,5 +82,7 @@ elaborate justification.
 - For an MSI-only control property, keep it out of the Go executable catalog; author it in `AgentInstaller.cs` and marshal it explicitly only if a deferred action needs it. Mark UI-sequence properties `Secure=yes` when the execute sequence needs them.
 - Do not manually author catalogued properties in `AgentInstaller.cs`. The generated catalog makes every option secure and hides only secret options.
 - The internal `dd_msi_options` payload property must stay lowercase (private), hidden, and without a default. Every deferred action receiving it must use `HideTarget=yes`; keep the registered-action guard and MSI-table validation covering every recipient. Any other deferred action whose `CustomActionData` includes a secret MSI property (such as `APIKEY`) must also use `HideTarget=yes`; `MsiHiddenProperties` does not redact custom-action targets.
-- In the MSI-to-exe handoff, ignore `DD_API_KEY`, `DD_SITE`, `DD_PROJECTLOCATION`, `DD_APPLICATIONDATADIRECTORY`, and `DD_AGENT_USER_NAME`/`DD_AGENT_USER_PASSWORD`; the MSI's native properties and GUI are authoritative for those settings.
+- In the MSI-to-exe handoff, ignore `DD_PROJECTLOCATION`, `DD_APPLICATIONDATADIRECTORY`, and `DD_AGENT_USER_NAME`/`DD_AGENT_USER_PASSWORD`; the MSI's native properties and GUI are authoritative for those settings.
+- `APIKEY`/`SITE` are legacy aliases of `DD_API_KEY`/`DD_SITE`: `DetectConfig` normalizes a non-empty `APIKEY`/`SITE` into `DD_API_KEY`/`DD_SITE` (when `DD_*` is empty) before the dialogs, and the dialogs bind directly to `DD_API_KEY`/`DD_SITE`. Precedence is GUI edit > `DD_*` > legacy property. Values in an existing `datadog.yaml` are never read back into these properties; setup keeps them when nothing is supplied.
+- Legacy MSI configuration properties (`HOSTNAME`, `TAGS`, `PROXY_*`, …) are converted to their canonical `DD_*` options in `CustomActions/LegacyMsiOptions.cs`, and only fill an option whose direct `DD_*` value is empty. To support a new setting, add the `DD_*` option to setup and the catalog; do not add a new legacy property.
 - Add or update tests for option classification and delivery. For secrets, verify a canary is absent from a standard verbose MSI log.

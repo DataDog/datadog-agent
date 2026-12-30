@@ -45,7 +45,7 @@ namespace Datadog.InstallerCustomActions
         [CustomAction]
         public static ActionResult ReadConfig(Session session)
         {
-            return Datadog.CustomActions.ConfigCustomActions.ReadConfig(session);
+            return Datadog.CustomActions.ConfigFilesCustomActions.DetectConfig(session);
         }
 
         [CustomAction]

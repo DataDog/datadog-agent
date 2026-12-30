@@ -25,60 +25,51 @@ namespace CustomActions.Tests
             }
         }
 
-        [ElevatedTheory]
-        [InlineData(null, null)]
-        [InlineData("", null)]
-        [InlineData("explicit-api-key", null)]
-        [InlineData(null, "1")]
-        [InlineData("", "1")]
-        [InlineData("explicit-api-key", "1")]
-        public void Config_Import_Tracks_The_Source_Of_The_Api_Key(string suppliedKey, string suppliedSource)
+        [ElevatedFact]
+        public void Config_Detection_Does_Not_Import_Api_Key_Or_Site()
         {
-            const string existingKey = "ENC[agent-upgrade-test;ddApiKey]";
             TestDirectory.CreateOwnedBy(_configRoot, TestDirectory.Administrators);
-            File.WriteAllText(Path.Combine(_configRoot, "datadog.yaml"), $"api_key: '{existingKey}'\n");
-            Session.Object["APIKEY"] = suppliedKey;
-            Session.Object["APIKEY_FROM_CONFIG"] = suppliedSource;
+            File.WriteAllText(Path.Combine(_configRoot, "datadog.yaml"), "api_key: existing\nsite: custom.example\n");
 
-            ConfigCustomActions.ReadConfig(Session.Object).Should().Be(ActionResult.Success);
+            ConfigFilesCustomActions.DetectConfig(Session.Object).Should().Be(ActionResult.Success);
 
-            var imported = string.IsNullOrEmpty(suppliedKey);
-            Session.Object["APIKEY"].Should().Be(imported ? existingKey : suppliedKey);
-            Session.Object["APIKEY_FROM_CONFIG"].Should().Be(imported ? "1" : "");
+            Session.Object["DATADOGYAMLEXISTS"].Should().Be("yes");
+            Session.Object["APIKEY"].Should().BeNullOrEmpty("existing values must not become install overrides");
+            Session.Object["SITE"].Should().BeNullOrEmpty();
+            Session.Object["DD_API_KEY"].Should().BeNullOrEmpty();
+            Session.Object["DD_SITE"].Should().BeNullOrEmpty();
         }
 
-        [ElevatedTheory]
-        [InlineData(null)]
-        [InlineData("site: custom.example\n")]
-        [InlineData("api_key: [\n")]
-        public void Config_Import_Clears_Api_Key_Source_When_No_Key_Is_Imported(string yaml)
+        [Theory]
+        [InlineData(null, null, null)]
+        [InlineData("legacy", null, "legacy")]
+        [InlineData(null, "direct", "direct")]
+        [InlineData("legacy", "direct", "direct")]
+        public void Config_Detection_Normalizes_Legacy_Aliases_Into_DD_Properties(string legacy, string direct, string expected)
         {
-            TestDirectory.CreateOwnedBy(_configRoot, TestDirectory.Administrators);
-            if (yaml != null)
-            {
-                File.WriteAllText(Path.Combine(_configRoot, "datadog.yaml"), yaml);
-            }
-            Session.Object["APIKEY"] = "explicit-api-key";
-            Session.Object["APIKEY_FROM_CONFIG"] = "1";
+            Session.Object["APIKEY"] = legacy;
+            Session.Object["DD_API_KEY"] = direct;
+            Session.Object["SITE"] = legacy;
+            Session.Object["DD_SITE"] = direct;
 
-            ConfigCustomActions.ReadConfig(Session.Object).Should().Be(ActionResult.Success);
+            ConfigFilesCustomActions.DetectConfig(Session.Object).Should().Be(ActionResult.Success);
 
-            Session.Object["APIKEY"].Should().Be("explicit-api-key");
-            Session.Object["APIKEY_FROM_CONFIG"].Should().Be("");
+            Session.Object["DD_API_KEY"].Should().Be(expected);
+            Session.Object["DD_SITE"].Should().Be(expected);
+            Session.Object["APIKEY"].Should().BeNullOrEmpty("cleared so a later GUI edit cannot revert to it");
+            Session.Object["SITE"].Should().BeNullOrEmpty();
         }
 
         [Fact]
-        public void Invalid_Root_Skips_Import()
+        public void Invalid_Root_Is_Untrusted()
         {
             Session.Object[PrerequisitesCustomActions.ConfigRootUntrustedProperty] = "False";
             Session.Object["APPLICATIONDATADIRECTORY"] = "";
-            Session.Object["APIKEY_FROM_CONFIG"] = "1";
 
-            ConfigCustomActions.ReadConfig(Session.Object).Should().Be(ActionResult.Success);
+            ConfigFilesCustomActions.DetectConfig(Session.Object).Should().Be(ActionResult.Success);
 
             Session.Object[PrerequisitesCustomActions.ConfigRootUntrustedProperty].Should().Be("True");
             Session.Object["DATADOGYAMLEXISTS"].Should().Be("no");
-            Session.Object["APIKEY_FROM_CONFIG"].Should().Be("");
         }
 
         [Theory]
@@ -112,11 +103,11 @@ namespace CustomActions.Tests
         }
 
         [ElevatedFact]
-        public void Execution_Check_Rejects_Ownership_Changed_After_Config_Import()
+        public void Execution_Check_Rejects_Ownership_Changed_After_Config_Detection()
         {
             TestDirectory.CreateOwnedBy(_configRoot, TestDirectory.Administrators);
             File.WriteAllText(Path.Combine(_configRoot, "datadog.yaml"), "site: custom.example\n");
-            ConfigCustomActions.ReadConfig(Session.Object).Should().Be(ActionResult.Success);
+            ConfigFilesCustomActions.DetectConfig(Session.Object).Should().Be(ActionResult.Success);
             TestDirectory.SetOwner(_configRoot, TestDirectory.UntrustedOwner);
 
             PrerequisitesCustomActions.EnsureSecureConfigRoot(Session.Object).Should().Be(ActionResult.Failure);
@@ -125,37 +116,45 @@ namespace CustomActions.Tests
         }
 
         [Fact]
-        public void Missing_Root_Is_Not_Created_Or_Read()
+        public void Missing_Root_Is_Not_Created()
         {
-            Session.Object["APIKEY_FROM_CONFIG"] = "1";
-
-            ConfigCustomActions.ReadConfig(Session.Object).Should().Be(ActionResult.Success);
+            ConfigFilesCustomActions.DetectConfig(Session.Object).Should().Be(ActionResult.Success);
 
             Directory.Exists(_configRoot).Should().BeFalse("the check must remain read-only");
             Session.Object[PrerequisitesCustomActions.ConfigRootUntrustedProperty].Should().Be("False");
             Session.Object["DATADOGYAMLEXISTS"].Should().Be("no");
-            Session.Object["APIKEY_FROM_CONFIG"].Should().Be("");
         }
 
         [ElevatedTheory]
         [InlineData(false)]
         [InlineData(true)]
-        public void Config_Import_Rechecks_Ownership_Regardless_Of_Cached_Trust(bool trusted)
+        public void Config_Detection_Rechecks_Ownership_Regardless_Of_Cached_Trust(bool trusted)
         {
             TestDirectory.CreateOwnedBy(_configRoot,
                 trusted ? TestDirectory.Administrators : TestDirectory.UntrustedOwner);
             File.WriteAllText(Path.Combine(_configRoot, "datadog.yaml"), "site: custom.example\n");
-            Session.Object["APIKEY"] = "administrator-key";
-            Session.Object["APIKEY_FROM_CONFIG"] = "1";
             Session.Object[PrerequisitesCustomActions.ConfigRootUntrustedProperty] = trusted ? "True" : "False";
 
-            ConfigCustomActions.ReadConfig(Session.Object).Should().Be(ActionResult.Success);
+            ConfigFilesCustomActions.DetectConfig(Session.Object).Should().Be(ActionResult.Success);
 
-            Session.Object["SITE"].Should().Be(trusted ? "custom.example" : null);
-            Session.Object["APIKEY"].Should().Be("administrator-key");
-            Session.Object["APIKEY_FROM_CONFIG"].Should().Be("");
             Session.Object["DATADOGYAMLEXISTS"].Should().Be(trusted ? "yes" : "no");
             Session.Object[PrerequisitesCustomActions.ConfigRootUntrustedProperty].Should().Be(trusted ? "False" : "True");
+        }
+
+        [ElevatedTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Flare_Read_Requires_A_Trusted_Root(bool trusted)
+        {
+            TestDirectory.CreateOwnedBy(_configRoot,
+                trusted ? TestDirectory.Administrators : TestDirectory.UntrustedOwner);
+            File.WriteAllText(Path.Combine(_configRoot, "datadog.yaml"), "api_key: existing\nsite: custom.example\n");
+
+            var read = ConfigFilesCustomActions.TryReadApiKeyAndSite(Session.Object, out var apiKey, out var site);
+
+            read.Should().Be(trusted);
+            apiKey.Should().Be(trusted ? "existing" : null);
+            site.Should().Be(trusted ? "custom.example" : null);
         }
     }
 }

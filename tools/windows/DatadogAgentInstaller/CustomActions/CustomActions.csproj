@@ -58,11 +58,12 @@
     <Compile Include="CiInfo.cs" />
     <Compile Include="AutoLoggerCustomAction.cs" />
     <Compile Include="CleanUpFilesCustomAction.cs" />
-    <Compile Include="ConfigCustomActions.cs" />
+    <Compile Include="ConfigFilesCustomActions.cs" />
     <Compile Include="ConfigureUserCustomActions.cs" />
     <Compile Include="Constants.cs" />
     <Compile Include="Flare.cs" />
     <Compile Include="InstallOciPackages.cs" />
+    <Compile Include="LegacyMsiOptions.cs" />
     <Compile Include="InstallerHooksCustomAction.cs" />
     <Compile Include="Interfaces\IFeatureInfo.cs" />
     <Compile Include="Interfaces\IFileSystemServices.cs" />

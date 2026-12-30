@@ -90,6 +90,13 @@ var InstallerMSIOptions = []MSIOption{
 	{Name: envRumClientToken, Secret: true},
 	{Name: envRumRemoteConfigurationID},
 	{Name: envRumSite},
+	{Name: envAPMEnabled},
+	{Name: envAPMDDURL},
+	{Name: envLogsDDURL},
+	{Name: envProcessDDURL},
+	{Name: envCmdPort},
+	{Name: envHostnameFQDN},
+	{Name: envEC2UseWindowsPrefixDetection},
 }
 
 // MSIParamsOptions are the Windows MSI-specific environment options represented

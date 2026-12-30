@@ -98,6 +98,7 @@ type Config struct {
 type DatadogConfig struct {
 	APIKey               string                     `yaml:"api_key,omitempty"`
 	Hostname             string                     `yaml:"hostname,omitempty"`
+	HostnameFQDN         *bool                      `yaml:"hostname_fqdn,omitempty"`
 	Site                 string                     `yaml:"site,omitempty"`
 	LogLevel             string                     `yaml:"log_level,omitempty"`
 	Proxy                DatadogConfigProxy         `yaml:"proxy,omitempty"`
@@ -111,6 +112,8 @@ type DatadogConfig struct {
 	RemoteUpdates        *bool                      `yaml:"remote_updates,omitempty"`
 	Installer            DatadogConfigInstaller     `yaml:"installer,omitempty"`
 	DDURL                string                     `yaml:"dd_url,omitempty"`
+	CmdPort              *int                       `yaml:"cmd_port,omitempty"`
+	EC2UseWindowsPrefix  *bool                      `yaml:"ec2_use_windows_prefix_detection,omitempty"`
 	LogsConfig           LogsConfig                 `yaml:"logs_config,omitempty"`
 	GPUCheck             GPUCheckConfig             `yaml:"gpu,omitempty"`
 	SBOM                 SBOMConfig                 `yaml:"sbom,omitempty"`
@@ -149,6 +152,7 @@ type DatadogConfigDJM struct {
 // DatadogConfigProcessConfig represents the configuration for the process agent
 type DatadogConfigProcessConfig struct {
 	ExpvarPort          int                            `yaml:"expvar_port,omitempty"`
+	ProcessDDURL        string                         `yaml:"process_dd_url,omitempty"`
 	ProcessCollection   DatadogConfigProcessCollection `yaml:"process_collection,omitempty"`
 	ContainerCollection DatadogConfigProcessContainer  `yaml:"container_collection,omitempty"`
 	ProcessDiscovery    DatadogConfigProcessDiscovery  `yaml:"process_discovery,omitempty"`
@@ -292,7 +296,8 @@ type SecurityAgentComplianceConfig struct {
 
 // LogsConfig represents the configuration for global log processing rules
 type LogsConfig struct {
-	ProcessingRules []LogProcessingRule `yaml:"processing_rules"`
+	ProcessingRules []LogProcessingRule `yaml:"processing_rules,omitempty"`
+	LogsDDURL       string              `yaml:"logs_dd_url,omitempty"`
 }
 
 // LogProcessingRule represents the configuration for a log processing rule
@@ -304,6 +309,8 @@ type LogProcessingRule struct {
 
 // DatadogAPMConfig represents the config for the APM agent
 type DatadogAPMConfig struct {
+	Enabled           *bool              `yaml:"enabled,omitempty"`
+	APMDDURL          string             `yaml:"apm_dd_url,omitempty"`
 	ObfuscationConfig *ObfuscationConfig `yaml:"obfuscation,omitempty"`
 	TraceWriter       *TraceWriterConfig `yaml:"trace_writer,omitempty"`
 }

@@ -25,15 +25,15 @@ namespace Datadog.AgentCustomActions
         }
 
         [CustomAction]
-        public static ActionResult ReadConfig(Session session)
+        public static ActionResult DetectConfig(Session session)
         {
-            return Datadog.CustomActions.ConfigCustomActions.ReadConfig(session);
+            return Datadog.CustomActions.ConfigFilesCustomActions.DetectConfig(session);
         }
 
         [CustomAction]
-        public static ActionResult WriteConfig(Session session)
+        public static ActionResult CopyExampleConfigs(Session session)
         {
-            return Datadog.CustomActions.ConfigCustomActions.WriteConfig(session);
+            return Datadog.CustomActions.ConfigFilesCustomActions.CopyExampleConfigs(session);
         }
 
         [CustomAction]
@@ -127,6 +127,18 @@ namespace Datadog.AgentCustomActions
         }
 
         [CustomAction]
+        public static ActionResult ConfigureFilePermissions(Session session)
+        {
+            return Datadog.CustomActions.ConfigureUserCustomActions.ConfigureFilePermissions(session);
+        }
+
+        [CustomAction]
+        public static ActionResult ConfigureFilePermissionsRollback(Session session)
+        {
+            return Datadog.CustomActions.ConfigureUserCustomActions.ConfigureFilePermissionsRollback(session);
+        }
+
+        [CustomAction]
         public static ActionResult UninstallUser(Session session)
         {
             return Datadog.CustomActions.ConfigureUserCustomActions.UninstallUser(session);
@@ -201,7 +213,7 @@ namespace Datadog.AgentCustomActions
         [CustomAction]
         public static ActionResult DDCreateFolders(Session session)
         {
-            return Datadog.CustomActions.ConfigCustomActions.DDCreateFolders(session);
+            return Datadog.CustomActions.ConfigFilesCustomActions.DDCreateFolders(session);
         }
 
         [CustomAction]
@@ -231,38 +243,18 @@ namespace Datadog.AgentCustomActions
         [CustomAction]
         public static ActionResult MarshalMsiOptions(Session session)
         {
-            var values = new Dictionary<string, string>();
-            foreach (var name in MsiOptionCatalog.Names)
+            try
             {
-                values[name] = session[name];
+                var values = Datadog.CustomActions.InstallOciPackages.CollectMsiOptions(
+                    name => session[name], MsiOptionCatalog.Names, MsiOptionCatalog.IgnoredNames, session.Log);
+                session["dd_msi_options"] = Datadog.CustomActions.InstallOciPackages.EncodeMsiOptions(values);
+                return ActionResult.Success;
             }
-
-            // Preserve the legacy MSI properties that are not part of the DD_ catalog.
-            foreach (var name in new[] { "APIKEY", "APIKEY_FROM_CONFIG", "SITE", "PROJECTLOCATION", "FLEET_INSTALL" })
+            catch (System.ArgumentException e)
             {
-                values[name] = session[name];
+                session.Log($"Invalid MSI option: {e.Message}");
+                return ActionResult.Failure;
             }
-
-            foreach (var name in MsiOptionCatalog.Names)
-            {
-                if (!Datadog.CustomActions.InstallOciPackages.IsIgnoredMsiEnvironmentOption(name, MsiOptionCatalog.IgnoredNames) ||
-                    !values.TryGetValue(name, out var value))
-                {
-                    continue;
-                }
-
-                if (!string.IsNullOrEmpty(value))
-                {
-                    var reason = Datadog.CustomActions.InstallOciPackages.IsMsiUiOption(name)
-                        ? "use the MSI UI option instead"
-                        : "the MSI owns this Agent setting";
-                    session.Log($"Ignoring {name} in the MSI-to-installer handoff; {reason}.");
-                }
-                values.Remove(name);
-            }
-
-            session["dd_msi_options"] = Datadog.CustomActions.InstallOciPackages.EncodeMsiOptions(values);
-            return ActionResult.Success;
         }
 
         [CustomAction]

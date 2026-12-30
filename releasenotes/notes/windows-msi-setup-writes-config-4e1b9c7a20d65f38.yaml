@@ -1,0 +1,18 @@
+---
+upgrade:
+  - |
+    On Windows, MSI configuration options such as ``HOSTNAME`` and ``TAGS`` are
+    now applied to an existing ``datadog.yaml`` on upgrade and repair, like
+    ``DD_*`` options. Omitted options are left unchanged. The obsolete ``PYVER``
+    option is ignored.
+features:
+  - |
+    On Windows, the MSI now accepts ``DD_API_KEY`` and ``DD_SITE`` as aliases of
+    ``APIKEY`` and ``SITE``. A ``DD_*`` value takes precedence over the
+    corresponding legacy MSI option, and a value entered in the installer GUI
+    takes precedence over both.
+fixes:
+  - |
+    On Windows, the ``EC2_USE_WINDOWS_PREFIX_DETECTION`` MSI option now takes
+    effect. Previously it could be written into a commented-out line of
+    ``datadog.yaml``.

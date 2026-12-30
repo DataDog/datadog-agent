@@ -689,16 +689,8 @@ namespace Datadog.CustomActions
                 }
                 ConfigureRegistryPermissions();
 
-                {
-                    using var actionRecord = new Record(
-                        "ConfigureUser",
-                        "Configuring file permissions",
-                        ""
-                    );
-                    _session.Message(InstallMessage.ActionStart, actionRecord);
-                }
-                ConfigureFilePermissions();
-
+                // Configuration file permissions are applied by the separate ConfigureFilePermissions
+                // action, after setup has created the configuration files.
                 return ActionResult.Success;
             }
             catch (Exception e)
@@ -715,6 +707,73 @@ namespace Datadog.CustomActions
         public static ActionResult ConfigureUser(Session session)
         {
             return new ConfigureUserCustomActions(new SessionWrapper(session), "ConfigureUser").ConfigureUser();
+        }
+
+        /// <summary>
+        /// Applies the configuration directory permissions for the Agent user.
+        /// </summary>
+        /// <remarks>
+        /// Runs after datadog-installer setup and the post-install hook so the files they create get the same
+        /// permissions as files created before ConfigureUser. Must run before WriteInstallState, which
+        /// replaces the previous Agent user recorded in the registry.
+        /// </remarks>
+        public ActionResult ConfigureFilePermissionsForAgentUser()
+        {
+            try
+            {
+                var ddAgentUserName = $"{_session.Property("DDAGENTUSER_PROCESSED_FQ_NAME")}";
+                var userFound = _nativeMethods.LookupAccountName(ddAgentUserName,
+                    out _,
+                    out _,
+                    out _ddAgentUserSID,
+                    out _);
+                if (!userFound || _ddAgentUserSID == null)
+                {
+                    throw new Exception($"Could not find user {ddAgentUserName}.");
+                }
+                // Same lookup as ConfigureUser. DDAGENTUSER_SID is empty when ConfigureUser created the
+                // account in this transaction; when it is known, the name must still resolve to it.
+                var expectedSid = _session.Property("DDAGENTUSER_SID");
+                if (!string.IsNullOrEmpty(expectedSid) && expectedSid != _ddAgentUserSID.ToString())
+                {
+                    throw new Exception(
+                        $"User {ddAgentUserName} resolved to {_ddAgentUserSID}, expected {expectedSid}.");
+                }
+
+                _previousDdAgentUserSID = InstallStateCustomActions.GetPreviousAgentUser(_session, _registryServices, _nativeMethods);
+
+                {
+                    using var actionRecord = new Record(
+                        "ConfigureFilePermissions",
+                        "Configuring file permissions",
+                        ""
+                    );
+                    _session.Message(InstallMessage.ActionStart, actionRecord);
+                }
+                ConfigureFilePermissions();
+                return ActionResult.Success;
+            }
+            catch (Exception e)
+            {
+                _session.Log($"Failed to configure file permissions: {e}");
+                return ActionResult.Failure;
+            }
+            finally
+            {
+                _rollbackDataStore.Store();
+            }
+        }
+
+        public static ActionResult ConfigureFilePermissions(Session session)
+        {
+            return new ConfigureUserCustomActions(new SessionWrapper(session), "ConfigureFilePermissions")
+                .ConfigureFilePermissionsForAgentUser();
+        }
+
+        public static ActionResult ConfigureFilePermissionsRollback(Session session)
+        {
+            return new ConfigureUserCustomActions(new SessionWrapper(session), "ConfigureFilePermissions")
+                .ConfigureUserRollback();
         }
 
         public ActionResult ConfigureUserRollback()

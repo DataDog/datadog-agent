@@ -1,7 +1,7 @@
 <Include xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Dialog Id="ApiKeyDlg" Width="370" Height="270" Title="!(loc.ApiKeyDialog_Title)">
     <Control Id="KeyFromDefault" Type="Edit" Height="15" Width="320" X="25" Y="148"
-             Property="APIKEY" />
+             Property="DD_API_KEY" />
     <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17"
              Text="Back">
     </Control>
