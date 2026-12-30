@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2023-present Datadog, Inc.
 
-// Package demultiplexerendpointimpl component provides the /dogstatsd-contexts-dump API endpoint that can register via Fx value groups.
+// Package demultiplexerendpointimpl component provides the /dogstatsd-contexts-dump and /dogstatsd-contexts-top API endpoints that can register via Fx value groups.
 package demultiplexerendpointimpl
 
 import (
@@ -45,11 +45,13 @@ type demultiplexerEndpoint struct {
 	dogstatsdOnDataPlane bool
 	log                  log.Component
 	dumpGroup            singleflight.Group
+	topGroup             singleflight.Group
 }
 
 // Provides defines the output of the demultiplexerendpoint component
 type Provides struct {
-	Endpoint api.AgentEndpointProvider
+	Endpoint    api.AgentEndpointProvider
+	TopEndpoint api.AgentEndpointProvider
 }
 
 // NewComponent creates a new demultiplexerendpoint component
@@ -62,7 +64,8 @@ func NewComponent(reqs Requires) Provides {
 	}
 
 	return Provides{
-		Endpoint: api.NewAgentEndpointProvider(endpoint.dumpDogstatsdContexts, "/dogstatsd-contexts-dump", "POST"),
+		Endpoint:    api.NewAgentEndpointProvider(endpoint.dumpDogstatsdContexts, "/dogstatsd-contexts-dump", "POST"),
+		TopEndpoint: api.NewAgentEndpointProvider(endpoint.topDogstatsdContexts, "/dogstatsd-contexts-top", "POST"),
 	}
 }
 

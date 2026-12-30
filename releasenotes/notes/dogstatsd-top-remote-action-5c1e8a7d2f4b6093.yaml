@@ -1,0 +1,18 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    Add the ``getDogstatsdTop`` Private Action Runner action to the
+    ``com.datadoghq.remoteaction.datadogagent`` bundle. It returns the DogStatsD
+    metrics with the most contexts and their tag key cardinalities, as
+    ``agent dogstatsd top`` does, without writing a context dump to disk or
+    returning tag values. It accepts ``num_metrics`` (1 to 50, default 10) and
+    ``num_tags`` (1 to 20, default 5). Add
+    ``com.datadoghq.remoteaction.datadogagent.getDogstatsdTop`` to
+    ``private_action_runner.actions_allowlist`` to enable it.
