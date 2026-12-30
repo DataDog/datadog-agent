@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Threading;
 using Datadog.CustomActions.Interfaces;
 
 namespace Datadog.CustomActions.Rollback
@@ -10,6 +9,12 @@ namespace Datadog.CustomActions.Rollback
     /// </summary>
     public class DirectoryMoveRollbackData : IRollbackAction
     {
+        /// <summary>
+        /// How long to retry the restore while files are in use. Same window as staging.
+        /// Overridable for tests.
+        /// </summary>
+        internal static TimeSpan RestoreRetryTimeout { get; set; } = PythonDistributionCustomAction.DefaultRenameRetryTimeout;
+
         public string OriginalPath { get; set; }
         public string StagingPath { get; set; }
 
@@ -47,7 +52,11 @@ namespace Datadog.CustomActions.Rollback
             }
 
             session.Log($"Restoring \"{StagingPath}\" -> \"{OriginalPath}\"");
-            MoveWithBriefRetry(session, StagingPath, OriginalPath);
+            if (!PythonDistributionCustomAction.MoveDirectoryWithRetry(
+                    session, StagingPath, OriginalPath, Path.GetFileName(OriginalPath), RestoreRetryTimeout))
+            {
+                throw new IOException($"Could not restore \"{StagingPath}\" to \"{OriginalPath}\": directory still in use after {RestoreRetryTimeout.TotalSeconds:F0}s");
+            }
 
             // Clean up the now-empty staging wrapper folder (e.g. .dd-remove-<guid>).
             var stagingWrapper = Path.GetDirectoryName(StagingPath);
@@ -65,24 +74,6 @@ namespace Datadog.CustomActions.Rollback
                 catch (Exception e)
                 {
                     session.Log($"Could not remove empty staging wrapper \"{stagingWrapper}\": {e.Message}");
-                }
-            }
-        }
-
-        private static void MoveWithBriefRetry(ISession session, string src, string dst)
-        {
-            const int maxAttempts = 5;
-            for (int attempt = 1; attempt <= maxAttempts; attempt++)
-            {
-                try
-                {
-                    Directory.Move(src, dst);
-                    return;
-                }
-                catch (Exception e) when (attempt < maxAttempts && (e is IOException || e is UnauthorizedAccessException))
-                {
-                    session.Log($"Restore move attempt {attempt}/{maxAttempts} failed ({e.Message}); retrying...");
-                    Thread.Sleep(200 * attempt);
                 }
             }
         }

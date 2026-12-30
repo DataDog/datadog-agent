@@ -491,9 +491,15 @@ namespace Datadog.CustomActions
                     }
 
                     var dstPath = Path.Combine(stagingWrapper, dirName);
-                    _session.Log($"Staging \"{srcPath}\" -> \"{dstPath}\"");
 
-                    if (!MoveDirectoryWithRetry(srcPath, dstPath, dirName, retryTimeout))
+                    // Persist the rollback record before making the change, so a rollback can always
+                    // restore the directory. If the move then fails, the rollback finds no staged
+                    // directory and does nothing.
+                    _rollbackDataStore.Add(new DirectoryMoveRollbackData(srcPath, dstPath));
+                    _rollbackDataStore.Store();
+
+                    _session.Log($"Staging \"{srcPath}\" -> \"{dstPath}\"");
+                    if (!MoveDirectoryWithRetry(_session, srcPath, dstPath, dirName, retryTimeout))
                     {
                         // Clean up wrapper if nothing was staged into it yet
                         if (wrapperCreated && Directory.Exists(stagingWrapper) && Directory.GetFileSystemEntries(stagingWrapper).Length == 0)
@@ -502,8 +508,6 @@ namespace Datadog.CustomActions
                         }
                         return ActionResult.Failure;
                     }
-
-                    _rollbackDataStore.Add(new DirectoryMoveRollbackData(srcPath, dstPath));
                 }
 
                 return ActionResult.Success;
@@ -513,21 +517,14 @@ namespace Datadog.CustomActions
                 _session.Log($"Error staging embedded Python: {e}");
                 return ActionResult.Failure;
             }
-            finally
-            {
-                // Always store (even if empty) so rollback/commit never read stale data from a prior run.
-                try
-                {
-                    _rollbackDataStore.Store();
-                }
-                catch (Exception e)
-                {
-                    _session.Log($"Error storing embedded Python rollback data: {e}");
-                }
-            }
         }
 
-        private bool MoveDirectoryWithRetry(string srcPath, string dstPath, string dirName, TimeSpan retryTimeout)
+        /// <summary>
+        /// Renames a directory, retrying with backoff for up to <paramref name="retryTimeout"/> while
+        /// files in it are in use. Used both to stage embedded3 and to restore it on rollback.
+        /// </summary>
+        /// <returns>true if the directory was moved, false if it was still in use after the timeout.</returns>
+        internal static bool MoveDirectoryWithRetry(ISession session, string srcPath, string dstPath, string dirName, TimeSpan retryTimeout)
         {
             var sw = Stopwatch.StartNew();
             int attempts = 0;
@@ -542,7 +539,7 @@ namespace Datadog.CustomActions
                     Directory.Move(srcPath, dstPath);
                     if (attempts > 1)
                     {
-                        _session.Log($"Staged \"{srcPath}\" after {attempts} attempts ({sw.Elapsed.TotalSeconds:F2}s).");
+                        session.Log($"Moved \"{srcPath}\" after {attempts} attempts ({sw.Elapsed.TotalSeconds:F2}s).");
                     }
                     return true;
                 }
@@ -552,14 +549,14 @@ namespace Datadog.CustomActions
                     int hr = Marshal.GetHRForException(e);
                     if (sw.Elapsed >= retryTimeout)
                     {
-                        _session.Log($"Failed to stage \"{srcPath}\" after {attempts} attempts ({sw.Elapsed.TotalSeconds:F2}s). Win32Error={win32Error}, HResult=0x{hr:X8}: {e.Message}");
+                        session.Log($"Failed to move \"{srcPath}\" after {attempts} attempts ({sw.Elapsed.TotalSeconds:F2}s). Win32Error={win32Error}, HResult=0x{hr:X8}: {e.Message}");
                         return false;
                     }
 
                     if (!sentProgressMessage)
                     {
                         sentProgressMessage = true;
-                        _session.Log($"Directory \"{srcPath}\" is in use (Win32Error={win32Error}, HResult=0x{hr:X8}: {e.Message}); retrying for up to {retryTimeout.TotalSeconds:F0}s...");
+                        session.Log($"Directory \"{srcPath}\" is in use (Win32Error={win32Error}, HResult=0x{hr:X8}: {e.Message}); retrying for up to {retryTimeout.TotalSeconds:F0}s...");
                         try
                         {
                             using var actionRecord = new Record(
@@ -567,7 +564,7 @@ namespace Datadog.CustomActions
                                 $"Waiting for files in use in {dirName}...",
                                 ""
                             );
-                            _session.Message(InstallMessage.ActionStart, actionRecord);
+                            session.Message(InstallMessage.ActionStart, actionRecord);
                         }
                         catch
                         {

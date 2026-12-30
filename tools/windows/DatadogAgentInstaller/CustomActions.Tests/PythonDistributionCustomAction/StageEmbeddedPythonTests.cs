@@ -143,7 +143,12 @@ namespace CustomActions.Tests.PythonDistributionCustomAction
             Directory.Exists(embedded3).Should().BeTrue();
             File.ReadAllText(lockedFile).Should().Be("keep");
             Directory.GetDirectories(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}*").Should().BeEmpty();
-            _logs.Should().Contain(l => l.Contains("Failed to stage") && l.Contains("Win32Error="));
+
+            // The rollback record was persisted before the failed move; rolling back is a harmless no-op.
+            CreateSut().StageEmbeddedPythonRollback().Should().Be(ActionResult.Success);
+            Directory.Exists(embedded3).Should().BeTrue();
+            File.ReadAllText(lockedFile).Should().Be("keep");
+            _logs.Should().Contain(l => l.Contains("Failed to move") && l.Contains("Win32Error="));
         }
 
         [Fact]
@@ -162,7 +167,48 @@ namespace CustomActions.Tests.PythonDistributionCustomAction
             var result = CreateSut().StageEmbeddedPython(TimeSpan.FromSeconds(5));
             result.Should().Be(ActionResult.Success);
             Directory.Exists(embedded3).Should().BeFalse();
-            _logs.Should().Contain(l => l.Contains("Staged") && l.Contains("attempts"));
+            _logs.Should().Contain(l => l.Contains("Moved") && l.Contains("attempts"));
+        }
+
+        [Fact]
+        public void Stage_PersistsRollbackRecordBeforeMoving()
+        {
+            CreateEmbeddedDir("embedded3");
+
+            CreateSut().StageEmbeddedPython(TimeSpan.FromSeconds(2)).Should().Be(ActionResult.Success);
+
+            var record = Path.Combine(_rollbackRoot, "stageEmbeddedPython.json");
+            File.Exists(record).Should().BeTrue();
+            File.ReadAllText(record).Should().Contain("DirectoryMoveRollbackData");
+        }
+
+        [Fact]
+        public void Rollback_WhenStagedFileIsLockedBriefly_RetriesAndRestores()
+        {
+            var embedded3 = CreateEmbeddedDir("embedded3", "marker.txt", "original");
+            CreateSut().StageEmbeddedPython(TimeSpan.FromSeconds(2)).Should().Be(ActionResult.Success);
+            var staged = Directory.GetFiles(_projectLocation, "marker.txt", SearchOption.AllDirectories).Single();
+
+            var previous = Datadog.CustomActions.Rollback.DirectoryMoveRollbackData.RestoreRetryTimeout;
+            Datadog.CustomActions.Rollback.DirectoryMoveRollbackData.RestoreRetryTimeout = TimeSpan.FromSeconds(10);
+            try
+            {
+                var handle = new FileStream(staged, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(2500);
+                    handle.Dispose();
+                });
+
+                CreateSut().StageEmbeddedPythonRollback().Should().Be(ActionResult.Success);
+            }
+            finally
+            {
+                Datadog.CustomActions.Rollback.DirectoryMoveRollbackData.RestoreRetryTimeout = previous;
+            }
+
+            File.ReadAllText(Path.Combine(embedded3, "marker.txt")).Should().Be("original");
+            Directory.GetDirectories(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}*").Should().BeEmpty();
         }
 
         [Fact]
