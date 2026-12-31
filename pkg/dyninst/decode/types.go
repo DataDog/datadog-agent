@@ -1229,8 +1229,8 @@ func (s *goStringHeaderType) stringValue(c *encodingContext, data []byte) (strin
 	if !ok {
 		return "", false
 	}
-	if n := int(strLen); n < len(b) {
-		b = b[:n]
+	if strLen < uint64(len(b)) {
+		b = b[:strLen]
 	}
 	return string(b), true
 }
@@ -2045,7 +2045,7 @@ func (s *goStringHeaderType) encodeValueFields(
 	if !ok {
 		return writeTokens(enc,
 			jsontext.String("size"),
-			jsontext.String(strconv.FormatInt(int64(strLen), 10)),
+			jsontext.String(strconv.FormatUint(strLen, 10)),
 			tokenNotCapturedReason,
 			tokenNotCapturedReasonDepth,
 		)
@@ -2056,7 +2056,7 @@ func (s *goStringHeaderType) encodeValueFields(
 		// The string data was corrupted, report it as unavailable.
 		return writeTokens(enc,
 			jsontext.String("size"),
-			jsontext.String(strconv.FormatInt(int64(strLen), 10)),
+			jsontext.String(strconv.FormatUint(strLen, 10)),
 			tokenNotCapturedReason,
 			tokenNotCapturedReasonUnavailable,
 		)
@@ -2067,7 +2067,7 @@ func (s *goStringHeaderType) encodeValueFields(
 		// We captured partial data for the string, report truncation.
 		if err := writeTokens(enc,
 			jsontext.String("size"),
-			jsontext.String(strconv.FormatInt(int64(strLen), 10)),
+			jsontext.String(strconv.FormatUint(strLen, 10)),
 			tokenTruncated,
 			jsontext.Bool(true),
 		); err != nil {
@@ -2077,7 +2077,9 @@ func (s *goStringHeaderType) encodeValueFields(
 	if err := writeTokens(enc, jsontext.String("value")); err != nil {
 		return err
 	}
-	str := unsafe.String(unsafe.SliceData(stringData), min(int(length), int(strLen)))
+	// strLen comes from the program's memory and can be anything, so it is
+	// bounded by the captured length before it becomes an int.
+	str := unsafe.String(unsafe.SliceData(stringData), int(min(uint64(length), strLen)))
 	if truncated {
 		str = trimPartialRune(str)
 	}
@@ -2118,8 +2120,10 @@ func (s *goStringHeaderType) formatValueFields(
 	}
 
 	// We can only display as much data as was collected, and up to the limits.
-	displayLen := min(int(length), len(strData), limits.maxBytes)
-	if displayLen == int(length) {
+	// length comes from the program's memory and can be anything, so it is
+	// bounded by the captured length before it becomes an int.
+	displayLen := min(int(min(length, uint64(len(strData)))), limits.maxBytes)
+	if uint64(displayLen) == length {
 		// We can just display the whole string.
 		writeBoundedString(buf, limits, string(strData[:displayLen]))
 		return nil
