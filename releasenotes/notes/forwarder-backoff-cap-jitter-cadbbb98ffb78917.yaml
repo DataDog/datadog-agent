@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    The forwarder now adds jitter to the retry delay of a blocked endpoint once it reaches
+    ``forwarder_backoff_max``, so Agents that failed at the same time no longer retry in lockstep.

@@ -7,6 +7,7 @@
 package defaultforwarderimpl
 
 import (
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -61,6 +62,8 @@ type block struct {
 type blockedEndpoints struct {
 	errorPerEndpoint map[string]*block
 	backoffPolicy    backoff.Policy
+	maxBackoff       time.Duration
+	minBackoffFactor float64
 	m                sync.RWMutex
 }
 
@@ -94,6 +97,8 @@ func newBlockedEndpoints(config config.Component, log log.Component) *blockedEnd
 	return &blockedEndpoints{
 		errorPerEndpoint: make(map[string]*block),
 		backoffPolicy:    backoff.NewExpBackoffPolicy(backoffFactor, backoffBase, backoffMax, recInterval, recoveryReset),
+		maxBackoff:       time.Duration(backoffMax * float64(time.Second)),
+		minBackoffFactor: backoffFactor,
 	}
 }
 
@@ -263,5 +268,11 @@ func (e *blockedEndpoints) isBlockForSend(endpoint string, timeNow time.Time) bo
 }
 
 func (e *blockedEndpoints) getBackoffDuration(numErrors int) time.Duration {
-	return e.backoffPolicy.GetBackoffDuration(numErrors)
+	d := e.backoffPolicy.GetBackoffDuration(numErrors)
+	if d < e.maxBackoff {
+		return d
+	}
+	// The policy returns exactly the max once capped; jitter it so endpoints that failed together don't retry in lockstep.
+	low := float64(e.maxBackoff) / e.minBackoffFactor
+	return time.Duration(low + rand.Float64()*(float64(e.maxBackoff)-low))
 }
