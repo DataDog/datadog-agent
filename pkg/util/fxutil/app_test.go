@@ -13,6 +13,7 @@ import (
 	"slices"
 	"syscall"
 	"testing"
+	"time"
 	"weak"
 
 	"github.com/stretchr/testify/assert"
@@ -84,13 +85,20 @@ func TestNewAppMatchesFx(t *testing.T) {
 }
 
 func TestNewAppTimeoutsAndShutdowner(t *testing.T) {
+	t.Setenv(envFxStartTimeoutOverride, "12")
+	t.Setenv(envFxStopTimeoutOverride, "34")
 	var shutdowner fx.Shutdowner
 	app := NewApp(FxAgentBase(), fx.Populate(&shutdowner))
-	assert.Equal(t, defaultFxTimeout, app.StartTimeout())
-	assert.Equal(t, defaultFxTimeout, app.StopTimeout())
+	assert.Equal(t, 12*time.Second, app.StartTimeout())
+	assert.Equal(t, 34*time.Second, app.StopTimeout())
 	require.NoError(t, app.Start(context.Background()))
 	require.NoError(t, shutdowner.Shutdown()) // before Done, which must still see it
-	assert.Equal(t, syscall.SIGTERM, <-app.Done())
+	select {
+	case sig := <-app.Done():
+		assert.Equal(t, syscall.SIGTERM, sig)
+	default:
+		t.Error("shutdown signal was not delivered")
+	}
 	require.NoError(t, app.Stop(context.Background()))
 }
 

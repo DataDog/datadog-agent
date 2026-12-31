@@ -25,17 +25,19 @@ func NewApp(opts ...fx.Option) *fx.App {
 		lifecycle  fx.Lifecycle
 		shutdowner fx.Shutdowner
 	)
+	// Temporarily increase the timeouts until we can better characterize our start
+	// time requirements.
+	timeouts := TemporaryAppTimeouts()
 	logger := &forwardingLogger{fxevent.NopLogger}
 	host := fx.New(
-		// Temporarily increase the timeouts until we can better characterize our
-		// start time requirements.
-		TemporaryAppTimeouts(),
+		timeouts,
 		fx.WithLogger(func() fxevent.Logger { return logger }),
 		fx.Populate(&lifecycle, &shutdowner),
 	)
 
 	graph := fx.New(
 		fx.Options(opts...),
+		timeouts,
 		fx.Decorate(func() (fx.Lifecycle, fx.Shutdowner) { return lifecycle, shutdowner }),
 		fx.Populate(&logger.Logger),
 	)
