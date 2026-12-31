@@ -452,24 +452,26 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			suppressPrint: suppressPrint,
 		}
 
-		var failed bool
-		for i, file := range files {
-			if ctx.Err() != nil {
-				break
-			}
-			isLastFile := i == len(files)-1
-			if err := eng.processFile(ctx, callCtx, file, isLastFile); err != nil {
-				if qe, ok := errors.AsType[*quitError](err); ok {
-					// q command: print pattern space if requested, then exit.
-					return builtins.Result{Code: qe.code}
+		if ctx.Err() != nil {
+			return builtins.Result{}
+		}
+
+		failed, errFile, err := eng.processFiles(ctx, callCtx, files)
+		if err != nil {
+			if qe, ok := errors.AsType[*quitError](err); ok {
+				// q command: print pattern space if requested, then exit.
+				// An earlier file's failure must still be reflected in the
+				// overall exit status (matches GNU sed and -i mode).
+				if failed {
+					return builtins.Result{Code: 1}
 				}
-				name := file
-				if file == "-" {
-					name = "standard input"
-				}
-				callCtx.Errf("sed: %s: %s\n", name, callCtx.PortableErr(err))
-				failed = true
+				return builtins.Result{Code: qe.code}
 			}
+			if errFile == "" {
+				errFile = fileDisplayName(files[0])
+			}
+			callCtx.Errf("sed: %s: %s\n", errFile, callCtx.PortableErr(err))
+			failed = true
 		}
 
 		if failed {

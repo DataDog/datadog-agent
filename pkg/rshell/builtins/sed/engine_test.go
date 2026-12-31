@@ -1226,3 +1226,372 @@ func TestResetRangeStateClearsNestedGroups(t *testing.T) {
 	assert.False(t, group.inRange)
 	assert.False(t, inner.inRange, "inRange must be cleared inside nested groups too")
 }
+
+func runProcessFilesHelper(t *testing.T, script string, suppressPrint bool, files map[string]string, operands []string) (stdout, stderr string, failed bool, err error) {
+	t.Helper()
+	prog, perr := parseScript(script, false)
+	require.NoError(t, perr)
+
+	var outBuf, errBuf bytes.Buffer
+	callCtx := &builtins.CallContext{
+		Stdout: &outBuf,
+		Stderr: &errBuf,
+		OpenFile: func(_ context.Context, path string, _ int, _ fs.FileMode) (io.ReadWriteCloser, error) {
+			content, ok := files[path]
+			if !ok {
+				return nil, os.ErrNotExist
+			}
+			return nopWriteCloser{strings.NewReader(content)}, nil
+		},
+		PortableErr: func(e error) string { return e.Error() },
+	}
+	eng := &engine{
+		callCtx:       callCtx,
+		prog:          prog,
+		labelMap:      buildLabelMap(prog),
+		suppressPrint: suppressPrint,
+	}
+	failed, _, err = eng.processFiles(context.Background(), callCtx, operands)
+	return outBuf.String(), errBuf.String(), failed, err
+}
+
+func TestProcessFilesDollarAddressWithEmptyAndMissingTrailingOperands(t *testing.T) {
+	files := map[string]string{
+		"a":      "a\n",
+		"b":      "b1\nb2\n",
+		"empty":  "",
+		"empty2": "",
+	}
+
+	t.Run("trailing empty file", func(t *testing.T) {
+		stdout, stderr, failed, err := runProcessFilesHelper(t, "$p", true, files, []string{"a", "empty"})
+		require.NoError(t, err)
+		assert.False(t, failed)
+		assert.Equal(t, "a\n", stdout)
+		assert.Empty(t, stderr)
+	})
+
+	t.Run("leading and multiple trailing empty files", func(t *testing.T) {
+		stdout, stderr, failed, err := runProcessFilesHelper(t, "$p", true, files, []string{"empty", "a", "empty", "empty2"})
+		require.NoError(t, err)
+		assert.False(t, failed)
+		assert.Equal(t, "a\n", stdout)
+		assert.Empty(t, stderr)
+	})
+
+	t.Run("all empty files", func(t *testing.T) {
+		stdout, stderr, failed, err := runProcessFilesHelper(t, "$p", true, files, []string{"empty", "empty2"})
+		require.NoError(t, err)
+		assert.False(t, failed)
+		assert.Empty(t, stdout)
+		assert.Empty(t, stderr)
+	})
+
+	t.Run("trailing missing file still matches dollar on previous file", func(t *testing.T) {
+		stdout, stderr, failed, err := runProcessFilesHelper(t, "$p", true, files, []string{"a", "missing"})
+		require.NoError(t, err)
+		assert.True(t, failed)
+		assert.Equal(t, "a\n", stdout)
+		assert.Contains(t, stderr, "missing")
+	})
+
+	t.Run("missing middle file skips to later non-empty file", func(t *testing.T) {
+		stdout, stderr, failed, err := runProcessFilesHelper(t, "$p", true, files, []string{"a", "missing", "b", "empty"})
+		require.NoError(t, err)
+		assert.True(t, failed)
+		assert.Equal(t, "b2\n", stdout)
+		assert.Contains(t, stderr, "missing")
+	})
+
+	t.Run("quit without dollar does not open trailing missing file", func(t *testing.T) {
+		stdout, stderr, failed, err := runProcessFilesHelper(t, "q", false, files, []string{"a", "missing"})
+		var qe *quitError
+		require.ErrorAs(t, err, &qe)
+		assert.Equal(t, uint8(0), qe.code)
+		assert.False(t, failed)
+		assert.Equal(t, "a\n", stdout)
+		assert.Empty(t, stderr)
+	})
+}
+
+func TestProcessFilesCancelledContextDuringDollarLookahead(t *testing.T) {
+	t.Run("during open", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		prog, err := parseScript("$p", false)
+		require.NoError(t, err)
+
+		var outBuf, errBuf bytes.Buffer
+		callCtx := &builtins.CallContext{
+			Stdout: &outBuf,
+			Stderr: &errBuf,
+			OpenFile: func(_ context.Context, path string, _ int, _ fs.FileMode) (io.ReadWriteCloser, error) {
+				if path == "a" {
+					return nopWriteCloser{strings.NewReader("a\n")}, nil
+				}
+				cancel()
+				return nil, ctx.Err()
+			},
+			PortableErr: func(e error) string { return e.Error() },
+		}
+		eng := &engine{
+			callCtx:       callCtx,
+			prog:          prog,
+			labelMap:      buildLabelMap(prog),
+			suppressPrint: true,
+		}
+		failed, _, err := eng.processFiles(ctx, callCtx, []string{"a", "b"})
+		require.ErrorIs(t, err, context.Canceled)
+		assert.False(t, failed, "cancellation must not be recorded as a per-file open error")
+		assert.Empty(t, outBuf.String(), "$ must not fire when lookahead was aborted by cancellation")
+		assert.Empty(t, errBuf.String())
+	})
+
+	t.Run("during clean EOF on final empty operand", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		prog, err := parseScript("$p", false)
+		require.NoError(t, err)
+
+		var outBuf, errBuf bytes.Buffer
+		callCtx := &builtins.CallContext{
+			Stdout: &outBuf,
+			Stderr: &errBuf,
+			OpenFile: func(_ context.Context, path string, _ int, _ fs.FileMode) (io.ReadWriteCloser, error) {
+				if path == "a" {
+					return nopWriteCloser{strings.NewReader("a\n")}, nil
+				}
+				return nopWriteCloser{&cancelAfterNReads{
+					r:           strings.NewReader(""),
+					cancelAfter: 1,
+					cancel:      cancel,
+				}}, nil
+			},
+			PortableErr: func(e error) string { return e.Error() },
+		}
+		eng := &engine{
+			callCtx:       callCtx,
+			prog:          prog,
+			labelMap:      buildLabelMap(prog),
+			suppressPrint: true,
+		}
+		failed, _, err := eng.processFiles(ctx, callCtx, []string{"a", "empty"})
+		require.ErrorIs(t, err, context.Canceled)
+		assert.False(t, failed)
+		assert.Empty(t, outBuf.String(), "$ must not fire when cancellation happened during clean EOF")
+		assert.Empty(t, errBuf.String())
+	})
+
+	t.Run("during successful scan on next operand", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		prog, err := parseScript("$!p", false)
+		require.NoError(t, err)
+
+		var outBuf, errBuf bytes.Buffer
+		callCtx := &builtins.CallContext{
+			Stdout: &outBuf,
+			Stderr: &errBuf,
+			OpenFile: func(_ context.Context, path string, _ int, _ fs.FileMode) (io.ReadWriteCloser, error) {
+				if path == "a" {
+					return nopWriteCloser{strings.NewReader("a\n")}, nil
+				}
+				return nopWriteCloser{&cancelAfterNReads{
+					r:           strings.NewReader("b\n"),
+					cancelAfter: 1,
+					cancel:      cancel,
+				}}, nil
+			},
+			PortableErr: func(e error) string { return e.Error() },
+		}
+		eng := &engine{
+			callCtx:       callCtx,
+			prog:          prog,
+			labelMap:      buildLabelMap(prog),
+			suppressPrint: true,
+		}
+		failed, _, err := eng.processFiles(ctx, callCtx, []string{"a", "b"})
+		require.ErrorIs(t, err, context.Canceled)
+		assert.False(t, failed)
+		assert.Empty(t, outBuf.String(), "$! must not fire when cancellation happened during scan")
+		assert.Empty(t, errBuf.String())
+	})
+}
+
+// trackedNonRegularFile is an io.ReadWriteCloser stub backed by a non-regular
+// mode (FIFO) that records when Close is called.
+type trackedNonRegularFile struct {
+	io.Reader
+	closed bool
+}
+
+func (*trackedNonRegularFile) Write(p []byte) (int, error) { return len(p), nil }
+func (f *trackedNonRegularFile) Close() error {
+	f.closed = true
+	return nil
+}
+func (*trackedNonRegularFile) Stat() (os.FileInfo, error) {
+	return fakeFileInfo{mode: fs.ModeNamedPipe}, nil
+}
+
+func TestMultiFileLineReaderReadLimitContinuesToNextFile(t *testing.T) {
+	ctx := context.Background()
+	var stdout, stderr bytes.Buffer
+	var fifo *trackedNonRegularFile
+	var fifoClosedBeforeNextOpen bool
+
+	callCtx := &builtins.CallContext{
+		Stdout:      &stdout,
+		Stderr:      &stderr,
+		PortableErr: func(err error) string { return err.Error() },
+		OpenFile: func(_ context.Context, path string, _ int, _ os.FileMode) (io.ReadWriteCloser, error) {
+			switch path {
+			case "fifo":
+				fifo = &trackedNonRegularFile{Reader: strings.NewReader("ok\n0123456789\nnever\n")}
+				return fifo, nil
+			case "after.txt":
+				fifoClosedBeforeNextOpen = fifo != nil && fifo.closed
+				return nopWriteCloser{strings.NewReader("after\n")}, nil
+			default:
+				return nil, fmt.Errorf("unexpected path: %s", path)
+			}
+		},
+	}
+
+	prog, err := parseScript("", false)
+	require.NoError(t, err)
+	eng := &engine{
+		callCtx:  callCtx,
+		prog:     prog,
+		labelMap: buildLabelMap(prog),
+	}
+
+	lr := newMultiFileLineReader(ctx, callCtx, []string{"fifo", "after.txt"})
+	lr.maxTotalRead = 10
+	defer lr.close()
+
+	require.NoError(t, eng.processLines(ctx, lr))
+	assert.True(t, lr.failed, "per-operand read-limit failure must record failed")
+	assert.True(t, fifoClosedBeforeNextOpen, "offending input must be closed before advancing to the next operand")
+	assert.Equal(t, "ok\nafter\n", stdout.String())
+	assert.Equal(t, "sed: fifo: input too large: read limit exceeded\n", stderr.String())
+}
+
+func TestMultiFileLineReaderReadLimitStdinContinuesToNextFile(t *testing.T) {
+	ctx := context.Background()
+	var stdout, stderr bytes.Buffer
+
+	callCtx := &builtins.CallContext{
+		Stdin:       strings.NewReader("ok\n0123456789\n"),
+		Stdout:      &stdout,
+		Stderr:      &stderr,
+		PortableErr: func(err error) string { return err.Error() },
+		OpenFile: func(_ context.Context, path string, _ int, _ os.FileMode) (io.ReadWriteCloser, error) {
+			require.Equal(t, "after.txt", path)
+			return nopWriteCloser{strings.NewReader("after\n")}, nil
+		},
+	}
+
+	prog, err := parseScript("", false)
+	require.NoError(t, err)
+	eng := &engine{
+		callCtx:  callCtx,
+		prog:     prog,
+		labelMap: buildLabelMap(prog),
+	}
+
+	lr := newMultiFileLineReader(ctx, callCtx, []string{"-", "after.txt"})
+	lr.maxTotalRead = 10
+	defer lr.close()
+
+	require.NoError(t, eng.processLines(ctx, lr))
+	assert.True(t, lr.failed)
+	assert.Equal(t, "ok\nafter\n", stdout.String())
+	assert.Equal(t, "sed: standard input: input too large: read limit exceeded\n", stderr.String())
+}
+
+func TestMultiFileLineReaderReadLimitDollarAndN(t *testing.T) {
+	t.Run("dollar lookahead skips overflowing operand to next file", func(t *testing.T) {
+		ctx := context.Background()
+		var stdout, stderr bytes.Buffer
+		var fifo *trackedNonRegularFile
+		var fifoClosedBeforeNextOpen bool
+
+		callCtx := &builtins.CallContext{
+			Stdout:      &stdout,
+			Stderr:      &stderr,
+			PortableErr: func(err error) string { return err.Error() },
+			OpenFile: func(_ context.Context, path string, _ int, _ os.FileMode) (io.ReadWriteCloser, error) {
+				switch path {
+				case "fifo":
+					fifo = &trackedNonRegularFile{Reader: strings.NewReader("ok\n0123456789\n")}
+					return fifo, nil
+				case "after.txt":
+					fifoClosedBeforeNextOpen = fifo != nil && fifo.closed
+					return nopWriteCloser{strings.NewReader("after\n")}, nil
+				default:
+					return nil, fmt.Errorf("unexpected path: %s", path)
+				}
+			},
+		}
+
+		prog, err := parseScript("$p", false)
+		require.NoError(t, err)
+		eng := &engine{
+			callCtx:       callCtx,
+			prog:          prog,
+			labelMap:      buildLabelMap(prog),
+			suppressPrint: true,
+		}
+
+		lr := newMultiFileLineReader(ctx, callCtx, []string{"fifo", "after.txt"})
+		lr.maxTotalRead = 10
+		defer lr.close()
+
+		require.NoError(t, eng.processLines(ctx, lr))
+		assert.True(t, lr.failed)
+		assert.True(t, fifoClosedBeforeNextOpen)
+		assert.Equal(t, "after\n", stdout.String())
+		assert.Equal(t, "sed: fifo: input too large: read limit exceeded\n", stderr.String())
+	})
+
+	t.Run("N command joins with next operand after read-limit failure", func(t *testing.T) {
+		ctx := context.Background()
+		var stdout, stderr bytes.Buffer
+		var fifo *trackedNonRegularFile
+		var fifoClosedBeforeNextOpen bool
+
+		callCtx := &builtins.CallContext{
+			Stdout:      &stdout,
+			Stderr:      &stderr,
+			PortableErr: func(err error) string { return err.Error() },
+			OpenFile: func(_ context.Context, path string, _ int, _ os.FileMode) (io.ReadWriteCloser, error) {
+				switch path {
+				case "fifo":
+					fifo = &trackedNonRegularFile{Reader: strings.NewReader("a\n0123456789\n")}
+					return fifo, nil
+				case "after.txt":
+					fifoClosedBeforeNextOpen = fifo != nil && fifo.closed
+					return nopWriteCloser{strings.NewReader("b\n")}, nil
+				default:
+					return nil, fmt.Errorf("unexpected path: %s", path)
+				}
+			},
+		}
+
+		prog, err := parseScript(`N; s/\n/:/`, false)
+		require.NoError(t, err)
+		eng := &engine{
+			callCtx:  callCtx,
+			prog:     prog,
+			labelMap: buildLabelMap(prog),
+		}
+
+		lr := newMultiFileLineReader(ctx, callCtx, []string{"fifo", "after.txt"})
+		lr.maxTotalRead = 8
+		defer lr.close()
+
+		require.NoError(t, eng.processLines(ctx, lr))
+		assert.True(t, lr.failed)
+		assert.True(t, fifoClosedBeforeNextOpen)
+		assert.Equal(t, "a:b\n", stdout.String())
+		assert.Equal(t, "sed: fifo: input too large: read limit exceeded\n", stderr.String())
+	})
+}
