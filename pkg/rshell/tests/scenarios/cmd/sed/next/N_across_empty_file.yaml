@@ -1,0 +1,17 @@
+description: The N command skips empty intermediate file operands to append the next line.
+setup:
+  files:
+    - path: a.txt
+      content: "a\n"
+    - path: empty.txt
+      content: ""
+    - path: b.txt
+      content: "b\n"
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    sed 'N; s/\n/:/' a.txt empty.txt b.txt
+expect:
+  stdout: "a:b\n"
+  stderr: ""
+  exit_code: 0

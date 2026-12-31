@@ -1,0 +1,15 @@
+description: The n command reads the first line of the next file operand across file boundaries.
+setup:
+  files:
+    - path: a.txt
+      content: "a\n"
+    - path: b.txt
+      content: "b\n"
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    sed 'n; s/$/!/' a.txt b.txt
+expect:
+  stdout: "a\nb!\n"
+  stderr: ""
+  exit_code: 0

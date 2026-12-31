@@ -1,0 +1,13 @@
+description: The q command exits without opening later file operands.
+setup:
+  files:
+    - path: a.txt
+      content: "a\n"
+input:
+  allowed_paths: ["$DIR"]
+  script: |+
+    sed 'q' a.txt missing.txt
+expect:
+  stdout: "a\n"
+  stderr: ""
+  exit_code: 0
