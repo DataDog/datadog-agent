@@ -9,15 +9,20 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"math/rand"
 	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	compressionfx "github.com/DataDog/datadog-agent/comp/serializer/logscompression/fx-mock"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/util/compression"
+	gzipimpl "github.com/DataDog/datadog-agent/pkg/util/compression/impl-gzip"
+	zlibimpl "github.com/DataDog/datadog-agent/pkg/util/compression/impl-zlib"
+	zstdimpl "github.com/DataDog/datadog-agent/pkg/util/compression/impl-zstd"
 )
 
 // trackingStreamCompressor wraps a bytes.Buffer to satisfy StreamCompressor
@@ -428,4 +433,74 @@ func TestSendMessagesDoesNotDoubleClose(t *testing.T) {
 
 	assert.Equal(t, int32(1), compressorUsed.closeCount.Load(),
 		"compressor must be closed exactly once; sendMessages closes it and defer resetBatch must skip it")
+}
+
+// TestBatchBufferingKeepsPayloadBytes asserts that buffering the compressor's input does not change its output.
+func TestBatchBufferingKeepsPayloadBytes(t *testing.T) {
+	const count = 3000
+	for _, compressor := range []compression.Compressor{
+		zstdimpl.New(zstdimpl.Requires{Level: 1}),
+		gzipimpl.New(gzipimpl.Requires{Level: 6}),
+		zlibimpl.New(),
+	} {
+		t.Run(compressor.ContentEncoding(), func(t *testing.T) {
+			monitor := metrics.NewNoopPipelineMonitor("")
+			b := makeBatch(compressor, count, 1<<30, "test", NewMockServerlessMeta(false), monitor, monitor.MakeUtilizationMonitor("test", "test"), "test")
+
+			var want bytes.Buffer
+			stream := compressor.NewStreamCompressor(&want)
+			serializer := NewArraySerializer()
+			unencodedSize := 1 // the closing bracket
+			output := make(chan *message.Payload, 1)
+			r := rand.New(rand.NewSource(1))
+			for i := range count {
+				size := r.Intn(300)
+				if i%500 == 0 {
+					size = 200_000 // larger than the write buffer and a zstd block
+				}
+				content := make([]byte, size)
+				for j := range content {
+					content[j] = byte('a' + r.Intn(8))
+				}
+				msg := message.NewMessage(content, nil, "", 0)
+				require.NoError(t, serializer.Serialize(msg, stream))
+				unencodedSize += 1 + size
+				b.processMessage(msg, output)
+			}
+			require.NoError(t, serializer.Finish(stream))
+			require.NoError(t, stream.Close())
+
+			payload := <-output
+			assert.True(t, bytes.Equal(want.Bytes(), payload.Encoded))
+			assert.Equal(t, unencodedSize, payload.UnencodedSize)
+		})
+	}
+}
+
+type writeErrorCompressor struct{ compression.StreamCompressor }
+
+func (writeErrorCompressor) Write([]byte) (int, error) {
+	return 0, errors.New("synthetic write error")
+}
+
+// TestBatchDropsPayloadOnBufferedWriteError covers a write error that only surfaces when the buffer is flushed.
+func TestBatchDropsPayloadOnBufferedWriteError(t *testing.T) {
+	b, tc := makeTrackingBatch()
+	failing := tc.lastCompressor
+	b.writeCounter = newWriterWithCounter(writeErrorCompressor{failing})
+	var lost int
+	b.terminalLoss = func(metas []*message.MessageMetadata) { lost += len(metas) }
+	output := make(chan *message.Payload, 1)
+
+	b.processMessage(message.NewMessage([]byte("a"), nil, "", 0), output)
+	b.flushBuffer(output, "timer")
+
+	assert.Empty(t, output)
+	assert.Equal(t, 1, lost)
+	assert.Equal(t, int32(1), failing.closeCount.Load())
+
+	// The next batch is not affected.
+	b.processMessage(message.NewMessage([]byte("b"), nil, "", 0), output)
+	b.flushBuffer(output, "timer")
+	assert.Len(t, output, 1)
 }

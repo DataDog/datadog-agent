@@ -11,6 +11,7 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -503,6 +504,7 @@ func (t *Tailer) forwardMessages() {
 		t.isFinished.Store(true)
 		close(t.done)
 	}()
+	identifier := t.Identifier()
 	for output := range t.decoder.OutputChan() {
 		offset := t.decodedOffset.Load() + int64(output.RawDataLenForCheckpoint())
 		// Track post-framer log line sizes, not internal checkpoint markers.
@@ -520,7 +522,7 @@ func (t *Tailer) forwardMessages() {
 		source := t.file.Source.UnderlyingSource()
 		origin := message.NewOrigin(source)
 		if !rotated {
-			origin.Identifier = t.Identifier()
+			origin.Identifier = identifier
 		}
 		origin.Offset = strconv.FormatInt(offset, 10)
 		origin.FilePath = t.file.Path
@@ -528,10 +530,7 @@ func (t *Tailer) forwardMessages() {
 
 		providerTags := t.tagProvider.GetTags()
 
-		tags := make([]string, len(t.tags))
-		copy(tags, t.tags)
-		tags = append(tags, providerTags...)
-		tags = append(tags, output.ParsingExtra.Tags...)
+		tags := slices.Concat(t.tags, providerTags, output.ParsingExtra.Tags)
 		origin.SetTagsWithSnapshot(tags, t.tagSnapshots.Get(source, t.tags, providerTags), tags[len(t.tags)+len(providerTags):])
 
 		// Enrich the decoder output with the file-tailer origin.
