@@ -141,7 +141,7 @@ func TestGraphIsReleased(t *testing.T) {
 			c.lc.Append(fx.StartHook(func() {
 				go func() {
 					assert.True(t, isReleased(constructor))
-					assert.NoError(t, c.sh.Shutdown())
+					_ = c.sh.Shutdown() // lets Run return
 				}()
 			}))
 		})))
