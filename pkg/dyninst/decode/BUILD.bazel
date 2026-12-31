@@ -64,6 +64,7 @@ dd_agent_go_test(
         "time_test.go",
         "trace_context_test.go",
         "utf8_test.go",
+        "zero_sized_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":decode"],

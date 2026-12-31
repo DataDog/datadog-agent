@@ -254,6 +254,15 @@ func (e *encodingContext) recordPointer(addr uint64, typeID ir.TypeID) (release 
 	}, true
 }
 
+// maxZeroSizedElements bounds the elements of a slice or an array of a
+// zero-sized type that a snapshot lists. Such elements have no data, so the
+// capture's limits, which bound the bytes of a collection it records, don't
+// bound their count. A slice's length is read from the target: a []struct{}
+// can be as long as any int at no cost, and a captured header that is not one
+// (a stale pointer reached it) holds any value. All the elements encode the
+// same, so the rest add nothing.
+const maxZeroSizedElements = 100
+
 // Type equivalent definitions
 type baseType ir.BaseType
 type durationType ir.DurationType
@@ -1699,9 +1708,13 @@ func (a *arrayType) encodeValueFields(
 	}
 
 	var notCaptured = false
+	displayLen := numElements
+	if elementSize == 0 {
+		displayLen = min(numElements, maxZeroSizedElements)
+	}
 	elementID := a.Element.GetID()
 	elementName := a.Element.GetName()
-	for i := range numElements {
+	for i := range displayLen {
 		offset := i * elementSize
 		endIdx := offset + elementSize
 		if endIdx > len(data) {
@@ -1721,6 +1734,12 @@ func (a *arrayType) encodeValueFields(
 		return writeTokens(enc,
 			tokenNotCapturedReason,
 			tokenNotCapturedReasonPruned,
+		)
+	}
+	if displayLen < numElements {
+		return writeTokens(enc,
+			tokenNotCapturedReason,
+			tokenNotCapturedReasonCollectionSize,
 		)
 	}
 	return nil
@@ -1812,7 +1831,7 @@ func (s *goSliceHeaderType) encodeValueFields(
 	length := binary.NativeEndian.Uint64(data[8:16])
 	if err := writeTokens(enc,
 		jsontext.String("size"),
-		jsontext.String(strconv.FormatInt(int64(length), 10)),
+		jsontext.String(strconv.FormatUint(length, 10)),
 	); err != nil {
 		return err
 	}
@@ -1845,9 +1864,9 @@ func (s *goSliceHeaderType) encodeValueFields(
 		// We might have captured more data then the length, due to multiple variables
 		// aliasing the same underlying buffer (for now we capture as much data as the length
 		// of the first variable pointing to the buffer).
-		displayLen = min(int(len(sliceData))/elementSize, int(length))
+		displayLen = int(min(uint64(len(sliceData)/elementSize), length))
 	} else {
-		displayLen = int(length)
+		displayLen = int(min(length, maxZeroSizedElements))
 	}
 	if err := writeTokens(enc,
 		jsontext.String("elements"),
