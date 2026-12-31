@@ -578,11 +578,8 @@ def _replace_sha256_in_block(text: str, archive_name: str, new_sha: str) -> str:
 # The installer e2e tests pin the datadog.dd Ansible collection with a
 # Renovate-managed `collectionVersion = "x.y.z"` line, and pin the sha256 of its
 # GitHub source archive in the `datadogCollectionSourceSHA256` map. The tests
-# install from a copy of that archive vendored in the E2E artifact bucket
-# (uploaded by the upload-datadog-dd-collection GitHub Actions workflow), falling
-# back to the GitHub source archive while a new version's bucket object is not
-# uploaded yet; the sha256 pin guarantees both sources hold the exact upstream
-# archive.
+# download that exact archive from Datadog's Depot GitHub Releases mirror; the
+# sha256 pin guarantees the Depot-served archive matches the upstream archive.
 ANSIBLE_COLLECTION_TEST_FILE = REPO_ROOT / "test" / "new-e2e" / "tests" / "installer" / "unix" / "all_packages_test.go"
 ANSIBLE_COLLECTION_VERSION_RE = re.compile(r'collectionVersion = "(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"')
 ANSIBLE_COLLECTION_SHA256_MAP_RE = re.compile(
@@ -592,7 +589,7 @@ ANSIBLE_COLLECTION_SHA256_MAP_RE = re.compile(
 ANSIBLE_COLLECTION_SHA256_ENTRY_RE = re.compile(
     r'^\t"(?P<version>[^"]+)":[ \t]+"(?P<sha>[0-9a-f]{64})",\n', re.MULTILINE
 )
-# Same URLs, in the same order, as datadogCollectionFromGitHubCmd and the upload workflow.
+# Upstream GitHub archive URLs used to compute the pinned sha256.
 ANSIBLE_COLLECTION_ARCHIVE_URLS = (
     "https://github.com/ansible-collections/Datadog/archive/refs/tags/{version}.tar.gz",
     "https://github.com/ansible-collections/Datadog/archive/refs/tags/v{version}.tar.gz",
@@ -607,9 +604,8 @@ def refresh_ansible_collection_hash(_: Context) -> None:
 
     Renovate bumps ``collectionVersion`` in
     test/new-e2e/tests/installer/unix/all_packages_test.go but cannot compute
-    the sha256 of the GitHub source archive that the upload-datadog-dd-collection
-    workflow vendors in the E2E artifact bucket (the tests also fall back to
-    this GitHub archive while a new version is not uploaded yet). This task
+    the sha256 of the GitHub source archive the tests install the collection
+    from (served through Datadog's Depot GitHub Releases mirror). This task
     downloads the archive, hashes it and pins it in
     ``datadogCollectionSourceSHA256``. It is invoked from
     ``.github/workflows/deps-tidy.yml`` on Renovate PRs labeled
