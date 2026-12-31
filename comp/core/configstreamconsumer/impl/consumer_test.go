@@ -172,7 +172,7 @@ func TestLoadIPCCertWaitsForCoreAgent(t *testing.T) {
 		_ = os.WriteFile(certPath, staged, 0600)
 	}()
 
-	clientTLS, err := loadIPCCert(certPath, 10*time.Second, 10*time.Millisecond, pkglog.NewWrapper(2))
+	clientTLS, err := loadIPCCert(certPath, 10*time.Second, 10*time.Millisecond, pkglog.NewWrapper(0))
 	<-done
 	require.NoError(t, err)
 	require.NotNil(t, clientTLS)
@@ -185,7 +185,7 @@ func TestLoadIPCCertTimesOut(t *testing.T) {
 	start := time.Now()
 	_, err := loadIPCCert(
 		filepath.Join(dir, "absent_cert.pem"),
-		timeout, 10*time.Millisecond, pkglog.NewWrapper(2),
+		timeout, 10*time.Millisecond, pkglog.NewWrapper(0),
 	)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "load IPC certificate")

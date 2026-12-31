@@ -16,7 +16,7 @@ import (
 
 func TestNewWrapper(t *testing.T) {
 	wrapper := NewWrapper(5)
-	assert.Equal(t, 5, wrapper.stackDepth, "expected wrapper stack depth to match the provided value")
+	assert.Equal(t, 6, wrapper.stackDepth, "the stored depth includes the wrapper method")
 }
 
 func TestWrapperMethods(t *testing.T) {
@@ -28,7 +28,9 @@ func TestWrapperMethods(t *testing.T) {
 	SetupLogger(l, DebugStr)
 
 	// log messages using the wrapper
-	wrapper := NewWrapper(3)
+	wrapper := NewWrapper(1)
+
+	NewWrapper(0).Info("direct caller")
 
 	wrapper.Trace("wrapper message")
 	wrapper.Tracef("wrapper message %d", 123)
@@ -52,6 +54,7 @@ func TestWrapperMethods(t *testing.T) {
 	w.Flush()
 
 	assert.Subset(t, strings.Split(b.String(), "\n"), []string{
+		"[INFO] TestWrapperMethods: direct caller",
 		"[DEBUG] tRunner: wrapper message",
 		"[DEBUG] tRunner: wrapper message 123",
 		"[INFO] tRunner: wrapper message",

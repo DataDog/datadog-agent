@@ -91,7 +91,7 @@ func (s *Server) Start() error {
 	}
 
 	// Use a stack depth of 4 on top of the default one to get a relevant filename in the stdlib
-	logWriter, _ := pkglogsetup.NewLogWriter(4, log.ErrorLvl)
+	logWriter, _ := pkglogsetup.NewLogWriter(2, log.ErrorLvl)
 
 	srv := &http.Server{
 		Handler:      r,

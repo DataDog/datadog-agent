@@ -19,7 +19,7 @@ import (
 
 const (
 	wildcard = "*"
-	depth    = 4
+	depth    = 3
 )
 
 // used to extract package.struct.func from the caller

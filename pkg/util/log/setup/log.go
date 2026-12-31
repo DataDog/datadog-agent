@@ -228,10 +228,11 @@ type logWriter struct {
 	logFunc         func(int, ...interface{})
 }
 
-// NewLogWriter returns a logWriter set with given logLevel. Returns an error if logLevel is unknown/not set.
+// NewLogWriter logs written messages at logLevel. A depth of 0 reports the
+// caller of Write; an unknown level returns an error.
 func NewLogWriter(additionalDepth int, logLevel log.LogLevel) (io.Writer, error) {
 	writer := &logWriter{
-		additionalDepth: additionalDepth,
+		additionalDepth: additionalDepth + 1, // Skip Write.
 	}
 
 	switch logLevel {
@@ -276,9 +277,10 @@ type tlsHandshakeErrorWriter struct {
 	writer io.Writer
 }
 
-// NewTLSHandshakeErrorWriter is a wrapper function which creates a new logWriter.
+// NewTLSHandshakeErrorWriter reports handshake errors at debug level from Write's caller.
+// For other messages, additionalDepth skips frames past Write's caller.
 func NewTLSHandshakeErrorWriter(additionalDepth int, logLevel log.LogLevel) (io.Writer, error) {
-	logWriter, err := NewLogWriter(additionalDepth, logLevel)
+	logWriter, err := NewLogWriter(additionalDepth+1, logLevel)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +293,7 @@ func NewTLSHandshakeErrorWriter(additionalDepth int, logLevel log.LogLevel) (io.
 // Write writes TLS handshake errors to log with debug level.
 func (t *tlsHandshakeErrorWriter) Write(p []byte) (n int, err error) {
 	if strings.Contains(string(p), tlsHandshakeErrorKeyword) {
-		log.DebugStackDepth(2, strings.TrimSpace(string(p)))
+		log.DebugStackDepth(1, strings.TrimSpace(string(p)))
 		return len(p), nil
 	}
 	return t.writer.Write(p)

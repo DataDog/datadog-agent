@@ -63,7 +63,7 @@ func StartCLCRunnerServer(extraHandlers map[string]http.Handler, ac autodiscover
 	tlsConfig := ipc.GetTLSServerConfig()
 
 	// Use a stack depth of 4 on top of the default one to get a relevant filename in the stdlib
-	logWriter, _ := pkglogsetup.NewLogWriter(4, log.WarnLvl)
+	logWriter, _ := pkglogsetup.NewLogWriter(2, log.WarnLvl)
 
 	srv := &http.Server{
 		Handler:           r,

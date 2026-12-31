@@ -97,9 +97,8 @@ func NewZapCore() zapcore.Core {
 	return &core{baseEncoder: &encoder{}, stackDepth: 3}
 }
 
-// NewZapCoreWithDepth creates a new zap core with a custom stack depth.
-// This is useful when the zap logger is wrapped by additional layers (like slog)
-// that add extra stack frames.
+// NewZapCoreWithDepth creates a zap core with a custom depth.
+// A depth of 0 reports the caller of the core's Write method.
 func NewZapCoreWithDepth(depth int) zapcore.Core {
-	return &core{baseEncoder: &encoder{}, stackDepth: depth}
+	return &core{baseEncoder: &encoder{}, stackDepth: depth + 1} // Skip the core's Write method.
 }

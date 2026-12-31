@@ -150,7 +150,7 @@ func (s *Server) Run(mainCtx context.Context, healthHandle *health.Handle) error
 		tlsMinVersion = tls.VersionTLS10
 	}
 
-	logWriter, _ := pkglogsetup.NewTLSHandshakeErrorWriter(4, log.WarnLvl)
+	logWriter, _ := pkglogsetup.NewTLSHandshakeErrorWriter(1, log.WarnLvl)
 	addr := fmt.Sprintf(":%d", pkgconfigsetup.Datadog().GetInt("admission_controller.port"))
 	server := &http.Server{
 		Addr:     addr,

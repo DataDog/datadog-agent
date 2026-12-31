@@ -24,10 +24,11 @@ type KlogRedirectLogger struct {
 	stackDepth int
 }
 
-// NewKlogRedirectLogger creates a new KlogRedirectLogger with provided stack depth
+// NewKlogRedirectLogger redirects klog messages. When caller detection falls
+// back to the configured depth, 0 reports the caller of Write.
 func NewKlogRedirectLogger(stackDepth int) KlogRedirectLogger {
 	return KlogRedirectLogger{
-		stackDepth: stackDepth,
+		stackDepth: stackDepth + 1, // Skip Write on the fallback path.
 	}
 }
 
@@ -71,14 +72,14 @@ func resolveKlogFrameDepth(next func() (runtime.Frame, bool), headerFile string,
 				seenKlog = true
 			} else if seenKlog {
 				if firstNonKlogDepth < 0 {
-					// depth 0 is Write (stackDepth 1); frame at index depth needs depth + 1.
-					firstNonKlogDepth = depth + 1
+					// frame 0 is Write itself; the frame at index depth is depth extra frames above it
+					firstNonKlogDepth = depth
 					if !hasHeaderCaller {
 						return firstNonKlogDepth, true
 					}
 				}
 				if path.Base(frame.File) == headerFile && frame.Line == headerLine {
-					return depth + 1, true
+					return depth, true
 				}
 			}
 		}

@@ -45,5 +45,5 @@ func New(t testing.TB) log.Component {
 	// install the logger into pkg/util/log
 	pkglog.SetupLogger(iface, pkglog.DebugStr)
 
-	return pkglog.NewWrapper(2)
+	return pkglog.NewWrapper(0)
 }

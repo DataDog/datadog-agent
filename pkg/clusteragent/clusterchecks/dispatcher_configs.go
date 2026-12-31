@@ -109,7 +109,7 @@ func (d *dispatcher) getState(scrub bool) (types.StateResponse, error) {
 	if scrub {
 		scrubbedConf := make([]integration.Config, 0, len(danglingConf))
 		for _, config := range danglingConf {
-			scrubbedConf = append(scrubbedConf, integration.ScrubCheckConfig(config, log.NewWrapper(1)))
+			scrubbedConf = append(scrubbedConf, integration.ScrubCheckConfig(config, log.NewWrapper(0)))
 		}
 		danglingConf = scrubbedConf
 	}
@@ -125,7 +125,7 @@ func (d *dispatcher) getState(scrub bool) (types.StateResponse, error) {
 		configsWithIDs := make([]types.ConfigWithInstanceIDs, 0, len(snap.rawConfigs))
 		for i, config := range snap.rawConfigs {
 			if scrub {
-				config = integration.ScrubCheckConfig(config, log.NewWrapper(1))
+				config = integration.ScrubCheckConfig(config, log.NewWrapper(0))
 			}
 
 			configsWithIDs = append(configsWithIDs, types.ConfigWithInstanceIDs{

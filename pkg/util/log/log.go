@@ -536,15 +536,15 @@ func Tracef(format string, params ...interface{}) {
 	logFormat(TraceLvl, helperStackDepth, format, params...)
 }
 
-// TracefStackDepth logs with format at the trace level and the current stack depth plus the given depth
+// TracefStackDepth logs with format at the trace level, reporting the origin of the entry depth frames past the direct caller
 func TracefStackDepth(depth int, format string, params ...interface{}) {
 	if !ShouldLog(TraceLvl) {
 		return
 	}
-	logFormat(TraceLvl, helperStackDepth+depth-1, format, params...)
+	logFormat(TraceLvl, helperStackDepth+depth, format, params...)
 }
 
-// TracecStackDepth logs at the trace level with context and the current stack depth plus the additional given one
+// TracecStackDepth logs at the trace level with context, reporting the origin of the entry depth frames past the direct caller
 //
 //go:noinline
 func TracecStackDepth(message string, depth int, context ...interface{}) {
@@ -559,7 +559,7 @@ func Tracec(message string, context ...interface{}) {
 // TraceFunc calls and logs the result of 'logFunc' if and only if Trace (or more verbose) logs are enabled
 func TraceFunc(logFunc func() string) {
 	if ShouldLog(TraceLvl) {
-		TraceStackDepth(2, logFunc())
+		TraceStackDepth(1, logFunc())
 	}
 }
 
@@ -577,15 +577,15 @@ func Debugf(format string, params ...interface{}) {
 	logFormat(DebugLvl, helperStackDepth, format, params...)
 }
 
-// DebugfStackDepth logs with format at the debug level and the current stack depth plus the given depth
+// DebugfStackDepth logs with format at the debug level, reporting the origin of the entry depth frames past the direct caller
 func DebugfStackDepth(depth int, format string, params ...interface{}) {
 	if !ShouldLog(DebugLvl) {
 		return
 	}
-	logFormat(DebugLvl, helperStackDepth+depth-1, format, params...)
+	logFormat(DebugLvl, helperStackDepth+depth, format, params...)
 }
 
-// DebugcStackDepth logs at the debug level with context and the current stack depth plus the additional given one
+// DebugcStackDepth logs at the debug level with context, reporting the origin of the entry depth frames past the direct caller
 //
 //go:noinline
 func DebugcStackDepth(message string, depth int, context ...interface{}) {
@@ -600,7 +600,7 @@ func Debugc(message string, context ...interface{}) {
 // DebugFunc calls and logs the result of 'logFunc' if and only if Debug (or more verbose) logs are enabled
 func DebugFunc(logFunc func() string) {
 	if ShouldLog(DebugLvl) {
-		DebugStackDepth(2, logFunc())
+		DebugStackDepth(1, logFunc())
 	}
 }
 
@@ -618,15 +618,15 @@ func Infof(format string, params ...interface{}) {
 	logFormat(InfoLvl, helperStackDepth, format, params...)
 }
 
-// InfofStackDepth logs with format at the info level and the current stack depth plus the given depth
+// InfofStackDepth logs with format at the info level, reporting the origin of the entry depth frames past the direct caller
 func InfofStackDepth(depth int, format string, params ...interface{}) {
 	if !ShouldLog(InfoLvl) {
 		return
 	}
-	logFormat(InfoLvl, helperStackDepth+depth-1, format, params...)
+	logFormat(InfoLvl, helperStackDepth+depth, format, params...)
 }
 
-// InfocStackDepth logs at the info level with context and the current stack depth plus the additional given one
+// InfocStackDepth logs at the info level with context, reporting the origin of the entry depth frames past the direct caller
 //
 //go:noinline
 func InfocStackDepth(message string, depth int, context ...interface{}) {
@@ -641,7 +641,7 @@ func Infoc(message string, context ...interface{}) {
 // InfoFunc calls and logs the result of 'logFunc' if and only if Info (or more verbose) logs are enabled
 func InfoFunc(logFunc func() string) {
 	if ShouldLog(InfoLvl) {
-		InfoStackDepth(2, logFunc())
+		InfoStackDepth(1, logFunc())
 	}
 }
 
@@ -659,12 +659,12 @@ func Warnf(format string, params ...interface{}) error {
 	return logFormatWithError(WarnLvl, format, false, helperStackDepth, params...)
 }
 
-// WarnfStackDepth logs with format at the warn level and the current stack depth plus the given depth
+// WarnfStackDepth logs with format at the warn level, reporting the origin of the entry depth frames past the direct caller
 func WarnfStackDepth(depth int, format string, params ...interface{}) error {
-	return logFormatWithError(WarnLvl, format, false, helperStackDepth+depth-1, params...)
+	return logFormatWithError(WarnLvl, format, false, helperStackDepth+depth, params...)
 }
 
-// WarncStackDepth logs at the warn level with context and the current stack depth plus the additional given one and returns an error containing the formated log message
+// WarncStackDepth logs at the warn level with context, reporting the origin of the entry depth frames past the direct caller and returns an error containing the formated log message
 //
 //go:noinline
 func WarncStackDepth(message string, depth int, context ...interface{}) error {
@@ -679,7 +679,7 @@ func Warnc(message string, context ...interface{}) error {
 // WarnFunc calls and logs the result of 'logFunc' if and only if Warn (or more verbose) logs are enabled
 func WarnFunc(logFunc func() string) {
 	if ShouldLog(WarnLvl) {
-		_ = WarnStackDepth(2, logFunc())
+		_ = WarnStackDepth(1, logFunc())
 	}
 }
 
@@ -697,12 +697,12 @@ func Errorf(format string, params ...interface{}) error {
 	return logFormatWithError(ErrorLvl, format, true, helperStackDepth, params...)
 }
 
-// ErrorfStackDepth logs with format at the error level and the current stack depth plus the given depth
+// ErrorfStackDepth logs with format at the error level, reporting the origin of the entry depth frames past the direct caller
 func ErrorfStackDepth(depth int, format string, params ...interface{}) error {
-	return logFormatWithError(ErrorLvl, format, true, helperStackDepth+depth-1, params...)
+	return logFormatWithError(ErrorLvl, format, true, helperStackDepth+depth, params...)
 }
 
-// ErrorcStackDepth logs at the error level with context and the current stack depth plus the additional given one and returns an error containing the formated log message
+// ErrorcStackDepth logs at the error level with context, reporting the origin of the entry depth frames past the direct caller and returns an error containing the formated log message
 //
 //go:noinline
 func ErrorcStackDepth(message string, depth int, context ...interface{}) error {
@@ -717,7 +717,7 @@ func Errorc(message string, context ...interface{}) error {
 // ErrorFunc calls and logs the result of 'logFunc' if and only if Error (or more verbose) logs are enabled
 func ErrorFunc(logFunc func() string) {
 	if ShouldLog(ErrorLvl) {
-		_ = ErrorStackDepth(2, logFunc())
+		_ = ErrorStackDepth(1, logFunc())
 	}
 }
 
@@ -735,12 +735,12 @@ func Criticalf(format string, params ...interface{}) error {
 	return logFormatWithError(CriticalLvl, format, true, helperStackDepth, params...)
 }
 
-// CriticalfStackDepth logs with format at the critical level and the current stack depth plus the given depth
+// CriticalfStackDepth logs with format at the critical level, reporting the origin of the entry depth frames past the direct caller
 func CriticalfStackDepth(depth int, format string, params ...interface{}) error {
-	return logFormatWithError(CriticalLvl, format, false, helperStackDepth+depth-1, params...)
+	return logFormatWithError(CriticalLvl, format, false, helperStackDepth+depth, params...)
 }
 
-// CriticalcStackDepth logs at the critical level with context and the current stack depth plus the additional given one and returns an error containing the formated log message
+// CriticalcStackDepth logs at the critical level with context, reporting the origin of the entry depth frames past the direct caller and returns an error containing the formated log message
 //
 //go:noinline
 func CriticalcStackDepth(message string, depth int, context ...interface{}) error {
@@ -755,36 +755,36 @@ func Criticalc(message string, context ...interface{}) error {
 // CriticalFunc calls and logs the result of 'logFunc' if and only if Critical (or more verbose) logs are enabled
 func CriticalFunc(logFunc func() string) {
 	if ShouldLog(CriticalLvl) {
-		_ = CriticalStackDepth(2, logFunc())
+		_ = CriticalStackDepth(1, logFunc())
 	}
 }
 
-// InfoStackDepth logs at the info level and the current stack depth plus the additional given one
+// InfoStackDepth logs at the info level, reporting the origin of the entry depth frames past the direct caller
 func InfoStackDepth(depth int, v ...interface{}) {
-	log(InfoLvl, helperStackDepth+depth-1, v...)
+	log(InfoLvl, helperStackDepth+depth, v...)
 }
 
-// WarnStackDepth logs at the warn level and the current stack depth plus the additional given one and returns an error containing the formated log message
+// WarnStackDepth logs at the warn level, reporting the origin of the entry depth frames past the direct caller and returns an error containing the formated log message
 func WarnStackDepth(depth int, v ...interface{}) error {
-	return logWithError(WarnLvl, false, helperStackDepth+depth-1, v...)
+	return logWithError(WarnLvl, false, helperStackDepth+depth, v...)
 }
 
-// DebugStackDepth logs at the debug level and the current stack depth plus the additional given one
+// DebugStackDepth logs at the debug level, reporting the origin of the entry depth frames past the direct caller
 func DebugStackDepth(depth int, v ...interface{}) {
-	log(DebugLvl, helperStackDepth+depth-1, v...)
+	log(DebugLvl, helperStackDepth+depth, v...)
 }
 
-// TraceStackDepth logs at the trace level and the current stack depth plus the additional given one
+// TraceStackDepth logs at the trace level, reporting the origin of the entry depth frames past the direct caller
 func TraceStackDepth(depth int, v ...interface{}) {
-	log(TraceLvl, helperStackDepth+depth-1, v...)
+	log(TraceLvl, helperStackDepth+depth, v...)
 }
 
-// ErrorStackDepth logs at the error level and the current stack depth plus the additional given one and returns an error containing the formated log message
+// ErrorStackDepth logs at the error level, reporting the origin of the entry depth frames past the direct caller and returns an error containing the formated log message
 func ErrorStackDepth(depth int, v ...interface{}) error {
-	return logWithError(ErrorLvl, true, helperStackDepth+depth-1, v...)
+	return logWithError(ErrorLvl, true, helperStackDepth+depth, v...)
 }
 
-// CriticalStackDepth logs at the critical level and the current stack depth plus the additional given one and returns an error containing the formated log message
+// CriticalStackDepth logs at the critical level, reporting the origin of the entry depth frames past the direct caller and returns an error containing the formated log message
 func CriticalStackDepth(depth int, v ...interface{}) error {
-	return logWithError(CriticalLvl, true, helperStackDepth+depth-1, v...)
+	return logWithError(CriticalLvl, true, helperStackDepth+depth, v...)
 }
