@@ -1,0 +1,18 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    The Agent GUI, served by the ``agent`` and ``iot-agent`` binaries, no
+    longer keeps its session token in a cookie. Browsers send a ``localhost``
+    cookie to every port on that host, so the token also reached other local
+    services. The token is now kept in the browser's per-origin storage and
+    sent in an ``Authorization`` header, and the GUI no longer accepts it as a
+    cookie. GUI sessions opened before the upgrade end; reopen the GUI with
+    ``datadog-agent launch-gui``, the system tray, or the macOS app. The
+    session lifetime set by ``GUI_session_expiration`` is unchanged.

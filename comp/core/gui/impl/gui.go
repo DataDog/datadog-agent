@@ -50,6 +50,13 @@ import (
 // limits how long that exposure is exploitable.
 const intentTokenTTL = 30 * time.Second
 
+// authPageTemplate keeps the access token in origin-scoped storage: unlike a
+// cookie, the browser does not send it to other ports on the same host.
+var authPageTemplate = template.Must(template.New("auth").Parse(`<!DOCTYPE html>
+<html><head><meta charset="UTF-8"></head><body><script>
+try { localStorage.setItem("accessToken", {{.}}); } finally { window.location.replace("/"); }
+</script></body></html>`))
+
 type gui struct {
 	logger log.Component
 
@@ -319,16 +326,13 @@ func (g *gui) getAccessToken(w http.ResponseWriter, r *http.Request) {
 	// generate accessToken
 	accessToken := g.auth.GenerateAccessToken()
 
-	// set the accessToken as a cookie and redirect the user to root page
-	http.SetCookie(w, &http.Cookie{
-		Name:     "accessToken",
-		Value:    accessToken,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   31536000, // 1 year
-	})
-	http.Redirect(w, r, "/", http.StatusFound)
+	// Remove the cookie set by earlier versions, which still accept it.
+	http.SetCookie(w, &http.Cookie{Name: "accessToken", Path: "/", MaxAge: -1})
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if e := authPageTemplate.Execute(w, accessToken); e != nil {
+		http.Error(w, e.Error(), http.StatusInternalServerError)
+	}
 }
 
 // Middleware which blocks access to secured files from unauthorized clients
@@ -348,14 +352,14 @@ func (g *gui) authMiddleware(next http.Handler) http.Handler {
 			}
 		}
 
-		cookie, _ := r.Cookie("accessToken")
-		if cookie == nil {
+		accessToken, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || accessToken == "" {
 			http.Error(w, "missing accessToken", http.StatusUnauthorized)
 			return
 		}
 
 		// check accessToken is valid (same key, same sessionId)
-		err := g.auth.ValidateToken(cookie.Value)
+		err := g.auth.ValidateToken(accessToken)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusUnauthorized)
 			return

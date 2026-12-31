@@ -16,7 +16,8 @@ import (
 	"time"
 )
 
-const tokenVersion = "v1"
+// tokenVersion is covered by the HMAC, so v1 tokens (formerly stored in cookies) fail validation.
+const tokenVersion = "v2"
 
 // authenticator represents an authentication mechanism.
 type authenticator struct {
@@ -70,9 +71,7 @@ func (a *authenticator) ValidateToken(token string) error {
 	}
 
 	// Calculate the expected HMAC sum
-	mac := hmac.New(sha256.New, a.signingKey)
-	mac.Write(payloadBytes)
-	expectedHmacSum := mac.Sum(nil)
+	expectedHmacSum := tokenMAC(a.signingKey, payloadBytes)
 
 	now := time.Now()
 
@@ -124,13 +123,18 @@ func hmacToken(key []byte, issued time.Time, expiration time.Time) string {
 	payloadBase64 := base64.StdEncoding.EncodeToString(payloadBytes)
 
 	// Create the HMAC sum
-	mac := hmac.New(sha256.New, key)
-	mac.Write(payloadBytes)
-	hmacSum := mac.Sum(nil)
+	hmacSum := tokenMAC(key, payloadBytes)
 
 	// Convert the HMAC sum to base64 format
 	hmacBase64 := base64.StdEncoding.EncodeToString(hmacSum)
 
 	// Combine the issued time and HMAC sum with a "." separator
 	return tokenVersion + "." + payloadBase64 + "." + hmacBase64
+}
+
+func tokenMAC(key []byte, payload []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(tokenVersion))
+	mac.Write(payload)
+	return mac.Sum(nil)
 }

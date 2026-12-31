@@ -12,11 +12,21 @@ if (!String.prototype.endsWith) {
 	};
 }
 
+// Returns the access token stored by the /auth page, or '' when storage is unavailable
+function getAccessToken() {
+  try {
+    return localStorage.getItem("accessToken") || "";
+  } catch (error) {
+    return "";
+  }
+}
+
 // Sends a message to the GUI server with the correct authorization/format
 function sendMessage(endpoint, data, method, callback, callbackErr){
   $.ajax({
     url: window.location.origin + '/' + endpoint.replace(/^\//, ''),
     type: method,
+    headers: { Authorization: "Bearer " + getAccessToken() },
     data: data,
     success: function(data, status, xhr) {
       // cleaning error layout before updating layour 

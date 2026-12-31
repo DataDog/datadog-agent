@@ -75,8 +75,8 @@ func getGUIClient(t *assert.CollectT, host *components.RemoteHost, authtoken str
 	guiClient := host.NewHTTPClient()
 	guiClient.Jar = jar
 
-	// Cookie issuance and the redirect to "/" are covered by Test_guiHTTPFlow in
-	// comp/core/gui/impl/gui_test.go; here we only need an authenticated client.
+	// The /auth token page is covered by Test_guiHTTPFlow in
+	// comp/core/gui/impl/gui_test.go; callers only fetch public pages.
 	resp, err := guiClient.Get(guiURL.String())
 	require.NoErrorf(t, err, "failed to reach GUI at address %s", guiURL.String())
 	defer resp.Body.Close()

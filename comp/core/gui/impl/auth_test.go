@@ -6,6 +6,8 @@
 package guiimpl
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"strings"
@@ -14,6 +16,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 )
+
+// v1Token builds a token as versions before v2 did: the HMAC covers the payload only.
+func v1Token(key []byte, version string) string {
+	payload := make([]byte, 16)
+	binary.LittleEndian.PutUint64(payload, uint64(time.Now().Unix()))
+	binary.LittleEndian.PutUint64(payload[8:], uint64(time.Now().Add(5*time.Minute).Unix()))
+	mac := hmac.New(sha256.New, key)
+	mac.Write(payload)
+	return version + "." + base64.StdEncoding.EncodeToString(payload) + "." + base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
 
 func TestAuthenticator(t *testing.T) {
 	var key = "secretKey"
@@ -41,7 +53,7 @@ func TestAuthenticator(t *testing.T) {
 		},
 		{
 			name:   "malformed issued time",
-			token:  "v1.abcded.12345",
+			token:  tokenVersion + ".abcded.12345",
 			errMsg: "failed to decode payload",
 		},
 		{
@@ -67,6 +79,16 @@ func TestAuthenticator(t *testing.T) {
 
 				return parts[0] + "." + parts[1] + "." + parts[2]
 			}(),
+			errMsg: "invalid token signature",
+		},
+		{
+			name:   "v1 token",
+			token:  v1Token([]byte(key), "v1"),
+			errMsg: "token version mismatch",
+		},
+		{
+			name:   "v1 token relabeled as current version",
+			token:  v1Token([]byte(key), tokenVersion),
 			errMsg: "invalid token signature",
 		},
 		{
