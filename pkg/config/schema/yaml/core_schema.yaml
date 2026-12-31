@@ -2791,6 +2791,8 @@ properties:
       By default, the system sets this value. If you need to increase the size of this buffer
       but keep the OS default value the same, you can set DogStatsD's receive buffer size here.
       The maximum accepted value might change depending on the OS.
+      On Linux, this applies to UDP only: the kernel ignores it for Unix domain sockets.
+      To buffer more UDS datagrams on Linux, raise net.unix.max_dgram_qlen instead.
     tags:
     - template_section:Dogstatsd
   dogstatsd_metrics_stats_enable:
