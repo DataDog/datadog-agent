@@ -3,7 +3,10 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "env",
-    srcs = ["env.go"],
+    srcs = [
+        "env.go",
+        "msi_options.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/pkg/fleet/installer/env",
     visibility = ["//visibility:public"],
     deps = [
@@ -14,10 +17,14 @@ go_library(
 
 dd_agent_go_test(
     name = "env_test",
-    srcs = ["env_test.go"],
+    srcs = [
+        "env_test.go",
+        "msi_options_test.go",
+    ],
     embed = [":env"],
     deps = [
         "//pkg/fips",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

@@ -16,6 +16,9 @@ from gitlab.v4.objects import Project
 from invoke import task
 from invoke.exceptions import Exit, UnexpectedExit
 
+from tasks.flavor import FipsBackend
+from tasks.libs.build.bazel import bazel
+from tasks.libs.build.msi_option_tables import MsiOptionTableError, validate_msi_option_tables
 from tasks.libs.ciproviders.gitlab_api import get_gitlab_repo
 from tasks.libs.common.utils import download_to_tempfile, running_in_ci, timed
 from tasks.libs.dependencies import get_effective_dependencies_env
@@ -233,6 +236,16 @@ def _build(
             # returned an error code, reraise exception
             raise
 
+    # Generate the option catalog with Bazel and install it into the staged installer sources.
+    # bazel() requires the FIPS backend to be explicit when AGENT_FLAVOR=fips.
+    bazel(
+        "run",
+        "//pkg/fleet/installer/cmd/msi-options-codegen:install_msi_option_catalog",
+        "--",
+        f"--destdir={os.path.join(BUILD_SOURCE_DIR, 'AgentCustomActions')}",
+        fips_backend=FipsBackend.msgo if _is_fips_mode(env) else FipsBackend.none,
+    )
+
     # Create NuGet.config to set packages dir
     with open(NUGET_CONFIG_FILE, 'w') as f:
         f.write(NUGET_CONFIG_BASE)
@@ -287,7 +300,7 @@ def _build_wxs(ctx, env, outdir, ca_dll):
     sign_file(ctx, os.path.join(outdir, ca_dll))
 
 
-def _build_msi(ctx, env, outdir, name, allowlist):
+def _build_msi(ctx, env, outdir, name, allowlist, option_manifest=None):
     # Run the generated build command to build the MSI
     build_cmd = os.path.join(outdir, f"Build_{name}.cmd")
     if not os.path.exists(build_cmd):
@@ -302,8 +315,17 @@ def _build_msi(ctx, env, outdir, name, allowlist):
         raise Exit("Failed to build the MSI installer.", code=1)
 
     out_file = os.path.join(outdir, f"{name}.msi")
+    if option_manifest:
+        _validate_msi_option_tables(out_file, option_manifest)
     validate_msi(ctx, allowlist, out_file)
     sign_file(ctx, out_file)
+
+
+def _validate_msi_option_tables(msi, option_manifest):
+    try:
+        validate_msi_option_tables(msi, option_manifest)
+    except MsiOptionTableError as e:
+        raise Exit(str(e), code=1) from e
 
 
 def _build_datadog_interop(ctx, env, configuration, arch, vstudio_root):
@@ -377,6 +399,7 @@ def build(
     env['OMNIBUS_TARGET'] = 'main'
     configuration = _msbuild_configuration(debug=debug)
     build_outdir = build_out_dir(arch, configuration)
+    option_manifest = os.path.join(BUILD_SOURCE_DIR, "AgentCustomActions", "MsiOptionCatalog.json")
 
     # Build the builder executable (WixSetup.exe)
     _build(
@@ -414,7 +437,7 @@ def build(
     # Run WiX to turn the WXS into an MSI
     with timed("Building MSI"):
         msi_name = _msi_output_name(env)
-        _build_msi(ctx, env, build_outdir, msi_name, DATADOG_AGENT_MSI_ALLOW_LIST)
+        _build_msi(ctx, env, build_outdir, msi_name, DATADOG_AGENT_MSI_ALLOW_LIST, option_manifest)
 
         # And copy it to the final output path as a build artifact
         shutil.copy2(os.path.join(build_outdir, msi_name + '.msi'), OUTPUT_PATH)
@@ -436,7 +459,7 @@ def build(
         msi_name = _msi_output_name(upgrade_env)
         print(os.path.join(build_outdir, msi_name + ".wxs"))
         with timed("Building optional MSI"):
-            _build_msi(ctx, env, build_outdir, msi_name, DATADOG_AGENT_MSI_ALLOW_LIST)
+            _build_msi(ctx, env, build_outdir, msi_name, DATADOG_AGENT_MSI_ALLOW_LIST, option_manifest)
             shutil.copy2(os.path.join(build_outdir, msi_name + '.msi'), OUTPUT_PATH)
 
 

@@ -579,15 +579,21 @@ func (d *DownloadedPackage) WriteOCILayout(ctx context.Context, dir string) (err
 	return err
 }
 
+// PackageImageName returns the OCI image name used for a package in registry URLs.
+func PackageImageName(pkg string) string {
+	return strings.TrimPrefix(pkg, "datadog-") + "-package"
+}
+
 // PackageURL returns the package URL for the given site, package and version.
 // Both base and FIPS flavors live under the same URL — flavor selection
 // happens at download time via Platform.Variant in downloadIndex.
 func PackageURL(env *env.Env, pkg string, version string) string {
+	imageName := PackageImageName(pkg)
 	switch env.Site {
 	case "datad0g.com":
-		return fmt.Sprintf("oci://install.datad0g.com/%s-package:%s", strings.TrimPrefix(pkg, "datadog-"), version)
+		return fmt.Sprintf("oci://install.datad0g.com/%s:%s", imageName, version)
 	default:
-		return fmt.Sprintf("oci://install.datadoghq.com/%s-package:%s", strings.TrimPrefix(pkg, "datadog-"), version)
+		return fmt.Sprintf("oci://install.datadoghq.com/%s:%s", imageName, version)
 	}
 }
 

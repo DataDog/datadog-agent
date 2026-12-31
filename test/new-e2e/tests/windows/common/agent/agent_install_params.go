@@ -25,6 +25,10 @@ type InstallAgentParams struct {
 
 	// Path on local test runner to save the MSI install log
 	LocalInstallLogFile string
+	// msiexec logging switch, for example /l*v; defaults to /l
+	InstallLogFlags string
+	// Additional raw MSI properties, for options without dedicated helpers
+	ExtraMSIArgs []string
 
 	msi.InstallAgentParams
 	// Installer parameters
@@ -74,6 +78,7 @@ func (p *InstallAgentParams) toArgs() []string {
 		}
 	}
 	args = append(args, p.InstallAgentParams.ToArgs()...)
+	args = append(args, p.ExtraMSIArgs...)
 
 	return args
 }
@@ -168,6 +173,22 @@ func WithZeroAPIKey() InstallAgentOption {
 func WithInstallLogFile(logFileName string) InstallAgentOption {
 	return func(i *InstallAgentParams) error {
 		i.LocalInstallLogFile = logFileName
+		return nil
+	}
+}
+
+// WithVerboseInstallLog enables verbose Windows Installer logging.
+func WithVerboseInstallLog() InstallAgentOption {
+	return func(i *InstallAgentParams) error {
+		i.InstallLogFlags = "/l*v"
+		return nil
+	}
+}
+
+// WithMSIArg appends a raw MSI property, such as DD_HOSTNAME=value.
+func WithMSIArg(arg string) InstallAgentOption {
+	return func(i *InstallAgentParams) error {
+		i.ExtraMSIArgs = append(i.ExtraMSIArgs, arg)
 		return nil
 	}
 }
