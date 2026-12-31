@@ -1,0 +1,8 @@
+description: Cut rejects repeated -b, -c, or -f selection lists.
+input:
+  script: |+
+    printf 'abc\n' | cut -b 1 -b 2
+expect:
+  stdout: ""
+  stderr_contains: ["cut:", "only one", "list may be specified"]
+  exit_code: 1

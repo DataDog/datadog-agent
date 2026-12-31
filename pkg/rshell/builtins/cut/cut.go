@@ -94,31 +94,76 @@ const (
 	modeFields      // -f
 )
 
+// listFlag is a pflag.Value for -b/-c/-f that records the first option-parse
+// error in parse order so repeated selection lists (even of the same flag)
+// are rejected like GNU cut.
+type listFlag struct {
+	targetMode mode
+	selected   *mode
+	list       *string
+	count      *int
+	parseErr   *string
+}
+
+func (f *listFlag) String() string { return "" }
+func (f *listFlag) Type() string   { return "string" }
+func (f *listFlag) Set(s string) error {
+	*f.count++
+	if *f.count > 1 && *f.parseErr == "" {
+		*f.parseErr = "only one list may be specified"
+	}
+	*f.selected = f.targetMode
+	*f.list = s
+	return nil
+}
+
+// delimiterFlag is a pflag.Value for -d/--delimiter that validates length
+// during option parsing so whichever invalid option (-d or repeated -b/-c/-f)
+// appears first wins, matching GNU cut.
+type delimiterFlag struct {
+	val      *string
+	parseErr *string
+}
+
+func (f *delimiterFlag) String() string { return *f.val }
+func (f *delimiterFlag) Type() string   { return "string" }
+func (f *delimiterFlag) Set(s string) error {
+	*f.val = s
+	if len(s) != 1 && *f.parseErr == "" {
+		*f.parseErr = "the delimiter must be a single character"
+	}
+	return nil
+}
+
 // registerFlags registers all cut flags on the framework-provided FlagSet and
 // returns a bound handler whose flag variables are captured by closure.
 func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	help := fs.Bool("help", false, "print usage and exit")
-	bytesListStr := fs.StringP("bytes", "b", "", "select only these bytes")
-	charsListStr := fs.StringP("characters", "c", "", "select only these characters")
-	fieldsListStr := fs.StringP("fields", "f", "", "select only these fields")
-	delimiter := fs.StringP("delimiter", "d", "\t", "use DELIM instead of TAB for field delimiter")
+	var m mode
+	var listStr string
+	var listCount int
+	var parseErr string
+	delimiter := "\t"
+	fs.VarP(&listFlag{modeBytes, &m, &listStr, &listCount, &parseErr}, "bytes", "b", "select only these bytes")
+	fs.VarP(&listFlag{modeChars, &m, &listStr, &listCount, &parseErr}, "characters", "c", "select only these characters")
+	fs.VarP(&listFlag{modeFields, &m, &listStr, &listCount, &parseErr}, "fields", "f", "select only these fields")
+	fs.VarP(&delimiterFlag{&delimiter, &parseErr}, "delimiter", "d", "use DELIM instead of TAB for field delimiter")
 	onlyDelimited := fs.BoolP("only-delimited", "s", false, "do not print lines not containing delimiters")
 	_ = fs.BoolP("", "n", false, "do not split multi-byte characters")
 	complement := fs.Bool("complement", false, "complement the set of selected bytes, characters, or fields")
 	outputDelimiter := fs.String("output-delimiter", "", "use STRING as the output delimiter")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, files []string) builtins.Result {
-		// Validate -d's value BEFORE the --help short-circuit so that
-		// `cut -d xy --help` exits with "delimiter must be a single
-		// character" instead of printing help. GNU cut runs this check
-		// during option processing; the shared args-trim in
-		// builtins/builtins.go relies on this ordering to safely honour
-		// `--help` after value-taking flags. Only validate when -d was
-		// actually set so `cut --help` (no -d, default "\t") still
-		// short-circuits cleanly. GNU appends `Try 'cut --help' for
-		// more information.` after this specific error.
-		if fs.Changed("delimiter") && len(*delimiter) != 1 {
-			callCtx.Errf("cut: the delimiter must be a single character\n")
+		// Report the first option-parse error (-d length or duplicate
+		// selection list) BEFORE the --help short-circuit so that
+		// `cut -d xy --help` and `cut -b 1 -b 2 --help` fail instead of
+		// printing help, and whichever bad option comes first wins. GNU cut
+		// runs these checks during option processing and appends
+		// `Try 'cut --help' for more information.` after them; the shared
+		// args-trim in builtins/builtins.go relies on this ordering to safely
+		// honour `--help` after value-taking flags.
+		if parseErr != "" {
+			callCtx.Errf("cut: %s\n", parseErr)
 			callCtx.Errf("Try 'cut --help' for more information.\n")
 			return builtins.Result{Code: 1}
 		}
@@ -132,33 +177,8 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			return builtins.Result{}
 		}
 
-		// Determine mode: exactly one of -b, -c, -f must be specified.
-		// Use fs.Changed() to detect whether the flag was explicitly provided,
-		// rather than comparing the value to "" (which would miss -b "").
-		var m mode
-		var listStr string
-		modeCount := 0
-		if fs.Changed("bytes") {
-			m = modeBytes
-			listStr = *bytesListStr
-			modeCount++
-		}
-		if fs.Changed("characters") {
-			m = modeChars
-			listStr = *charsListStr
-			modeCount++
-		}
-		if fs.Changed("fields") {
-			m = modeFields
-			listStr = *fieldsListStr
-			modeCount++
-		}
-		if modeCount == 0 {
+		if listCount == 0 {
 			callCtx.Errf("cut: you must specify a list of bytes, characters, or fields\n")
-			return builtins.Result{Code: 1}
-		}
-		if modeCount > 1 {
-			callCtx.Errf("cut: only one type of list may be specified\n")
 			return builtins.Result{Code: 1}
 		}
 
@@ -177,7 +197,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 		// Delimiter length was already validated above (before the
 		// --help short-circuit). When -d wasn't set, the default "\t"
 		// is a single byte and trivially satisfies the constraint.
-		delimByte := (*delimiter)[0]
+		delimByte := delimiter[0]
 
 		// Parse the list.
 		ranges, err := parseList(listStr)
@@ -187,7 +207,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 		}
 
 		// Determine output delimiter.
-		outDelim := *delimiter
+		outDelim := delimiter
 		outDelimSet := fs.Changed("output-delimiter")
 		if outDelimSet {
 			outDelim = *outputDelimiter
