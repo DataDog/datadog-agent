@@ -8,10 +8,12 @@
 package controllers
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"time"
 
+	"github.com/DataDog/dd-trace-go/v2/ddtrace/tracer"
 	"github.com/DataDog/watermarkpodautoscaler/apis/datadoghq/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -181,18 +183,31 @@ func (h *autoscalersController) handleErr(err error, key string) {
 }
 
 func (h *autoscalersController) updateExternalMetrics() {
+	var err error
+	span := tracer.StartSpan("cluster_agent.external_metrics.update_external_metrics", tracer.ResourceName("UpdateExternalMetrics"))
+
+	defer func() {
+		span.Finish(tracer.WithError(err))
+	}()
+
+	ctx := tracer.ContextWithSpan(context.Background(), span)
 	// Grab what is available in the Global store.
 	emList, err := h.store.ListAllExternalMetricValues()
 	if err != nil {
+		span.SetTag("datadogmetric.error_reason", "error_while_retrieving_external_metrics_from_store")
 		log.Errorf("Error while retrieving external metrics from the store: %s", err)
 		return
 	}
+
+	span.SetTag("datadogmetric.em_list_size", len(emList.External))
+
 	if len(emList.Deprecated) != 0 {
 		toDelete := &custommetrics.MetricsBundle{
 			Deprecated: emList.Deprecated,
 		}
 		h.store.DeleteExternalMetricValues(toDelete) //nolint:errcheck
 		// need to return here or to recall list as external might contain wrong data.
+		span.SetTag("datadogmetric.deprecated_count", len(emList.Deprecated))
 	}
 
 	// This could be avoided, in addition to other places, if we returned a map[string]custommetrics.ExternalMetricValue from ListAllExternalMetricValues
@@ -220,9 +235,10 @@ func (h *autoscalersController) updateExternalMetrics() {
 		return
 	}
 
-	updated := h.hpaProc.UpdateExternalMetrics(globalCache)
+	updated := h.hpaProc.UpdateExternalMetrics(ctx, globalCache)
 	err = h.store.SetExternalMetricValues(updated)
 	if err != nil {
+		span.SetTag("datadogmetric.error_reason", "not_able_to_store_updated_metrics")
 		log.Errorf("Not able to store the updated metrics in the Global Store: %v", err)
 	}
 }

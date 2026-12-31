@@ -8,6 +8,7 @@
 package externalmetrics
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -28,11 +29,11 @@ type mockedProcessorWithBackoff struct {
 	queryCapture    [][]string
 }
 
-func (p *mockedProcessorWithBackoff) UpdateExternalMetrics(map[string]custommetrics.ExternalMetricValue) map[string]custommetrics.ExternalMetricValue {
+func (p *mockedProcessorWithBackoff) UpdateExternalMetrics(_ context.Context, _ map[string]custommetrics.ExternalMetricValue) map[string]custommetrics.ExternalMetricValue {
 	return nil
 }
 
-func (p *mockedProcessorWithBackoff) QueryExternalMetric(queries []string, _ time.Duration) map[string]autoscalers.Point {
+func (p *mockedProcessorWithBackoff) QueryExternalMetric(_ context.Context, queries []string, _ time.Duration) map[string]autoscalers.Point {
 	p.extQueryCounter++
 	// Sort for slice comparison
 	sort.Strings(queries)

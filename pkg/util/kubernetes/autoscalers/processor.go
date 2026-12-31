@@ -8,6 +8,7 @@
 package autoscalers
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"math"
@@ -39,8 +40,8 @@ const (
 
 // ProcessorInterface is used to easily mock the interface for testing
 type ProcessorInterface interface {
-	UpdateExternalMetrics(emList map[string]custommetrics.ExternalMetricValue) map[string]custommetrics.ExternalMetricValue
-	QueryExternalMetric(queries []string, timeWindow time.Duration) map[string]Point
+	UpdateExternalMetrics(ctx context.Context, emList map[string]custommetrics.ExternalMetricValue) map[string]custommetrics.ExternalMetricValue
+	QueryExternalMetric(ctx context.Context, queries []string, timeWindow time.Duration) map[string]Point
 	ProcessEMList(emList []custommetrics.ExternalMetricValue) map[string]custommetrics.ExternalMetricValue
 }
 
@@ -133,7 +134,7 @@ func GetDefaultMaxTimeWindow() time.Duration {
 
 // UpdateExternalMetrics does the validation and processing of the ExternalMetrics
 // TODO if a metric's ts in emList is too recent, no need to add it to the batchUpdate.
-func (p *Processor) UpdateExternalMetrics(emList map[string]custommetrics.ExternalMetricValue) (updated map[string]custommetrics.ExternalMetricValue) {
+func (p *Processor) UpdateExternalMetrics(ctx context.Context, emList map[string]custommetrics.ExternalMetricValue) (updated map[string]custommetrics.ExternalMetricValue) {
 	aggregator := pkgconfigsetup.Datadog().GetString("external_metrics.aggregator")
 	rollup := pkgconfigsetup.Datadog().GetInt("external_metrics_provider.rollup")
 	maxAge := int64(p.externalMaxAge.Seconds())
@@ -154,7 +155,7 @@ func (p *Processor) UpdateExternalMetrics(emList map[string]custommetrics.Extern
 	}
 
 	// In non-DatadogMetric path, we don't have any custom maxAge possible, always use default time window
-	metrics := p.QueryExternalMetric(batch, GetDefaultTimeWindow())
+	metrics := p.QueryExternalMetric(ctx, batch, GetDefaultTimeWindow())
 	if len(metrics) == 0 {
 		log.Errorf("Unexpected return from QueryExternalMetric, no data and no error")
 	}
@@ -184,7 +185,7 @@ func (p *Processor) UpdateExternalMetrics(emList map[string]custommetrics.Extern
 
 // QueryExternalMetric queries Datadog to validate the availability and value of one or more external metrics
 // Also updates the rate limits statistics as a result of the query.
-func (p *Processor) QueryExternalMetric(queries []string, timeWindow time.Duration) map[string]Point {
+func (p *Processor) QueryExternalMetric(ctx context.Context, queries []string, timeWindow time.Duration) map[string]Point {
 	if len(queries) == 0 {
 		return nil
 	}
@@ -219,7 +220,7 @@ func (p *Processor) QueryExternalMetric(queries []string, timeWindow time.Durati
 	for _, chunk := range chunks {
 		group.Go(func() error {
 			// Either resp or err is nil
-			resp, err := p.queryDatadogExternal(currentTime, chunk, timeWindow)
+			resp, err := p.queryDatadogExternal(ctx, currentTime, chunk, timeWindow)
 
 			// Not holding lock during network calls
 			responsesLock.Lock()

@@ -8,6 +8,7 @@
 package externalmetrics
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -17,6 +18,9 @@ import (
 	le "github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection/metrics"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/autoscalers"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+
+	"github.com/DataDog/dd-trace-go/v2/ddtrace/ext"
+	"github.com/DataDog/dd-trace-go/v2/ddtrace/tracer"
 )
 
 const (
@@ -71,6 +75,16 @@ func (mr *MetricsRetriever) Run(stopCh <-chan struct{}) {
 }
 
 func (mr *MetricsRetriever) retrieveMetricsValues() {
+	span := tracer.StartSpan(
+		"cluster_agent.external_metrics.retrieve_metrics_values",
+		tracer.ResourceName("RetrieveMetricsValues"),
+	)
+
+	defer span.Finish()
+
+	ctx := tracer.ContextWithSpan(context.Background(), span)
+	span.SetTag("datadogmetric.split_batch_backoff_on_errors", mr.splitBatchBackoffOnErrors)
+
 	if mr.splitBatchBackoffOnErrors {
 		// We only update active DatadogMetrics
 		// We split metrics in two slices, those with errors and those without.
@@ -93,24 +107,39 @@ func (mr *MetricsRetriever) retrieveMetricsValues() {
 			return false
 		})
 
+		span.SetTag("datadogmetric.active_count", len(validDatadogMetrics)+len(errDatadogMetrics))
+		span.SetTag("datadogmetric.valid_count", len(validDatadogMetrics))
+		span.SetTag("datadogmetric.err_count", len(errDatadogMetrics))
+
+		// force keep the trace in case of metrics in error
+		if len(errDatadogMetrics) > 0 {
+			span.SetTag(ext.ManualKeep, true)
+		}
+
 		// First split then query because store state is shared and query mutates it
-		mr.retrieveMetricsValuesSlice(validDatadogMetrics)
+		mr.retrieveMetricsValuesSlice(ctx, validDatadogMetrics)
 
 		// Now test each metric query separately respecting its backoff retry duration elapse value.
+		retried := 0
 		for _, metrics := range errDatadogMetrics {
 			if time.Now().After(metrics.RetryAfter) {
 				singleton := []model.DatadogMetricInternal{metrics}
-				mr.retrieveMetricsValuesSlice(singleton)
+				mr.retrieveMetricsValuesSlice(ctx, singleton)
+				retried++
 			}
 		}
+		span.SetTag("datadogmetric.retried_count", retried)
+		span.SetTag("datadogmetric.backoff_skipped_count", len(errDatadogMetrics)-retried)
 	} else {
 		// We only update active DatadogMetrics
 		datadogMetrics := mr.store.GetFiltered(func(datadogMetric model.DatadogMetricInternal) bool { return datadogMetric.Active })
-		mr.retrieveMetricsValuesSlice(datadogMetrics)
+		span.SetTag("datadogmetric.active_count", len(datadogMetrics))
+
+		mr.retrieveMetricsValuesSlice(ctx, datadogMetrics)
 	}
 }
 
-func (mr *MetricsRetriever) retrieveMetricsValuesSlice(datadogMetrics []model.DatadogMetricInternal) {
+func (mr *MetricsRetriever) retrieveMetricsValuesSlice(ctx context.Context, datadogMetrics []model.DatadogMetricInternal) {
 	if len(datadogMetrics) == 0 {
 		log.Debugf("No active DatadogMetric, nothing to refresh")
 		return
@@ -122,7 +151,7 @@ func (mr *MetricsRetriever) retrieveMetricsValuesSlice(datadogMetrics []model.Da
 	for timeWindow, queries := range queriesByTimeWindow {
 		log.Debugf("Starting refreshing external metrics with: %d queries (window: %d)", len(queries), timeWindow)
 
-		results := mr.processor.QueryExternalMetric(queries, timeWindow)
+		results := mr.processor.QueryExternalMetric(ctx, queries, timeWindow)
 		resultsByTimeWindow[timeWindow] = results
 	}
 

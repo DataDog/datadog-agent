@@ -24,6 +24,8 @@ import (
 	"sigs.k8s.io/custom-metrics-apiserver/pkg/provider"
 	"sigs.k8s.io/custom-metrics-apiserver/pkg/provider/defaults"
 
+	"github.com/DataDog/dd-trace-go/v2/ddtrace/tracer"
+
 	datadogclient "github.com/DataDog/datadog-agent/comp/autoscaling/datadogclient/def"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
@@ -142,9 +144,9 @@ func NewDatadogMetricProvider(ctx context.Context, apiCl *apiserver.APIClient, d
 }
 
 // GetExternalMetric returns the value of a metric for a given namespace and metric selector
-func (p *datadogMetricProvider) GetExternalMetric(_ context.Context, namespace string, metricSelector labels.Selector, info provider.ExternalMetricInfo) (*external_metrics.ExternalMetricValueList, error) {
+func (p *datadogMetricProvider) GetExternalMetric(ctx context.Context, namespace string, metricSelector labels.Selector, info provider.ExternalMetricInfo) (*external_metrics.ExternalMetricValueList, error) {
 	startTime := time.Now()
-	res, err := p.getExternalMetric(namespace, metricSelector, info, startTime)
+	res, err := p.getExternalMetric(ctx, namespace, metricSelector, info, startTime)
 	if err != nil {
 		if isNoDataError(err) {
 			err = apierr.NewGenericServerResponse(http.StatusUnprocessableEntity, http.MethodGet, schema.GroupResource{}, "", err.Error(), 0, false)
@@ -176,7 +178,16 @@ func isNoDataReason(reason string) bool {
 		strings.HasPrefix(reason, onlyNullValuesErrorFragment)
 }
 
-func (p *datadogMetricProvider) getExternalMetric(namespace string, metricSelector labels.Selector, info provider.ExternalMetricInfo, time time.Time) (*external_metrics.ExternalMetricValueList, error) {
+func (p *datadogMetricProvider) getExternalMetric(ctx context.Context, namespace string, metricSelector labels.Selector, info provider.ExternalMetricInfo, time time.Time) (res *external_metrics.ExternalMetricValueList, err error) {
+	span, _ := tracer.StartSpanFromContext(
+		ctx,
+		"cluster_agent.external_metrics.get",
+		tracer.ResourceName("GetExternalMetric"),
+	)
+	defer func() {
+		span.Finish(tracer.WithError(err))
+	}()
+
 	log.Debugf("Received external metric query with ns: %s, selector: %s, metricName: %s", namespace, metricSelector.String(), info.Metric)
 
 	// Convert metric name to lower case to allow proper matching (and DD metrics are always lower case)
@@ -189,18 +200,39 @@ func (p *datadogMetricProvider) getExternalMetric(namespace string, metricSelect
 		parsed = true
 	}
 	if !parsed {
+		span.SetTag("datadogmetric.error_reason", "bad_format")
 		return nil, log.Warnf("ExternalMetric does not follow DatadogMetric format: %s", info.Metric)
 	}
 
+	span.SetTag("datadogmetric.id", datadogMetricID)
 	datadogMetric := p.store.Get(datadogMetricID)
 	log.Tracef("DatadogMetric from store: %v", datadogMetric)
 
 	if datadogMetric == nil {
+		span.SetTag("datadogmetric.error_reason", "not_found")
 		return nil, log.Warnf("DatadogMetric not found for metric name: %s, datadogmetricid: %s", info.Metric, datadogMetricID)
+	}
+
+	span.SetTag("datadogmetric.valid", datadogMetric.Valid)
+	span.SetTag("datadogmetric.active", datadogMetric.Active)
+	span.SetTag("datadogmetric.update_age_s", time.Sub(datadogMetric.UpdateTime).Seconds())
+	span.SetTag("datadogmetric.retries", datadogMetric.Retries)
+
+	// don't set data age if it's zero, time.Sub(0) gives 9.223372036854776e+09 seconds
+	if !datadogMetric.DataTime.IsZero() {
+		span.SetTag("datadogmetric.data_age_s", time.Sub(datadogMetric.DataTime).Seconds())
 	}
 
 	externalMetric, err := datadogMetric.ToExternalMetricFormat(info.Metric, metricsMaxAge, time, metricsQueryValidityPeriod)
 	if err != nil {
+		reason := "stale_data"
+		switch {
+		case !datadogMetric.Valid && isNoDataError(err):
+			reason = "no_data"
+		case !datadogMetric.Valid:
+			reason = "invalid_data"
+		}
+		span.SetTag("datadogmetric.error_reason", reason)
 		return nil, err
 	}
 
