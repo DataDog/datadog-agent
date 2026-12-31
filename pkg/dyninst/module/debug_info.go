@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/actuator"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
@@ -79,21 +80,13 @@ func (dt *diagnosticTracker) collectInto(acc map[probeVersionKey]*ProbeDiagnosti
 			acc[key] = entry
 		}
 		// Add runtime ID if not already present for this probe.
-		found := false
-		for _, rid := range entry.RuntimeIDs {
-			if rid == item.key.runtimeID {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(entry.RuntimeIDs, item.key.runtimeID)
 		if !found {
 			entry.RuntimeIDs = append(entry.RuntimeIDs, item.key.runtimeID)
 		}
 		// Add status if not already present.
-		for _, s := range entry.Statuses {
-			if s == status {
-				return true
-			}
+		if slices.Contains(entry.Statuses, status) {
+			return true
 		}
 		entry.Statuses = append(entry.Statuses, status)
 		return true

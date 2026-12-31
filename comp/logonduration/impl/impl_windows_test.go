@@ -624,7 +624,7 @@ func TestSubmitEvent_WorstCasePayloadSize(t *testing.T) {
 
 	pass := func() []CSEInvocation {
 		invs := make([]CSEInvocation, 0, maxCSEInvocationsPerScope)
-		for i := 0; i < maxCSEInvocationsPerScope; i++ {
+		for i := range maxCSEInvocationsPerScope {
 			invs = append(invs, CSEInvocation{
 				CSEID:       fmt.Sprintf("{%08X-683F-11D2-A89A-00C04FBBCFA2}", i),
 				CSEName:     strings.Repeat("N", maxCSENameBytes),

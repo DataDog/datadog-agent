@@ -114,16 +114,16 @@ type (
 func TestEncodeChannelsAndFunctionsCaptureOnlyType(t *testing.T) {
 	for _, typ := range []decoderType{
 		(*goChannelType)(&ir.GoChannelType{
-			TypeCommon: ir.TypeCommon{ID: 1, Name: "chan bool"},
+			ID: 1, Name: "chan bool",
 		}),
 		(*goChannelType)(&ir.GoChannelType{
-			TypeCommon: ir.TypeCommon{ID: 1, Name: "<-chan struct {}"},
+			ID: 1, Name: "<-chan struct {}",
 		}),
 		(*goSubroutineType)(&ir.GoSubroutineType{
-			TypeCommon: ir.TypeCommon{ID: 1, Name: "func(int) string"},
+			ID: 1, Name: "func(int) string",
 		}),
 		(*goSubroutineType)(&ir.GoSubroutineType{
-			TypeCommon: ir.TypeCommon{ID: 1, Name: "context.CancelFunc"},
+			ID: 1, Name: "context.CancelFunc",
 		}),
 	} {
 		t.Run(typ.irType().GetName(), func(t *testing.T) {

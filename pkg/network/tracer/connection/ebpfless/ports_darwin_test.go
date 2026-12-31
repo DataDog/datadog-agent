@@ -529,7 +529,7 @@ func TestReadTCPListeningPorts_MultiplePorts(t *testing.T) {
 	var listeners []net.Listener
 	var expectedPorts []uint16
 
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Skip("bind not permitted in this environment:", err)
@@ -547,7 +547,7 @@ func TestReadTCPListeningPorts_MultiplePorts(t *testing.T) {
 
 	var ports map[uint16]struct{}
 	var missing []uint16
-	for attempt := 0; attempt < 5; attempt++ {
+	for attempt := range 5 {
 		if attempt > 0 {
 			time.Sleep(50 * time.Millisecond)
 		}

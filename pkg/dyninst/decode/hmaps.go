@@ -81,10 +81,7 @@ func iterateHMapBucket(
 			// don't pass negative values.
 			remainingItems := maxItems
 			if maxItems != unlimitedItems {
-				remainingItems = maxItems - itemsProcessed
-				if remainingItems < 0 {
-					remainingItems = 0
-				}
+				remainingItems = max(maxItems-itemsProcessed, 0)
 			}
 			overflowItems, err := iterateHMapBucket(
 				c, h, overflowData, remainingItems, callback,

@@ -215,17 +215,13 @@ func (s *Subscriber) Start() {
 		ctx, cancel := context.WithCancel(cbCtx)
 		s.cancel = cancel
 
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
+		s.wg.Go(func() {
 			s.runScanner(ctx)
-		}()
+		})
 
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
+		s.wg.Go(func() {
 			s.runStreamManager(ctx)
-		}()
+		})
 	})
 }
 
@@ -654,8 +650,7 @@ func makeInvalidProbe(raw []byte, err error) (process.InvalidProbe, bool) {
 		return process.InvalidProbe{}, false
 	}
 	kind := ir.IssueKindInvalidProbeDefinition
-	var unsupported *rcjson.UnsupportedTypeError
-	if errors.As(err, &unsupported) {
+	if _, ok := errors.AsType[*rcjson.UnsupportedTypeError](err); ok {
 		kind = ir.IssueKindUnsupportedFeature
 	}
 	return process.InvalidProbe{
@@ -704,8 +699,8 @@ func containerIDFromTags(tags []string) string {
 		if tag == "" {
 			continue
 		}
-		if strings.HasPrefix(tag, prefix) {
-			return strings.TrimSpace(strings.TrimPrefix(tag, prefix))
+		if value, ok := strings.CutPrefix(tag, prefix); ok {
+			return strings.TrimSpace(value)
 		}
 	}
 	return ""

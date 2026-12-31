@@ -75,10 +75,10 @@ func TestCombineWithDiscovery(t *testing.T) {
 	// Discovery buckets have no DDSketch and track LatencySum, even for Count>1.
 	dst := NewRequestStats()
 	src := NewRequestStats()
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		dst.AddDiscoveryRequest(200, 10.0, 1, nil)
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		src.AddDiscoveryRequest(200, 20.0, 2, nil)
 	}
 
@@ -169,7 +169,7 @@ func benchmarkRequestStatsPool(b *testing.B, reqNum int) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		stats := NewRequestStats()
-		for j := 0; j < reqNum; j++ {
+		for range reqNum {
 			stats.AddRequest(405, 10.0, 1, nil)
 		}
 		stats.Close()

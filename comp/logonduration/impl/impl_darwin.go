@@ -141,11 +141,9 @@ func newWithClient(reqs Requires, client sysProbeClient) Provides {
 func (c *logonDurationComponent) start() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.ctxCancel = cancel
-	c.wg.Add(1)
-	go func() {
-		defer c.wg.Done()
+	c.wg.Go(func() {
 		c.run(ctx)
-	}()
+	})
 	return nil
 }
 

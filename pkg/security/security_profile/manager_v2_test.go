@@ -3252,9 +3252,7 @@ func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
 
 	var wg sync.WaitGroup
 	// Concurrent event ingestion + anomaly emission (reads GetVersionContextTags) + version/instance tag updates
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for i := range 100 {
 			cid := fmt.Sprintf("%064x", 10+i%5)
 			ev, _ := makeContainerEvent(cid, uint64(5000+i%5), "v1", fmt.Sprintf("file-%d", i),
@@ -3265,12 +3263,10 @@ func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
 			)
 			m.onEventTagsResolved(ev)
 		}
-	}()
+	})
 
 	// Concurrent FillProfileContextFromWorkloadID (verifies no lock-order inversion deadlock or race)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for i := range 100 {
 			var ctx model.SecurityProfileContext
 			m.FillProfileContextFromWorkloadID(containerutils.ContainerID(fmt.Sprintf("%064x", 10+i%5)), &ctx, "v1")
@@ -3278,12 +3274,10 @@ func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
 				_ = len(tag)
 			}
 		}
-	}()
+	})
 
 	// Concurrent dump encoding, gRPC message serialization, tag reading, and heap size evaluation
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range 50 {
 			_, _ = p.EncodeImageTagDumps(config.Protobuf, false)
 			msg := p.ToSecurityProfileMessage(m.resolvers.TimeResolver)
@@ -3300,12 +3294,10 @@ func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
 			_ = p.GetDumpTags()
 			_ = p.ComputeHeapSize()
 		}
-	}()
+	})
 
 	// Concurrent cgroup deletion unlinking instances while tags are being read and merged
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for i := range 20 {
 			cid := fmt.Sprintf("%064x", 100+i)
 			ev, cgce := makeContainerEvent(cid, uint64(6000+i), "v1", fmt.Sprintf("ephemeral-%d", i),
@@ -3315,7 +3307,7 @@ func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
 			m.onEventTagsResolved(ev)
 			m.onCGroupDeleted(cgce)
 		}
-	}()
+	})
 
 	wg.Wait()
 }

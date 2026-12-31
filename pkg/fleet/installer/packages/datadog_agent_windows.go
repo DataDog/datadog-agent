@@ -598,8 +598,7 @@ func installAgentPackage(ctx context.Context, env *env.Env, target string, args 
 	err = cmd.Run(ctx)
 	if err != nil {
 		err = fmt.Errorf("failed to install Agent %s: %w\nLog file located at: %s", target, err, logFile)
-		var msiErr *msi.MsiexecError
-		if errors.As(err, &msiErr) {
+		if msiErr, ok := errors.AsType[*msi.MsiexecError](err); ok {
 			err = fmt.Errorf("%w\n%s", err, msiErr.ProcessedLog)
 		}
 		return err

@@ -44,8 +44,7 @@ func GetKernelSymbolsAddressesWithKallsymsIterator(kernelAddresses ...string) (m
 		}
 
 		if err := collectionSpec.LoadAndAssign(&prog, &opts); err != nil {
-			var ve *ebpf.VerifierError
-			if errors.As(err, &ve) {
+			if ve, ok := errors.AsType[*ebpf.VerifierError](err); ok {
 				return fmt.Errorf("verfier error loading collection: %s\n%+v", err, ve)
 			}
 			return fmt.Errorf("failed to load objects: %w", err)

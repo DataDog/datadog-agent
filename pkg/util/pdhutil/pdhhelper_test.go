@@ -101,9 +101,7 @@ func TestPdhGetFormattedCounterArrayNegativeValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			stubCounterArray(t, tt.items, tt.status)
 			counter := &PdhEnglishMultiInstanceCounter{
-				pdhEnglishCounter: pdhEnglishCounter{
-					pdhCounter: pdhCounter{handle: PDH_HCOUNTER(1)},
-				},
+				handle: PDH_HCOUNTER(1),
 			}
 			got, err := counter.GetAllValues()
 			require.NoError(t, err)

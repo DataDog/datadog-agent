@@ -68,15 +68,12 @@ func TestFormatHTTPStats(t *testing.T) {
 	}
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: localhost,
-					Dest:   localhost,
-					SPort:  clientPort,
-					DPort:  serverPort,
-				}},
-			},
+		Conns: []network.ConnectionStats{
+			{
+				Source: localhost,
+				Dest:   localhost,
+				SPort:  clientPort,
+				DPort:  serverPort},
 		},
 		USMData: network.USMProtocolsData{
 			HTTP: map[http.Key]*http.RequestStats{
@@ -139,18 +136,15 @@ func TestFormatHTTPStatsDiscoveryMode(t *testing.T) {
 	}
 	stats := http.NewRequestStats()
 	const numRequests = 4
-	for i := 0; i < numRequests; i++ {
+	for range numRequests {
 		stats.AddDiscoveryRequest(200, latencyNs, 0, nil)
 	}
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: localhost, Dest: localhost,
-					SPort: clientPort, DPort: serverPort,
-				}},
-			},
+		Conns: []network.ConnectionStats{
+			{
+				Source: localhost, Dest: localhost,
+				SPort: clientPort, DPort: serverPort},
 		},
 		USMData: network.USMProtocolsData{
 			HTTP: map[http.Key]*http.RequestStats{key: stats},
@@ -210,15 +204,12 @@ func TestFormatHTTPStatsByPath(t *testing.T) {
 	)
 
 	payload := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				{ConnectionTuple: network.ConnectionTuple{
-					Source: util.AddressFromString("10.1.1.1"),
-					Dest:   util.AddressFromString("10.2.2.2"),
-					SPort:  60000,
-					DPort:  80,
-				}},
-			},
+		Conns: []network.ConnectionStats{
+			{
+				Source: util.AddressFromString("10.1.1.1"),
+				Dest:   util.AddressFromString("10.2.2.2"),
+				SPort:  60000,
+				DPort:  80},
 		},
 		USMData: network.USMProtocolsData{
 			HTTP: map[http.Key]*http.RequestStats{
@@ -259,20 +250,18 @@ func TestIDCollisionRegression(t *testing.T) {
 	httpStats := http.NewRequestStats()
 	assert := assert.New(t)
 	connections := []network.ConnectionStats{
-		{ConnectionTuple: network.ConnectionTuple{
+		{
 			Source: util.AddressFromString("1.1.1.1"),
 			SPort:  60000,
 			Dest:   util.AddressFromString("2.2.2.2"),
 			DPort:  80,
-			Pid:    1,
-		}},
-		{ConnectionTuple: network.ConnectionTuple{
+			Pid:    1},
+		{
 			Source: util.AddressFromString("1.1.1.1"),
 			SPort:  60000,
 			Dest:   util.AddressFromString("2.2.2.2"),
 			DPort:  80,
-			Pid:    2,
-		}},
+			Pid:    2},
 	}
 
 	httpKey := http.NewKey(
@@ -287,9 +276,7 @@ func TestIDCollisionRegression(t *testing.T) {
 	httpStats.AddRequest(104, 1.0, 0, nil)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: connections,
-		},
+		Conns: connections,
 		USMData: network.USMProtocolsData{
 			HTTP: map[http.Key]*http.RequestStats{
 				httpKey: httpStats,
@@ -319,20 +306,18 @@ func TestIDCollisionRegression(t *testing.T) {
 func TestLocalhostScenario(t *testing.T) {
 	assert := assert.New(t)
 	connections := []network.ConnectionStats{
-		{ConnectionTuple: network.ConnectionTuple{
+		{
 			Source: util.AddressFromString("127.0.0.1"),
 			SPort:  60000,
 			Dest:   util.AddressFromString("127.0.0.1"),
 			DPort:  80,
-			Pid:    1,
-		}},
-		{ConnectionTuple: network.ConnectionTuple{
+			Pid:    1},
+		{
 			Source: util.AddressFromString("127.0.0.1"),
 			SPort:  80,
 			Dest:   util.AddressFromString("127.0.0.1"),
 			DPort:  60000,
-			Pid:    2,
-		}},
+			Pid:    2},
 	}
 
 	httpStats := http.NewRequestStats()
@@ -348,9 +333,7 @@ func TestLocalhostScenario(t *testing.T) {
 	httpStats.AddRequest(103, 1.0, 0, nil)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: connections,
-		},
+		Conns: connections,
 		USMData: network.USMProtocolsData{
 			HTTP: map[http.Key]*http.RequestStats{
 				httpKey: httpStats,
@@ -428,9 +411,7 @@ func generateBenchMarkPayload(sourcePortsMax, destPortsMax uint16) network.Conne
 	localhost := util.AddressFromString("127.0.0.1")
 
 	payload := network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: make([]network.ConnectionStats, sourcePortsMax*destPortsMax),
-		},
+		Conns: make([]network.ConnectionStats, sourcePortsMax*destPortsMax),
 		USMData: network.USMProtocolsData{
 			HTTP: make(map[http.Key]*http.RequestStats),
 		},
@@ -443,8 +424,8 @@ func generateBenchMarkPayload(sourcePortsMax, destPortsMax uint16) network.Conne
 	httpStats.AddRequest(400, 10, 0, nil)
 	httpStats.AddRequest(500, 10, 0, nil)
 
-	for sport := uint16(0); sport < sourcePortsMax; sport++ {
-		for dport := uint16(0); dport < destPortsMax; dport++ {
+	for sport := range sourcePortsMax {
+		for dport := range destPortsMax {
 			index := sport*sourcePortsMax + dport
 
 			payload.Conns[index].Dest = localhost

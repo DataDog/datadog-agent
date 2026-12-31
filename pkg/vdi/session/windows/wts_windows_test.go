@@ -107,8 +107,8 @@ func TestDisconnectedSessionQueryFailuresMakeInventoryPartial(t *testing.T) {
 	require.Len(t, sessions, 1)
 
 	inventory := avd.FromWindowsInventory(model.WindowsInventory{
-		SourceStatus: model.SourceStatus{Status: model.StatusOK},
-		Sessions:     sessions,
+		Status:   model.StatusOK,
+		Sessions: sessions,
 	})
 	require.Equal(t, model.StatusPartial, inventory.Status)
 	require.Empty(t, inventory.Sessions)

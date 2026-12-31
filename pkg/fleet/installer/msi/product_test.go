@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,10 +47,8 @@ func TestCheckAgentFlavor(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			findProducts := func(name string) ([]*Product, error) {
-				for _, installed := range tt.installed {
-					if installed == name {
-						return []*Product{{Code: installedAgentCode}}, nil
-					}
+				if slices.Contains(tt.installed, name) {
+					return []*Product{{Code: installedAgentCode}}, nil
 				}
 				return nil, errProductNotFound
 			}

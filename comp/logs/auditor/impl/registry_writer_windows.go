@@ -52,8 +52,8 @@ func windowsPathPtr(path string) (*uint16, error) {
 		return windows.UTF16PtrFromString(path)
 	}
 
-	if strings.HasPrefix(fullPath, `\\`) {
-		fullPath = `\\?\UNC\` + strings.TrimPrefix(fullPath, `\\`)
+	if uncPath, ok := strings.CutPrefix(fullPath, `\\`); ok {
+		fullPath = `\\?\UNC\` + uncPath
 	} else {
 		fullPath = `\\?\` + fullPath
 	}

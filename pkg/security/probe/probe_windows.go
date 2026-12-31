@@ -887,9 +887,7 @@ func (p *WindowsProbe) Start() error {
 		// log at Warning right now because it's not expected to be enabled
 		log.Infof("Enabling FRIM processing")
 
-		p.tracingWg.Add(1)
-		go func() {
-			defer p.tracingWg.Done()
+		p.tracingWg.Go(func() {
 			err := p.startFrimTracing(func(n interface{}, pid uint32) {
 				if !p.preNotifChan(n) {
 					return
@@ -898,27 +896,23 @@ func (p *WindowsProbe) Start() error {
 				p.enqueueNotification(etwNotification{n, pid})
 			})
 			log.Infof("Done FRIM tracing %v, lost events: %d", err, p.stats.etwChannelBlocked)
-		}()
+		})
 	}
 
 	if p.auditSession != nil {
 		log.Infof("Enabling Audit processing")
 
-		p.tracingWg.Add(1)
-		go func() {
-			defer p.tracingWg.Done()
+		p.tracingWg.Go(func() {
 			err := p.startAuditTracing(func(n interface{}, pid uint32) {
 				p.enqueueNotification(etwNotification{n, pid})
 			})
 			log.Infof("Done Audit tracing %v", err)
-		}()
+		})
 	}
 	if p.pm == nil {
 		return nil
 	}
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
+	p.wg.Go(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				buf := make([]byte, 1<<20)
@@ -963,7 +957,7 @@ func (p *WindowsProbe) Start() error {
 			// flush pending kill actions
 			p.processKiller.FlushPendingReports()
 		}
-	}()
+	})
 	return p.pm.Start()
 }
 

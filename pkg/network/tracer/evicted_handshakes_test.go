@@ -24,16 +24,14 @@ import (
 
 func evictionTestConn(sport uint16, established uint16, tags tls.Tags) network.ConnectionStats {
 	return network.ConnectionStats{
-		ConnectionTuple: network.ConnectionTuple{
-			Source: util.AddressFromString("10.0.0.1"),
-			SPort:  sport,
-			Dest:   util.AddressFromString("10.0.0.2"),
-			DPort:  443,
-			Pid:    42,
-			NetNS:  7,
-			Family: network.AFINET,
-			Type:   network.TCP,
-		},
+		Source:        util.AddressFromString("10.0.0.1"),
+		SPort:         sport,
+		Dest:          util.AddressFromString("10.0.0.2"),
+		DPort:         443,
+		Pid:           42,
+		NetNS:         7,
+		Family:        network.AFINET,
+		Type:          network.TCP,
 		Monotonic:     network.StatCounters{SentBytes: 100, TCPEstablished: established},
 		ProtocolStack: protocols.Stack{Encryption: protocols.TLS},
 		TLSTags:       tags,

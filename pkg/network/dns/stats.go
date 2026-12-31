@@ -9,6 +9,7 @@ package dns
 
 import (
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -233,9 +234,7 @@ func (d *dnsStatKeeper) Snapshot() StatsByKeyByNameByType {
 			for qtype, statsCopy := range statsByQType {
 				// Copy CountByRcode map
 				rcodeCopy := make(map[uint32]uint32)
-				for rcode, count := range statsCopy.CountByRcode {
-					rcodeCopy[rcode] = count
-				}
+				maps.Copy(rcodeCopy, statsCopy.CountByRcode)
 				statsCopy.CountByRcode = rcodeCopy
 				snapshot[key][domain][qtype] = statsCopy
 			}
@@ -288,9 +287,7 @@ func (d *dnsStatKeeper) removeExpiredStates(earliestTs time.Time) {
 
 	// golang/go#20135 : maps do not shrink after elements removal (delete)
 	copied := make(map[stateKey]stateValue, len(d.state))
-	for k, v := range d.state {
-		copied[k] = v
-	}
+	maps.Copy(copied, d.state)
 	d.state = copied
 	d.deleteCount = 0
 }

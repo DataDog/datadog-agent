@@ -326,10 +326,7 @@ func (r shutdownCauseResult) customPayload(bootUUID string, bootTime time.Time) 
 // values. The result is []interface{} because that is the only slice type the
 // wire contract validator accepts.
 func sanitizedPayloadStrings(values []string) []interface{} {
-	limit := notableeventtypes.MaxCustomItems
-	if len(values) < limit {
-		limit = len(values)
-	}
+	limit := min(len(values), notableeventtypes.MaxCustomItems)
 	out := make([]interface{}, 0, limit)
 	for _, value := range values[:limit] {
 		sanitized := sanitizePayloadString(value)

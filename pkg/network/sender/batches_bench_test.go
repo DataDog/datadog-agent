@@ -165,9 +165,9 @@ func genConnections(n int, seed int64) *network.Connections {
 	}
 
 	return &network.Connections{
-		BufferedData: network.BufferedData{Conns: conns},
-		DNS:          dnsByDest,
-		USMData:      network.USMProtocolsData{HTTP: httpData},
+		Conns:   conns,
+		DNS:     dnsByDest,
+		USMData: network.USMProtocolsData{HTTP: httpData},
 	}
 }
 

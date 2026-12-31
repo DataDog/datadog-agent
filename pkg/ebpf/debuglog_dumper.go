@@ -26,10 +26,7 @@ import (
 //	ebpf.DumpDebugLog(ctx, os.Stdout)
 func DumpDebugLog(ctx context.Context, writer io.Writer) error {
 	filename := filepath.Base(os.Args[0])
-	maxFilenameSize := 15
-	if len(filename) < maxFilenameSize {
-		maxFilenameSize = len(filename)
-	}
+	maxFilenameSize := min(len(filename), 15)
 
 	f, err := tracefs.OpenFile("trace_pipe", os.O_RDONLY, 0)
 	if err != nil {

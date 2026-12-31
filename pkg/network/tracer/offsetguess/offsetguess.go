@@ -167,10 +167,8 @@ func setupOffsetGuesser(guesser OffsetGuesser, config *config.Config, buf byteco
 		offsetOptions.ActivatedProbes = append(
 			offsetOptions.ActivatedProbes,
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: funcName,
-					UID:          "offset",
-				},
+				EBPFFuncName: funcName,
+				UID:          "offset",
 			})
 	}
 	if err := offsetMgr.InitWithOptions(buf, offsetOptions); err != nil {
@@ -188,7 +186,7 @@ func setupOffsetGuesser(guesser OffsetGuesser, config *config.Config, buf byteco
 func RunOffsetGuessing(cfg *config.Config, buf bytecode.AssetReader, newGuesser func() (OffsetGuesser, error)) (editors []manager.ConstantEditor, err error) {
 	// Offset guessing has been flaky for some customers, so if it fails we'll retry it up to 5 times
 	start := time.Now()
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		err = func() error {
 			guesser, err := newGuesser()
 			if err != nil {

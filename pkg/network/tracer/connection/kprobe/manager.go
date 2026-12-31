@@ -94,10 +94,8 @@ func initManager(mgr *ddebpf.Manager, runtimeTracer bool) error {
 
 	var funcNameToProbe = func(funcName probes.ProbeFuncName) *manager.Probe {
 		return &manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: funcName,
-				UID:          probeUID,
-			},
+			EBPFFuncName: funcName,
+			UID:          probeUID,
 		}
 	}
 
@@ -120,7 +118,7 @@ func initManager(mgr *ddebpf.Manager, runtimeTracer bool) error {
 
 	// add Probe for net_dev_queue attached via raw tracepoint
 	mgr.Probes = append(mgr.Probes,
-		&manager.Probe{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: probes.NetDevQueueRawTracepoint, UID: probeUID}, TracepointName: "net_dev_queue", TracepointCategory: "net"},
+		&manager.Probe{EBPFFuncName: probes.NetDevQueueRawTracepoint, UID: probeUID, TracepointName: "net_dev_queue", TracepointCategory: "net"},
 	)
 
 	// These probes in both the runtime-compiled and CO-RE kprobe ELFs, not in

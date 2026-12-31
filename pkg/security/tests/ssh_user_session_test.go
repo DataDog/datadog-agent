@@ -113,9 +113,9 @@ func createTestUser() (*testSSHUser, error) {
 	}
 	fingerprintStr := strings.TrimSpace(string(fingerprintOut))
 	var pubKeyFingerprint string
-	for _, field := range strings.Fields(fingerprintStr) {
-		if strings.HasPrefix(field, "SHA256:") {
-			pubKeyFingerprint = strings.TrimPrefix(field, "SHA256:")
+	for field := range strings.FieldsSeq(fingerprintStr) {
+		if fingerprint, ok := strings.CutPrefix(field, "SHA256:"); ok {
+			pubKeyFingerprint = fingerprint
 			break
 		}
 	}

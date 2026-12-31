@@ -346,11 +346,9 @@ func (p *Probe) setupManager(buf io.ReaderAt, opts manager.Options) error {
 func (p *Probe) setupSharedBuffer(o *manager.Options) {
 	rbHandler := ddebpf.NewRingBufferHandler(consumerChannelSize)
 	p.ringBuffer = &manager.RingBuffer{
-		Map: manager.Map{Name: cudaEventsRingbuf},
-		RingBufferOptions: manager.RingBufferOptions{
-			RecordHandler: rbHandler.RecordHandler,
-			RecordGetter:  rbHandler.RecordGetter,
-		},
+		Name:          cudaEventsRingbuf,
+		RecordHandler: rbHandler.RecordHandler,
+		RecordGetter:  rbHandler.RecordGetter,
 	}
 
 	// todo(jasondellaluce): device count can change over time, we may resize this in the future
@@ -400,23 +398,23 @@ func getCudaLibraryAttacherRule() *uprobes.AttachRule {
 		ProbesSelector: []manager.ProbesSelector{
 			&manager.AllOf{
 				Selectors: []manager.ProbesSelector{
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaLaunchKernelProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaMallocProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaMallocRetProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaStreamSyncProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaStreamSyncRetProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaFreeProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaSetDeviceProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaSetDeviceRetProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaDeviceSyncRetProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaEventRecordProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaEventQueryProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaEventQueryRetProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaEventSynchronizeProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaEventSynchronizeRetProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaEventDestroyProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaMemcpyProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cudaMemcpyRetProbe}},
+					&manager.ProbeSelector{EBPFFuncName: cudaLaunchKernelProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaMallocProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaMallocRetProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaStreamSyncProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaStreamSyncRetProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaFreeProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaSetDeviceProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaSetDeviceRetProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaDeviceSyncRetProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaEventRecordProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaEventQueryProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaEventQueryRetProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaEventSynchronizeProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaEventSynchronizeRetProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaEventDestroyProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaMemcpyProbe},
+					&manager.ProbeSelector{EBPFFuncName: cudaMemcpyRetProbe},
 				},
 			},
 		},
@@ -432,7 +430,7 @@ func getLibcAttacherRule() *uprobes.AttachRule {
 		ProbesSelector: []manager.ProbesSelector{
 			&manager.AllOf{
 				Selectors: []manager.ProbesSelector{
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: setenvProbe}},
+					&manager.ProbeSelector{EBPFFuncName: setenvProbe},
 				},
 			},
 		},
@@ -447,10 +445,10 @@ func getCuLibraryAttacherRule() *uprobes.AttachRule {
 		ProbesSelector: []manager.ProbesSelector{
 			&manager.AllOf{
 				Selectors: []manager.ProbesSelector{
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cuStreamSyncProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cuStreamSyncRetProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cuLaunchKernelProbe}},
-					&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: cuLaunchKernelExProbe}},
+					&manager.ProbeSelector{EBPFFuncName: cuStreamSyncProbe},
+					&manager.ProbeSelector{EBPFFuncName: cuStreamSyncRetProbe},
+					&manager.ProbeSelector{EBPFFuncName: cuLaunchKernelProbe},
+					&manager.ProbeSelector{EBPFFuncName: cuLaunchKernelExProbe},
 				},
 			},
 		},

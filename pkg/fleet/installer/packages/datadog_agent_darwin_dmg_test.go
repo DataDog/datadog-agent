@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -340,10 +341,8 @@ func stubLookupUserIDs(t *testing.T, names ...string) {
 	t.Helper()
 	original := lookupUserIDs
 	lookupUserIDs = func(name string) (int, int, error) {
-		for _, n := range names {
-			if n == name {
-				return os.Getuid(), os.Getgid(), nil
-			}
+		if slices.Contains(names, name) {
+			return os.Getuid(), os.Getgid(), nil
 		}
 		return 0, 0, errors.New("unknown user " + name)
 	}

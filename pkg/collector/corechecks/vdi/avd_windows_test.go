@@ -10,6 +10,7 @@ package vdi
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -230,12 +231,7 @@ func TestAVDTagControlsAndEmptyInventory(t *testing.T) {
 				Providers:   map[string]model.ProviderInventory{model.ProviderAzureVirtualDesktop: {SourceStatus: model.SourceStatus{Status: model.StatusOK}, Sessions: test.sessions}},
 			}}
 			s.On("Gauge", mock.Anything, mock.Anything, "", mock.MatchedBy(func(tags []string) bool {
-				for _, tag := range tags {
-					if tag == "vdi_session_user:alice" {
-						return false
-					}
-				}
-				return true
+				return !slices.Contains(tags, "vdi_session_user:alice")
 			})).Return()
 			s.On("ServiceCheck", "vdi.session_enrichment.health", servicecheck.ServiceCheckOK, "", c.baseTags(), "").Return().Once()
 			require.NoError(t, c.Run())

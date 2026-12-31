@@ -128,83 +128,53 @@ var openSSLProbes = []manager.ProbesSelector{
 	&manager.BestEffort{
 		Selectors: []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslReadExProbe,
-				},
+				EBPFFuncName: sslReadExProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslReadExRetprobe,
-				},
+				EBPFFuncName: sslReadExRetprobe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslWriteExProbe,
-				},
+				EBPFFuncName: sslWriteExProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslWriteExRetprobe,
-				},
+				EBPFFuncName: sslWriteExRetprobe,
 			},
 		},
 	},
 	&manager.AllOf{
 		Selectors: []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslDoHandshakeProbe,
-				},
+				EBPFFuncName: sslDoHandshakeProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslDoHandshakeRetprobe,
-				},
+				EBPFFuncName: sslDoHandshakeRetprobe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslConnectProbe,
-				},
+				EBPFFuncName: sslConnectProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslConnectRetprobe,
-				},
+				EBPFFuncName: sslConnectRetprobe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslSetBioProbe,
-				},
+				EBPFFuncName: sslSetBioProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslSetFDProbe,
-				},
+				EBPFFuncName: sslSetFDProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslReadProbe,
-				},
+				EBPFFuncName: sslReadProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslReadRetprobe,
-				},
+				EBPFFuncName: sslReadRetprobe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslWriteProbe,
-				},
+				EBPFFuncName: sslWriteProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslWriteRetprobe,
-				},
+				EBPFFuncName: sslWriteRetprobe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: sslShutdownProbe,
-				},
+				EBPFFuncName: sslShutdownProbe,
 			},
 		},
 	},
@@ -214,19 +184,13 @@ var cryptoProbes = []manager.ProbesSelector{
 	&manager.AllOf{
 		Selectors: []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: bioNewSocketProbe,
-				},
+				EBPFFuncName: bioNewSocketProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: bioNewSocketRetprobe,
-				},
+				EBPFFuncName: bioNewSocketRetprobe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: bioFreeProbe,
-				},
+				EBPFFuncName: bioFreeProbe,
 			},
 		},
 	},
@@ -236,59 +200,37 @@ var gnuTLSProbes = []manager.ProbesSelector{
 	&manager.AllOf{
 		Selectors: []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: gnutlsHandshakeProbe,
-				},
+				EBPFFuncName: gnutlsHandshakeProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: gnutlsHandshakeRetprobe,
-				},
+				EBPFFuncName: gnutlsHandshakeRetprobe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: gnutlsTransportSetInt2Probe,
-				},
+				EBPFFuncName: gnutlsTransportSetInt2Probe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: gnutlsTransportSetPtrProbe,
-				},
+				EBPFFuncName: gnutlsTransportSetPtrProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: gnutlsTransportSetPtr2Probe,
-				},
+				EBPFFuncName: gnutlsTransportSetPtr2Probe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: gnutlsRecordRecvProbe,
-				},
+				EBPFFuncName: gnutlsRecordRecvProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: gnutlsRecordRecvRetprobe,
-				},
+				EBPFFuncName: gnutlsRecordRecvRetprobe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: gnutlsRecordSendProbe,
-				},
+				EBPFFuncName: gnutlsRecordSendProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: gnutlsRecordSendRetprobe,
-				},
+				EBPFFuncName: gnutlsRecordSendRetprobe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: gnutlsByeProbe,
-				},
+				EBPFFuncName: gnutlsByeProbe,
 			},
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: gnutlsDeinitProbe,
-				},
+				EBPFFuncName: gnutlsDeinitProbe,
 			},
 		},
 	},
@@ -332,169 +274,103 @@ var opensslSpec = &protocols.ProtocolSpec{
 	Maps:    sharedLibrariesMaps,
 	Probes: []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: "kprobe__tcp_sendmsg",
-			},
+			EBPFFuncName: "kprobe__tcp_sendmsg",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslReadExProbe,
-			},
+			EBPFFuncName: sslReadExProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslReadExRetprobe,
-			},
+			EBPFFuncName: sslReadExRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslWriteExProbe,
-			},
+			EBPFFuncName: sslWriteExProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslWriteExRetprobe,
-			},
+			EBPFFuncName: sslWriteExRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslDoHandshakeProbe,
-			},
+			EBPFFuncName: sslDoHandshakeProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslDoHandshakeRetprobe,
-			},
+			EBPFFuncName: sslDoHandshakeRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslConnectProbe,
-			},
+			EBPFFuncName: sslConnectProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslConnectRetprobe,
-			},
+			EBPFFuncName: sslConnectRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslSetBioProbe,
-			},
+			EBPFFuncName: sslSetBioProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslSetFDProbe,
-			},
+			EBPFFuncName: sslSetFDProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslReadProbe,
-			},
+			EBPFFuncName: sslReadProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslReadRetprobe,
-			},
+			EBPFFuncName: sslReadRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslWriteProbe,
-			},
+			EBPFFuncName: sslWriteProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslWriteRetprobe,
-			},
+			EBPFFuncName: sslWriteRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: sslShutdownProbe,
-			},
+			EBPFFuncName: sslShutdownProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: bioNewSocketProbe,
-			},
+			EBPFFuncName: bioNewSocketProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: bioNewSocketRetprobe,
-			},
+			EBPFFuncName: bioNewSocketRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: bioFreeProbe,
-			},
+			EBPFFuncName: bioFreeProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: gnutlsHandshakeProbe,
-			},
+			EBPFFuncName: gnutlsHandshakeProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: gnutlsHandshakeRetprobe,
-			},
+			EBPFFuncName: gnutlsHandshakeRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: gnutlsTransportSetInt2Probe,
-			},
+			EBPFFuncName: gnutlsTransportSetInt2Probe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: gnutlsTransportSetPtrProbe,
-			},
+			EBPFFuncName: gnutlsTransportSetPtrProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: gnutlsTransportSetPtr2Probe,
-			},
+			EBPFFuncName: gnutlsTransportSetPtr2Probe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: gnutlsRecordRecvProbe,
-			},
+			EBPFFuncName: gnutlsRecordRecvProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: gnutlsRecordRecvRetprobe,
-			},
+			EBPFFuncName: gnutlsRecordRecvRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: gnutlsRecordSendProbe,
-			},
+			EBPFFuncName: gnutlsRecordSendProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: gnutlsRecordSendRetprobe,
-			},
+			EBPFFuncName: gnutlsRecordSendRetprobe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: gnutlsByeProbe,
-			},
+			EBPFFuncName: gnutlsByeProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: gnutlsDeinitProbe,
-			},
+			EBPFFuncName: gnutlsDeinitProbe,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: rawTracepointSchedProcessExit,
-			},
+			EBPFFuncName: rawTracepointSchedProcessExit,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: oldTracepointSchedProcessExit,
-			},
+			EBPFFuncName: oldTracepointSchedProcessExit,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: kprobeDoExit,
-			},
+			EBPFFuncName: kprobeDoExit,
 		},
 	},
 }
@@ -600,7 +476,7 @@ func sharedLibrariesConfigureOptions(options *manager.Options, cfg *config.Confi
 		EditorFlag: manager.EditMaxEntries,
 	}
 	options.ActivatedProbes = append(options.ActivatedProbes, &manager.ProbeSelector{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: "kprobe__tcp_sendmsg"},
+		EBPFFuncName: "kprobe__tcp_sendmsg",
 	})
 }
 
@@ -813,10 +689,8 @@ func (o *sslProgram) addProcessExitProbe(options *manager.Options) {
 	}
 
 	p := &manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			EBPFFuncName: selectedProbe,
-			UID:          probeUID,
-		},
+		EBPFFuncName:   selectedProbe,
+		UID:            probeUID,
 		TracepointName: tracepointName, // Empty for kprobes, set for tracepoints
 	}
 	o.ebpfManager.Probes = append(o.ebpfManager.Probes, p)

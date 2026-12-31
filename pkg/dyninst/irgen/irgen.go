@@ -690,10 +690,8 @@ func generateIR(
 		}
 		issues = append(issues, ir.ProbeIssue{
 			ProbeDefinition: probe,
-			Issue: ir.Issue{
-				Kind:    ir.IssueKindTargetNotFoundInBinary,
-				Message: "target for probe not found in binary",
-			},
+			Kind:            ir.IssueKindTargetNotFoundInBinary,
+			Message:         "target for probe not found in binary",
 		})
 	}
 	slices.SortFunc(issues, ir.CompareProbeIDs)
@@ -2356,11 +2354,9 @@ func expandTypesWithBudgets(
 			return fmt.Errorf("failed to get name for type: %w", err)
 		}
 		tc.typesByID[ppt.id] = &ir.UnresolvedPointeeType{
-			TypeCommon: ir.TypeCommon{
-				ID:       ppt.id,
-				Name:     name,
-				ByteSize: uint32(tc.ptrSize),
-			},
+			ID:       ppt.id,
+			Name:     name,
+			ByteSize: uint32(tc.ptrSize),
 		}
 	}
 	return nil
@@ -4405,24 +4401,20 @@ func completeSwissMapHeaderType(tc *typeCatalog, st *ir.StructureType) error {
 	}
 
 	tablePtrSliceDataType := &ir.GoSliceDataType{
-		TypeCommon: ir.TypeCommon{
-			ID:               tc.idAlloc.next(),
-			Name:             fmt.Sprintf("[]%s.array", tablePtrType.GetName()),
-			DynamicSizeClass: ir.DynamicSizeHashmap,
-			ByteSize:         tablePtrType.GetByteSize(),
-		},
-		Element: tablePtrType,
+		ID:               tc.idAlloc.next(),
+		Name:             fmt.Sprintf("[]%s.array", tablePtrType.GetName()),
+		DynamicSizeClass: ir.DynamicSizeHashmap,
+		ByteSize:         tablePtrType.GetByteSize(),
+		Element:          tablePtrType,
 	}
 	tc.typesByID[tablePtrSliceDataType.ID] = tablePtrSliceDataType
 
 	groupSliceType := &ir.GoSliceDataType{
-		TypeCommon: ir.TypeCommon{
-			ID:               tc.idAlloc.next(),
-			Name:             fmt.Sprintf("[]%s.array", groupType.GetName()),
-			DynamicSizeClass: ir.DynamicSizeHashmap,
-			ByteSize:         groupType.GetByteSize(),
-		},
-		Element: groupType,
+		ID:               tc.idAlloc.next(),
+		Name:             fmt.Sprintf("[]%s.array", groupType.GetName()),
+		DynamicSizeClass: ir.DynamicSizeHashmap,
+		ByteSize:         groupType.GetByteSize(),
+		Element:          groupType,
 	}
 	tc.typesByID[groupSliceType.ID] = groupSliceType
 
@@ -4467,13 +4459,11 @@ func completeHMapHeaderType(tc *typeCatalog, st *ir.StructureType) error {
 		ValueType:     valueType,
 	}
 	bucketsSliceDataType := &ir.GoSliceDataType{
-		TypeCommon: ir.TypeCommon{
-			ID:               tc.idAlloc.next(),
-			Name:             fmt.Sprintf("[]%s.array", bucketsType.GetName()),
-			DynamicSizeClass: ir.DynamicSizeHashmap,
-			ByteSize:         bucketsType.GetByteSize(),
-		},
-		Element: bucketsType,
+		ID:               tc.idAlloc.next(),
+		Name:             fmt.Sprintf("[]%s.array", bucketsType.GetName()),
+		DynamicSizeClass: ir.DynamicSizeHashmap,
+		ByteSize:         bucketsType.GetByteSize(),
+		Element:          bucketsType,
 	}
 	headerType := &ir.GoHMapHeaderType{
 		StructureType: st,
@@ -4492,21 +4482,17 @@ func completeGoStringType(tc *typeCatalog, st *ir.StructureType) error {
 		return err
 	}
 	strDataType := &ir.GoStringDataType{
-		TypeCommon: ir.TypeCommon{
-			ID:               tc.idAlloc.next(),
-			Name:             st.Name + ".str",
-			DynamicSizeClass: ir.DynamicSizeString,
-			ByteSize:         1,
-		},
+		ID:               tc.idAlloc.next(),
+		Name:             st.Name + ".str",
+		DynamicSizeClass: ir.DynamicSizeString,
+		ByteSize:         1,
 	}
 	tc.typesByID[strDataType.ID] = strDataType
 	strDataPtrType := &ir.PointerType{
-		TypeCommon: ir.TypeCommon{
-			ID:       tc.idAlloc.next(),
-			Name:     fmt.Sprintf("*%s.str", st.Name),
-			ByteSize: uint32(tc.ptrSize),
-		},
-		Pointee: strDataType,
+		ID:       tc.idAlloc.next(),
+		Name:     fmt.Sprintf("*%s.str", st.Name),
+		ByteSize: uint32(tc.ptrSize),
+		Pointee:  strDataType,
 	}
 	tc.typesByID[strDataPtrType.ID] = strDataPtrType
 	strField.Type = strDataPtrType
@@ -4528,22 +4514,18 @@ func completeGoSliceType(tc *typeCatalog, st *ir.StructureType) error {
 		return err
 	}
 	arrayDataType := &ir.GoSliceDataType{
-		TypeCommon: ir.TypeCommon{
-			ID:               tc.idAlloc.next(),
-			Name:             st.Name + ".array",
-			DynamicSizeClass: ir.DynamicSizeSlice,
-			ByteSize:         elementType.GetByteSize(),
-		},
-		Element: elementType,
+		ID:               tc.idAlloc.next(),
+		Name:             st.Name + ".array",
+		DynamicSizeClass: ir.DynamicSizeSlice,
+		ByteSize:         elementType.GetByteSize(),
+		Element:          elementType,
 	}
 	tc.typesByID[arrayDataType.ID] = arrayDataType
 	arrayDataPtrType := &ir.PointerType{
-		TypeCommon: ir.TypeCommon{
-			ID:       tc.idAlloc.next(),
-			Name:     fmt.Sprintf("*%s.array", st.Name),
-			ByteSize: uint32(tc.ptrSize),
-		},
-		Pointee: arrayDataType,
+		ID:       tc.idAlloc.next(),
+		Name:     fmt.Sprintf("*%s.array", st.Name),
+		ByteSize: uint32(tc.ptrSize),
+		Pointee:  arrayDataType,
 	}
 	tc.typesByID[arrayDataPtrType.ID] = arrayDataPtrType
 	tc.typesByID[st.ID] = &ir.GoSliceHeaderType{
@@ -4642,8 +4624,7 @@ func exploreTypesForExpressions(
 					// A metric probe can't do anything useful without its
 					// value, so fail the probe.
 					kind := ir.IssueKindInvalidProbeDefinition
-					var unsup *unsupportedFeatureError
-					if errors.As(err, &unsup) {
+					if _, ok := errors.AsType[*unsupportedFeatureError](err); ok {
 						kind = ir.IssueKindUnsupportedFeature
 					}
 					ap.metricIssue = ir.Issue{
@@ -4657,8 +4638,7 @@ func exploreTypesForExpressions(
 					// can match them via `issue:UnsupportedFeature` tags.
 					// Other capture-expression errors continue to be
 					// silently skipped (matches pre-existing behavior).
-					var unsup *unsupportedFeatureError
-					if errors.As(err, &unsup) {
+					if unsup, ok := errors.AsType[*unsupportedFeatureError](err); ok {
 						ap.conditionIssue = ir.Issue{
 							Kind:    ir.IssueKindUnsupportedFeature,
 							Message: unsup.message,
@@ -4696,8 +4676,7 @@ func exploreTypesForExpressions(
 				if _, err := exploreExpressionTypes(
 					sub, rootVar.Type, tc, "", red,
 				); err != nil {
-					var unsup *unsupportedFeatureError
-					if errors.As(err, &unsup) {
+					if unsup, ok := errors.AsType[*unsupportedFeatureError](err); ok {
 						ap.conditionIssue = ir.Issue{
 							Kind:    ir.IssueKindUnsupportedFeature,
 							Message: unsup.message,
@@ -7916,22 +7895,18 @@ func emitSliceFilterMarker(
 	dataTypeID := tc.idAlloc.next()
 	handleTypeID := tc.idAlloc.next()
 	dataType := &ir.GoFilteredSliceDataType{
-		TypeCommon: ir.TypeCommon{
-			ID:               dataTypeID,
-			Name:             "@filter " + sliceName + ".data",
-			DynamicSizeClass: ir.DynamicSizeFilterDeferred,
-			ByteSize:         elemSize,
-		},
-		Element:      elemType,
-		ElemByteSize: elemSize,
+		ID:               dataTypeID,
+		Name:             "@filter " + sliceName + ".data",
+		DynamicSizeClass: ir.DynamicSizeFilterDeferred,
+		ByteSize:         elemSize,
+		Element:          elemType,
+		ElemByteSize:     elemSize,
 	}
 	handleType := &ir.GoFilteredSliceType{
-		TypeCommon: ir.TypeCommon{
-			ID:       handleTypeID,
-			Name:     sliceName,
-			ByteSize: 8,
-		},
-		Data: dataType,
+		ID:       handleTypeID,
+		Name:     sliceName,
+		ByteSize: 8,
+		Data:     dataType,
 	}
 	tc.typesByID[dataTypeID] = dataType
 	tc.typesByID[handleTypeID] = handleType
@@ -8123,23 +8098,19 @@ func emitMapFilterMarker(
 	dataTypeID := tc.idAlloc.next()
 	handleTypeID := tc.idAlloc.next()
 	dataType := &ir.GoFilteredMapDataType{
-		TypeCommon: ir.TypeCommon{
-			ID:               dataTypeID,
-			Name:             "@filter " + mapName + ".data",
-			DynamicSizeClass: ir.DynamicSizeFilterDeferred,
-			ByteSize:         itTotal,
-		},
-		KeyType:         keyType,
-		ValueType:       valType,
-		ValOffsetInPair: valOffsetInPair,
+		ID:               dataTypeID,
+		Name:             "@filter " + mapName + ".data",
+		DynamicSizeClass: ir.DynamicSizeFilterDeferred,
+		ByteSize:         itTotal,
+		KeyType:          keyType,
+		ValueType:        valType,
+		ValOffsetInPair:  valOffsetInPair,
 	}
 	handleType := &ir.GoFilteredMapType{
-		TypeCommon: ir.TypeCommon{
-			ID:       handleTypeID,
-			Name:     mapName,
-			ByteSize: 8,
-		},
-		Data: dataType,
+		ID:       handleTypeID,
+		Name:     mapName,
+		ByteSize: 8,
+		Data:     dataType,
 	}
 	tc.typesByID[dataTypeID] = dataType
 	tc.typesByID[handleTypeID] = handleType
@@ -8311,8 +8282,7 @@ func populateInstanceExpressions(
 						cond.entryLeafSlotIndex, typeCatalog,
 					)
 					if err != nil {
-						var unsup *unsupportedFeatureError
-						if errors.As(err, &unsup) {
+						if unsup, ok := errors.AsType[*unsupportedFeatureError](err); ok {
 							return ir.Issue{
 								Kind:    ir.IssueKindUnsupportedFeature,
 								Message: unsup.message,
@@ -8330,8 +8300,7 @@ func populateInstanceExpressions(
 						cond.entryLeafSlotIndex, typeCatalog,
 					)
 					if err != nil {
-						var unsup *unsupportedFeatureError
-						if errors.As(err, &unsup) {
+						if unsup, ok := errors.AsType[*unsupportedFeatureError](err); ok {
 							return ir.Issue{
 								Kind:    ir.IssueKindUnsupportedFeature,
 								Message: unsup.message,
@@ -8347,8 +8316,7 @@ func populateInstanceExpressions(
 			} else if cond.eventKind == event.Kind {
 				resolved, err := resolveCondition(cond.expr, cond.leafRoots, typeCatalog)
 				if err != nil {
-					var unsup *unsupportedFeatureError
-					if errors.As(err, &unsup) {
+					if unsup, ok := errors.AsType[*unsupportedFeatureError](err); ok {
 						return ir.Issue{
 							Kind:    ir.IssueKindUnsupportedFeature,
 							Message: unsup.message,
@@ -8408,8 +8376,7 @@ func populateEventExpressions(
 			// IssueKindUnsupportedFeature so test infrastructure can match
 			// them via `issue:UnsupportedFeature` tags rather than the
 			// probe silently loading with empty captures.
-			var unsup *unsupportedFeatureError
-			if errors.As(err, &unsup) {
+			if unsup, ok := errors.AsType[*unsupportedFeatureError](err); ok {
 				return ir.Issue{
 					Kind:    ir.IssueKindUnsupportedFeature,
 					Message: unsup.message,
@@ -8511,11 +8478,9 @@ func populateEventExpressions(
 		eventKind = event.Kind.String()
 	}
 	event.Type = &ir.EventRootType{
-		TypeCommon: ir.TypeCommon{
-			ID:       id,
-			Name:     fmt.Sprintf("Probe[%s]%s", inst.Subprogram.Name, eventKind),
-			ByteSize: uint32(byteSize),
-		},
+		ID:                  id,
+		Name:                fmt.Sprintf("Probe[%s]%s", inst.Subprogram.Name, eventKind),
+		ByteSize:            uint32(byteSize),
 		ExprStatusArraySize: exprStatusArraySize,
 		DictEntries:         dictEntries,
 		Expressions:         expressions,
@@ -9169,7 +9134,7 @@ func rankLineProbeFiles(
 func probeSourcePath(sourceFile string) string {
 	p := strings.ReplaceAll(sourceFile, `\`, "/")
 	named := false
-	for _, c := range strings.Split(p, "/") {
+	for c := range strings.SplitSeq(p, "/") {
 		switch c {
 		case "", ".":
 		case "..":
@@ -9875,10 +9840,8 @@ func makeInterests(
 		default:
 			issues = append(issues, ir.ProbeIssue{
 				ProbeDefinition: probe,
-				Issue: ir.Issue{
-					Kind:    ir.IssueKindUnsupportedFeature,
-					Message: fmt.Sprintf("probe kind %v is not supported", probe.GetKind()),
-				},
+				Kind:            ir.IssueKindUnsupportedFeature,
+				Message:         fmt.Sprintf("probe kind %v is not supported", probe.GetKind()),
 			})
 			continue
 		}
@@ -9894,10 +9857,8 @@ func makeInterests(
 		default:
 			issues = append(issues, ir.ProbeIssue{
 				ProbeDefinition: probe,
-				Issue: ir.Issue{
-					Kind:    ir.IssueKindInvalidProbeDefinition,
-					Message: "no where clause specified",
-				},
+				Kind:            ir.IssueKindInvalidProbeDefinition,
+				Message:         "no where clause specified",
 			})
 			continue
 		}

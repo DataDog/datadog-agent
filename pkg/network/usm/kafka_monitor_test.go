@@ -416,10 +416,10 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 				require.NoError(t, client.Client.ProduceSync(ctxTimeout, record1).FirstErr())
 
 				var batch []*kgo.Record
-				for i := 0; i < 2; i++ {
+				for range 2 {
 					batch = append(batch, record1)
 				}
-				for i := 0; i < 2; i++ {
+				for range 2 {
 					require.NoError(t, client.Client.ProduceSync(ctxTimeout, batch...).FirstErr())
 				}
 
@@ -505,7 +505,7 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 							require.NoError(collect, err)
 
 							// Ensure that the other buckets remain unchanged before verifying the expected bucket.
-							for idx := 0; idx < kafka.TopicNameBuckets; idx++ {
+							for idx := range kafka.TopicNameBuckets {
 								if idx != tt.expectedBucketIndex {
 									require.Equal(collect, currentRawKernelTelemetry.Topic_name_size_buckets[idx],
 										telemetryMap.Topic_name_size_buckets[idx],
@@ -820,19 +820,19 @@ func testKafkaFetchRaw(t *testing.T, tls bool, apiVersion int) {
 			buildResponse: func(topic string) kmsg.FetchResponse {
 				record := makeRecord()
 				var records []kmsg.Record
-				for i := 0; i < 2; i++ {
+				for range 2 {
 					records = append(records, record)
 				}
 
 				recordBatch := makeRecordBatch(records...)
 				var batches []kmsg.RecordBatch
-				for i := 0; i < 2; i++ {
+				for range 2 {
 					batches = append(batches, recordBatch)
 				}
 
 				partition := makeFetchResponseTopicPartition(batches...)
 				var partitions []kmsg.FetchResponseTopicPartition
-				for i := 0; i < 3; i++ {
+				for range 3 {
 					partitions = append(partitions, partition)
 				}
 
@@ -857,19 +857,19 @@ func testKafkaFetchRaw(t *testing.T, tls bool, apiVersion int) {
 				// partitions per segment (using many tail calls, etc).
 				record := makeRecordWithVal([]byte(""))
 				var records []kmsg.Record
-				for i := 0; i < 1; i++ {
+				for range 1 {
 					records = append(records, record)
 				}
 
 				recordBatch := makeRecordBatch(records...)
 				var batches []kmsg.RecordBatch
-				for i := 0; i < 1; i++ {
+				for range 1 {
 					batches = append(batches, recordBatch)
 				}
 
 				partition := makeFetchResponseTopicPartition(batches...)
 				var partitions []kmsg.FetchResponseTopicPartition
-				for i := 0; i < 25; i++ {
+				for range 25 {
 					partitions = append(partitions, partition)
 				}
 
@@ -886,19 +886,19 @@ func testKafkaFetchRaw(t *testing.T, tls bool, apiVersion int) {
 				// partitions per segment (using many tail calls, etc).
 				record := makeRecordWithVal([]byte(""))
 				var records []kmsg.Record
-				for i := 0; i < 1; i++ {
+				for range 1 {
 					records = append(records, record)
 				}
 
 				recordBatch := makeRecordBatch(records...)
 				var batches []kmsg.RecordBatch
-				for i := 0; i < 1; i++ {
+				for range 1 {
 					batches = append(batches, recordBatch)
 				}
 
 				partition := makeFetchResponseTopicPartition(batches...)
 				var partitions []kmsg.FetchResponseTopicPartition
-				for i := 0; i < 1; i++ {
+				for range 1 {
 					partitions = append(partitions, partition)
 				}
 
@@ -907,7 +907,7 @@ func testKafkaFetchRaw(t *testing.T, tls bool, apiVersion int) {
 				// These topics will be ignored in the current implementation,
 				// but we're adding them to ensure that we parse the number of
 				// topics correctly.
-				for i := 0; i < 128; i++ {
+				for i := range 128 {
 					topics = append(topics, makeFetchResponseTopic(fmt.Sprintf("empty-%d", i), partitions...))
 				}
 
@@ -993,7 +993,7 @@ func testKafkaFetchRaw(t *testing.T, tls bool, apiVersion int) {
 				partition := makeFetchResponseTopicPartition(makeRecordBatch(record, record))
 				aborted := kmsg.NewFetchResponseTopicPartitionAbortedTransaction()
 
-				for i := 0; i < 10; i++ {
+				for range 10 {
 					partition.AbortedTransactions = append(partition.AbortedTransactions, aborted)
 				}
 
@@ -1024,20 +1024,20 @@ func testKafkaFetchRaw(t *testing.T, tls bool, apiVersion int) {
 			buildResponse: func(topic string) kmsg.FetchResponse {
 				record := makeRecord()
 				var records []kmsg.Record
-				for i := 0; i < 1; i++ {
+				for range 1 {
 					records = append(records, record)
 				}
 
 				recordBatch := makeRecordBatch(records...)
 				var batches []kmsg.RecordBatch
-				for i := 0; i < 2; i++ {
+				for range 2 {
 					batches = append(batches, recordBatch)
 				}
 
 				partition := makeFetchResponseTopicPartition(batches...)
 				partition.ErrorCode = 3
 				var partitions []kmsg.FetchResponseTopicPartition
-				for i := 0; i < 3; i++ {
+				for range 3 {
 					partitions = append(partitions, partition)
 				}
 
@@ -1060,13 +1060,13 @@ func testKafkaFetchRaw(t *testing.T, tls bool, apiVersion int) {
 			buildResponse: func(topic string) kmsg.FetchResponse {
 				record := makeRecord()
 				var records []kmsg.Record
-				for i := 0; i < 1; i++ {
+				for range 1 {
 					records = append(records, record)
 				}
 
 				recordBatch := makeRecordBatch(records...)
 				var batches []kmsg.RecordBatch
-				for i := 0; i < 2; i++ {
+				for range 2 {
 					batches = append(batches, recordBatch)
 				}
 
@@ -1099,13 +1099,13 @@ func testKafkaFetchRaw(t *testing.T, tls bool, apiVersion int) {
 			buildResponse: func(topic string) kmsg.FetchResponse {
 				record := makeRecord()
 				var records []kmsg.Record
-				for i := 0; i < 1; i++ {
+				for range 1 {
 					records = append(records, record)
 				}
 
 				recordBatch := makeRecordBatch(records...)
 				var batches []kmsg.RecordBatch
-				for i := 0; i < 1; i++ {
+				for range 1 {
 					batches = append(batches, recordBatch)
 				}
 
@@ -1407,7 +1407,7 @@ func getSplitGroups(req kmsg.Request, resp kmsg.Response, formatter *kmsg.Reques
 	var groups []groupInfo
 	var info groupInfo
 
-	for splitIdx := 0; splitIdx < 500; splitIdx++ {
+	for splitIdx := range 500 {
 		reqData := formatter.AppendRequest(make([]byte, 0), req, int32(splitIdx))
 		respData := appendResponse(make([]byte, 0), resp, uint32(splitIdx))
 

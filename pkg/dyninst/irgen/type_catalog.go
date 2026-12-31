@@ -56,20 +56,16 @@ func newTypeCatalog(
 	}
 	durationID := c.idAlloc.next()
 	c.typesByID[durationID] = &ir.DurationType{
-		TypeCommon: ir.TypeCommon{
-			ID:       durationID,
-			Name:     "@duration",
-			ByteSize: 8,
-		},
+		ID:       durationID,
+		Name:     "@duration",
+		ByteSize: 8,
 	}
 	c.durationType = durationID
 	traceContextID := c.idAlloc.next()
 	c.typesByID[traceContextID] = &ir.TraceContextType{
-		TypeCommon: ir.TypeCommon{
-			ID:       traceContextID,
-			Name:     "@trace_context",
-			ByteSize: ir.TraceContextByteSize,
-		},
+		ID:       traceContextID,
+		Name:     "@trace_context",
+		ByteSize: ir.TraceContextByteSize,
 	}
 	c.traceContextType = traceContextID
 	return c

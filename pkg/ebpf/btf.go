@@ -444,7 +444,7 @@ func (b *orderedBTFLoader) getEmbeddedBTF(platform btfPlatform, platformVersion,
 		if kvp.pattern.MatchString(kernelVersion) {
 			// remove possible paths that do not match possible platforms
 			possiblePaths = slices.DeleteFunc(possiblePaths, func(s string) bool {
-				pform := strings.Split(s, string(os.PathSeparator))[0]
+				pform, _, _ := strings.Cut(s, string(os.PathSeparator))
 				btfp, err := btfPlatformFromString(pform)
 				if err != nil {
 					return true
@@ -462,7 +462,7 @@ func (b *orderedBTFLoader) getEmbeddedBTF(platform btfPlatform, platformVersion,
 	// still unsure between multiple possible paths, log all unique platforms
 	possiblePlatforms := make(map[btfPlatform]bool)
 	for _, p := range possiblePaths {
-		pform := strings.Split(p, string(os.PathSeparator))[0]
+		pform, _, _ := strings.Cut(p, string(os.PathSeparator))
 		if btfp, err := btfPlatformFromString(pform); err == nil {
 			possiblePlatforms[btfp] = true
 		}
@@ -486,7 +486,7 @@ func (b *orderedBTFLoader) searchEmbeddedCollection(filenames ...string) []strin
 		if hdr.Typeflag == tar.TypeReg {
 			for _, filename := range filenames {
 				if filepath.Base(hdr.Name) == filename {
-					pform := strings.Split(hdr.Name, string(os.PathSeparator))[0]
+					pform, _, _ := strings.Cut(hdr.Name, string(os.PathSeparator))
 					// must be a recognized platform
 					if _, err := btfPlatformFromString(pform); err == nil {
 						matchingPaths = append(matchingPaths, hdr.Name)

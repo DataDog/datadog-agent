@@ -33,12 +33,11 @@ const (
 
 var (
 	localhost         = util.AddressFromString("127.0.0.1")
-	defaultConnection = network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+	defaultConnection = network.ConnectionStats{
 		Source: localhost,
 		Dest:   localhost,
 		SPort:  clientPort,
-		DPort:  serverPort,
-	}}
+		DPort:  serverPort}
 )
 
 type KafkaSuite struct {
@@ -72,10 +71,8 @@ func (s *KafkaSuite) TestFormatKafkaStats() {
 	)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: []network.ConnectionStats{
-				defaultConnection,
-			},
+		Conns: []network.ConnectionStats{
+			defaultConnection,
 		},
 		USMData: network.USMProtocolsData{
 			Kafka: map[kafka.Key]*kafka.RequestStats{
@@ -128,20 +125,18 @@ func (s *KafkaSuite) TestKafkaIDCollisionRegression() {
 	t := s.T()
 	assert := assert.New(t)
 	connections := []network.ConnectionStats{
-		{ConnectionTuple: network.ConnectionTuple{
+		{
 			Source: localhost,
 			SPort:  clientPort,
 			Dest:   localhost,
 			DPort:  serverPort,
-			Pid:    1,
-		}},
-		{ConnectionTuple: network.ConnectionTuple{
+			Pid:    1},
+		{
 			Source: localhost,
 			SPort:  clientPort,
 			Dest:   localhost,
 			DPort:  serverPort,
-			Pid:    2,
-		}},
+			Pid:    2},
 	}
 
 	kafkaKey := kafka.NewKey(
@@ -155,9 +150,7 @@ func (s *KafkaSuite) TestKafkaIDCollisionRegression() {
 	)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: connections,
-		},
+		Conns: connections,
 		USMData: network.USMProtocolsData{
 			Kafka: map[kafka.Key]*kafka.RequestStats{
 				kafkaKey: {
@@ -191,20 +184,18 @@ func (s *KafkaSuite) TestKafkaLocalhostScenario() {
 	t := s.T()
 	assert := assert.New(t)
 	connections := []network.ConnectionStats{
-		{ConnectionTuple: network.ConnectionTuple{
+		{
 			Source: localhost,
 			SPort:  clientPort,
 			Dest:   localhost,
 			DPort:  serverPort,
-			Pid:    1,
-		}},
-		{ConnectionTuple: network.ConnectionTuple{
+			Pid:    1},
+		{
 			Source: localhost,
 			SPort:  serverPort,
 			Dest:   localhost,
 			DPort:  clientPort,
-			Pid:    2,
-		}},
+			Pid:    2},
 	}
 
 	kafkaKey := kafka.NewKey(
@@ -218,9 +209,7 @@ func (s *KafkaSuite) TestKafkaLocalhostScenario() {
 	)
 
 	in := &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: connections,
-		},
+		Conns: connections,
 		USMData: network.USMProtocolsData{
 			Kafka: map[kafka.Key]*kafka.RequestStats{
 				kafkaKey: {
@@ -262,9 +251,7 @@ func generateBenchMarkPayloadKafka(entries uint16) network.Connections {
 	localhost := util.AddressFromString("127.0.0.1")
 
 	payload := network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: make([]network.ConnectionStats, 1),
-		},
+		Conns: make([]network.ConnectionStats, 1),
 		USMData: network.USMProtocolsData{
 			Kafka: map[kafka.Key]*kafka.RequestStats{},
 		},
@@ -275,7 +262,7 @@ func generateBenchMarkPayloadKafka(entries uint16) network.Connections {
 	payload.Conns[0].DPort = 1111
 	payload.Conns[0].SPort = 1112
 
-	for index := uint16(0); index < entries; index++ {
+	for index := range entries {
 		payload.USMData.Kafka[kafka.NewKey(
 			localhost,
 			localhost,

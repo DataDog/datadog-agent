@@ -146,16 +146,12 @@ func NewActuator(cfg Config) *Actuator {
 		events:       eventCh,
 		shuttingDown: shuttingDownCh,
 	}
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
+	a.wg.Go(func() {
 		a.runEventProcessor(cfg, eventCh, shuttingDownCh)
-	}()
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
+	})
+	a.wg.Go(func() {
 		a.heartbeatLoop(cfg.CircuitBreakerConfig.Interval)
-	}()
+	})
 	return a
 }
 
@@ -269,9 +265,7 @@ func (a *effects) loadProgram(
 	probes []ir.ProbeDefinition,
 	opts LoadOptions,
 ) {
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
+	a.wg.Go(func() {
 		runtimePtr := a.runtime.Load()
 		if runtimePtr == nil {
 			a.sendEvent(eventProgramLoadingFailed{
@@ -300,28 +294,24 @@ func (a *effects) loadProgram(
 				loaded:    loaded,
 			},
 		})
-	}()
+	})
 }
 
 // unloadProgram performs the cleanup of a loaded program asynchronously and
 // notifies the state-machine once it is complete.
 func (a *effects) unloadProgram(lp *loadedProgram) {
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
+	a.wg.Go(func() {
 
 		lp.loaded.Close()
 		a.sendEvent(eventProgramUnloaded{programID: lp.programID})
-	}()
+	})
 }
 
 // attachToProcess attaches a loaded program to a specific process.
 func (a *effects) attachToProcess(
 	loaded *loadedProgram, executable Executable, processID ProcessID,
 ) {
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
+	a.wg.Go(func() {
 		attached, err := loaded.loaded.Attach(processID, executable)
 		if err != nil {
 			a.sendEvent(eventProgramAttachingFailed{
@@ -337,7 +327,7 @@ func (a *effects) attachToProcess(
 				attachedProgram: attached,
 			},
 		})
-	}()
+	})
 }
 
 var detachLogLimiter = rate.NewLimiter(rate.Every(1*time.Minute), 10)
@@ -348,18 +338,14 @@ var detachLogLimiter = rate.NewLimiter(rate.Every(1*time.Minute), 10)
 func (a *effects) reportProbeError(
 	ap *attachedProgram, probe ir.ProbeDefinition, reason error,
 ) {
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
+	a.wg.Go(func() {
 		ap.attachedProgram.ReportProbeError(probe, reason)
-	}()
+	})
 }
 
 // detachFromProcess detaches a program from a process.
 func (a *effects) detachFromProcess(ap *attachedProgram, failure error) {
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
+	a.wg.Go(func() {
 		if err := ap.attachedProgram.Detach(failure); err != nil {
 			if detachLogLimiter.Allow() {
 				log.Errorf(
@@ -372,7 +358,7 @@ func (a *effects) detachFromProcess(ap *attachedProgram, failure error) {
 			programID: ap.programID,
 			processID: ap.processID,
 		})
-	}()
+	})
 }
 
 // Shutdown initiates a clean shutdown of the actuator.

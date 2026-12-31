@@ -12,6 +12,7 @@ package lockcontention
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -291,7 +292,7 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 	}
 
 	l.trackedLockMemRanges = make(map[LockRange]*mapStats)
-	maps := make(map[uint32]*targetMap)
+	targetMaps := make(map[uint32]*targetMap)
 
 	mapid := ebpf.MapID(0)
 	for mapid, err = ebpf.MapGetNextID(mapid); err == nil; mapid, err = ebpf.MapGetNextID(mapid) {
@@ -317,7 +318,7 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 			name = info.Name
 		}
 
-		maps[uint32(mapid)] = &targetMap{mp.FD(), uint32(mapid), name, mp, info}
+		targetMaps[uint32(mapid)] = &targetMap{mp.FD(), uint32(mapid), name, mp, info}
 	}
 
 	constants := make(map[string]uint64)
@@ -348,7 +349,7 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 		cpus = uint32(c)
 		l.cpus = cpus
 
-		ranges = constrainMaxRanges(estimateNumOfLockRanges(maps, cpus))
+		ranges = constrainMaxRanges(estimateNumOfLockRanges(targetMaps, cpus))
 		l.ranges = ranges
 		collectionSpec.Maps["map_addr_fd"].MaxEntries = ranges
 		collectionSpec.Maps["lock_stat"].MaxEntries = ranges
@@ -360,13 +361,9 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 		collectionSpec.Maps["tstamp"].MaxEntries = 16384
 
 		constants["num_cpus"] = uint64(cpus)
-		for ksym, addr := range kaddrs {
-			constants[ksym] = addr
-		}
+		maps.Copy(constants, kaddrs)
 
-		for k, v := range enablePreemptCount {
-			constants[k] = v
-		}
+		maps.Copy(constants, enablePreemptCount)
 
 		constants["num_of_ranges"] = uint64(ranges)
 		constants["log2_num_of_ranges"] = uint64(math.Log2(float64(ranges)))
@@ -392,8 +389,7 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 		}
 
 		if err := collectionSpec.LoadAndAssign(l.objects, &opts); err != nil {
-			var ve *ebpf.VerifierError
-			if errors.As(err, &ve) {
+			if ve, ok := errors.AsType[*ebpf.VerifierError](err); ok {
 				return fmt.Errorf("verfier error loading collection: %s\n%+v", err, ve)
 			}
 			return fmt.Errorf("failed to load objects (%d ranges): %w", l.ranges, err)
@@ -426,7 +422,7 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 	}
 	l.links = append(l.links, tpContentionEnd)
 
-	for _, tm := range maps {
+	for _, tm := range targetMaps {
 		mapidPtr := unsafe.Pointer(&tm.id)
 		_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, uintptr(tm.fd), ioctlCollectLocksCmd, uintptr(mapidPtr))
 
@@ -454,7 +450,7 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 		if id == 0 {
 			continue
 		}
-		tm, ok := maps[id]
+		tm, ok := targetMaps[id]
 		if !ok {
 			return fmt.Errorf("map with id %d not tracked", id)
 		}
@@ -468,24 +464,17 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 		return int(int64(a.Start) - int64(b.Start))
 	})
 
-	batchSize := uint32(updateBatchSize)
-	if batchSize > ranges {
-		batchSize = ranges
-	}
-
-	var iter uint32
+	batchSize := min(uint32(updateBatchSize), ranges)
 
 	// this loop inserts the lock_ranges we have previously collected
 	// into the per-cpu map `ranges`. We perform the update in batches
 	// of size `batchSize`.
-	for iter = 0; iter < (ranges/batchSize)+1; iter++ {
+	for iter := range ranges/batchSize + 1 {
 		keys := make([]uint32, batchSize)
 		values := make([]LockRange, cpus*batchSize)
 
-		var i, j uint32
-
 		// this loop builds the `values` and `keys` slices for this batch
-		for i = 0; i < batchSize; i++ {
+		for i := range batchSize {
 			key := (iter * batchSize) + i
 			if key >= ranges {
 				break
@@ -495,7 +484,7 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 
 			// Since `ranges` is a per-cpu map we need to duplicate each entry
 			// for the number of CPUs on this system
-			for j = 0; j < cpus; j++ {
+			for j := range cpus {
 				values[(j*batchSize)+i] = lockRanges[key]
 			}
 		}

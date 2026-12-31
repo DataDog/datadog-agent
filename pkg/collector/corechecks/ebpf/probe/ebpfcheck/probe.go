@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"maps"
 	"math/rand"
 	"strings"
 	"sync"
@@ -171,9 +172,7 @@ func startEBPFCheck(buf bytecode.AssetReader, opts manager.Options) (*Probe, err
 		}
 
 		constants := make(map[string]uint64)
-		for ksym, addr := range kaddrs {
-			constants[ksym] = addr
-		}
+		maps.Copy(constants, kaddrs)
 		constants["nr_cpus"] = uint64(cpus)
 
 		for k, v := range constants {
@@ -193,8 +192,7 @@ func startEBPFCheck(buf bytecode.AssetReader, opts manager.Options) (*Probe, err
 	p := Probe{nrcpus: nrcpus, programs: newProgramAggregator()}
 	p.coll, err = ebpf.NewCollectionWithOptions(collSpec, opts.VerifierOptions)
 	if err != nil {
-		var ve *ebpf.VerifierError
-		if errors.As(err, &ve) {
+		if ve, ok := errors.AsType[*ebpf.VerifierError](err); ok {
 			return nil, fmt.Errorf("verifier error loading ebpf collection: %s\n%+v", err, ve)
 		}
 		return nil, fmt.Errorf("new ebpf collection: %s", err)

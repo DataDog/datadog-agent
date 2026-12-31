@@ -108,10 +108,8 @@ func TestCollection(t *testing.T) {
 
 			expectedProcesses: []*workloadmeta.Process{
 				{
-					EntityID: workloadmeta.EntityID{
-						ID:   "123",
-						Kind: workloadmeta.KindProcess,
-					},
+					ID:           "123",
+					Kind:         workloadmeta.KindProcess,
 					NsPid:        345,
 					ContainerID:  "cid",
 					Language:     &languagemodels.Language{Name: languagemodels.Java},
@@ -150,20 +148,16 @@ func TestCollection(t *testing.T) {
 
 			expectedProcesses: []*workloadmeta.Process{
 				{
-					EntityID: workloadmeta.EntityID{
-						ID:   "123",
-						Kind: workloadmeta.KindProcess,
-					},
+					ID:           "123",
+					Kind:         workloadmeta.KindProcess,
 					NsPid:        345,
 					ContainerID:  "cid",
 					Language:     &languagemodels.Language{Name: languagemodels.Java},
 					CreationTime: time.UnixMilli(creationTime),
 				},
 				{
-					EntityID: workloadmeta.EntityID{
-						ID:   "321",
-						Kind: workloadmeta.KindProcess,
-					},
+					ID:           "321",
+					Kind:         workloadmeta.KindProcess,
 					NsPid:        765,
 					ContainerID:  "cid",
 					Language:     &languagemodels.Language{Name: languagemodels.Java},
@@ -204,10 +198,8 @@ func TestCollection(t *testing.T) {
 					Type:   workloadmeta.EventTypeSet,
 					Source: workloadmeta.SourceRemoteProcessCollector,
 					Entity: &workloadmeta.Process{
-						EntityID: workloadmeta.EntityID{
-							ID:   "123",
-							Kind: workloadmeta.KindProcess,
-						},
+						ID:           "123",
+						Kind:         workloadmeta.KindProcess,
 						NsPid:        345,
 						ContainerID:  "cid",
 						Language:     &languagemodels.Language{Name: languagemodels.Java},
@@ -231,10 +223,8 @@ func TestCollection(t *testing.T) {
 			},
 			expectedProcesses: []*workloadmeta.Process{
 				{
-					EntityID: workloadmeta.EntityID{
-						ID:   "345",
-						Kind: workloadmeta.KindProcess,
-					},
+					ID:           "345",
+					Kind:         workloadmeta.KindProcess,
 					NsPid:        678,
 					ContainerID:  "cid",
 					Language:     &languagemodels.Language{Name: languagemodels.Java},

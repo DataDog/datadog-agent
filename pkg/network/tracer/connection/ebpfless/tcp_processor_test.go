@@ -109,17 +109,15 @@ func makeTCPStates(synPkt testCapture) *network.ConnectionStats {
 		panic("testCapture had unknown packet type")
 	}
 	return &network.ConnectionStats{
-		ConnectionTuple: network.ConnectionTuple{
-			Source:    util.AddressFromNetIP(srcIP),
-			Dest:      util.AddressFromNetIP(dstIP),
-			Pid:       0, // packet capture does not have PID information.
-			NetNS:     defaultNsID,
-			SPort:     uint16(synPkt.tcp.SrcPort),
-			DPort:     uint16(synPkt.tcp.DstPort),
-			Type:      network.TCP,
-			Family:    family,
-			Direction: direction,
-		},
+		Source:      util.AddressFromNetIP(srcIP),
+		Dest:        util.AddressFromNetIP(dstIP),
+		Pid:         0, // packet capture does not have PID information.
+		NetNS:       defaultNsID,
+		SPort:       uint16(synPkt.tcp.SrcPort),
+		DPort:       uint16(synPkt.tcp.DstPort),
+		Type:        network.TCP,
+		Family:      family,
+		Direction:   direction,
 		TCPFailures: make(map[uint16]uint32),
 	}
 }
@@ -808,15 +806,13 @@ func TestPreexistingConnUnknownDirection(t *testing.T) {
 
 	makeUnknownDirConn := func() *network.ConnectionStats {
 		return &network.ConnectionStats{
-			ConnectionTuple: network.ConnectionTuple{
-				Source:    util.AddressFromNetIP(localhost),
-				Dest:      util.AddressFromNetIP(remoteIP),
-				SPort:     defaultLocalPort,
-				DPort:     defaultRemotePort,
-				Type:      network.TCP,
-				Family:    network.AFINET,
-				Direction: network.UNKNOWN,
-			},
+			Source:      util.AddressFromNetIP(localhost),
+			Dest:        util.AddressFromNetIP(remoteIP),
+			SPort:       defaultLocalPort,
+			DPort:       defaultRemotePort,
+			Type:        network.TCP,
+			Family:      network.AFINET,
+			Direction:   network.UNKNOWN,
 			TCPFailures: make(map[uint16]uint32),
 		}
 	}

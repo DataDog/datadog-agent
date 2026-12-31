@@ -10,6 +10,7 @@ package tracer
 import (
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -38,10 +39,8 @@ func appendInterfaceTags(c *network.ConnectionStats, name, typ string) {
 
 // appendNewInterfaceTag appends tag when tags does not already contain that interned value.
 func appendNewInterfaceTag(tags []*intern.Value, tag *intern.Value) []*intern.Value {
-	for _, existing := range tags {
-		if existing == tag {
-			return tags
-		}
+	if slices.Contains(tags, tag) {
+		return tags
 	}
 	return append(tags, tag)
 }

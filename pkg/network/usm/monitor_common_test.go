@@ -336,7 +336,7 @@ func runHTTPMonitorIntegrationWithResponseBodyTest(t *testing.T, params commonTe
 
 			requestFn := requestGenerator(t, serverAddr, bytes.Repeat([]byte("a"), tt.requestBodySize))
 			var requests []*nethttp.Request
-			for i := 0; i < 100; i++ {
+			for range 100 {
 				requests = append(requests, requestFn())
 			}
 			srvDoneFn()
@@ -434,13 +434,11 @@ func runHTTPMonitorLoadWithIncompleteBuffersTest(t *testing.T, params httpLoadTe
 	abortedRequestFn := requestGenerator(t, slowServerAddr+"/ignore", nil)
 	wg := sync.WaitGroup{}
 	abortedRequests := make(chan *nethttp.Request, 100)
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 100 {
+		wg.Go(func() {
 			req := abortedRequestFn()
 			abortedRequests <- req
-		}()
+		})
 	}
 	fastReq := requestGenerator(t, fastServerAddr, nil)()
 	wg.Wait()
@@ -452,7 +450,7 @@ func runHTTPMonitorLoadWithIncompleteBuffersTest(t *testing.T, params httpLoadTe
 	// We are iterating for a couple of iterations and making sure the aborted requests will never be found.
 	// Since every call for monitor.GetHTTPStats will delete/pop all entries, and we want to find fastReq
 	// then we are accumulating the count across iterations.
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		time.Sleep(10 * time.Millisecond)
 		stats := getHTTPStats(t, monitor)
 		for req := range abortedRequests {

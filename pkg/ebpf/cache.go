@@ -98,7 +98,7 @@ func SecureCacheDir(dir string) error {
 	// not needed in the normal single-process case.
 	const maxAttempts = 3
 	var lastErr error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for range maxAttempts {
 		retryable, err := ensureCacheDirChain(components)
 		if err == nil {
 			return nil

@@ -172,42 +172,32 @@ func constructExampleProgram() *ir.Program {
 		},
 		CommonTypes: ir.CommonTypes{
 			G: &ir.StructureType{
-				TypeCommon: ir.TypeCommon{
-					ID:       4,
-					Name:     "runtime.g",
-					ByteSize: 128,
-				},
+				ID:       4,
+				Name:     "runtime.g",
+				ByteSize: 128,
 			},
 			M: &ir.StructureType{
-				TypeCommon: ir.TypeCommon{
-					ID:       5,
-					Name:     "runtime.m",
-					ByteSize: 128,
-				},
+				ID:       5,
+				Name:     "runtime.m",
+				ByteSize: 128,
 			},
 		},
 	}
 
 	// Create a self-referential linked list node
 	nodeStruct := &ir.StructureType{
-		TypeCommon: ir.TypeCommon{
-			ID:       1,
-			Name:     "Node",
-			ByteSize: 16,
-		},
+		ID:       1,
+		Name:     "Node",
+		ByteSize: 16,
 		RawFields: []ir.Field{
 			{
 				Name:   "value",
 				Offset: 0,
 				Type: &ir.BaseType{
-					TypeCommon: ir.TypeCommon{
-						ID:       2,
-						Name:     "int",
-						ByteSize: 8,
-					},
-					GoTypeAttributes: ir.GoTypeAttributes{
-						GoKind: reflect.Int,
-					},
+					ID:       2,
+					Name:     "int",
+					ByteSize: 8,
+					GoKind:   reflect.Int,
 				},
 			},
 		},
@@ -217,12 +207,10 @@ func constructExampleProgram() *ir.Program {
 
 	// Create pointer to Node
 	nodePtr := &ir.PointerType{
-		TypeCommon: ir.TypeCommon{
-			ID:       3,
-			Name:     "*Node",
-			ByteSize: 8,
-		},
-		Pointee: nodeStruct,
+		ID:       3,
+		Name:     "*Node",
+		ByteSize: 8,
+		Pointee:  nodeStruct,
 	}
 	p.Types[3] = nodePtr
 

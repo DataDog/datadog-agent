@@ -71,10 +71,8 @@ func newElfFileWithDwarf(
 	loader compressedSectionLoader,
 ) (*ElfFileWithDwarf, error) {
 	ret := &ElfFileWithDwarf{
-		decompressingMMappingElfFile: decompressingMMappingElfFile{
-			MMappingElfFile: mmf,
-			sectionLoader:   loader,
-		},
+		MMappingElfFile: mmf,
+		sectionLoader:   loader,
 	}
 	if err := ret.dwarfData.init(&ret.decompressingMMappingElfFile); err != nil {
 		_ = ret.Close()

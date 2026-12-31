@@ -137,13 +137,11 @@ func testMissingTypeRecompilation(t *testing.T, cfg testprogs.Config) {
 		runtimeID := "runtime-" + runName
 		sendUpdate(process.ProcessesUpdate{
 			Updates: []process.Config{{
-				Info: process.Info{
-					ProcessID:  process.ID{PID: int32(pid)},
-					Executable: exe,
-					Service:    service,
-				},
-				RuntimeID: runtimeID,
-				Probes:    slices.Clone(probes),
+				ProcessID:  process.ID{PID: int32(pid)},
+				Executable: exe,
+				Service:    service,
+				RuntimeID:  runtimeID,
+				Probes:     slices.Clone(probes),
 			}},
 		})
 

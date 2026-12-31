@@ -328,9 +328,7 @@ func TestBatchEncoder_MultiBatch(t *testing.T) {
 	uploadID := uuid.New()
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		enc, err := NewBatchEncoder(
 			ts.serverURL.String(),
 			"service1",
@@ -346,7 +344,7 @@ func TestBatchEncoder_MultiBatch(t *testing.T) {
 			assert.NoError(t, enc.Flush(t.Context(), final))
 		}
 		assert.Equal(t, len(scopes), enc.BatchCount())
-	}()
+	})
 
 	for i := 0; i < len(scopes); i++ {
 		req := <-ts.requests
@@ -383,7 +381,7 @@ func TestBatchEncoder_Size(t *testing.T) {
 	// underlying buffer.
 	scope := createPackageScopes()[0]
 	grew := false
-	for i := 0; i < 100000; i++ {
+	for range 100000 {
 		require.NoError(t, enc.AddScope(scope))
 		if enc.Size() > 0 {
 			grew = true
@@ -423,9 +421,7 @@ func TestBatchEncoder_DiskCache(t *testing.T) {
 	scopes := createPackageScopes()
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		enc, err := NewBatchEncoder(
 			ts.serverURL.String(),
 			"service1",
@@ -440,7 +436,7 @@ func TestBatchEncoder_DiskCache(t *testing.T) {
 			assert.NoError(t, enc.AddScope(s))
 		}
 		assert.NoError(t, enc.Flush(t.Context(), true /* final */))
-	}()
+	})
 
 	req := <-ts.requests
 	validateSymDBRequest(t, "service1", "1.0.0", "dummy-runtime-id", uploadID, req.r)

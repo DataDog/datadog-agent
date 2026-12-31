@@ -697,12 +697,10 @@ func TestSysProbeClient_ThreadSafety(t *testing.T) {
 	mockClient.On("GetLoginTimestamps", mock.Anything).Return(expectedTs, nil)
 
 	var wg sync.WaitGroup
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 10 {
+		wg.Go(func() {
 			_, _ = mockClient.GetLoginTimestamps(t.Context())
-		}()
+		})
 	}
 	wg.Wait()
 

@@ -224,12 +224,10 @@ func testDyninst(
 	sendUpdate(process.ProcessesUpdate{
 		Updates: []process.Config{
 			{
-				Info: process.Info{
-					ProcessID:   process.ID{PID: int32(sampleProc.Process.Pid)},
-					Executable:  exe,
-					Service:     service,
-					ProcessTags: []string{"entrypoint.name:sample", "svc.user:sample"},
-				},
+				ProcessID:         process.ID{PID: int32(sampleProc.Process.Pid)},
+				Executable:        exe,
+				Service:           service,
+				ProcessTags:       []string{"entrypoint.name:sample", "svc.user:sample"},
 				RuntimeID:         runtimeID,
 				Probes:            slices.Clone(probes),
 				ShouldUploadSymDB: false,
@@ -302,7 +300,7 @@ func testDyninst(
 	m.Close()
 	retMap := make(map[string][]json.RawMessage)
 	debugEnabled := os.Getenv("DEBUG") != ""
-	redactors := append(defaultRedactors[:len(defaultRedactors):len(defaultRedactors)],
+	redactors := append(slices.Clip(defaultRedactors),
 		makeRedactorForManyFloats(testProgConfig.GOARCH),
 		makeRedactorForFunctionWithChangingState())
 	redactors = append(redactors, makeRedactorsForMonotonicTime(t, beforeTests)...)
@@ -414,8 +412,7 @@ func runIntegrationTestSuite(
 			// variant names land in otherVariantNames.
 			var versions []string
 			for _, tag := range p.GetTags() {
-				if strings.HasPrefix(tag, "version_diff:") {
-					versionDiff := strings.TrimPrefix(tag, "version_diff:")
+				if versionDiff, ok := strings.CutPrefix(tag, "version_diff:"); ok {
 					versions = append(versions, versionDiff)
 				}
 			}

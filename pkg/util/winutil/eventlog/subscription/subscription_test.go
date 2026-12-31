@@ -1093,7 +1093,7 @@ func (s *GetEventsTestSuite) TestStartStopRestart_MultipleCycles() {
 		WithStartMode("now"))
 
 	// Cycle through multiple start/stop iterations
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if i > 0 {
 			// Load the saved bookmark on subsequent starts
 			mockSaver.On("Load").Return(savedBookmark, nil).Once()

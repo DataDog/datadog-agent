@@ -531,11 +531,9 @@ func addStaleTCFilters(tb testing.TB, ifName string, tcProbes []*manager.Probe) 
 	}
 
 	qdisc := &netlink.GenericQdisc{
-		QdiscAttrs: netlink.QdiscAttrs{
-			LinkIndex: device.Attrs().Index,
-			Handle:    netlink.MakeHandle(0xffff, 0),
-			Parent:    netlink.HANDLE_CLSACT,
-		},
+		LinkIndex: device.Attrs().Index,
+		Handle:    netlink.MakeHandle(0xffff, 0),
+		Parent:    netlink.HANDLE_CLSACT,
 		QdiscType: "clsact",
 	}
 	if err := netlink.QdiscAdd(qdisc); err == nil {
@@ -588,12 +586,10 @@ func addStaleTCFilters(tb testing.TB, ifName string, tcProbes []*manager.Probe) 
 		name := nonAlphanumeric.ReplaceAllString(fmt.Sprintf("%s_%s_%d", section, key.Key(), staleFilterPID), "_")
 
 		filter := &netlink.BpfFilter{
-			FilterAttrs: netlink.FilterAttrs{
-				LinkIndex: device.Attrs().Index,
-				Parent:    clsactParent(tcProbe.NetworkDirection),
-				Priority:  10,
-				Protocol:  unix.ETH_P_ALL,
-			},
+			LinkIndex:    device.Attrs().Index,
+			Parent:       clsactParent(tcProbe.NetworkDirection),
+			Priority:     10,
+			Protocol:     unix.ETH_P_ALL,
 			Fd:           prog.FD(),
 			Name:         name,
 			DirectAction: true,

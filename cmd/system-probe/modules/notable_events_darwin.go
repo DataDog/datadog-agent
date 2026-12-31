@@ -143,8 +143,7 @@ func decodeNotableEventsAckRequest(w http.ResponseWriter, req *http.Request) (no
 
 // notableEventsDecodeError maps JSON decoding failures to safe HTTP responses.
 func notableEventsDecodeError(err error) (int, error) {
-	var maxBytesErr *http.MaxBytesError
-	if errors.As(err, &maxBytesErr) {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		return http.StatusRequestEntityTooLarge, fmt.Errorf("request body exceeds %d bytes", maxNotableEventsAckBodyBytes)
 	}
 	return http.StatusBadRequest, fmt.Errorf("invalid JSON request: %w", err)

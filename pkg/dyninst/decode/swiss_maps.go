@@ -36,7 +36,7 @@ func parseTablePointers(data []byte) ([]uint64, error) {
 	}
 	numPtrs := len(data) / ptrSizeBytes
 	addrs := make([]uint64, 0, numPtrs)
-	for i := 0; i < numPtrs; i++ {
+	for i := range numPtrs {
 		startIdx := i * ptrSizeBytes
 		endIdx := startIdx + ptrSizeBytes
 		addrs = append(addrs, binary.NativeEndian.Uint64(data[startIdx:endIdx]))

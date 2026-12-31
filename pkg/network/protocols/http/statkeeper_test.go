@@ -34,10 +34,10 @@ func TestProcessHTTPTransactions(t *testing.T) {
 	destPort := 8080
 
 	const numPaths = 10
-	for i := 0; i < numPaths; i++ {
+	for i := range numPaths {
 		path := "/testpath" + strconv.Itoa(i)
 
-		for j := 0; j < 10; j++ {
+		for j := range 10 {
 			statusCode := (j%5 + 1) * 100
 			latency := time.Duration(j%5+1) * time.Millisecond
 			tx := generateIPv4HTTPTransaction(sourceIP, destIP, sourcePort, destPort, path, statusCode, latency)
@@ -50,7 +50,7 @@ func TestProcessHTTPTransactions(t *testing.T) {
 	assert.Equal(t, numPaths, len(stats))
 	for key, stats := range stats {
 		assert.Equal(t, "/testpath", key.Path.Content.Get()[:9])
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			s := stats.Data[uint16((i+1)*100)]
 			require.NotNil(t, s)
 			assert.Equal(t, 2, s.Count)
@@ -85,7 +85,7 @@ func BenchmarkProcessHTTPTransactions(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		for p := 0; p < numPaths; p++ {
+		for p := range numPaths {
 			b.StopTimer()
 			// we use subset of unique endpoints, but those will occur over and over again like in regular target application
 			path := "/testpath/blablabla/dsadas/isdaasd/asdasadsadasd" + strconv.Itoa(p%uniqPaths)

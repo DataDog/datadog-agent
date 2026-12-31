@@ -55,7 +55,7 @@ func TestCompute(t *testing.T) {
 		buf := make([]byte, maxSize)
 		hashes := make(map[string]struct{}, maxSize)
 		reader := bytes.NewReader(nil)
-		for i := 0; i < maxSize; i++ {
+		for i := range maxSize {
 			reader.Reset(buf[:i])
 			hash, err := htlhash.Compute(reader)
 			if err != nil {

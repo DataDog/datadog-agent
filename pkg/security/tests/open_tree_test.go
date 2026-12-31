@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"testing"
@@ -166,9 +167,9 @@ func TestOpenTree(t *testing.T) {
 	defer unix.Close(fdRoot)
 	tounmount = append(tounmount, dir)
 	defer func() {
-		for i := len(tounmount) - 1; i >= 0; i-- {
-			if err := unix.Unmount(tounmount[i], syscall.MNT_DETACH); err != nil {
-				t.Logf("failed to unmount %s: %v", tounmount[i], err)
+		for _, t0 := range slices.Backward(tounmount) {
+			if err := unix.Unmount(t0, syscall.MNT_DETACH); err != nil {
+				t.Logf("failed to unmount %s: %v", t0, err)
 			}
 		}
 	}()

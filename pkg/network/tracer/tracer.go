@@ -943,9 +943,7 @@ func (t *Tracer) DebugNetworkMaps() (*network.Connections, error) {
 		return nil, fmt.Errorf("error retrieving connections: %s", err)
 	}
 	return &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: connections,
-		},
+		Conns: connections,
 	}, nil
 
 }

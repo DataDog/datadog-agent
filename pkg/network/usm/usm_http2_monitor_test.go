@@ -146,7 +146,7 @@ func (s *usmHTTP2Suite) TestHTTP2DynamicTableCleanup() {
 	}
 
 	clients := getHTTP2UnixClientArray(2, unixPath)
-	for i := 0; i < usmhttp2.HTTP2TerminatedBatchSize; i++ {
+	for i := range usmhttp2.HTTP2TerminatedBatchSize {
 		req, err := clients[i%2].Post(fmt.Sprintf("%s/test-%d", http2SrvAddr, i+1), "application/json", bytes.NewReader([]byte("test")))
 		require.NoError(t, err, "could not make request")
 		_ = req.Body.Close()
@@ -205,7 +205,7 @@ func (s *usmHTTP2Suite) TestSimpleHTTP2() {
 			runClients: func(t *testing.T, clientsCount int) {
 				clients := getHTTP2UnixClientArray(clientsCount, unixPath)
 
-				for i := 0; i < 1000; i++ {
+				for i := range 1000 {
 					client := clients[getClientsIndex(i, clientsCount)]
 					req, err := client.Post(http2SrvAddr+"/", "application/json", bytes.NewReader([]byte("test")))
 					require.NoError(t, err, "could not make request")
@@ -227,7 +227,7 @@ func (s *usmHTTP2Suite) TestSimpleHTTP2() {
 			runClients: func(t *testing.T, clientsCount int) {
 				clients := getHTTP2UnixClientArray(clientsCount, unixPath)
 
-				for i := 0; i < 1000; i++ {
+				for i := range 1000 {
 					client := clients[getClientsIndex(i, clientsCount)]
 					req, err := client.Post(http2SrvAddr+"/index.html", "application/json", bytes.NewReader([]byte("test")))
 					require.NoError(t, err, "could not make request")
@@ -400,7 +400,7 @@ func (s *usmHTTP2Suite) TestHTTP2KernelTelemetry() {
 			runClients: func(t *testing.T, clientsCount int) {
 				clients := getHTTP2UnixClientArray(clientsCount, unixPath)
 				lengths := make([]int, usmhttp2.PathBucketsCount+1)
-				for i := 0; i < len(lengths); i++ {
+				for i := range lengths {
 					lengths[i] = usmhttp2.MaxTelemetryPathLen + i*usmhttp2.PathBucketSize
 				}
 				for _, length := range lengths {
@@ -527,8 +527,8 @@ func (s *usmHTTP2Suite) TestHTTP2ManyDifferentPaths() {
 		expectedNumberOfRequests = numberOfRequests * repetitionsPerRequest
 	)
 	clients := getHTTP2UnixClientArray(1, unixPath)
-	for i := 0; i < numberOfRequests; i++ {
-		for j := 0; j < repetitionsPerRequest; j++ {
+	for i := range numberOfRequests {
+		for range repetitionsPerRequest {
 			req, err := clients[0].Post(fmt.Sprintf("%s/test-%d", http2SrvAddr, i+1), "application/json", bytes.NewReader([]byte("test")))
 			require.NoError(t, err, "could not make request")
 			_ = req.Body.Close()
@@ -554,7 +554,7 @@ func (s *usmHTTP2Suite) TestHTTP2ManyDifferentPaths() {
 		return (expectedNumberOfRequests-1) <= matches.Load() && matches.Load() <= (expectedNumberOfRequests+1)
 	}, time.Second*10, time.Millisecond*100, "%v != %v", &matches, expectedNumberOfRequests)
 
-	for i := 0; i < numberOfRequests; i++ {
+	for i := range numberOfRequests {
 		if v, ok := seenRequests[fmt.Sprintf("/test-%d", i+1)]; !ok || v != repetitionsPerRequest {
 			t.Logf("path: /test-%d should have %d occurrences but instead has %d", i+1, repetitionsPerRequest, v)
 		}
@@ -640,7 +640,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 				// Generates 119 (requests) * 2 (number of frames per request) = 238 frames
 				const iterations = 119
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{Headers: testHeaders()})).
@@ -661,7 +661,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 			messageBuilder: func() [][]byte {
 				const iterations = 119
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{Headers: testHeaders()}), withPriority(true)).
@@ -684,7 +684,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 			messageBuilder: func() [][]byte {
 				const iterations = 5
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
@@ -707,7 +707,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 			messageBuilder: func() [][]byte {
 				const iterations = 5
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
@@ -732,7 +732,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 			messageBuilder: func() [][]byte {
 				const iterations = 5
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
@@ -754,7 +754,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 			messageBuilder: func() [][]byte {
 				const iterations = 5
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
@@ -787,7 +787,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 				// due to the fact that when we create a header field it would be with index 5.
 				headersFrame = append(pathHeaderField, headersFrame...)
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeRawHeaders(t, streamID, endHeaders, headersFrame).
@@ -808,7 +808,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 			messageBuilder: func() [][]byte {
 				const iterations = 5
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
@@ -837,7 +837,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 				const iterations = 10
 				rstFramesCount := 5
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{Headers: testHeaders()})).
@@ -863,7 +863,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 			messageBuilder: func() [][]byte {
 				const iterations = 10
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{Headers: testHeaders()})).
@@ -883,7 +883,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 				const iterationsPerStatusCode = 3
 				messages := make([][]byte, 0, len(statusCodes)*iterationsPerStatusCode)
 				for statusCodeIteration, statusCode := range statusCodes {
-					for i := 0; i < iterationsPerStatusCode; i++ {
+					for i := range iterationsPerStatusCode {
 						streamID := getStreamID(statusCodeIteration*iterationsPerStatusCode + i)
 						messages = append(messages, newFramer().
 							writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{Headers: headersWithGivenEndpoint(fmt.Sprintf("/status/%d", statusCode))})).
@@ -1285,7 +1285,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 			messageBuilder: func() [][]byte {
 				const iterations = 5
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
@@ -1308,7 +1308,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 			messageBuilder: func() [][]byte {
 				const iterations = 5
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
@@ -1333,7 +1333,7 @@ func (s *usmHTTP2Suite) TestRawTraffic() {
 				const iterations = 5
 				const dynamicTableSize = 4000
 				framer := newFramer()
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
@@ -1648,7 +1648,7 @@ func (s *usmHTTP2Suite) TestDynamicTable() {
 				const iterations = 10
 				framer := newFramer()
 
-				for i := 0; i < iterations; i++ {
+				for i := range iterations {
 					streamID := getStreamID(i)
 					framer.
 						writeHeaders(t, withStream(streamID), withFrameOptions(t, usmhttp2.HeadersFrameOptions{Headers: testHeaders()})).
@@ -1972,7 +1972,7 @@ func validateStats(t *testing.T, usmMonitor *Monitor, res, expectedEndpoints map
 // getHTTP2UnixClientArray creates an array of http2 clients over a unix socket.
 func getHTTP2UnixClientArray(size int, unixPath string) []*http.Client {
 	res := make([]*http.Client, size)
-	for i := 0; i < size; i++ {
+	for i := range size {
 		protocols := new(http.Protocols)
 		protocols.SetUnencryptedHTTP2(true)
 		res[i] = &http.Client{
@@ -2104,7 +2104,7 @@ func newFramer() *framer {
 }
 
 func (f *framer) writeMultiMessage(t *testing.T, count int, cb func(t *testing.T) *framer) *framer {
-	for i := 0; i < count; i++ {
+	for range count {
 		cb(t)
 	}
 	return f

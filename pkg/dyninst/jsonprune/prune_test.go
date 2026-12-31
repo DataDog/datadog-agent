@@ -163,7 +163,7 @@ func TestPrune_LeafPromotion(t *testing.T) {
 func TestPrune_PartialPrune(t *testing.T) {
 	// Five children; only some need to be pruned to fit budget.
 	children := map[string]string{}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		name := fmt.Sprintf("v%d", i)
 		children[name] = `{"type":"T","data":"` +
 			strings.Repeat(name, 100) + `"}`
@@ -176,7 +176,7 @@ func TestPrune_PartialPrune(t *testing.T) {
 		"should be close to budget")
 	// At least one should survive.
 	survived := 0
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if strings.Contains(string(out), strings.Repeat(fmt.Sprintf("v%d", i), 100)) {
 			survived++
 		}

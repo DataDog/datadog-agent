@@ -56,12 +56,11 @@ func TestKeyTuplesFromConn(t *testing.T) {
 	destinationAddress := util.AddressFromString("5.6.7.8")
 	destinationPort := uint16(5678)
 
-	connectionStats := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	connectionStats := ConnectionStats{
 		Source: sourceAddress,
 		SPort:  sourcePort,
 		Dest:   destinationAddress,
-		DPort:  destinationPort,
-	}}
+		DPort:  destinationPort}
 	keyTuples := ConnectionKeysFromConnectionStats(&connectionStats)
 
 	assert.Len(t, keyTuples, 1, "Expected different number of key tuples")
@@ -112,7 +111,7 @@ func TestFlowToConnStatWithIPv6TcpMonotonic(t *testing.T) {
 		ConnectionStatus: uint32(driver.ConnectionStatusACKRST),
 	}
 
-	for i := 0; i < 16; i++ {
+	for i := range 16 {
 		flow.LocalAddress[i] = byte(i + 1)
 		flow.RemoteAddress[i] = byte(i + 101)
 	}
@@ -300,7 +299,7 @@ func TestFlowToConnStatWithIPv4UdpNoMonotonicc(t *testing.T) {
 		Tls_cipher_suite:         0xCCA8,
 	}
 
-	for i := 0; i < 16; i++ {
+	for i := range 16 {
 		flow.LocalAddress[i] = byte(i + 1)
 		flow.RemoteAddress[i] = byte(i + 101)
 	}

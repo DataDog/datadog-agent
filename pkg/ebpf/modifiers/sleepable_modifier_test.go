@@ -10,6 +10,7 @@ package modifiers
 import (
 	"os"
 	"runtime"
+	"slices"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -53,13 +54,7 @@ func archSuffix() string {
 func excludeAllExcept(keep ...string) []string {
 	var excluded []string
 	for _, p := range allProgs {
-		found := false
-		for _, k := range keep {
-			if p == k {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(keep, p)
 		if !found {
 			excluded = append(excluded, p)
 		}
@@ -121,9 +116,7 @@ func TestSleepableProgramWithModifier(t *testing.T) {
 	mgr := &manager.Manager{
 		Probes: []*manager.Probe{
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		},
 	}
@@ -141,9 +134,7 @@ func TestSleepableProgramWithModifier(t *testing.T) {
 		opts.ExcludedFunctions = excluded
 		opts.ActivatedProbes = []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		}
 
@@ -174,9 +165,7 @@ func TestSleepableProgramWithoutModifier(t *testing.T) {
 	mgr := &manager.Manager{
 		Probes: []*manager.Probe{
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		},
 	}
@@ -188,9 +177,7 @@ func TestSleepableProgramWithoutModifier(t *testing.T) {
 		opts.ExcludedFunctions = excluded
 		opts.ActivatedProbes = []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		}
 
@@ -221,9 +208,7 @@ func TestSleepableModifierReplacesProbeReadUser(t *testing.T) {
 	mgr := &manager.Manager{
 		Probes: []*manager.Probe{
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		},
 	}
@@ -243,9 +228,7 @@ func TestSleepableModifierReplacesProbeReadUser(t *testing.T) {
 		opts.ExcludedFunctions = excluded
 		opts.ActivatedProbes = []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		}
 
@@ -296,9 +279,7 @@ func TestSleepableModifierRejectsTracepoint(t *testing.T) {
 	mgr := &manager.Manager{
 		Probes: []*manager.Probe{
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		},
 	}
@@ -318,9 +299,7 @@ func TestSleepableModifierRejectsTracepoint(t *testing.T) {
 		opts.ExcludedFunctions = excluded
 		opts.ActivatedProbes = []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		}
 
@@ -348,9 +327,7 @@ func TestSleepableModifierTelemetryRemapping(t *testing.T) {
 	mgr := &manager.Manager{
 		Probes: []*manager.Probe{
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		},
 	}
@@ -370,9 +347,7 @@ func TestSleepableModifierTelemetryRemapping(t *testing.T) {
 		opts.ExcludedFunctions = excluded
 		opts.ActivatedProbes = []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		}
 
@@ -465,9 +440,7 @@ func TestSleepableModifierRemovesPerfEventOutput(t *testing.T) {
 	mgr := &manager.Manager{
 		Probes: []*manager.Probe{
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		},
 	}
@@ -488,9 +461,7 @@ func TestSleepableModifierRemovesPerfEventOutput(t *testing.T) {
 		opts.ExcludedFunctions = excluded
 		opts.ActivatedProbes = []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		}
 
@@ -543,9 +514,7 @@ func TestSleepableModifierFailsWithoutPerfPatch(t *testing.T) {
 	mgr := &manager.Manager{
 		Probes: []*manager.Probe{
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		},
 	}
@@ -566,9 +535,7 @@ func TestSleepableModifierFailsWithoutPerfPatch(t *testing.T) {
 		opts.ExcludedFunctions = excluded
 		opts.ActivatedProbes = []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probeName,
-				},
+				EBPFFuncName: probeName,
 			},
 		}
 

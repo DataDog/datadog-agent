@@ -140,9 +140,7 @@ func (m *darwinDNSMonitor) IsDNSServer(addr util.Address, port uint16) bool {
 // watchDNSServers lists the system's DNS servers every
 // dnsServersRefreshInterval until the monitor closes.
 func (m *darwinDNSMonitor) watchDNSServers(list func() ([]netip.AddrPort, error), setFilter func(string)) {
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
+	m.wg.Go(func() {
 		ticker := time.NewTicker(dnsServersRefreshInterval)
 		defer ticker.Stop()
 		for {
@@ -155,7 +153,7 @@ func (m *darwinDNSMonitor) watchDNSServers(list func() ([]netip.AddrPort, error)
 				}
 			}
 		}
-	}()
+	})
 }
 
 // refreshDNSServers lists the system's DNS servers and, when they changed,

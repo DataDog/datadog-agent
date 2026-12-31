@@ -283,8 +283,7 @@ func RemoveProduct(ctx context.Context, target MsiexecOption, opts ...MsiexecOpt
 	err = cmd.Run(ctx)
 	if err != nil {
 		err = fmt.Errorf("failed to remove product: %w", err)
-		var msiErr *MsiexecError
-		if errors.As(err, &msiErr) {
+		if msiErr, ok := errors.AsType[*MsiexecError](err); ok {
 			err = fmt.Errorf("%w\n%s", err, msiErr.ProcessedLog)
 		}
 		return err

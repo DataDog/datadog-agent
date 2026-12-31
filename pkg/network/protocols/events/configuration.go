@@ -96,18 +96,16 @@ func configureManager(proto string, m *manager.Manager, useRingBuffer bool, data
 func setupPerfMap(proto string, m *manager.Manager, mapName string, dataChannelSize, perfEventBufferSize int) {
 	handler := ddebpf.NewPerfHandler(dataChannelSize)
 	m.PerfMaps = append(m.PerfMaps, &manager.PerfMap{
-		Map: manager.Map{Name: mapName},
-		PerfMapOptions: manager.PerfMapOptions{
-			PerfRingBufferSize: perfEventBufferSize,
+		Name:               mapName,
+		PerfRingBufferSize: perfEventBufferSize,
 
-			// Our events are already batched on the kernel side, so it's
-			// desirable to have Watermark set to 1
-			Watermark: 1,
+		// Our events are already batched on the kernel side, so it's
+		// desirable to have Watermark set to 1
+		Watermark: 1,
 
-			RecordHandler: handler.RecordHandler,
-			LostHandler:   handler.LostHandler,
-			RecordGetter:  handler.RecordGetter,
-		},
+		RecordHandler: handler.RecordHandler,
+		LostHandler:   handler.LostHandler,
+		RecordGetter:  handler.RecordGetter,
 	})
 
 	// Appends to `m.InstructionPatchers`, which is manager state: must only
@@ -119,11 +117,9 @@ func setupPerfMap(proto string, m *manager.Manager, mapName string, dataChannelS
 func setupPerfRing(proto string, m *manager.Manager, mapName string, dataChannelSize int) {
 	handler := ddebpf.NewRingBufferHandler(dataChannelSize)
 	m.RingBuffers = append(m.RingBuffers, &manager.RingBuffer{
-		Map: manager.Map{Name: mapName},
-		RingBufferOptions: manager.RingBufferOptions{
-			RecordHandler: handler.RecordHandler,
-			RecordGetter:  handler.RecordGetter,
-		},
+		Name:          mapName,
+		RecordHandler: handler.RecordHandler,
+		RecordGetter:  handler.RecordGetter,
 	})
 	setHandler(proto, handler)
 }

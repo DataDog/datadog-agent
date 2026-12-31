@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -205,10 +206,7 @@ func (api *API) EvtNext(
 		}
 
 		// Calculate start position for this batch
-		start := int(sub.nextEvent) - int(EventsSize)
-		if start < 0 {
-			start = 0
-		}
+		start := max(int(sub.nextEvent)-int(EventsSize), 0)
 		end := int(sub.nextEvent)
 
 		// Get events in reverse order
@@ -216,9 +214,9 @@ func (api *API) EvtNext(
 		eventHandles := make([]evtapi.EventRecordHandle, 0, len(events))
 
 		// Add events in reverse order (newest first)
-		for i := len(events) - 1; i >= 0; i-- {
-			api.addEventRecord(events[i])
-			eventHandles = append(eventHandles, events[i].handle)
+		for _, event := range slices.Backward(events) {
+			api.addEventRecord(event)
+			eventHandles = append(eventHandles, event.handle)
 		}
 
 		// Update position
@@ -234,10 +232,7 @@ func (api *API) EvtNext(
 	}
 
 	// get next events from log
-	end := sub.nextEvent + EventsSize
-	if end > uint(len(eventLog.events)) {
-		end = uint(len(eventLog.events))
-	}
+	end := min(sub.nextEvent+EventsSize, uint(len(eventLog.events)))
 	events := eventLog.events[sub.nextEvent:end]
 	eventHandles := make([]evtapi.EventRecordHandle, len(events))
 	for i, e := range events {

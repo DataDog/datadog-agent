@@ -323,9 +323,8 @@ func (c *Check) initSession() error {
 
 func (c *Check) getProfilesDir() (string, error) {
 	root := c.ConfigSource()
-	if strings.HasPrefix(root, "file:") {
-		root = strings.TrimPrefix(root, "file:")
-		root = filepath.Dir(root)
+	if filePath, ok := strings.CutPrefix(root, "file:"); ok {
+		root = filepath.Dir(filePath)
 	} else {
 		root = c.agentConfig.GetString("confd_path")
 		if root == "" {

@@ -131,9 +131,7 @@ func NewBatchConsumer[V any](proto string, ebpf *manager.Manager, callback func(
 
 // Start consumption of eBPF events
 func (c *BatchConsumer[V]) Start() {
-	c.eventLoopWG.Add(1)
-	go func() {
-		defer c.eventLoopWG.Done()
+	c.eventLoopWG.Go(func() {
 		dataChannel := c.handler.DataChannel()
 		lostChannel := c.handler.LostChannel()
 		for {
@@ -176,7 +174,7 @@ func (c *BatchConsumer[V]) Start() {
 				close(done)
 			}
 		}
-	}()
+	})
 }
 
 // Sync userpace with kernelspace by fetching all buffered data on eBPF
@@ -268,5 +266,5 @@ func batchFromEventData(data []byte) (*Batch, error) {
 
 func pointerToElement[V any](b *Batch, elementIdx int) *V {
 	offset := elementIdx * int(b.Event_size)
-	return (*V)(unsafe.Pointer(uintptr(unsafe.Pointer(&b.Data[0])) + uintptr(offset)))
+	return (*V)(unsafe.Add(unsafe.Pointer(&b.Data[0]), offset))
 }

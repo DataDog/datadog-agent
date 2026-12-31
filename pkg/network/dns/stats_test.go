@@ -110,7 +110,7 @@ func BenchmarkStats(b *testing.B) {
 	key := getSampleDNSKey()
 
 	var packets []dnsPacketInfo
-	for j := 0; j < maxStateMapSize*2; j++ {
+	for j := range maxStateMapSize * 2 {
 		qPkt := dnsPacketInfo{pktType: query, key: key}
 		qPkt.transactionID = uint16(j)
 		packets = append(packets, qPkt)
@@ -124,7 +124,7 @@ func BenchmarkStats(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				sk := newDNSStatkeeper(1000*time.Second, 10000)
-				for j := 0; j < numPackets; j++ {
+				for j := range numPackets {
 					sk.ProcessPacketInfo(packets[j], ts)
 				}
 			}

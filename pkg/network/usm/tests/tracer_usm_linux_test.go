@@ -473,7 +473,6 @@ func (s *USMSuite) TestTLSClassification() {
 	}
 	tests := make([]tlsTest, 0)
 	for _, scenario := range []uint16{tls.VersionTLS10, tls.VersionTLS11, tls.VersionTLS12, tls.VersionTLS13} {
-		scenario := scenario
 		tests = append(tests, tlsTest{
 			name: strings.Replace(tls.VersionName(scenario), " ", "-", 1) + "_docker",
 			postTracerSetup: func(t *testing.T) {
@@ -2768,7 +2767,7 @@ func testRedisSketches(t *testing.T, tr *tracer.Tracer) {
 
 	timedContext2, cancel2 := context.WithTimeout(t.Context(), defaultTimeout)
 	defer cancel2()
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		res := client.Get(timedContext2, keyName)
 		val, err := res.Result()
 		require.NoError(t, err)

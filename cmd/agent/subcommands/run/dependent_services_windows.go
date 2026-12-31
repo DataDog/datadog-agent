@@ -207,11 +207,9 @@ var dependentServicesStartup sync.WaitGroup
 // background because the agent may still be in service start pending, where the SCM calls
 // below would block or fail.
 func startDependentServicesAsync(coreConf model.Reader, sysprobeConf model.Reader) {
-	dependentServicesStartup.Add(1)
-	go func() {
-		defer dependentServicesStartup.Done()
+	dependentServicesStartup.Go(func() {
 		startDependentServices(coreConf, sysprobeConf)
-	}()
+	})
 }
 
 func startDependentServices(coreConf model.Reader, sysprobeConf model.Reader) {

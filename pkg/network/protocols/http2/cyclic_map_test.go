@@ -23,11 +23,11 @@ func TestCyclicMap(t *testing.T) {
 
 	c := NewCyclicMap[int, int](capacity, nil)
 	// Add elements until the list is full
-	for i := 0; i < capacity; i++ {
+	for i := range capacity {
 		c.Add(i, i)
 	}
 	// We should have the first 10 elements in the list
-	for i := 0; i < capacity; i++ {
+	for i := range capacity {
 		require.Equal(t, i, c.list[i])
 	}
 	// Now add more elements, and exceed the capacity. The first elements should be evicted
@@ -55,7 +55,7 @@ func TestCyclicMapEviction(t *testing.T) {
 
 	c := NewCyclicMap[int, int](capacity, onEvict)
 	// Add elements until the list is full
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		c.Add(i, i)
 	}
 	require.Equal(t, capacity, c.Len())
@@ -65,7 +65,7 @@ func TestCyclicMapEviction(t *testing.T) {
 		require.Equal(t, i, c.values[i])
 	}
 
-	for i := 0; i < iterations-capacity; i++ {
+	for i := range iterations - capacity {
 		require.Equal(t, i, evictedList[i])
 	}
 }
@@ -75,7 +75,7 @@ func TestCyclicMapCheckLength(t *testing.T) {
 
 	c := NewCyclicMap[int, int](capacity, nil)
 	// Add elements until the list is full
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		c.Add(i, i)
 		if i < capacity {
 			require.Equal(t, i+1, c.Len())
@@ -91,11 +91,11 @@ func TestCyclicMapRemoveOldest(t *testing.T) {
 
 	c := NewCyclicMap[int, int](capacity, nil)
 	// Add elements until the list is full
-	for i := 0; i < capacity; i++ {
+	for i := range capacity {
 		c.Add(i, i)
 	}
 
-	for i := 0; i < capacity; i++ {
+	for i := range capacity {
 		c.RemoveOldest()
 		require.Equal(t, capacity-1-i, c.Len())
 		_, ok := c.values[i]
@@ -108,11 +108,11 @@ func TestCyclicMapPop(t *testing.T) {
 
 	c := NewCyclicMap[int, int](capacity, nil)
 	// Add elements until the list is full
-	for i := 0; i < capacity; i++ {
+	for i := range capacity {
 		c.Add(i, i)
 	}
 
-	for i := 0; i < capacity; i++ {
+	for i := range capacity {
 		v, ok := c.Pop(i)
 		require.True(t, ok)
 		require.Equal(t, i, v)

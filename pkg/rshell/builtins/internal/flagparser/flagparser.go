@@ -257,8 +257,8 @@ func extractFlagDescriptor(msg string) (string, bool) {
 // (rare; e.g. df's hidden `-k`) the descriptor is just `-X` and we
 // return it unchanged.
 func longFlagName(descriptor string) string {
-	if i := strings.LastIndex(descriptor, ", "); i >= 0 {
-		return descriptor[i+2:]
+	if _, longName, ok := strings.CutLast(descriptor, ", "); ok {
+		return longName
 	}
 	return descriptor
 }

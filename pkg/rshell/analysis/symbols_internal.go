@@ -78,6 +78,7 @@ var internalPerPackageSymbols = map[string][]string{
 		"strings.Fields",                        // 🟢 splits a string on whitespace; pure function, no I/O.
 		"strings.HasPrefix",                     // 🟢 checks string prefix; pure function, no I/O.
 		"strings.Index",                         // 🟢 finds first occurrence of a substring; pure function, no I/O.
+		"strings.CutLast",                       // 🟢 splits /proc/<pid>/stat after the closing ')' of comm; no I/O.
 		"strings.LastIndex",                     // 🟢 finds last occurrence of a substring; pure function, no I/O.
 		"strings.TrimSpace",                     // 🟢 removes leading/trailing whitespace; pure function, no I/O.
 		"syscall.Getsid",                        // 🟠 returns the session ID of a process; read-only syscall, no write/exec.
@@ -213,7 +214,7 @@ var internalPerPackageSymbols = map[string][]string{
 		"strings.CutPrefix",                      // 🟢 matches pflag error prefixes when rewriting to GNU wording; pure function, no I/O.
 		"strings.HasPrefix",                      // 🟢 matches pflag error prefixes; pure function, no I/O.
 		"strings.HasSuffix",                      // 🟢 matches pflag error suffixes (e.g. "flag does not allow an argument"); pure function, no I/O.
-		"strings.LastIndex",                      // 🟢 finds the ", " separator in pflag flag descriptors; pure function, no I/O.
+		"strings.CutLast",                        // 🟢 splits a pflag flag descriptor at the last ", " separator; no I/O.
 	},
 	"procnetsocket": {
 		"bufio.NewScanner", // 🟢 line-by-line reading of /proc/net/{tcp,udp,unix}; no write capability.
@@ -350,6 +351,7 @@ var internalPerPackageSymbols = map[string][]string{
 		"encoding/binary.LittleEndian", // 🟢 decodes little-endian MFT record/attribute fields from in-memory buffers; pure value, no I/O.
 		"errors.New",                   // 🟢 creates sentinel parse/volume errors (bad signature, torn write, unsupported layout); pure function, no I/O.
 		"fmt.Errorf",                   // 🟢 error formatting; pure function, no I/O.
+		"maps.Copy",                    // 🟢 copies entries between in-memory bucket maps; no I/O.
 		"math.MaxInt64",                // 🟢 rejects raw NTFS size fields whose high bit is set (would wrap negative on int64 conversion); pure constant, no I/O.
 		"path/filepath.Clean",          // 🟢 normalises the already-absolute scan target / exclude paths; pure function, no I/O.
 		"path/filepath.IsAbs",          // 🟢 rejects relative scan target / exclude paths so the host process cwd is never consulted; pure function, no I/O.
@@ -357,6 +359,7 @@ var internalPerPackageSymbols = map[string][]string{
 		"regexp.Compile",               // 🟢 compiles a --find-regex pattern with the RE2 (linear-time) engine; pure, no I/O.
 		"regexp.Regexp",                // 🟢 compiled-regex type held in a match slot; pure type, no I/O.
 		"slices.Clone",                 // 🟢 copies the $MFT segment list before sorting so the caller's order is untouched; pure, no I/O.
+		"slices.Contains",              // 🟢 checks membership in in-memory index lists; no I/O.
 		"slices.SortFunc",              // 🟢 orders $MFT $DATA segments by VCN before merging them; pure function, no I/O.
 		"sort.Slice",                   // 🟢 orders immediate children, top-N files, and find blocks by size/name; pure function, no I/O.
 		"sort.SliceStable",             // 🟢 stably orders buckets and tree children by size then name; pure function, no I/O.
@@ -497,6 +500,7 @@ var internalAllowedSymbols = []string{
 	"strings.ContainsRune",                   // 🟢 diskstats: fast-path check for backslash before unescape; pure function, no I/O.
 	"strings.Count",                          // 🟢 boundedreplace: counts template markers to size a replacement before building it; pure function, no I/O.
 	"strings.Cut",                            // 🟢 diskstats: splits a string at the first separator; pure function, no I/O.
+	"strings.CutLast",                        // 🟢 flagparser/procinfo: splits a string at its last separator; no I/O.
 	"strings.Fields",                         // 🟢 procinfo/procnetroute/procnetsocket/diskstats: splits a string on whitespace; pure function, no I/O.
 	"strings.Join",                           // 🟢 procnetsocket: reconstructs space-containing Unix socket paths from Fields tokens; pure function, no I/O.
 	"strings.Split",                          // 🟢 procnetsocket: splits address:port fields on ":"; pure function, no I/O.
@@ -609,6 +613,7 @@ var internalAllowedSymbols = []string{
 	"cmp.Compare",           // 🟢 ntfsmft: orders $MFT $DATA segments by VCN; pure function, no I/O.
 	"container/heap.Fix",    // 🟢 ntfsmft: re-establishes a min-heap invariant; pure in-memory.
 	"container/heap.Push",   // 🟢 ntfsmft: pushes onto a top-N min-heap; pure in-memory.
+	"maps.Copy",             // 🟢 ntfsmft: copies entries between in-memory bucket maps; no I/O.
 	"math.MaxInt64",         // 🟢 ntfsmft: rejects raw NTFS size fields whose high bit is set (would wrap negative); pure constant, no I/O.
 	"path/filepath.Clean",   // 🟢 ntfsmft: normalises already-absolute target/exclude paths; pure function, no I/O.
 	"path/filepath.IsAbs",   // 🟢 ntfsmft: rejects relative target/exclude paths so the host process cwd is never consulted; pure function, no I/O.
@@ -616,6 +621,7 @@ var internalAllowedSymbols = []string{
 	"regexp.Compile",        // 🟢 ntfsmft: compiles a --find-regex pattern with the RE2 engine; pure, no I/O.
 	"regexp.Regexp",         // 🟢 ntfsmft: compiled-regex type held in a match slot; pure type, no I/O.
 	"slices.Clone",          // 🟢 ntfsmft: copies the $MFT segment list before sorting, leaving the caller's order intact; pure, no I/O.
+	"slices.Contains",       // 🟢 ntfsmft: checks membership in in-memory index lists; no I/O.
 	"slices.SortFunc",       // 🟢 ntfsmft: orders $MFT $DATA segments by VCN before merging; pure function, no I/O.
 	"sort.Slice",            // 🟢 ntfsmft: orders children/top-N/find results by size/name; pure function, no I/O.
 	"sort.SliceStable",      // 🟢 ntfsmft: stably orders buckets/tree children; pure function, no I/O.

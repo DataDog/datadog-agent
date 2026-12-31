@@ -69,8 +69,8 @@ type testBinary struct {
 
 func parseBinaries(s string) ([]testBinary, error) {
 	var binaries []testBinary
-	parts := strings.Split(s, ",")
-	for _, part := range parts {
+	parts := strings.SplitSeq(s, ",")
+	for part := range parts {
 		parts := strings.Split(part, ":")
 		if len(parts) != 2 {
 			return nil, fmt.Errorf("invalid test binary: %s", part)

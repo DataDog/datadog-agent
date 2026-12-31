@@ -111,10 +111,7 @@ func (olr *OverlappedReader) Read() error {
 	if err := olr.initiateReads(); err != nil {
 		return err
 	}
-	olr.wg.Add(1)
-	go func() {
-		defer olr.wg.Done()
-
+	olr.wg.Go(func() {
 		for {
 			var bytesRead uint32
 			var key uintptr
@@ -160,7 +157,7 @@ func (olr *OverlappedReader) Read() error {
 				olr.cb.OnError(err)
 			}
 		}
-	}()
+	})
 	return nil
 }
 

@@ -377,7 +377,7 @@ func TestAdditionalPathsGlobLinks(t *testing.T) {
 func TestAdditionalPathsTotalCap(t *testing.T) {
 	first := t.TempDir()
 	second := t.TempDir()
-	for i := 0; i < 1500; i++ {
+	for i := range 1500 {
 		writeFile(t, filepath.Join(first, fmt.Sprintf("a%04d.bin", i)))
 		writeFile(t, filepath.Join(second, fmt.Sprintf("b%04d.bin", i)))
 	}
@@ -405,7 +405,7 @@ func TestAdditionalPathsTotalCap(t *testing.T) {
 
 func TestAdditionalPathsCapStopsAtLastEntry(t *testing.T) {
 	first := t.TempDir()
-	for i := 0; i < MaxAdditionalPathEntries; i++ {
+	for i := range MaxAdditionalPathEntries {
 		writeFile(t, filepath.Join(first, fmt.Sprintf("a%04d.bin", i)))
 	}
 	second, err := filepath.EvalSymlinks(t.TempDir())

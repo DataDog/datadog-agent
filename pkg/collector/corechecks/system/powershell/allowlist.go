@@ -180,10 +180,8 @@ func (a *allowlist) validateCmdletUse(cmdlet string, params []parameterEntry) er
 // allowed_values / pattern constraints.
 func (p *allowedParam) validateValue(value string) error {
 	if len(p.AllowedValues) > 0 {
-		for _, v := range p.AllowedValues {
-			if v == value {
-				return nil
-			}
+		if slices.Contains(p.AllowedValues, value) {
+			return nil
 		}
 		return fmt.Errorf("value %q is not in allowed_values", value)
 	}

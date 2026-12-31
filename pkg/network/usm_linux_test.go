@@ -20,12 +20,11 @@ import (
 )
 
 func TestHTTP2Stats(t *testing.T) {
-	c := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	c := ConnectionStats{
 		Source: util.AddressFromString("1.1.1.1"),
 		Dest:   util.AddressFromString("0.0.0.0"),
 		SPort:  1000,
-		DPort:  80,
-	}}
+		DPort:  80}
 
 	getStats := func(path string) map[protocols.ProtocolType]interface{} {
 		key := http.NewKey(c.Source, c.Dest, c.SPort, c.DPort, []byte(path), true, http.MethodGet)
@@ -52,12 +51,11 @@ func TestHTTP2Stats(t *testing.T) {
 }
 
 func TestHTTP2StatsWithMultipleClients(t *testing.T) {
-	c := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	c := ConnectionStats{
 		Source: util.AddressFromString("1.1.1.1"),
 		Dest:   util.AddressFromString("0.0.0.0"),
 		SPort:  1000,
-		DPort:  80,
-	}}
+		DPort:  80}
 
 	getStats := func(path string) map[protocols.ProtocolType]interface{} {
 		http2Stats := make(map[http.Key]*http.RequestStats)
@@ -115,12 +113,11 @@ func TestHTTP2StatsWithMultipleClients(t *testing.T) {
 }
 
 func TestRedisStats(t *testing.T) {
-	c := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	c := ConnectionStats{
 		Source: util.AddressFromString("1.1.1.1"),
 		Dest:   util.AddressFromString("0.0.0.0"),
 		SPort:  1000,
-		DPort:  80,
-	}}
+		DPort:  80}
 
 	key := redis.NewKey(c.Source, c.Dest, c.SPort, c.DPort, redis.GetCommand, "test-key", false)
 
@@ -146,12 +143,11 @@ func TestRedisStats(t *testing.T) {
 }
 
 func TestRedisStatsWithMultipleClients(t *testing.T) {
-	c := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	c := ConnectionStats{
 		Source: util.AddressFromString("1.1.1.1"),
 		Dest:   util.AddressFromString("0.0.0.0"),
 		SPort:  1000,
-		DPort:  80,
-	}}
+		DPort:  80}
 
 	getStats := func(keyName string) map[protocols.ProtocolType]interface{} {
 		redisStats := make(map[redis.Key]*redis.RequestStats)
@@ -213,12 +209,11 @@ func TestRedisStatsWithMultipleClients(t *testing.T) {
 }
 
 func TestKafkaStats(t *testing.T) {
-	c := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	c := ConnectionStats{
 		Source: util.AddressFromString("1.1.1.1"),
 		Dest:   util.AddressFromString("0.0.0.0"),
 		SPort:  1000,
-		DPort:  80,
-	}}
+		DPort:  80}
 
 	key := kafka.NewKey(c.Source, c.Dest, c.SPort, c.DPort, "my-topic", kafka.ProduceAPIKey, 1)
 
@@ -244,12 +239,11 @@ func TestKafkaStats(t *testing.T) {
 }
 
 func TestKafkaStatsWithMultipleClients(t *testing.T) {
-	c := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	c := ConnectionStats{
 		Source: util.AddressFromString("1.1.1.1"),
 		Dest:   util.AddressFromString("0.0.0.0"),
 		SPort:  1000,
-		DPort:  80,
-	}}
+		DPort:  80}
 
 	getStats := func(topicName string) map[protocols.ProtocolType]interface{} {
 		kafkaStats := make(map[kafka.Key]*kafka.RequestStats)

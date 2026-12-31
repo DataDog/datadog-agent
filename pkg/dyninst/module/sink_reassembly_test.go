@@ -367,9 +367,7 @@ func TestEvictOlderThan_ConcurrentWithHandleEvent(t *testing.T) {
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for i := uint64(0); ; i++ {
 			select {
 			case <-done:
@@ -389,18 +387,16 @@ func TestEvictOlderThan_ConcurrentWithHandleEvent(t *testing.T) {
 			}})
 			_ = s.HandleEvent(dispatcher.MakeTestingMessage(ev))
 		}
-	}()
+	})
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < N; i++ {
+	wg.Go(func() {
+		for i := range N {
 			s.EvictOlderThan(uint64(i) * 100)
 		}
-	}()
+	})
 
 	// Let them run briefly.
-	for i := 0; i < N; i++ {
+	for i := range N {
 		s.EvictOlderThan(uint64(i) * 50)
 	}
 	close(done)

@@ -59,9 +59,7 @@ func hasUretprobeSyscallSeccompBug() (bool, error) {
 	m := manager.Manager{
 		Probes: []*manager.Probe{
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: "uretprobe__segfault",
-				},
+				EBPFFuncName:  "uretprobe__segfault",
 				BinaryPath:    pfile.Name(),
 				MatchFuncName: "trigger_uretprobe_syscall",
 			},

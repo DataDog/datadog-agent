@@ -21,6 +21,7 @@ import (
 	"net/netip"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -174,7 +175,7 @@ func (s *TracerSuite) TestTCPSendAndReceive() {
 
 	// Connect to server 10 times
 	wg := new(errgroup.Group)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		wg.Go(func() error {
 			// Write clientMessageSize to server, and read response
 			if _, err := c.Write(genPayload(clientMessageSize)); err != nil {
@@ -629,10 +630,8 @@ func (s *TracerSuite) TestLocalDNSCollectionEnabled() {
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		connections, cleanup := getConnections(collect, tr)
 		defer cleanup()
-		for _, c := range connections.Conns {
-			if isLocalDNS(c) {
-				return
-			}
+		if slices.ContainsFunc(connections.Conns, isLocalDNS) {
+			return
 		}
 
 		require.Fail(collect, "could not find connection")
@@ -728,57 +727,49 @@ func (s *TracerSuite) TestShouldExcludeEmptyStatsConnection() {
 func TestSkipConnectionDNS(t *testing.T) {
 	t.Run("CollectLocalDNS disabled", func(t *testing.T) {
 		tr := &Tracer{config: &config.Config{CollectLocalDNS: false, DNSMonitoringPortList: []int{53}}}
-		assert.True(t, tr.shouldSkipConnection(&network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+		assert.True(t, tr.shouldSkipConnection(&network.ConnectionStats{
 			Source: util.AddressFromString("10.0.0.1"),
 			Dest:   util.AddressFromString("127.0.0.1"),
-			SPort:  1000, DPort: 53,
-		}}))
+			SPort:  1000, DPort: 53}))
 
-		assert.False(t, tr.shouldSkipConnection(&network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+		assert.False(t, tr.shouldSkipConnection(&network.ConnectionStats{
 			Source: util.AddressFromString("10.0.0.1"),
 			Dest:   util.AddressFromString("127.0.0.1"),
-			SPort:  1000, DPort: 8080,
-		}}))
+			SPort:  1000, DPort: 8080}))
 
-		assert.True(t, tr.shouldSkipConnection(&network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+		assert.True(t, tr.shouldSkipConnection(&network.ConnectionStats{
 			Source: util.AddressFromString("::3f::45"),
 			Dest:   util.AddressFromString("::1"),
-			SPort:  53, DPort: 1000,
-		}}))
+			SPort:  53, DPort: 1000}))
 
-		assert.True(t, tr.shouldSkipConnection(&network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+		assert.True(t, tr.shouldSkipConnection(&network.ConnectionStats{
 			Source: util.AddressFromString("::3f::45"),
 			Dest:   util.AddressFromString("::1"),
-			SPort:  53, DPort: 1000,
-		}}))
+			SPort:  53, DPort: 1000}))
 	})
 
 	t.Run("CollectLocalDNS disabled", func(t *testing.T) {
 		tr := &Tracer{config: &config.Config{CollectLocalDNS: true, DNSMonitoringPortList: []int{53}}}
 
-		assert.False(t, tr.shouldSkipConnection(&network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+		assert.False(t, tr.shouldSkipConnection(&network.ConnectionStats{
 			Source: util.AddressFromString("10.0.0.1"),
 			Dest:   util.AddressFromString("127.0.0.1"),
-			SPort:  1000, DPort: 53,
-		}}))
+			SPort:  1000, DPort: 53}))
 
-		assert.False(t, tr.shouldSkipConnection(&network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+		assert.False(t, tr.shouldSkipConnection(&network.ConnectionStats{
 			Source: util.AddressFromString("10.0.0.1"),
 			Dest:   util.AddressFromString("127.0.0.1"),
-			SPort:  1000, DPort: 8080,
-		}}))
+			SPort:  1000, DPort: 8080}))
 
-		assert.False(t, tr.shouldSkipConnection(&network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+		assert.False(t, tr.shouldSkipConnection(&network.ConnectionStats{
 			Source: util.AddressFromString("::3f::45"),
 			Dest:   util.AddressFromString("::1"),
-			SPort:  53, DPort: 1000,
-		}}))
+			SPort:  53, DPort: 1000}))
 
-		assert.False(t, tr.shouldSkipConnection(&network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+		assert.False(t, tr.shouldSkipConnection(&network.ConnectionStats{
 			Source: util.AddressFromString("::3f::45"),
 			Dest:   util.AddressFromString("::1"),
-			SPort:  53, DPort: 1000,
-		}}))
+			SPort:  53, DPort: 1000}))
 	})
 }
 

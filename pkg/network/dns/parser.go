@@ -297,7 +297,7 @@ func getDefaultRecordedQueryTypes() map[layers.DNSType]struct{} {
 // inplaceASCIILower is an optimized, replace inplace version of bytes.ToLower
 // for byte slices knowing they only contain ASCII characters.
 func inplaceASCIILower(s []byte) {
-	for i := 0; i < len(s); i++ {
+	for i := range s {
 		c := s[i]
 		if 'A' <= c && c <= 'Z' {
 			c += 'a' - 'A'

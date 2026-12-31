@@ -48,7 +48,7 @@ func TestProcessRedisTransactions(t *testing.T) {
 	const numOfKeys = 10
 	keyPrefix := "test-key"
 	numIterationsPerErr := 2
-	for i := 0; i < numOfKeys; i++ {
+	for i := range numOfKeys {
 		keyName := keyPrefix + strconv.Itoa(i)
 
 		for j := 0; j < 2*numIterationsPerErr; j++ {

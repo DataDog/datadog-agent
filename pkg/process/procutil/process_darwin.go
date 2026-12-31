@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -197,8 +198,8 @@ func allProcesses() (map[int32]*Process, error) {
 
 // bytesToString converts a null-terminated byte slice to a string
 func bytesToString(orig []byte) string {
-	if index := bytes.IndexByte(orig, 0); index != -1 {
-		return string(orig[:index])
+	if before, _, ok := bytes.Cut(orig, []byte{0}); ok {
+		return string(before)
 	}
 	return string(orig)
 }
@@ -228,7 +229,7 @@ func callPs(arg string, pid int32, threadOption bool) ([][]string, error) {
 	var ret [][]string
 	for _, l := range lines[1:] {
 		var lr []string
-		for _, r := range strings.Split(l, " ") {
+		for r := range strings.SplitSeq(l, " ") {
 			if r == "" {
 				continue
 			}
@@ -292,8 +293,8 @@ func makeTimeStat(strUtime, strStime string) (float64, float64, error) {
 func formatElapsedTime(etime string) (int64, error) {
 	elapsedSegments := strings.Split(strings.Replace(etime, "-", ":", 1), ":")
 	var elapsedDurations []time.Duration
-	for i := len(elapsedSegments) - 1; i >= 0; i-- {
-		p, err := strconv.ParseInt(elapsedSegments[i], 10, 0)
+	for _, elapsedSegment := range slices.Backward(elapsedSegments) {
+		p, err := strconv.ParseInt(elapsedSegment, 10, 0)
 		if err != nil {
 			return 0, err
 		}

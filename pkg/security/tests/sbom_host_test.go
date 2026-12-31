@@ -339,12 +339,12 @@ func dpkgOwners(path string) (map[string]bool, error) {
 	out, _ := cmd.Output()
 
 	owners := make(map[string]bool)
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		names, _, ok := strings.Cut(line, ": ")
 		if !ok {
 			continue
 		}
-		for _, name := range strings.Split(names, ", ") {
+		for name := range strings.SplitSeq(names, ", ") {
 			// A diversion line, such as "diversion by dash from: /bin/sh",
 			// holds words in place of package names.
 			if strings.Contains(name, " ") {
@@ -355,7 +355,7 @@ func dpkgOwners(path string) (map[string]bool, error) {
 			if err != nil {
 				return nil, fmt.Errorf("dpkg-query -W %s: %w", name, err)
 			}
-			for _, version := range strings.Fields(string(versions)) {
+			for version := range strings.FieldsSeq(string(versions)) {
 				owners[name+"@"+version] = true
 			}
 		}
@@ -388,7 +388,7 @@ func rpmOwners(path string) (map[string]bool, error) {
 	}
 
 	owners := make(map[string]bool)
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 4 {
 			return nil, fmt.Errorf("rpm -qf %s printed %q", path, line)

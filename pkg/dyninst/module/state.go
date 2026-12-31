@@ -61,15 +61,13 @@ func (ps *processStore) ensureExists(update *process.Config) procRuntimeID {
 	proc, ok := ps.processes[update.ProcessID]
 	if !ok {
 		proc = &processState{
-			procRuntimeID: procRuntimeID{
-				ID:           update.ProcessID,
-				runtimeID:    update.RuntimeID,
-				service:      update.Service,
-				version:      update.Version,
-				environment:  update.Environment,
-				processTags:  update.ProcessTags,
-				discoveredAt: update.DiscoveredAt,
-			},
+			ID:            update.ProcessID,
+			runtimeID:     update.RuntimeID,
+			service:       update.Service,
+			version:       update.Version,
+			environment:   update.Environment,
+			processTags:   update.ProcessTags,
+			discoveredAt:  update.DiscoveredAt,
 			executable:    update.Executable,
 			gitInfo:       update.GitInfo,
 			containerInfo: update.Container,

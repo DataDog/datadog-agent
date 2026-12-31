@@ -167,7 +167,7 @@ func (n Name) data(off int) (*byte, bool) {
 	if n.bytes == nil || off < 0 || off >= int(n.cap) {
 		return nil, false
 	}
-	addr := unsafe.Pointer(uintptr(unsafe.Pointer(n.bytes)) + uintptr(off))
+	addr := unsafe.Add(unsafe.Pointer(n.bytes), off)
 	return (*byte)(addr), true
 }
 

@@ -103,8 +103,8 @@ func parseSysExtDatabase(path string) ([]sysExtDBEntry, error) {
 						// Parse the "relative" field which contains the file:// URL
 						if currentKey == "relative" {
 							// Convert file:// URL to path
-							if strings.HasPrefix(value, "file://") {
-								currentEntry.StagedBundlePath = strings.TrimPrefix(value, "file://")
+							if bundlePath, ok := strings.CutPrefix(value, "file://"); ok {
+								currentEntry.StagedBundlePath = bundlePath
 								// Remove trailing slash if present
 								currentEntry.StagedBundlePath = strings.TrimSuffix(currentEntry.StagedBundlePath, "/")
 							}

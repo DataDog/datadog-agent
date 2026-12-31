@@ -217,7 +217,7 @@ func newDockerCmdWrapper(t testing.TB, mountSrc, mountDest string, kind string, 
 		return nil, fmt.Errorf("%w, cmd output:\n%s", err, string(output))
 	}
 
-	for _, line := range strings.Split(strings.ToLower(string(output)), "\n") {
+	for line := range strings.SplitSeq(strings.ToLower(string(output)), "\n") {
 		splited := strings.SplitN(line, ":", 2)
 		if splited[0] == "client" && len(splited) > 1 {
 			if client := strings.TrimSpace(splited[1]); client != "" && !strings.Contains(client, runtimeCommand) {

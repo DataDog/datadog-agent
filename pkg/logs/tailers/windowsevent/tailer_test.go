@@ -499,7 +499,7 @@ func BenchmarkReadEvents(b *testing.B) {
 					require.NoError(b, err)
 					b.StartTimer()
 
-					for i := uint(0); i < numEvents; i++ {
+					for range numEvents {
 						msg := <-msgChan
 						require.NotEmpty(b, msg.GetContent(), "Message must not be empty")
 						totalEvents++

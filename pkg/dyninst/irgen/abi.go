@@ -546,7 +546,7 @@ func (r *registerState) allocIntN(n, max int) ([]int, bool) {
 		return nil, false
 	}
 	regs := make([]int, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		regs[i] = r.intReg + i
 	}
 	r.intReg += n
@@ -569,7 +569,7 @@ func (r *registerState) allocFPN(n, max int) ([]int, bool) {
 		return nil, false
 	}
 	regs := make([]int, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		regs[i] = r.fpReg + i
 	}
 	r.fpReg += n

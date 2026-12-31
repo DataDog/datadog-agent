@@ -102,7 +102,7 @@ func BenchmarkBuffer_EvictOlderThan_Noop(b *testing.B) {
 			buf := newTestBuffer()
 			msg := newReusableMessage(64)
 			// Seed the tree with `size` in-flight invocations.
-			for i := 0; i < size; i++ {
+			for i := range size {
 				_, _ = buf.AddFragment(benchKey(i), msg, Entry, 0, false, true)
 			}
 			b.ReportAllocs()
@@ -131,7 +131,7 @@ func BenchmarkBuffer_BudgetEviction(b *testing.B) {
 			buf := NewBuffer(budget)
 			msg := newReusableMessage(perFrag)
 			// Seed to capacity with entries we'll cycle through.
-			for i := 0; i < size; i++ {
+			for i := range size {
 				_, _ = buf.AddFragment(benchKey(i), msg, Entry, 0, false, true)
 			}
 			b.ReportAllocs()

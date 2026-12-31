@@ -432,11 +432,11 @@ func procStartTime(btime, startTicks int64, parseErr error) (time.Time, bool) {
 // parseSID extracts the session ID (field 6 after comm) from /proc/pid/stat data.
 func parseSID(data []byte) int {
 	s := strings.TrimSpace(string(data))
-	closeParen := strings.LastIndex(s, ")")
-	if closeParen < 0 {
+	_, fieldsAfterComm, ok := strings.CutLast(s, ")")
+	if !ok {
 		return 0
 	}
-	rest := strings.Fields(s[closeParen+1:])
+	rest := strings.Fields(fieldsAfterComm)
 	// rest[3] = session
 	if len(rest) >= 4 {
 		sid, _ := strconv.Atoi(rest[3])

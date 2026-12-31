@@ -191,7 +191,7 @@ func resolveSizeFallback(
 		// maxTypeUnwrapDepth as a defense against malformed DWARF cycles
 		// (matching the runtime walk in symdb.go).
 		cur := i
-		for step := 0; step < maxTypeUnwrapDepth; step++ {
+		for range maxTypeUnwrapDepth {
 			next := pending[cur].inner
 			if next == 0 {
 				return 0
@@ -456,7 +456,7 @@ func resolveOnDiskSizes(entries []onDiskTypeInfoByOffsetEntry, addressSize int64
 			entries[i].size = int32(addressSize)
 		case dwarf.TagTypedef:
 			cur := i
-			for step := 0; step < maxTypeUnwrapDepth; step++ {
+			for range maxTypeUnwrapDepth {
 				next := entries[cur].inner
 				if next == 0 {
 					break

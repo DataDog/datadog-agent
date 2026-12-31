@@ -306,7 +306,7 @@ func (s *tlsSuite) TestOpenSSLVersions() {
 
 	client, requestFn := simpleGetRequestsGenerator(t, addressOfHTTPPythonServer)
 	var requests []*nethttp.Request
-	for i := 0; i < numberOfRequests; i++ {
+	for range numberOfRequests {
 		requests = append(requests, requestFn())
 	}
 
@@ -367,7 +367,7 @@ func (s *tlsSuite) TestOpenSSLVersionsSlowStart() {
 	client, requestFn := simpleGetRequestsGenerator(t, addressOfHTTPPythonServer)
 	// Send a couple of requests we won't capture.
 	var missedRequests []*nethttp.Request
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		missedRequests = append(missedRequests, requestFn())
 	}
 
@@ -376,12 +376,12 @@ func (s *tlsSuite) TestOpenSSLVersionsSlowStart() {
 	utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, UsmTLSAttacherName, cmd.Process.Pid, utils.ManualTracingFallbackEnabled)
 
 	// Send a warmup batch of requests to trigger the fallback behavior
-	for i := 0; i < numberOfRequests; i++ {
+	for range numberOfRequests {
 		requestFn()
 	}
 
 	var requests []*nethttp.Request
-	for i := 0; i < numberOfRequests; i++ {
+	for range numberOfRequests {
 		requests = append(requests, requestFn())
 	}
 
@@ -642,7 +642,7 @@ func TestOldConnectionRegression(t *testing.T) {
 		// in which the `protocol_stack` object is deleted before the
 		// termination code runs. By issuing a multiple requests on the same socket
 		// we force the previous ones to be flushed.
-		for i := 0; i < 10; i++ {
+		for range 10 {
 			conn.Write([]byte(requestBody))
 			_, err := reader.ReadBytes('$')
 			if err != nil {
@@ -699,7 +699,7 @@ func TestLimitListenerRegression(t *testing.T) {
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, os.Getpid(), utils.ManualTracingFallbackEnabled)
 
 		// Issue multiple HTTP requests
-		for i := 0; i < 10; i++ {
+		for range 10 {
 			cmd := exec.Command("curl", "-k", "--http1.1", fmt.Sprintf("https://%s%s", serverAddr, httpPath))
 			err := cmd.Run()
 			assert.NoError(t, err)
@@ -854,7 +854,7 @@ func testHTTPGoTLSCaptureNewProcess(t *testing.T, cfg *config.Config, isHTTP2 bo
 
 	// This maps will keep track of whether the tracer saw this request already or not
 	reqs := make(requestsMap)
-	for i := 0; i < expectedOccurrences; i++ {
+	for i := range expectedOccurrences {
 		req, err := nethttp.NewRequest(nethttp.MethodGet, fmt.Sprintf("https://%s/%d/request-%d", serverAddr, nethttp.StatusOK, i), nil)
 		require.NoError(t, err)
 		reqs[req] = false
@@ -893,7 +893,7 @@ func testHTTPGoTLSCaptureAlreadyRunning(t *testing.T, cfg *config.Config, isHTTP
 
 	// This maps will keep track of whether the tracer saw this request already or not
 	reqs := make(requestsMap)
-	for i := 0; i < expectedOccurrences; i++ {
+	for i := range expectedOccurrences {
 		req, err := nethttp.NewRequest(nethttp.MethodGet, fmt.Sprintf("https://%s/%d/request-%d", serverAddr, nethttp.StatusOK, i), nil)
 		require.NoError(t, err)
 		reqs[req] = false
@@ -926,7 +926,7 @@ func testHTTPSGoTLSCaptureNewProcessContainer(t *testing.T, cfg *config.Config) 
 
 	require.NoError(t, gotlstestutil.RunServer(t, serverPort))
 	reqs := make(requestsMap)
-	for i := 0; i < expectedOccurrences; i++ {
+	for i := range expectedOccurrences {
 		resp, err := client.Get(fmt.Sprintf("https://localhost:%s/status/%d", serverPort, 200+i))
 		require.NoError(t, err)
 		resp.Body.Close()
@@ -959,7 +959,7 @@ func testHTTPSGoTLSCaptureAlreadyRunningContainer(t *testing.T, cfg *config.Conf
 	usmMonitor := setupUSMTLSMonitor(t, cfg)
 
 	reqs := make(requestsMap)
-	for i := 0; i < expectedOccurrences; i++ {
+	for i := range expectedOccurrences {
 		resp, err := client.Get(fmt.Sprintf("https://localhost:%s/status/%d", serverPort, 200+i))
 		require.NoError(t, err)
 		resp.Body.Close()
@@ -1107,7 +1107,7 @@ func testNodeJSSegfaultPrevention(t *testing.T, usmMonitor *Monitor, nodeJSPID u
 	client, requestFn := simpleGetRequestsGenerator(t, "localhost:"+serverPort)
 
 	// Make several requests that would normally trigger uretprobe attachment
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		requestFn()
 		t.Logf("Making HTTPS request %d to trigger potential uretprobe", i+1)
 
@@ -1150,7 +1150,7 @@ func testNodeJSNormalMonitoring(t *testing.T, usmMonitor *Monitor, nodeJSPID uin
 	client, requestFn := simpleGetRequestsGenerator(t, "localhost:"+serverPort)
 
 	var requests []*nethttp.Request
-	for i := 0; i < expectedOccurrences; i++ {
+	for range expectedOccurrences {
 		requests = append(requests, requestFn())
 	}
 
@@ -1198,7 +1198,7 @@ func (s *tlsSuite) TestNodeJSTLSWithLibnode() {
 	client, requestFn := simpleGetRequestsGenerator(t, "localhost:"+serverPort)
 
 	var requests []*nethttp.Request
-	for i := 0; i < expectedOccurrences; i++ {
+	for range expectedOccurrences {
 		requests = append(requests, requestFn())
 	}
 
@@ -1249,7 +1249,7 @@ func testOpenSSLSegfaultBehavior(t *testing.T, usmMonitor *Monitor, pythonPID ui
 	}
 
 	// Make several requests to test for potential segfaults
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		url := fmt.Sprintf("https://localhost:%s/status/200", serverPort)
 		req, err := nethttp.NewRequest("GET", url, nil)
 		require.NoError(t, err)
@@ -1297,7 +1297,7 @@ func testOpenSSLNormalMonitoring(t *testing.T, usmMonitor *Monitor, pythonPID ui
 	client, requestFn := simpleGetRequestsGenerator(t, "localhost:"+serverPort)
 
 	var requests []*nethttp.Request
-	for i := 0; i < expectedOccurrences; i++ {
+	for range expectedOccurrences {
 		requests = append(requests, requestFn())
 	}
 

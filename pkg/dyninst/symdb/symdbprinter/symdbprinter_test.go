@@ -32,33 +32,31 @@ func TestSerializeScope_Function(t *testing.T) {
 				InjectibleLines: []symdb.LineRange{
 					{1, 3}, {5, 5},
 				},
-				Scope: symdb.Scope{
-					StartLine: 1,
-					EndLine:   10,
-					Variables: []symdb.Variable{
-						{
-							Name:                "x",
-							TypeName:            "int",
-							FunctionArgument:    true,
-							DeclLine:            1,
-							AvailableLineRanges: []symdb.LineRange{{1, 5}},
-						},
-						{
-							Name:     "y",
-							TypeName: "string",
-							DeclLine: 2,
-							// no AvailableLineRanges
-						},
+				StartLine: 1,
+				EndLine:   10,
+				Variables: []symdb.Variable{
+					{
+						Name:                "x",
+						TypeName:            "int",
+						FunctionArgument:    true,
+						DeclLine:            1,
+						AvailableLineRanges: []symdb.LineRange{{1, 5}},
 					},
-					Scopes: []symdb.Scope{
-						{
-							StartLine: 4, EndLine: 6,
-							Variables: []symdb.Variable{
-								{
-									Name:     "z",
-									TypeName: "bool",
-									DeclLine: 5,
-								},
+					{
+						Name:     "y",
+						TypeName: "string",
+						DeclLine: 2,
+						// no AvailableLineRanges
+					},
+				},
+				Scopes: []symdb.Scope{
+					{
+						StartLine: 4, EndLine: 6,
+						Variables: []symdb.Variable{
+							{
+								Name:     "z",
+								TypeName: "bool",
+								DeclLine: 5,
 							},
 						},
 					},
@@ -94,9 +92,7 @@ func TestSerializeScope_Type(t *testing.T) {
 						Name:          "M",
 						QualifiedName: "main.T.M",
 						File:          "/src/main.go",
-						Scope: symdb.Scope{
-							StartLine: 20, EndLine: 25,
-						},
+						StartLine:     20, EndLine: 25,
 					},
 				},
 			},

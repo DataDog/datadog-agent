@@ -441,8 +441,7 @@ func isRetryableExitCode(err error) bool {
 		return false
 	}
 
-	var exitError exitCodeError
-	if errors.As(err, &exitError) {
+	if exitError, ok := errors.AsType[exitCodeError](err); ok {
 		if exitError.ExitCode() == int(windows.ERROR_INSTALL_ALREADY_RUNNING) {
 			// another MSI is already running, we have to wait for it to finish.
 			return true
@@ -465,8 +464,7 @@ func isSuccessExitCode(err error) bool {
 		return true
 	}
 
-	var exitError exitCodeError
-	if errors.As(err, &exitError) {
+	if exitError, ok := errors.AsType[exitCodeError](err); ok {
 		if exitError.ExitCode() == int(windows.ERROR_SUCCESS_REBOOT_REQUIRED) {
 			// 3010 - success but requires reboot
 			return true
@@ -517,8 +515,7 @@ func (m *Msiexec) Run(ctx context.Context) error {
 				// include the processed log data in the span, but only on error (msiexec failed)
 				// this way we get the error log on each attempt, in case it changes before the final error
 				// is reported by the caller.
-				var msiError *MsiexecError
-				if errors.As(err, &msiError) {
+				if msiError, ok := errors.AsType[*MsiexecError](err); ok {
 					span.SetTag("log", msiError.ProcessedLog)
 					// Check if logfile is empty
 					logFileInfo, logFileStatErr := os.Stat(m.args.logFile)

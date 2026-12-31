@@ -252,7 +252,7 @@ func TestGetAbsoluteCgroupV2ForProcessInsideContainer(t *testing.T) {
 	}
 
 	// Add some sample cgroups to the hierarchy
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		cgroups = append(cgroups, testutil.FakeCgroup{
 			Name: fmt.Sprintf("test-cgroup-%d", i),
 			PIDs: []int{1000 + i},

@@ -37,10 +37,8 @@ func newEBPFProgram(c *config.Config) (*ebpfProgram, error) {
 	mgr := &manager.Manager{
 		Probes: []*manager.Probe{
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probes.SocketDNSFilter,
-					UID:          probeUID,
-				},
+				EBPFFuncName: probes.SocketDNSFilter,
+				UID:          probeUID,
 			},
 		},
 	}
@@ -66,7 +64,7 @@ func (e *ebpfProgram) Init() error {
 			Value: uint64(1),
 		})
 	}
-	for i := 0; i < config.DNSPortsMax; i++ {
+	for i := range config.DNSPortsMax {
 		var val uint64
 		if i < len(ports) {
 			val = uint64(uint16(ports[i]))
@@ -85,10 +83,8 @@ func (e *ebpfProgram) Init() error {
 		RemoveRlimit: true,
 		ActivatedProbes: []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: probes.SocketDNSFilter,
-					UID:          probeUID,
-				},
+				EBPFFuncName: probes.SocketDNSFilter,
+				UID:          probeUID,
 			},
 		},
 		ConstantEditors:           constantEditors,

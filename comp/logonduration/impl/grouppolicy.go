@@ -177,7 +177,7 @@ func (a *gpAccumulator) notePassActivity(activityID windows.GUID, id uint16) {
 		return
 	}
 	// One activity must not pin two scopes, or buildScope emits its bucket under both.
-	for other := gpScope(0); other < gpScopeCount; other++ {
+	for other := range gpScopeCount {
 		if a.passPinned[other] && a.passActivity[other] == activityID {
 			log.Debugf("Logon duration: pass activity %s already belongs to another scope", activityID)
 			return

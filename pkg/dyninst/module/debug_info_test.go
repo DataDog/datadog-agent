@@ -27,22 +27,18 @@ func TestProcessStoreDebugInfoEmpty(t *testing.T) {
 func TestProcessStoreDebugInfo(t *testing.T) {
 	ps := newProcessStore()
 	ps.ensureExists(&process.Config{
-		Info: process.Info{
-			ProcessID:   process.ID{PID: 42},
-			Service:     "svc-a",
-			Version:     "1.0",
-			Environment: "prod",
-			Executable:  process.Executable{Path: "/usr/bin/myapp"},
-		},
-		RuntimeID: "runtime-1",
+		ProcessID:   process.ID{PID: 42},
+		Service:     "svc-a",
+		Version:     "1.0",
+		Environment: "prod",
+		Executable:  process.Executable{Path: "/usr/bin/myapp"},
+		RuntimeID:   "runtime-1",
 	})
 	ps.ensureExists(&process.Config{
-		Info: process.Info{
-			ProcessID:  process.ID{PID: 99},
-			Service:    "svc-b",
-			Executable: process.Executable{Path: "/usr/bin/other"},
-		},
-		RuntimeID: "runtime-2",
+		ProcessID:  process.ID{PID: 99},
+		Service:    "svc-b",
+		Executable: process.Executable{Path: "/usr/bin/other"},
+		RuntimeID:  "runtime-2",
 	})
 
 	entries := ps.debugInfo()

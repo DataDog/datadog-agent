@@ -249,8 +249,7 @@ func getInstallerFromMSI(ctx context.Context, tmpDir string, fipsMode bool) (str
 	err = cmd.Run(ctx)
 	if err != nil {
 		err = fmt.Errorf("failed to extract Datadog Installer from the MSI: %w", err)
-		var msiErr *msi.MsiexecError
-		if errors.As(err, &msiErr) {
+		if msiErr, ok := errors.AsType[*msi.MsiexecError](err); ok {
 			err = fmt.Errorf("%w\n%s", err, msiErr.ProcessedLog)
 		}
 		return "", err

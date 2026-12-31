@@ -216,8 +216,7 @@ func startOOMKillProbe(buf bytecode.AssetReader, collOpts bpflib.CollectionOptio
 
 	coll, err := bpflib.NewCollectionWithOptions(spec, collOpts)
 	if err != nil {
-		var ve *bpflib.VerifierError
-		if errors.As(err, &ve) {
+		if ve, ok := errors.AsType[*bpflib.VerifierError](err); ok {
 			return nil, fmt.Errorf("verifier error loading oom-kill collection: %w\n%+v", err, ve)
 		}
 		return nil, fmt.Errorf("failed to load oom-kill collection: %w", err)
@@ -341,8 +340,8 @@ func (k *Probe) pin() error {
 
 	var pins []string
 	removeAddedPins := func() {
-		for i := len(pins) - 1; i >= 0; i-- {
-			removePin(pins[i])
+		for _, pin := range slices.Backward(pins) {
+			removePin(pin)
 		}
 	}
 

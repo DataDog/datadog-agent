@@ -11,6 +11,7 @@ package eventdatafilter
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	evtapi "github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/api"
 )
@@ -58,10 +59,5 @@ func (f *eventIDFilter) isAllowedEventID(eventID int) bool {
 	if len(f.eventIDs) == 0 {
 		return true
 	}
-	for _, id := range f.eventIDs {
-		if eventID == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(f.eventIDs, eventID)
 }

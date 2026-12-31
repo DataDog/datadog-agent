@@ -5673,9 +5673,8 @@ func TestMultipleProtocolsFlow(t *testing.T) {
 					return
 				}
 				fmt.Printf("[TCP] %s\n", line)
-				if strings.HasPrefix(line, "PID: ") {
-					pidStr := strings.TrimPrefix(line, "PID: ")
-					pid, err := strconv.Atoi(pidStr)
+				if pidText, ok := strings.CutPrefix(line, "PID: "); ok {
+					pid, err := strconv.Atoi(pidText)
 					if err == nil {
 						tcpClientPid <- pid // Synchro on PID
 					}
@@ -5735,9 +5734,8 @@ func TestMultipleProtocolsFlow(t *testing.T) {
 					return
 				}
 				fmt.Printf("[UDP] %s\n", line)
-				if strings.HasPrefix(line, "PID: ") {
-					pidStr := strings.TrimPrefix(line, "PID: ")
-					pid, err := strconv.Atoi(pidStr)
+				if pidText, ok := strings.CutPrefix(line, "PID: "); ok {
+					pid, err := strconv.Atoi(pidText)
 					if err == nil {
 						udpClientPid <- pid // Synchro on PID
 					}

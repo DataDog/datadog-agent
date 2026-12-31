@@ -811,11 +811,10 @@ func resolveTestLineFile(
 }
 
 func testLineProbe(sourceFile string) ir.ProbeDefinition {
-	return &rcjson.SnapshotProbe{LogProbeCommon: rcjson.LogProbeCommon{ProbeCommon: rcjson.ProbeCommon{
+	return &rcjson.SnapshotProbe{
 		ID:    "line_probe",
 		Type:  rcjson.TypeLogProbe.String(),
-		Where: &rcjson.Where{MethodName: "main.f", SourceFile: sourceFile, Lines: []string{"9"}},
-	}}}
+		Where: &rcjson.Where{MethodName: "main.f", SourceFile: sourceFile, Lines: []string{"9"}}}
 }
 
 func TestResolveDeclFiles(t *testing.T) {

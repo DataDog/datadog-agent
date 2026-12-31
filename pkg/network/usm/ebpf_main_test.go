@@ -33,7 +33,7 @@ import (
 func newMap(name string) *manager.Map { return &manager.Map{Name: name} }
 
 func newProbe(name string) *manager.Probe {
-	return &manager.Probe{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: name}}
+	return &manager.Probe{EBPFFuncName: name}
 }
 
 func newTailCall(name string) manager.TailCallRoute {

@@ -271,7 +271,7 @@ func TestGetOversizedDNS(t *testing.T) {
 	addr := util.AddressFromString("192.168.0.1")
 	exp := time.Now().Add(1 * time.Hour)
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		cache.Add(&translation{
 			dns: ToHostname(fmt.Sprintf("%d.host.com", i)),
 			ips: map[util.Address]time.Time{addr: exp},
@@ -307,7 +307,7 @@ func BenchmarkDNSCacheGet(b *testing.B) {
 		addrGen = randomAddressGen()
 	)
 	b.Cleanup(func() { cache.Close() })
-	for i := 0; i < numIPs; i++ {
+	for range numIPs {
 		address := addrGen()
 		added = append(added, address)
 		translation := newTranslation("foo.local")
@@ -347,7 +347,7 @@ func payloadGen(size int, resolveRatio float64, added []util.Address) map[util.A
 		stats   = make(map[util.Address]struct{}, size)
 	)
 
-	for i := 0; i < size; i++ {
+	for range size {
 		if rand.Float64() <= resolveRatio {
 			stats[added[rand.Intn(len(added))]] = struct{}{}
 			continue

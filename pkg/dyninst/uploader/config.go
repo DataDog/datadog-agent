@@ -44,11 +44,9 @@ func defaultConfig() config {
 		client:      http.DefaultClient,
 		sendTimeout: defaultSendTimeout,
 
-		batcherConfig: batcherConfig{
-			maxBatchItems:     defaultMaxBatchItems,
-			maxBatchSizeBytes: defaultMaxBatchSizeBytes,
-			maxBufferDuration: defaultMaxBufferDuration,
-		},
+		maxBatchItems:     defaultMaxBatchItems,
+		maxBatchSizeBytes: defaultMaxBatchSizeBytes,
+		maxBufferDuration: defaultMaxBufferDuration,
 	}
 }
 

@@ -77,21 +77,19 @@ func TestCheckInstanceToYAML(t *testing.T) {
 		TaskID:        "task-1",
 		ScanningRules: []json.RawMessage{json.RawMessage(toYAMLRule)},
 		ScanData: []checkSubTask{{
-			subTask: subTask{
-				SubTaskID: "sub-1",
-				Entity: entity{
-					Platform:             "postgres",
-					DatabaseClusterName:  "cluster",
-					DatabaseInstanceName: "instance",
-					DatabaseHostName:     "db-host",
-					Database:             "app",
-					Schema:               "public",
-					Table:                "users",
-				},
-				Query:          "SELECT * FROM users",
-				TimeoutSeconds: 30,
+			SubTaskID: "sub-1",
+			Entity: entity{
+				Platform:             "postgres",
+				DatabaseClusterName:  "cluster",
+				DatabaseInstanceName: "instance",
+				DatabaseHostName:     "db-host",
+				Database:             "app",
+				Schema:               "public",
+				Table:                "users",
 			},
-			Connection: connection{Host: "db-host", Port: 5432, DBName: "app", Username: "datadog", Password: "secret"},
+			Query:          "SELECT * FROM users",
+			TimeoutSeconds: 30,
+			Connection:     connection{Host: "db-host", Port: 5432, DBName: "app", Username: "datadog", Password: "secret"},
 		}},
 	}
 

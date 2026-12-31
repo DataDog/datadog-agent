@@ -108,16 +108,12 @@ var Spec = &protocols.ProtocolSpec{
 	Probes: []*manager.Probe{
 		{
 			KprobeAttachMethod: manager.AttachKprobeWithPerfEventOpen,
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: netifProbe414,
-				UID:          eventStreamName,
-			},
+			EBPFFuncName:       netifProbe414,
+			UID:                eventStreamName,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: netifProbe,
-				UID:          eventStreamName,
-			},
+			EBPFFuncName: netifProbe,
+			UID:          eventStreamName,
 		},
 	},
 	TailCalls: []manager.TailCallRoute{

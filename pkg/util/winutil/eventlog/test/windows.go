@@ -150,7 +150,7 @@ func (ti *WindowsAPITester) GenerateEvents(channelName string, numEvents uint) e
 	// Use LocalSystem for the SID
 	sid, _ := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
 
-	for i := uint(0); i < numEvents; i++ {
+	for range numEvents {
 		err := ti.eventlogapi.ReportEvent(
 			sourceHandle,
 			windows.EVENTLOG_INFORMATION_TYPE,

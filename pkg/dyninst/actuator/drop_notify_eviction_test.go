@@ -55,7 +55,7 @@ func TestEvictionRule_NoLossEver(t *testing.T) {
 	origNow := nowKtimeNs
 	t.Cleanup(func() { nowKtimeNs = origNow })
 	nowKtimeNs = func() uint64 { return 100_000_000_000 }
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		evaluateDropNotifyEviction(sm, prog)
 	}
 	assert.Empty(t, lp.evictions)

@@ -919,9 +919,8 @@ func TestMultipleProtocols(t *testing.T) {
 				}
 				for scanner.Scan() {
 					line := scanner.Text()
-					if strings.HasPrefix(line, "PID: ") {
-						pidStr := strings.TrimPrefix(line, "PID: ")
-						pid, err := strconv.Atoi(pidStr)
+					if pidText, ok := strings.CutPrefix(line, "PID: "); ok {
+						pid, err := strconv.Atoi(pidText)
 						if err == nil {
 							tcpbindReady <- pid // Synchro on PID
 						}
@@ -980,9 +979,8 @@ func TestMultipleProtocols(t *testing.T) {
 				}
 				for scanner.Scan() {
 					line := scanner.Text()
-					if strings.HasPrefix(line, "PID: ") {
-						pidStr := strings.TrimPrefix(line, "PID: ")
-						pid, err := strconv.Atoi(pidStr)
+					if pidText, ok := strings.CutPrefix(line, "PID: "); ok {
+						pid, err := strconv.Atoi(pidText)
 						if err == nil {
 							udpbindReady <- pid // Synchro on PID
 						}

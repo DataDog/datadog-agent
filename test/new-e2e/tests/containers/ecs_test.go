@@ -1021,8 +1021,8 @@ func supervisorProcs(out string) ([]string, error) {
 	var procs []string
 	started := false
 	ended := false
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
@@ -1058,8 +1058,8 @@ func processCommandName(comm, exe string, args []string) string {
 }
 
 func pathBase(path string) string {
-	if i := strings.LastIndex(path, "/"); i >= 0 {
-		return path[i+1:]
+	if _, base, ok := strings.CutLast(path, "/"); ok {
+		return base
 	}
 	return path
 }

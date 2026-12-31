@@ -11,7 +11,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -583,9 +585,7 @@ func (s *scanState) mapDirsToSizeAccumulators(ctx context.Context) error {
 func (s *scanState) mapDirsToSizeAccumulatorsFast(ctx context.Context) error {
 	s.dirBucket = make(map[uint64]int, len(s.dirParent))
 	s.dirBucket[s.targetIdx] = bucketTarget
-	for idx, b := range s.bucketByIdx {
-		s.dirBucket[idx] = b
-	}
+	maps.Copy(s.dirBucket, s.bucketByIdx)
 	for idx := range s.excludedIdxs {
 		if idx == s.targetIdx {
 			continue
@@ -856,23 +856,11 @@ func (s *scanState) tallyFileFast(idx uint64, e *mftEntry, sz int64) {
 		if !ok || b == bucketOutside {
 			return
 		}
-		seenP := false
-		for _, x := range parents {
-			if x == p {
-				seenP = true
-				break
-			}
-		}
+		seenP := slices.Contains(parents, p)
 		if !seenP {
 			parents = append(parents, p)
 		}
-		seenB := false
-		for _, x := range buckets {
-			if x == b {
-				seenB = true
-				break
-			}
-		}
+		seenB := slices.Contains(buckets, b)
 		if !seenB {
 			buckets = append(buckets, b)
 		}
@@ -920,10 +908,8 @@ func (s *scanState) tallyFileGeneral(idx uint64, e *mftEntry, sz int64) {
 	var seenInline [16]uint64
 	seen := seenInline[:0]
 	addUnique := func(a uint64) bool {
-		for _, x := range seen {
-			if x == a {
-				return false
-			}
+		if slices.Contains(seen, a) {
+			return false
 		}
 		seen = append(seen, a)
 		return true
@@ -936,7 +922,7 @@ func (s *scanState) tallyFileGeneral(idx uint64, e *mftEntry, sz int64) {
 		chain := chainScratch[:0]
 		cur := parentIdx
 		reached := false
-		for steps := 0; steps < 512; steps++ {
+		for range 512 {
 			if _, ex := s.excludedIdxs[cur]; ex {
 				return
 			}
@@ -958,21 +944,12 @@ func (s *scanState) tallyFileGeneral(idx uint64, e *mftEntry, sz int64) {
 		// Track distinct in-scope parents for the MultiParentFiles diagnostic
 		// (a file with two links in the same directory has one distinct parent
 		// and is not multi-parent).
-		seenParent := false
-		for _, x := range inScopeParents {
-			if x == parentIdx {
-				seenParent = true
-				break
-			}
-		}
+		seenParent := slices.Contains(inScopeParents, parentIdx)
 		if !seenParent {
 			inScopeParents = append(inScopeParents, parentIdx)
 		}
 		chainLen := len(chain)
-		start := chainLen - 1 - s.opts.TreeDepth
-		if start < 0 {
-			start = 0
-		}
+		start := max(chainLen-1-s.opts.TreeDepth, 0)
 		for i := start; i < chainLen; i++ {
 			if addUnique(chain[i]) {
 				s.anchorTotals[chain[i]] = saturatingAdd(s.anchorTotals[chain[i]], sz)
@@ -1043,7 +1020,7 @@ func (s *scanState) buildTreeGeneral(ctx context.Context) error {
 		}
 		chain := dirChain[:0]
 		reached := false
-		for steps := 0; steps < 512; steps++ {
+		for range 512 {
 			if _, ex := s.excludedIdxs[cur]; ex {
 				break // under an excluded subtree
 			}
@@ -1062,10 +1039,7 @@ func (s *scanState) buildTreeGeneral(ctx context.Context) error {
 			continue
 		}
 		chainLen := len(chain)
-		start := chainLen - 1 - s.opts.TreeDepth
-		if start < 0 {
-			start = 0
-		}
+		start := max(chainLen-1-s.opts.TreeDepth, 0)
 		for i := start; i < chainLen; i++ {
 			anchorDirs[chain[i]]++
 		}
@@ -1161,10 +1135,8 @@ func (s *scanState) buildTreeFastDepth1(ctx context.Context) error {
 		if s.bucketTotals[i] < s.opts.TreeMinSize {
 			continue
 		}
-		dirs := s.bucketDirs[i] - 1 // exclude the child directory itself
-		if dirs < 0 {
-			dirs = 0
-		}
+		// Exclude the child directory itself.
+		dirs := max(s.bucketDirs[i]-1, 0)
 		root.Children = append(root.Children, &TreeNode{
 			Idx:     c.idx,
 			Depth:   1,
@@ -1446,10 +1418,7 @@ func streamPipelined(
 				if ctx.Err() != nil {
 					return
 				}
-				toRead := int64(chunkBytes)
-				if toRead > rem {
-					toRead = rem
-				}
+				toRead := min(int64(chunkBytes), rem)
 				bi := <-free
 				buf := bufs[bi][:toRead]
 
@@ -1497,7 +1466,7 @@ func streamPipelined(
 		}
 		nRecs := ch.n / recordSize
 		buf := bufs[ch.bufIdx]
-		for i := 0; i < nRecs; i++ {
+		for i := range nRecs {
 			rb := buf[i*recordSize : (i+1)*recordSize]
 			idx := ch.recordIndex + uint64(i)
 			baseRef, perr := parseInto(rb, recordSize, &entry, mode)

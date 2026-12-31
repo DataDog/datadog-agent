@@ -25,8 +25,7 @@ import (
 //     STATUS_FILE_IS_A_DIRECTORY, which Go's runtime maps to the
 //     synthetic syscall.EISDIR value at open time.
 func IsErrIsDirectory(err error) bool {
-	var errno syscall.Errno
-	if errors.As(err, &errno) {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		return errno == syscall.Errno(1) || errno == syscall.EISDIR // ERROR_INVALID_FUNCTION or EISDIR
 	}
 	return false

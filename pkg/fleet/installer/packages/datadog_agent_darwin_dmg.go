@@ -194,7 +194,7 @@ func freeDaemonUID(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("could not list user IDs: %w", err)
 	}
 	used := map[int]bool{}
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 2 {
 			if uid, err := strconv.Atoi(fields[1]); err == nil {
@@ -524,7 +524,7 @@ func apmReceiverPort(conf *os.Root) string {
 	topLevel := regexp.MustCompile(`^[^\s][^:]*:`)
 	apmSection := regexp.MustCompile(`^\s*apm_config:\s*($|#)`)
 	receiverPort := regexp.MustCompile(`^\s*receiver_port:\s*(.*)$`)
-	for _, line := range strings.Split(string(content), "\n") {
+	for line := range strings.SplitSeq(string(content), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
@@ -721,7 +721,7 @@ func writeNativeHostManifest(home string, uid, gid int, manifest []byte) error {
 	defer root.Close()
 
 	dir := ""
-	for _, part := range strings.Split(nativeHostManifestDir, string(filepath.Separator)) {
+	for part := range strings.SplitSeq(nativeHostManifestDir, string(filepath.Separator)) {
 		dir = filepath.Join(dir, part)
 		if err := root.Mkdir(dir, 0o755); err == nil {
 			if err := root.Lchown(dir, uid, gid); err != nil {

@@ -242,7 +242,7 @@ func TestRoutePrefixLengths(t *testing.T) {
 		1: {name: "en0", typ: "ethernet_csmacd", index: 1},
 	}
 	var v6mask [16]byte
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		v6mask[i] = 0xff
 	}
 	routes := routesFromMessages([]route.Message{

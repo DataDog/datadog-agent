@@ -126,14 +126,12 @@ func TestDurationThreshold(t *testing.T) {
 	sendUpdate(process.ProcessesUpdate{
 		Updates: []process.Config{
 			{
-				Info: process.Info{
-					ProcessID:   process.ID{PID: int32(pid)},
-					Executable:  exe,
-					Service:     "drop_tester",
-					ProcessTags: []string{"entrypoint.name:drop_tester"},
-				},
-				RuntimeID: "drop_tester_test",
-				Probes:    slices.Clone(probes),
+				ProcessID:   process.ID{PID: int32(pid)},
+				Executable:  exe,
+				Service:     "drop_tester",
+				ProcessTags: []string{"entrypoint.name:drop_tester"},
+				RuntimeID:   "drop_tester_test",
+				Probes:      slices.Clone(probes),
 			},
 		},
 	})

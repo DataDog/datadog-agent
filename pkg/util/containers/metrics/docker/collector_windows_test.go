@@ -145,9 +145,7 @@ func Test_computeCPULimit(t *testing.T) {
 			name: "Nano CPUs",
 			spec: &container.InspectResponse{
 				HostConfig: &container.HostConfig{
-					Resources: container.Resources{
-						NanoCPUs: 5000000000,
-					},
+					NanoCPUs: 5000000000,
 				},
 			},
 			expectedLimit: 500,
@@ -156,9 +154,7 @@ func Test_computeCPULimit(t *testing.T) {
 			name: "CPU Percent",
 			spec: &container.InspectResponse{
 				HostConfig: &container.HostConfig{
-					Resources: container.Resources{
-						CPUPercent: 50,
-					},
+					CPUPercent: 50,
 				},
 			},
 			expectedLimit: 50 * float64(system.HostCPUCount()),
@@ -167,9 +163,7 @@ func Test_computeCPULimit(t *testing.T) {
 			name: "CPU Count",
 			spec: &container.InspectResponse{
 				HostConfig: &container.HostConfig{
-					Resources: container.Resources{
-						CPUCount: 2,
-					},
+					CPUCount: 2,
 				},
 			},
 			expectedLimit: 200,

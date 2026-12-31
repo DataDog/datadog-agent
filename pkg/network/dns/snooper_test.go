@@ -410,7 +410,7 @@ func TestDNSDeduplicatesPorts(t *testing.T) {
 	// 33 raw entries, but only 2 distinct (53 ×32 + open port ×1). Must succeed
 	// because after deduplication only two slots are needed.
 	ports := make([]int, 0, 33)
-	for i := 0; i < 32; i++ {
+	for range 32 {
 		ports = append(ports, 53)
 	}
 	ports = append(ports, int(port))

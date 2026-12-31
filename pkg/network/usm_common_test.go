@@ -18,12 +18,11 @@ import (
 )
 
 func TestHTTPStats(t *testing.T) {
-	c := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	c := ConnectionStats{
 		Source: util.AddressFromString("1.1.1.1"),
 		Dest:   util.AddressFromString("0.0.0.0"),
 		SPort:  1000,
-		DPort:  80,
-	}}
+		DPort:  80}
 
 	key := http.NewKey(c.Source, c.Dest, c.SPort, c.DPort, []byte("/testpath"), true, http.MethodGet)
 
@@ -46,12 +45,11 @@ func TestHTTPStats(t *testing.T) {
 }
 
 func TestHTTPStatsWithMultipleClients(t *testing.T) {
-	c := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	c := ConnectionStats{
 		Source: util.AddressFromString("1.1.1.1"),
 		Dest:   util.AddressFromString("0.0.0.0"),
 		SPort:  1000,
-		DPort:  80,
-	}}
+		DPort:  80}
 
 	getStats := func(path string) map[protocols.ProtocolType]interface{} {
 		httpStats := make(map[http.Key]*http.RequestStats)

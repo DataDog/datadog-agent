@@ -91,7 +91,7 @@ func getCounterStrings(_ context.Context, fb flaretypes.FlareBuilder) error {
 			clist := winutil.ConvertWindowsStringList(counterlist)
 
 			f := &bytes.Buffer{}
-			for i := 0; i < len(clist); i++ {
+			for i := range clist {
 				f.Write([]byte(clist[i])) //nolint:errcheck
 				f.Write([]byte("\r\n"))   //nolint:errcheck
 			}

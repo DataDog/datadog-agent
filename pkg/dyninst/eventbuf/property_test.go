@@ -263,7 +263,7 @@ func runProperty(seed uint64, numOps int) error {
 		return nil
 	}
 
-	for i := 0; i < numOps; i++ {
+	for i := range numOps {
 		o := genOp(rng, keys, i == numOps-1)
 		trace = append(trace, o)
 
@@ -441,7 +441,7 @@ func TestBuffer_PropertyLongerTraces(t *testing.T) {
 	}
 	iters := 100
 	opsPerIter := 1024
-	for i := 0; i < iters; i++ {
+	for i := range iters {
 		seed := uint64(i)*7 + 13
 		if err := runProperty(seed, opsPerIter); err != nil {
 			t.Fatalf("seed=%d: %v", seed, err)

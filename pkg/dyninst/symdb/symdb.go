@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -73,9 +74,7 @@ func ExtractSymbols(binaryPath string, loader object.Loader, opt ExtractOptions)
 		}
 		if existingPkg, ok := packages[pkg.Name]; ok {
 			existingPkg.Functions = append(existingPkg.Functions, pkg.Functions...)
-			for name, t := range pkg.Types {
-				existingPkg.Types[name] = t
-			}
+			maps.Copy(existingPkg.Types, pkg.Types)
 		} else {
 			packages[pkg.Name] = &pkg.Package
 		}
@@ -481,7 +480,7 @@ func (b *packagesIterator) lookupVariableType(offset dwarf.Offset) (typeInfo, er
 // multiple concrete instantiations.
 func mergeStructFields(existing, incoming []Field) {
 	n := min(len(existing), len(incoming))
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if existing[i].Type == genericFieldType {
 			continue // already marked as generic
 		}
@@ -873,12 +872,10 @@ func buildFunctionFromAbstract(af *abstractFunction) Function {
 		QualifiedName:   af.qualifiedName,
 		File:            af.file,
 		InjectibleLines: af.injectibleLines,
-		Scope: Scope{
-			StartLine: af.startLine,
-			EndLine:   af.endLine,
-			Scopes:    nil,
-			Variables: variables,
-		},
+		StartLine:       af.startLine,
+		EndLine:         af.endLine,
+		Scopes:          nil,
+		Variables:       variables,
 	}
 }
 
@@ -1892,12 +1889,10 @@ func (b *packagesIterator) exploreSubprogram(
 		// string.
 		File:            b.internFileName(fileName),
 		InjectibleLines: lineRanges,
-		Scope: Scope{
-			StartLine: startLine,
-			EndLine:   endLine,
-			Variables: inner.vars,
-			Scopes:    inner.scopes,
-		},
+		StartLine:       startLine,
+		EndLine:         endLine,
+		Variables:       inner.vars,
+		Scopes:          inner.scopes,
 	}
 
 	// If this function is a method (i.e. it has a receiver), we add it to the

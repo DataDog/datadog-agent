@@ -21,7 +21,6 @@ import (
 	"github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 
-	"github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	"github.com/DataDog/datadog-agent/pkg/network/netlink/testutil"
 	nettestutil "github.com/DataDog/datadog-agent/pkg/network/testutil"
@@ -30,9 +29,7 @@ import (
 func TestConsumerKeepsRunningAfterCircuitBreakerTrip(t *testing.T) {
 	ns := testutil.SetupCrossNsDNAT(t)
 	cfg := &config.Config{
-		Config: ebpf.Config{
-			ProcRoot: "/proc",
-		},
+		ProcRoot:                     "/proc",
 		ConntrackRateLimit:           1,
 		ConntrackRateLimitInterval:   500 * time.Millisecond,
 		EnableRootNetNs:              true,
@@ -72,7 +69,7 @@ func TestConsumerKeepsRunningAfterCircuitBreakerTrip(t *testing.T) {
 	loopTime := 2 * cfg.ConntrackRateLimitInterval
 	loopCount := loopTime.Nanoseconds() / sleepAmt.Nanoseconds()
 
-	for i := int64(0); i < loopCount; i++ {
+	for range loopCount {
 		conn, err := net.Dial("tcp", l.Addr().String())
 		require.NoError(t, err)
 		defer conn.Close()
@@ -101,9 +98,7 @@ func TestConsumerKeepsRunningAfterCircuitBreakerTrip(t *testing.T) {
 // with its socket closed.
 func TestConsumerStopClosesDumpSocket(t *testing.T) {
 	cfg := &config.Config{
-		Config: ebpf.Config{
-			ProcRoot: "/proc",
-		},
+		ProcRoot:                     "/proc",
 		ConntrackRateLimit:           -1,
 		ConntrackRateLimitInterval:   3 * time.Second,
 		EnableRootNetNs:              true,
@@ -153,9 +148,7 @@ func TestConsumerStopClosesDumpSocket(t *testing.T) {
 // blocks waiting for data, and Stop must make it return.
 func TestConsumerStopInterruptsBlockedReceive(t *testing.T) {
 	cfg := &config.Config{
-		Config: ebpf.Config{
-			ProcRoot: "/proc",
-		},
+		ProcRoot:                     "/proc",
 		ConntrackRateLimit:           -1,
 		ConntrackRateLimitInterval:   3 * time.Second,
 		EnableRootNetNs:              true,
@@ -200,9 +193,7 @@ func TestConsumerStopInterruptsBlockedReceive(t *testing.T) {
 // previous context must leave the new dump's socket alone.
 func TestConsumerDumpWatcherDoesNotCloseNextDumpSocket(t *testing.T) {
 	cfg := &config.Config{
-		Config: ebpf.Config{
-			ProcRoot: "/proc",
-		},
+		ProcRoot:                     "/proc",
 		ConntrackRateLimit:           -1,
 		ConntrackRateLimitInterval:   3 * time.Second,
 		EnableRootNetNs:              true,
@@ -250,9 +241,7 @@ func TestConsumerDumpWatcherDoesNotCloseNextDumpSocket(t *testing.T) {
 // running.
 func TestConsumerRunDumpCompletion(t *testing.T) {
 	cfg := &config.Config{
-		Config: ebpf.Config{
-			ProcRoot: "/proc",
-		},
+		ProcRoot:                     "/proc",
 		ConntrackRateLimit:           -1,
 		ConntrackRateLimitInterval:   3 * time.Second,
 		EnableRootNetNs:              true,
@@ -316,9 +305,7 @@ func TestConsumerRunDumpAbortedDuringPeerLookup(t *testing.T) {
 	// injected, so the root netns is not needed either and the process's own
 	// namespace is used, keeping the test runnable without privileges
 	cfg := &config.Config{
-		Config: ebpf.Config{
-			ProcRoot: "/proc",
-		},
+		ProcRoot:                     "/proc",
 		ConntrackRateLimit:           -1,
 		ConntrackRateLimitInterval:   3 * time.Second,
 		EnableRootNetNs:              false,
@@ -371,9 +358,7 @@ func (c *lateCancelContext) Err() error {
 // the dump goroutine has exited once the result is delivered.
 func TestConsumerDumpReportsAborted(t *testing.T) {
 	cfg := &config.Config{
-		Config: ebpf.Config{
-			ProcRoot: "/proc",
-		},
+		ProcRoot:                     "/proc",
 		ConntrackRateLimit:           -1,
 		ConntrackRateLimitInterval:   3 * time.Second,
 		EnableRootNetNs:              true,
@@ -467,9 +452,7 @@ func TestConsumerDumpReportsAborted(t *testing.T) {
 // only closing the socket before the receive guarantees.
 func TestConsumerDumpAbortsDuringSetup(t *testing.T) {
 	cfg := &config.Config{
-		Config: ebpf.Config{
-			ProcRoot: "/proc",
-		},
+		ProcRoot:                     "/proc",
 		ConntrackRateLimit:           -1,
 		ConntrackRateLimitInterval:   3 * time.Second,
 		EnableRootNetNs:              true,

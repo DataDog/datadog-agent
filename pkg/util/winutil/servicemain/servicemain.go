@@ -148,7 +148,7 @@ func patchedIsWindowsService() (bool, error) {
 			return false, err
 		}
 	}
-	for ; ; parentProcess = (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Pointer(uintptr(unsafe.Pointer(parentProcess)) + uintptr(parentProcess.NextEntryOffset))) {
+	for ; ; parentProcess = (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Add(unsafe.Pointer(parentProcess), parentProcess.NextEntryOffset)) {
 		if parentProcess.UniqueProcessID == currentProcess.InheritedFromUniqueProcessId {
 			return strings.EqualFold("services.exe", parentProcess.ImageName.String()), nil
 		}

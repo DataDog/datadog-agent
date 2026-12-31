@@ -618,16 +618,12 @@ func (df *DiskFile) IntoMMap(flags int) (_ SectionData, retErr error) {
 		return nil, fmt.Errorf("failed to generate random hash: %w", err)
 	}
 	key := cacheKey{
-		htlHash: randHash,
-		compressedSectionMetadata: compressedSectionMetadata{
-			name: df.name,
-			compressedFileRange: compressedFileRange{
-				format:             compressionFormatNone,
-				offset:             0,
-				compressedLength:   int64(df.used),
-				uncompressedLength: int64(df.used),
-			},
-		},
+		htlHash:            randHash,
+		name:               df.name,
+		format:             compressionFormatNone,
+		offset:             0,
+		compressedLength:   int64(df.used),
+		uncompressedLength: int64(df.used),
 	}
 
 	// Create the cache entry and adjust accounting: replace reservation with

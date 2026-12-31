@@ -40,7 +40,7 @@ func TestCPUCheckWindowsRunOk(t *testing.T) {
 	pdhutil.SetupTesting("..\\testfiles\\counter_indexes_en-us.txt", "..\\testfiles\\allcounters_en-us.txt")
 	// The counters will have GetValue called twice because of the "Processor Information" issue workaround
 	// see AddToQuery() in cpu_windows.go
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		pdhutil.SetQueryReturnValue("\\\\.\\Processor Information(_Total)\\% Interrupt Time", 0.1)
 		pdhutil.SetQueryReturnValue("\\\\.\\Processor Information(_Total)\\% Idle Time", 80.1)
 		pdhutil.SetQueryReturnValue("\\\\.\\Processor Information(_Total)\\% User Time", 11.3)

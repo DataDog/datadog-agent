@@ -319,13 +319,12 @@ func parseAllowedServices(value string) []interp.SystemdControlGrant {
 	entries := strings.Split(value, ",")
 	grants := make([]interp.SystemdControlGrant, 0, len(entries))
 	for _, entry := range entries {
-		separator := strings.LastIndexByte(entry, ':')
-		if separator < 0 {
+		selector, actionSpec, ok := strings.CutLast(entry, ":")
+		if !ok {
 			grants = append(grants, interp.SystemdControlGrant{Service: entry})
 			continue
 		}
 
-		actionSpec := entry[separator+1:]
 		var actionNames []string
 		if actionSpec != "" {
 			actionNames = strings.Split(actionSpec, "+")
@@ -334,7 +333,6 @@ func parseAllowedServices(value string) []interp.SystemdControlGrant {
 		for i, action := range actionNames {
 			actions[i] = interp.SystemServiceAction(action)
 		}
-		selector := entry[:separator]
 		grants = append(grants, interp.SystemdControlGrant{Service: selector, Actions: actions})
 	}
 	return grants

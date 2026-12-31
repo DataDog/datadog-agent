@@ -74,9 +74,7 @@ func (iiscfg *DynamicIISConfig) Start() error {
 	if err != nil {
 		return err
 	}
-	iiscfg.wg.Add(1)
-	go func() {
-		defer iiscfg.wg.Done()
+	iiscfg.wg.Go(func() {
 		for {
 			select {
 			case event := <-iiscfg.watcher.Events:
@@ -90,7 +88,7 @@ func (iiscfg *DynamicIISConfig) Start() error {
 			}
 		}
 
-	}()
+	})
 	return nil
 }
 

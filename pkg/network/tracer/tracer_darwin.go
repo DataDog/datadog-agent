@@ -256,9 +256,7 @@ func (t *Tracer) DebugNetworkMaps() (*network.Connections, error) {
 	}
 
 	return &network.Connections{
-		BufferedData: network.BufferedData{
-			Conns: activeBuffer.Connections(),
-		},
+		Conns: activeBuffer.Connections(),
 	}, nil
 }
 

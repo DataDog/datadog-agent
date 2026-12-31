@@ -20,13 +20,11 @@ func TestMaybeAddRuntimeRecoveryProbe(t *testing.T) {
 	function := &rcjson.Where{MethodName: "main.f"}
 	line := &rcjson.Where{SourceFile: "main.go", Lines: []string{"10"}}
 	metric := func(where *rcjson.Where, evaluateAt string) ir.ProbeDefinition {
-		return &rcjson.MetricProbe{ProbeCommon: rcjson.ProbeCommon{
-			Where: where, EvaluateAt: evaluateAt,
-		}}
+		return &rcjson.MetricProbe{
+			Where: where, EvaluateAt: evaluateAt}
 	}
-	logProbe := &rcjson.LogProbe{LogProbeCommon: rcjson.LogProbeCommon{
-		ProbeCommon: rcjson.ProbeCommon{Where: function},
-	}}
+	logProbe := &rcjson.LogProbe{
+		Where: function}
 	for _, tc := range []struct {
 		name  string
 		defs  []ir.ProbeDefinition

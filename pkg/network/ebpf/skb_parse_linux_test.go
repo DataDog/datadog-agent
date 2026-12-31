@@ -142,7 +142,7 @@ func testReadConnTupleSKBEquivalence(t *testing.T, coll *ebpf.Collection) {
 
 func ethHdr(proto uint16) []byte {
 	b := make([]byte, 14)
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		b[i] = byte(i + 1)
 	}
 	binary.BigEndian.PutUint16(b[12:], proto)
@@ -150,10 +150,7 @@ func ethHdr(proto uint16) []byte {
 }
 
 func ipv4Hdr(ihlWords int, proto byte, l4Len int) []byte {
-	hl := ihlWords * 4
-	if hl < 20 {
-		hl = 20
-	}
+	hl := max(ihlWords*4, 20)
 	b := make([]byte, hl)
 	b[0] = 0x40 | byte(ihlWords&0x0f)
 	binary.BigEndian.PutUint16(b[2:], uint16(hl+l4Len))
@@ -173,7 +170,7 @@ func ipv6Hdr(nexthdr byte, payloadLen int) []byte {
 	binary.BigEndian.PutUint16(b[4:], uint16(payloadLen))
 	b[6] = nexthdr
 	b[7] = 64
-	for i := 0; i < 16; i++ {
+	for i := range 16 {
 		b[8+i] = byte(0x20 + i)
 		b[24+i] = byte(0xf0 - i)
 	}
@@ -262,7 +259,7 @@ func skbParseFrames() []skbParseFrame {
 
 	// Random headers with the ethertype, version/IHL, and protocol fields biased toward real values.
 	r := rand.New(rand.NewSource(1))
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		b := make([]byte, 14+r.Intn(110))
 		r.Read(b)
 		switch r.Intn(4) {

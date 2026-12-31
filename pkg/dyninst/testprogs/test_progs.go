@@ -143,7 +143,7 @@ func initStateFromBinaries(
 	progsSrcDir string,
 ) (state, error) {
 	pkgPath := strings.TrimPrefix(
-		reflect.TypeOf(Config{}).PkgPath(),
+		reflect.TypeFor[Config]().PkgPath(),
 		"github.com/DataDog/datadog-agent/",
 	)
 	const maxDirectoryDepth = 10
@@ -343,15 +343,15 @@ func ParseConfig(s string) (Config, error) {
 	parts := strings.Split(s, ",")
 	var cfg Config
 	for _, part := range parts {
-		parts := strings.Index(part, "=")
-		if parts == -1 {
+		key, value, ok := strings.Cut(part, "=")
+		if !ok {
 			return Config{}, fmt.Errorf("invalid config: %q", s)
 		}
-		switch part[:parts] {
+		switch key {
 		case "arch":
-			cfg.GOARCH = part[parts+1:]
+			cfg.GOARCH = value
 		case "toolchain":
-			cfg.GOTOOLCHAIN = part[parts+1:]
+			cfg.GOTOOLCHAIN = value
 		default:
 			return Config{}, fmt.Errorf("invalid config: %q", s)
 		}

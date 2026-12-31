@@ -248,8 +248,8 @@ func ChunkMetadata(ctx ProcessorContext, p *Processor, resourceMetadataModels, r
 
 	chunkCount := len(chunks)
 	metadataMessages := make([]model.MessageBody, 0, chunkCount)
-	for i := 0; i < chunkCount; i++ {
-		metadataMessages = append(metadataMessages, p.h.BuildMessageBody(ctx, chunks[i], chunkCount))
+	for _, chunk := range chunks {
+		metadataMessages = append(metadataMessages, p.h.BuildMessageBody(ctx, chunk, chunkCount))
 	}
 
 	return metadataMessages

@@ -140,7 +140,7 @@ func (s *TracerSuite) TestTCPRemoveEntries() {
 
 	// Write a bunch of messages with blocking iptable rule to create retransmits
 	iptablesWrapper(t, func() {
-		for i := 0; i < 99; i++ {
+		for range 99 {
 			// Send a bunch of messages
 			c.Write(genPayload(clientMessageSize))
 		}
@@ -231,7 +231,7 @@ func (s *TracerSuite) TestTCPRetransmit() {
 	}
 
 	iptablesWrapper(t, func() {
-		for i := 0; i < 99; i++ {
+		for range 99 {
 			// Send a bunch of messages
 			c.Write(genPayload(clientMessageSize))
 		}
@@ -321,7 +321,7 @@ func (s *TracerSuite) TestTCPRetransmitManySockets() {
 
 	const numConns = 32
 	conns := make([]net.Conn, 0, numConns)
-	for i := 0; i < numConns; i++ {
+	for range numConns {
 		c := env.dialInNs(t)
 		t.Cleanup(func() { c.Close() })
 		conns = append(conns, c)
@@ -424,7 +424,7 @@ func (s *TracerSuite) TestTCPRetransmitSharedSocket() {
 
 	const numProcesses = 10
 	iptablesWrapper(t, func() {
-		for i := 0; i < numProcesses; i++ {
+		for range numProcesses {
 			// Establish one connection per process, all sharing the same socket represented by fd=3
 			// https://github.com/golang/go/blob/release-branch.go1.10/src/os/exec/exec.go#L111-L114
 			msg := genPayload(clientMessageSize)
@@ -874,14 +874,13 @@ func (s *TracerSuite) TestTranslationBindingRegression() {
 	// wait for conntrack update
 	laddr := c.LocalAddr().(*net.TCPAddr)
 	raddr := c.RemoteAddr().(*net.TCPAddr)
-	cs := network.ConnectionStats{ConnectionTuple: network.ConnectionTuple{
+	cs := network.ConnectionStats{
 		DPort:  uint16(raddr.Port),
 		Dest:   util.AddressFromNetIP(raddr.IP),
 		Family: network.AFINET,
 		SPort:  uint16(laddr.Port),
 		Source: util.AddressFromNetIP(laddr.IP),
-		Type:   network.TCP,
-	}}
+		Type:   network.TCP}
 	require.Eventually(t, func() bool {
 		return tr.conntracker.GetTranslationForConn(&cs.ConnectionTuple) != nil
 	}, 3*time.Second, 100*time.Millisecond, "timed out waiting for conntrack update")
@@ -1349,7 +1348,7 @@ func (s *TracerSuite) TestConnectionAssured() {
 	defer c.Close()
 
 	// do two exchanges to make the connection "assured"
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		_, err = c.Write(genPayload(clientMessageSize))
 		require.NoError(t, err)
 
@@ -1826,7 +1825,7 @@ func (s *TracerSuite) TestUDPPythonReusePort() {
 
 	var out string
 	var err error
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		err = func() error {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -2429,7 +2428,7 @@ func (s *TracerSuite) TestShortWrite() {
 	done := false
 	var sent uint64
 	toSend := sndBufSize / 2
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		written, err = unix.Write(sk, genPayload(toSend))
 		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) {
 			// Short write, send buffer is completely full
@@ -4920,7 +4919,6 @@ func (s *TracerSuite) TestTLSClassification() {
 
 	tests := make([]tlsTest, 0)
 	for _, scenario := range []uint16{tls.VersionTLS10, tls.VersionTLS11, tls.VersionTLS12, tls.VersionTLS13} {
-		scenario := scenario
 		tests = append(tests, tlsTest{
 			name: strings.Replace(tls.VersionName(scenario), " ", "-", 1),
 			postTracerSetup: func(t *testing.T) (uint16, uint16) {
@@ -6943,7 +6941,7 @@ func (s *TracerSuite) TestTCPRTOCount() {
 	// Send enough packets to let the kernel calibrate RTO based on ~5ms
 	// RTT. With 30% loss some ACKs won't arrive, so send 10 to ensure
 	// several round-trips update the SRTT estimator.
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		c.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		c.Write(make([]byte, 64*1024)) //nolint:errcheck
 	}
@@ -7581,7 +7579,7 @@ func (s *TracerSuite) TestNetNSContainerAttribution() {
 			seen[c.ConnectionTuple] = c
 		}
 		cleanup()
-		conns := &network.Connections{BufferedData: network.BufferedData{Conns: slices.Collect(maps.Values(seen))}}
+		conns := &network.Connections{Conns: slices.Collect(maps.Values(seen))}
 
 		pod, ok := findConnection(podConn.LocalAddr(), podConn.RemoteAddr(), conns)
 		require.True(collect, ok, "connection in the pod namespace not found")
@@ -7740,7 +7738,7 @@ func (s *TracerSuite) TestClassificationGRPCRouting() {
 		grpcBefore, dbsBefore := passes(grpcIdx), passes(dbsIdx)
 		payload := bytes.Repeat([]byte{0xab}, msgSize)
 		ack := make([]byte, 1)
-		for i := 0; i < writes; i++ {
+		for range writes {
 			_, err := c.Write(payload)
 			require.NoError(t, err)
 			_, err = io.ReadFull(c, ack)

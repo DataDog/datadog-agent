@@ -18,10 +18,8 @@ import (
 
 func TestPrepareEventRootInstructionEncoding(t *testing.T) {
 	rootType := &ir.EventRootType{
-		TypeCommon: ir.TypeCommon{
-			ID:       0x12345678,
-			ByteSize: 0x90abcdef,
-		},
+		ID:       0x12345678,
+		ByteSize: 0x90abcdef,
 	}
 
 	inst, ok := makeInstruction(nil, PrepareEventRootOp{

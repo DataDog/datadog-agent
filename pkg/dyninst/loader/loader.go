@@ -134,8 +134,7 @@ func (l *Loader) Load(program compiler.Program) (*Program, error) {
 	opts.MapReplacements[dropNotifyMapName] = l.dropNotifyMap
 	collection, err := ebpf.NewCollectionWithOptions(spec, opts)
 	if err != nil {
-		var ve *ebpf.VerifierError
-		if errors.As(err, &ve) {
+		if ve, ok := errors.AsType[*ebpf.VerifierError](err); ok {
 			return nil, fmt.Errorf("failed to create collection: %w\n%+v", err, ve)
 		}
 		return nil, fmt.Errorf("failed to create collection: %w", err)

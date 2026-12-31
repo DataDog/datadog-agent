@@ -28,10 +28,6 @@ type testCase struct {
 	validationErr string
 }
 
-func intPtr(v int) *int {
-	return &v
-}
-
 var testCases = []testCase{
 	{
 		name: "log probe with file and lines",
@@ -59,33 +55,29 @@ var testCases = []testCase{
 				"evaluateAt": "entry"
 			}`,
 		want: &LogProbe{
-			LogProbeCommon: LogProbeCommon{
-				ProbeCommon: ProbeCommon{
-					ID:      "log-probe-1",
-					Version: 1,
-					Type:    TypeLogProbe.String(),
-					Where: &Where{
-						MethodName: "MyMethod",
-						SourceFile: "myfile.go",
-						Lines:      []string{"10"},
-					},
-					Tags:       []string{"tag1", "tag2"},
-					Language:   "go",
-					EvaluateAt: "entry",
-				},
-				Capture: &Capture{
-					MaxReferenceDepth: intPtr(3),
-					MaxLength:         intPtr(123),
-					MaxCollectionSize: intPtr(100),
-				},
-				Sampling: &Sampling{
-					SnapshotsPerSecond: 1.0,
-				},
-				Template: "Hello {name}",
-				Segments: SegmentList{
-					StringSegment("Hello "),
-					JSONSegment{JSON: json.RawMessage(`{"ref": "name"}`), DSL: "name"},
-				},
+			ID:      "log-probe-1",
+			Version: 1,
+			Type:    TypeLogProbe.String(),
+			Where: &Where{
+				MethodName: "MyMethod",
+				SourceFile: "myfile.go",
+				Lines:      []string{"10"},
+			},
+			Tags:       []string{"tag1", "tag2"},
+			Language:   "go",
+			EvaluateAt: "entry",
+			Capture: &Capture{
+				MaxReferenceDepth: new(3),
+				MaxLength:         new(123),
+				MaxCollectionSize: new(100),
+			},
+			Sampling: &Sampling{
+				SnapshotsPerSecond: 1.0,
+			},
+			Template: "Hello {name}",
+			Segments: SegmentList{
+				StringSegment("Hello "),
+				JSONSegment{JSON: json.RawMessage(`{"ref": "name"}`), DSL: "name"},
 			},
 		},
 	},
@@ -115,33 +107,29 @@ var testCases = []testCase{
 				"evaluateAt": "entry"
 			}`,
 		want: &LogProbe{
-			LogProbeCommon: LogProbeCommon{
-				ProbeCommon: ProbeCommon{
-					ID:      "log-probe-1",
-					Version: 1,
-					Type:    TypeLogProbe.String(),
-					Where: &Where{
-						MethodName: "MyMethod",
-						SourceFile: "myfile.go",
-						Lines:      []string{"10", "20"},
-					},
-					Tags:       []string{"tag1", "tag2"},
-					Language:   "go",
-					EvaluateAt: "entry",
-				},
-				Capture: &Capture{
-					MaxReferenceDepth: intPtr(3),
-					MaxLength:         intPtr(123),
-					MaxCollectionSize: intPtr(100),
-				},
-				Sampling: &Sampling{
-					SnapshotsPerSecond: 1.0,
-				},
-				Template: "Hello {name}",
-				Segments: SegmentList{
-					StringSegment("Hello "),
-					JSONSegment{JSON: json.RawMessage(`{"ref": "name"}`), DSL: "name"},
-				},
+			ID:      "log-probe-1",
+			Version: 1,
+			Type:    TypeLogProbe.String(),
+			Where: &Where{
+				MethodName: "MyMethod",
+				SourceFile: "myfile.go",
+				Lines:      []string{"10", "20"},
+			},
+			Tags:       []string{"tag1", "tag2"},
+			Language:   "go",
+			EvaluateAt: "entry",
+			Capture: &Capture{
+				MaxReferenceDepth: new(3),
+				MaxLength:         new(123),
+				MaxCollectionSize: new(100),
+			},
+			Sampling: &Sampling{
+				SnapshotsPerSecond: 1.0,
+			},
+			Template: "Hello {name}",
+			Segments: SegmentList{
+				StringSegment("Hello "),
+				JSONSegment{JSON: json.RawMessage(`{"ref": "name"}`), DSL: "name"},
 			},
 		},
 		validationErr: `lines must be a single line number`,
@@ -172,33 +160,29 @@ var testCases = []testCase{
 				"evaluateAt": "entry"
 			}`,
 		want: &LogProbe{
-			LogProbeCommon: LogProbeCommon{
-				ProbeCommon: ProbeCommon{
-					ID:      "log-probe-1",
-					Version: 1,
-					Type:    TypeLogProbe.String(),
-					Where: &Where{
-						MethodName: "MyMethod",
-						Signature:  "func()",
-					},
-					Tags:       []string{"tag1", "tag2"},
-					Language:   "go",
-					EvaluateAt: "entry",
-				},
-				Capture: &Capture{
-					MaxReferenceDepth: intPtr(3),
-					MaxFieldCount:     intPtr(10),
-					MaxLength:         intPtr(123),
-					MaxCollectionSize: intPtr(100),
-				},
-				Sampling: &Sampling{
-					SnapshotsPerSecond: 1.0,
-				},
-				Template: "Hello {name}",
-				Segments: SegmentList{
-					StringSegment("Hello "),
-					JSONSegment{JSON: json.RawMessage(`{"ref": "name"}`), DSL: "name"},
-				},
+			ID:      "log-probe-1",
+			Version: 1,
+			Type:    TypeLogProbe.String(),
+			Where: &Where{
+				MethodName: "MyMethod",
+				Signature:  "func()",
+			},
+			Tags:       []string{"tag1", "tag2"},
+			Language:   "go",
+			EvaluateAt: "entry",
+			Capture: &Capture{
+				MaxReferenceDepth: new(3),
+				MaxFieldCount:     new(10),
+				MaxLength:         new(123),
+				MaxCollectionSize: new(100),
+			},
+			Sampling: &Sampling{
+				SnapshotsPerSecond: 1.0,
+			},
+			Template: "Hello {name}",
+			Segments: SegmentList{
+				StringSegment("Hello "),
+				JSONSegment{JSON: json.RawMessage(`{"ref": "name"}`), DSL: "name"},
 			},
 		},
 	},
@@ -216,15 +200,11 @@ var testCases = []testCase{
 				"segments": []
 			}`,
 		want: &LogProbe{
-			LogProbeCommon: LogProbeCommon{
-				ProbeCommon: ProbeCommon{
-					ID:      "log-probe-1",
-					Version: 1,
-					Type:    TypeLogProbe.String(),
-					Where: &Where{
-						MethodName: "MyMethod",
-					},
-				},
+			ID:      "log-probe-1",
+			Version: 1,
+			Type:    TypeLogProbe.String(),
+			Where: &Where{
+				MethodName: "MyMethod",
 			},
 		},
 	},
@@ -248,17 +228,15 @@ var testCases = []testCase{
 				"evaluateAt": "entry"
 			}`,
 		want: &MetricProbe{
-			ProbeCommon: ProbeCommon{
-				ID:      "metric-probe-1",
-				Version: 1,
-				Type:    TypeMetricProbe.String(),
-				Where: &Where{
-					MethodName: "MyMethod",
-				},
-				Tags:       []string{"tag1", "tag2"},
-				Language:   "go",
-				EvaluateAt: "entry",
+			ID:      "metric-probe-1",
+			Version: 1,
+			Type:    TypeMetricProbe.String(),
+			Where: &Where{
+				MethodName: "MyMethod",
 			},
+			Tags:       []string{"tag1", "tag2"},
+			Language:   "go",
+			EvaluateAt: "entry",
 			Kind:       "count",
 			MetricName: "my.metric",
 			Value: &Value{
@@ -282,13 +260,11 @@ var testCases = []testCase{
 				"when": {"dsl": "x > 0", "json": {"gt": [{"ref": "x"}, 0]}}
 			}`,
 		want: &MetricProbe{
-			ProbeCommon: ProbeCommon{
-				ID:      "metric-probe-2",
-				Version: 1,
-				Type:    TypeMetricProbe.String(),
-				Where: &Where{
-					MethodName: "MyMethod",
-				},
+			ID:      "metric-probe-2",
+			Version: 1,
+			Type:    TypeMetricProbe.String(),
+			Where: &Where{
+				MethodName: "MyMethod",
 			},
 			When: &When{
 				DSL:  "x > 0",
@@ -314,13 +290,11 @@ var testCases = []testCase{
 				"kind": "COUNT"
 			}`,
 		want: &MetricProbe{
-			ProbeCommon: ProbeCommon{
-				ID:      "metric-probe-3",
-				Version: 1,
-				Type:    TypeMetricProbe.String(),
-				Where: &Where{
-					MethodName: "MyMethod",
-				},
+			ID:      "metric-probe-3",
+			Version: 1,
+			Type:    TypeMetricProbe.String(),
+			Where: &Where{
+				MethodName: "MyMethod",
 			},
 			Kind: "COUNT",
 		},
@@ -339,13 +313,11 @@ var testCases = []testCase{
 				"metricName": "my.metric"
 			}`,
 		want: &MetricProbe{
-			ProbeCommon: ProbeCommon{
-				ID:      "metric-probe-4",
-				Version: 1,
-				Type:    TypeMetricProbe.String(),
-				Where: &Where{
-					MethodName: "MyMethod",
-				},
+			ID:      "metric-probe-4",
+			Version: 1,
+			Type:    TypeMetricProbe.String(),
+			Where: &Where{
+				MethodName: "MyMethod",
 			},
 			Kind:       "SUMMARY",
 			MetricName: "my.metric",
@@ -375,15 +347,11 @@ var testCases = []testCase{
 				]
 			}`,
 		want: &CaptureExpressionProbe{
-			LogProbeCommon: LogProbeCommon{
-				ProbeCommon: ProbeCommon{
-					ID:      "capture-expr-1",
-					Version: 1,
-					Type:    TypeLogProbe.String(),
-					Where: &Where{
-						MethodName: "MyMethod",
-					},
-				},
+			ID:      "capture-expr-1",
+			Version: 1,
+			Type:    TypeLogProbe.String(),
+			Where: &Where{
+				MethodName: "MyMethod",
 			},
 			RawCaptureExpressions: []*CaptureExpressionEntry{
 				{
@@ -399,7 +367,7 @@ var testCases = []testCase{
 						DSL:  "y",
 						JSON: json.RawMessage(`{"ref": "y"}`),
 					},
-					Capture: &Capture{MaxReferenceDepth: intPtr(2)},
+					Capture: &Capture{MaxReferenceDepth: new(2)},
 				},
 			},
 		},
@@ -417,15 +385,11 @@ var testCases = []testCase{
 				"captureExpressions": []
 			}`,
 		want: &CaptureExpressionProbe{
-			LogProbeCommon: LogProbeCommon{
-				ProbeCommon: ProbeCommon{
-					ID:      "capture-expr-2",
-					Version: 1,
-					Type:    TypeLogProbe.String(),
-					Where: &Where{
-						MethodName: "MyMethod",
-					},
-				},
+			ID:      "capture-expr-2",
+			Version: 1,
+			Type:    TypeLogProbe.String(),
+			Where: &Where{
+				MethodName: "MyMethod",
 			},
 			RawCaptureExpressions: []*CaptureExpressionEntry{},
 		},

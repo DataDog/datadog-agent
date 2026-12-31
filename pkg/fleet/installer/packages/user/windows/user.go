@@ -16,6 +16,7 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unsafe"
 
@@ -182,12 +183,7 @@ func IsSupportedWellKnownAccount(sid *windows.SID) bool {
 		windows.WinLocalServiceSid,
 		windows.WinNetworkServiceSid,
 	}
-	for _, a := range supportedWellKnownAccounts {
-		if sid.IsWellKnown(a) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(supportedWellKnownAccounts, sid.IsWellKnown)
 }
 
 // IsServiceAccount returns true if the account is a service account.

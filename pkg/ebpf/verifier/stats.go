@@ -200,7 +200,7 @@ func generateLoadFunction(file string, opts *StatsOptions, results *StatsResult,
 				reflect.StructOf([]reflect.StructField{
 					{
 						Name: "Func_" + progSpec.Name,
-						Type: reflect.TypeOf(&ebpf.Program{}),
+						Type: reflect.TypeFor[*ebpf.Program](),
 						Tag:  reflect.StructTag(`ebpf:"` + progSpec.Name + `"`),
 					},
 				}),
@@ -224,10 +224,9 @@ func generateLoadFunction(file string, opts *StatsOptions, results *StatsResult,
 			if progElem.Kind() != reflect.Struct {
 				return fmt.Errorf("%s is not a struct", progElem)
 			}
-			for i := 0; i < progElem.NumField(); i++ {
-				field := progElem.Field(i)
+			for _, field := range progElem.Fields() {
 				switch field.Type() {
-				case reflect.TypeOf((*ebpf.Program)(nil)):
+				case reflect.TypeFor[*ebpf.Program]():
 					p := field.Interface().(*ebpf.Program)
 					vlog := p.VerifierLog
 					// All unassigned programs and maps are cleaned up by the ebpf loader: https://github.com/cilium/ebpf/blob/main/collection.go#L439

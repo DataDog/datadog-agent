@@ -89,7 +89,7 @@ func (p *propertyParser) getPropertyValue(i int) (interface{}, error) {
 	}
 	arraySize := int(arraySizeC)
 	result := make([]interface{}, arraySize)
-	for j := 0; j < arraySize; j++ {
+	for j := range arraySize {
 		var value interface{}
 		var err error
 		if C.DDPropertyIsStruct(p.info, C.int(i)) != 0 {

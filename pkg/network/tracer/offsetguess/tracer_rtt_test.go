@@ -117,7 +117,7 @@ func TestCheckAndUpdateCurrentOffsetRTT(t *testing.T) {
 		require.NoError(t, mp.Put(&zero, guesser.status))
 
 		maxRetries := 100
-		for i := 0; i < 5000; i++ {
+		for range 5000 {
 			switch GuessWhat(guesser.status.What) {
 			case GuessRTT, GuessRTTVar:
 			default:

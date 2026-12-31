@@ -99,7 +99,7 @@ func TestProcessCacheAdd(t *testing.T) {
 		require.NotNil(t, pc)
 		t.Cleanup(pc.Stop)
 
-		for i := 0; i < maxProcessListSize+1; i++ {
+		for i := range maxProcessListSize + 1 {
 			pc.add(&events.Process{
 				Pid:       1234,
 				StartTime: int64(i),

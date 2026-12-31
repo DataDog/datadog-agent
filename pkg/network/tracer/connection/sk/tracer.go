@@ -132,10 +132,8 @@ func initSKTracer(ar bytecode.AssetReader, o manager.Options, config *config.Con
 		o.ActivatedProbes = append(
 			o.ActivatedProbes,
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: funcName,
-					UID:          probeUID,
-				},
+				EBPFFuncName: funcName,
+				UID:          probeUID,
 			})
 	}
 

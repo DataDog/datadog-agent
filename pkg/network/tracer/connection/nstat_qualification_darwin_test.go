@@ -389,7 +389,7 @@ func TestNStatQualificationShortLivedFlows(t *testing.T) {
 	defer listener.Close()
 
 	const flowCount = 25
-	for i := 0; i < flowCount; i++ {
+	for i := range flowCount {
 		request := fmt.Sprintf("short-flow-%d", i)
 		cmd, output := startNStatHelper(t, "tcp4", listener.Addr().String(), request, string([]byte{1}))
 		server, err := listener.Accept()
@@ -616,7 +616,7 @@ func TestNStatQualificationSustainedCardinality(t *testing.T) {
 			_ = conn.Close()
 		}
 	})
-	for i := 0; i < count; i++ {
+	for i := range count {
 		client, err := net.Dial("tcp4", listener.Addr().String())
 		require.NoError(t, err)
 		clients = append(clients, client)

@@ -27,9 +27,7 @@ import (
 var m1 = &manager.Manager{
 	Probes: []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: "kprobe__vfs_open",
-			},
+			EBPFFuncName: "kprobe__vfs_open",
 		},
 	},
 	Maps: []*manager.Map{
@@ -48,9 +46,7 @@ var m1 = &manager.Manager{
 var m2 = &manager.Manager{
 	Probes: []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				EBPFFuncName: "kprobe__do_vfs_ioctl",
-			},
+			EBPFFuncName: "kprobe__do_vfs_ioctl",
 		},
 	},
 }
@@ -88,9 +84,7 @@ func triggerTestAndGetTelemetry(t *testing.T) []prometheus.Metric {
 		opts.RemoveRlimit = true
 		opts.ActivatedProbes = []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: "kprobe__vfs_open",
-				},
+				EBPFFuncName: "kprobe__vfs_open",
 			},
 		}
 		startManager(t, m1, opts, "m1", buf)
@@ -107,9 +101,7 @@ func triggerTestAndGetTelemetry(t *testing.T) []prometheus.Metric {
 		opts.RemoveRlimit = true
 		opts.ActivatedProbes = []manager.ProbesSelector{
 			&manager.ProbeSelector{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: "kprobe__do_vfs_ioctl",
-				},
+				EBPFFuncName: "kprobe__do_vfs_ioctl",
 			},
 		}
 		opts.MapEditors = map[string]*ebpf.Map{

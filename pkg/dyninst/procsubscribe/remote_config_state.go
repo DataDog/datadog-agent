@@ -123,14 +123,12 @@ func (s *subscriberState) onScanUpdate(
 		pid := process.ID{PID: int32(proc.PID)}
 		if _, ok := s.tracked[runtimeID]; !ok {
 			s.tracked[runtimeID] = &runtimeEntry{
-				Info: process.Info{
-					ProcessID:    pid,
-					Executable:   proc.Executable,
-					Service:      proc.TracerMetadata.ServiceName,
-					Environment:  proc.TracerMetadata.ServiceEnv,
-					Version:      proc.TracerMetadata.ServiceVersion,
-					DiscoveredAt: now,
-				},
+				ProcessID:           pid,
+				Executable:          proc.Executable,
+				Service:             proc.TracerMetadata.ServiceName,
+				Environment:         proc.TracerMetadata.ServiceEnv,
+				Version:             proc.TracerMetadata.ServiceVersion,
+				DiscoveredAt:        now,
 				runtimeID:           runtimeID,
 				probesByPath:        make(map[string]ir.ProbeDefinition),
 				invalidProbesByPath: make(map[string]process.InvalidProbe),

@@ -146,10 +146,8 @@ func testOffsetGuess(t *testing.T) {
 		PerfMaps: []*manager.PerfMap{},
 		Probes: []*manager.Probe{
 			{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					EBPFFuncName: "kprobe__tcp_getsockopt",
-					UID:          "offsetguess",
-				},
+				EBPFFuncName: "kprobe__tcp_getsockopt",
+				UID:          "offsetguess",
 			},
 		},
 	}
@@ -270,7 +268,7 @@ func testOffsetGuess(t *testing.T) {
 	}
 
 	testOffsets := func(t *testing.T, includeOffsets, excludeOffsets []offsetT) {
-		for o := offsetSaddr; o < offsetMax; o++ {
+		for o := range offsetMax {
 			if slices.Contains(excludeOffsets, o) {
 				continue
 			}
