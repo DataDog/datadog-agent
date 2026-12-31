@@ -332,7 +332,7 @@ int BPF_BYPASSABLE_KRETPROBE(kretprobe__tcp_close_clean_protocols) {
 
     tcp_close_args_t *args = bpf_map_lookup_elem(&tcp_close_args, &pid_tgid);
     if (args) {
-        clean_protocol_classification(args);
+        clean_protocol_classification(args, false);
         bpf_map_delete_elem(&tcp_close_args, &pid_tgid);
     }
 

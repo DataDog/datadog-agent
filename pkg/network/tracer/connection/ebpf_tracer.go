@@ -22,6 +22,7 @@ import (
 	manager "github.com/DataDog/ebpf-manager"
 	"github.com/DataDog/ebpf-manager/tracefs"
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sys/unix"
@@ -168,6 +169,14 @@ type ebpfTracer struct {
 	socketDumpIter         *manager.Probe
 	initialSocketIter      *manager.Probe
 	initialPortBindingIter *manager.Probe
+
+	// fentry tracer in TCP socket-counters mode: the iterator that writes every tracked socket's
+	// counters into conn_stats before each poll, and the one that tracks pre-existing connections
+	socketCountersSync *link.Iter
+	// socketCountersSyncMu keeps two sync iterator runs apart: the debug maps endpoint can poll alongside the
+	// connection check, and two runs racing on a failed connection could both flush it.
+	socketCountersSyncMu sync.Mutex
+	socketCountersInit   *manager.Probe
 }
 
 // loadSKOrFallbackTracer loads the SK tracer, falling back to the fentry or kprobe tracer when
@@ -417,6 +426,13 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 		log.Warn("QUIC TLS tags are enabled but not supported by this tracer or kernel, or UDP collection is off")
 	}
 
+	if tracerType == TracerTypeFentry {
+		if err := tr.setupSocketCounters(); err != nil {
+			tr.Stop()
+			return nil, err
+		}
+	}
+
 	if tracerType == TracerTypeSK {
 		var ok bool
 		tr.socketDumpIter, ok = m.Manager.GetProbe(manager.ProbeIdentificationPair{
@@ -593,6 +609,11 @@ func (t *ebpfTracer) Start(callback func(*network.ConnectionStats)) (err error) 
 		}
 	}
 
+	if err := t.trackExistingSocketCounters(); err != nil {
+		// the close path recovers an untracked connection, with its lifetime counters
+		log.Warnf("socket counters: error tracking pre-existing TCP connections, which will be reported at close: %s", err)
+	}
+
 	ddebpf.AddProbeFDMappings(t.m.Manager)
 
 	if t.quicMonitor != nil {
@@ -605,6 +626,76 @@ func (t *ebpfTracer) Start(callback func(*network.ConnectionStats)) (err error) 
 	}
 
 	return nil
+}
+
+// setupSocketCounters attaches the socket-counters sync iterator when the fentry tracer loaded in that mode
+func (t *ebpfTracer) setupSocketCounters() error {
+	progs, found, err := t.m.Manager.GetProgram(manager.ProbeIdentificationPair{EBPFFuncName: fentry.SocketCountersSyncIter, UID: "net"})
+	if err != nil || !found || len(progs) == 0 || progs[0] == nil {
+		// excluded: syscall_probes mode
+		return nil
+	}
+	skMap, found, err := t.m.Manager.GetMap(fentry.SocketCountersMap)
+	if err != nil || !found {
+		return fmt.Errorf("error retrieving the bpf %s map: %v", fentry.SocketCountersMap, err)
+	}
+	t.socketCountersSync, err = link.AttachIter(link.IterOptions{Program: progs[0], Map: skMap})
+	if err != nil {
+		return fmt.Errorf("error attaching %s: %w", fentry.SocketCountersSyncIter, err)
+	}
+	t.socketCountersInit, _ = t.m.Manager.GetProbe(manager.ProbeIdentificationPair{EBPFFuncName: fentry.SocketCountersInitIter, UID: "net"})
+	return nil
+}
+
+// trackExistingSocketCounters starts tracking the TCP connections that predate the tracer
+func (t *ebpfTracer) trackExistingSocketCounters() error {
+	if t.socketCountersInit == nil {
+		return nil
+	}
+	it, err := t.socketCountersInit.Iterator()
+	if err != nil {
+		return err
+	}
+	defer it.Close()
+	return drainIterator(it)
+}
+
+// syncSocketCounters writes every tracked socket's TCP counters into the connection maps
+func (t *ebpfTracer) syncSocketCounters() error {
+	if t.socketCountersSync == nil {
+		return nil
+	}
+	t.socketCountersSyncMu.Lock()
+	defer t.socketCountersSyncMu.Unlock()
+	it, err := t.socketCountersSync.Open()
+	if err != nil {
+		return fmt.Errorf("error opening %s: %w", fentry.SocketCountersSyncIter, err)
+	}
+	defer it.Close()
+	if err := drainIterator(it); err != nil {
+		return fmt.Errorf("error running %s: %w", fentry.SocketCountersSyncIter, err)
+	}
+	return nil
+}
+
+// drainIterator runs a BPF iterator to the end, discarding its output: the socket-counters iterators' programs do
+// the work. The sync iterator writes one byte per socket so that a read returns once it fills this buffer or the
+// kernel's seq buffer (8 pages), instead of walking up to the kernel's cap of objects per read (1M) without
+// rescheduling. The init iterator writes nothing: its reads stop at that cap, returning EAGAIN, and the next read
+// resumes where it stopped. A read resumes mid-bucket by skipping the sockets it already visited, so the buffer is as
+// large as the seq buffer, to keep resumes, and the sockets one misses when others close meanwhile, rare.
+func drainIterator(r io.Reader) error {
+	buf := make([]byte, 32<<10)
+	for {
+		_, err := r.Read(buf)
+		switch {
+		case err == nil, errors.Is(err, unix.EAGAIN):
+		case errors.Is(err, io.EOF):
+			return nil
+		default:
+			return err
+		}
+	}
 }
 
 // classifierAttachENOMEM reports whether the protocol classification socket filter failed to attach for lack of
@@ -646,6 +737,9 @@ func (t *ebpfTracer) Stop() {
 		}
 		// the QUIC monitor writes to the manager's maps, so it stops first
 		t.quicMonitor.Stop()
+		if t.socketCountersSync != nil {
+			_ = t.socketCountersSync.Close()
+		}
 		_ = t.m.Stop(manager.CleanAll)
 		t.closeConsumer.Stop()
 		t.ongoingConnectCleaner.Stop()
@@ -728,6 +822,10 @@ func (t *ebpfTracer) getConnectionsIterator(buffer *network.ConnectionBuffer, fi
 }
 
 func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, filter func(*network.ConnectionStats) bool) error {
+	if err := t.syncSocketCounters(); err != nil {
+		log.Warnf("error syncing TCP socket counters: %s", err)
+	}
+
 	// Iterate through all key-value pairs in map
 	key, stats := &netebpf.ConnTuple{}, &netebpf.ConnStats{}
 	seen := make(map[netebpf.ConnTuple]struct{})

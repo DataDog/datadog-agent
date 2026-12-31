@@ -92,7 +92,7 @@ func TestEnabledProgramsTCPRecvMsgExit(t *testing.T) {
 	expected, err := selectTCPRecvMsgReturn(n)
 	require.NoError(t, err)
 
-	enabled, err := enabledPrograms(cfg, false, false)
+	enabled, err := enabledPrograms(cfg, false, false, false)
 	require.NoError(t, err)
 
 	found := filterEnabled(enabled, tcpRecvMsgReturn, tcpRecvMsgNoAddrLenReturn, tcpRecvMsgPre5190Return)
@@ -116,7 +116,7 @@ func TestEnabledProgramsUDPRecvMsgExit(t *testing.T) {
 	cfg.CollectUDPv4Conns = true
 	cfg.CollectUDPv6Conns = true
 
-	enabled, err := enabledPrograms(cfg, false, false)
+	enabled, err := enabledPrograms(cfg, false, false, false)
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -338,7 +338,7 @@ func TestEnabledProgramsBTFLookupFailures(t *testing.T) {
 				}
 				return 5, nil
 			}
-			_, err := enabledPrograms(cfg, false, false)
+			_, err := enabledPrograms(cfg, false, false, false)
 			// ErrorUnsupported so the load isn't retried unshared and the kprobe
 			// fallback logs at info instead of warning
 			require.ErrorIs(t, err, ErrorUnsupported)
@@ -363,7 +363,7 @@ func TestEnabledProgramsInetCskAcceptExit(t *testing.T) {
 	expected, err := selectInetCskAcceptReturn(n)
 	require.NoError(t, err)
 
-	enabled, err := enabledPrograms(cfg, false, false)
+	enabled, err := enabledPrograms(cfg, false, false, false)
 	require.NoError(t, err)
 
 	_, newEnabled := enabled[inetCskAcceptReturn]
@@ -423,7 +423,7 @@ func TestEnabledProgramsSkipsRejectedTPBTF(t *testing.T) {
 	cfg.CollectUDPv6Conns = false
 	for _, rejected := range []bool{false, true} {
 		util.NetDevQueueTPBTFRejected.Store(rejected)
-		enabled, err := enabledPrograms(cfg, true, false)
+		enabled, err := enabledPrograms(cfg, true, false, false)
 		require.NoError(t, err)
 		_, tpBTF := enabled[netDevQueueTPBTF]
 		_, rawTP := enabled[netDevQueueRawTracepoint]
@@ -431,7 +431,7 @@ func TestEnabledProgramsSkipsRejectedTPBTF(t *testing.T) {
 		assert.Equal(t, rejected, rawTP, "rejected=%v", rejected)
 
 		// with the conntracker's map, neither net_dev_queue program is enabled
-		enabled, err = enabledPrograms(cfg, true, true)
+		enabled, err = enabledPrograms(cfg, true, true, false)
 		require.NoError(t, err)
 		_, tpBTF = enabled[netDevQueueTPBTF]
 		_, rawTP = enabled[netDevQueueRawTracepoint]

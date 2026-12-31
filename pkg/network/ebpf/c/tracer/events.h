@@ -31,14 +31,26 @@ static __always_inline void store_tcp_close_args(__u64 pid_tgid, conn_tuple_t *t
     bpf_map_update_with_telemetry(tcp_close_args, &pid_tgid, &args, BPF_ANY);
 }
 
-static __always_inline void clean_protocol_classification(tcp_close_args_t *args) {
+// clean_tls_tags deletes a connection's TLS tags at close. With keep_for_peer, the tags stay while the
+// connection's protocol classification entry does, which is until the last end on this host closes (see
+// delete_protocol_stack): socket-counters mode merges the tags into an end's stats only at a poll or at its
+// close, so the end that closes last would otherwise lose the tags the socket filter recorded. The userspace
+// cleaner removes tags that outlive both ends.
+static __always_inline void clean_tls_tags(conn_tuple_t *normalized_tup, const bool keep_for_peer) {
+    if (keep_for_peer && bpf_map_lookup_elem(&connection_protocol, normalized_tup)) {
+        return;
+    }
+    bpf_map_delete_elem(&tls_enhanced_tags, normalized_tup);
+    bpf_map_delete_elem(&tls_hello_continuation, normalized_tup);
+}
+
+static __always_inline void clean_protocol_classification(tcp_close_args_t *args, const bool keep_tls_tags_for_peer) {
     conn_tuple_t conn_tuple = args->tup;
     conn_tuple.pid = 0;
     conn_tuple.netns = 0;
     normalize_tuple(&conn_tuple);
     delete_protocol_stack(&conn_tuple, NULL, FLAG_TCP_CLOSE_DELETION);
-    bpf_map_delete_elem(&tls_enhanced_tags, &conn_tuple);
-    bpf_map_delete_elem(&tls_hello_continuation, &conn_tuple);
+    clean_tls_tags(&conn_tuple, keep_tls_tags_for_peer);
 
     conn_tuple_t skb_tup;
     if (args->has_skb_tup) {
@@ -50,8 +62,7 @@ static __always_inline void clean_protocol_classification(tcp_close_args_t *args
     }
 
     delete_protocol_stack(&skb_tup, NULL, FLAG_TCP_CLOSE_DELETION);
-    bpf_map_delete_elem(&tls_enhanced_tags, &skb_tup);
-    bpf_map_delete_elem(&tls_hello_continuation, &skb_tup);
+    clean_tls_tags(&skb_tup, keep_tls_tags_for_peer);
     bpf_map_delete_elem(&conn_tuple_to_socket_skb_conn_tuple, &conn_tuple);
 }
 

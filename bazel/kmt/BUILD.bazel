@@ -112,6 +112,8 @@ SYSPROBE_TEST_TARGETS = [
     "//pkg/network/tracer/connection/util:util_test_bpf",
     "//pkg/network/tracer/networkfilter:networkfilter_test",
     "//pkg/network/tracer/offsetguess:offsetguess_test_bpf",
+    "//pkg/network/tracer/testutil/parity:parity_test",
+    "//pkg/network/tracer/testutil/parity/workload:workload_test",
     "//pkg/network/tracer/testutil/proxy:proxy_test_bpf",
     "//pkg/network/usm:usm_test_bpf",
     "//pkg/network/usm/maps:maps_test_bpf",
