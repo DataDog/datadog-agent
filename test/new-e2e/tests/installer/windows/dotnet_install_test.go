@@ -9,7 +9,6 @@ import (
 	_ "embed"
 	"strings"
 
-	"github.com/DataDog/datadog-agent/pkg/util/testutil/flake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
@@ -68,7 +67,6 @@ func (s *testDotnetLibraryInstallSuite) TestUpdate() {
 		initialVersion = "3.19.0-pipeline.67299728.beta.sha-c05ddfb1-1"
 		upgradeVersion = "3.19.0-pipeline.67351320.beta.sha-c05ddfb1-1"
 	)
-	flake.Mark(s.T())
 
 	// Install first version
 	s.installDotnetAPMLibraryWithVersion(initialVersion)
@@ -94,6 +92,7 @@ func (s *testDotnetLibraryInstallSuite) TestUpdate() {
 	s.Require().Host(s.Env().RemoteHost).DirExists(oldLibraryPath, "the old library path: %s should still exist after garbage collection", oldLibraryPath)
 
 	// Restart the IIS application
+	s.stopIISApp()
 	s.startIISApp(webConfigFile, aspxFile)
 
 	// Check that the new version of the library is loaded
@@ -108,7 +107,6 @@ func (s *testDotnetLibraryInstallSuite) TestUpdate() {
 }
 
 func (s *testDotnetLibraryInstallSuite) TestRemovePackageFailsIfInUse() {
-	flake.Mark(s.T())
 	s.installDotnetAPMLibrary()
 
 	defer s.stopIISApp()
@@ -131,7 +129,6 @@ func (s *testDotnetLibraryInstallSuite) TestRemovePackageFailsIfInUse() {
 }
 
 func (s *testDotnetLibraryInstallSuite) TestUpgradeAndDowngradePackage() {
-	flake.Mark(s.T())
 	const (
 		initialVersion = "3.19.0-pipeline.67299728.beta.sha-c05ddfb1-1"
 		upgradeVersion = "3.19.0-pipeline.67351320.beta.sha-c05ddfb1-1"
@@ -179,13 +176,16 @@ func (s *testDotnetLibraryInstallSuite) TestRemoveCorruptedPackageFails() {
 
 func (s *testDotnetLibraryInstallSuite) installDotnetAPMLibrary() {
 	// TODO remove override once image is published in prod
-	output, err := s.Installer().InstallPackage(packages.Package{Image: "apm-library-dotnet-package", Version: "3.19.0-pipeline.67351320.beta.sha-c05ddfb1-1", Registry: packages.BetaRegistry})
-	s.Require().NoErrorf(err, "failed to install the dotnet library package: %s", output)
+	s.installDotnetAPMLibraryWithVersion("3.19.0-pipeline.67351320.beta.sha-c05ddfb1-1")
 }
 
 func (s *testDotnetLibraryInstallSuite) installDotnetAPMLibraryWithVersion(version string) {
 	// TODO remove override once image is published in prod
-	output, err := s.Installer().InstallPackage(packages.Package{Image: "apm-library-dotnet-package", Version: version, Registry: packages.BetaRegistry})
+	output, err := s.Installer().InstallPackage(
+		packages.Package{Image: "apm-library-dotnet-package", Version: version, Registry: packages.BetaRegistry},
+		// IIS instrumentation is only enabled when DD_APM_INSTRUMENTATION_ENABLED=iis (#42086)
+		WithExtraEnvVars(map[string]string{"DD_APM_INSTRUMENTATION_ENABLED": "iis"}),
+	)
 	s.Require().NoErrorf(err, "failed to install the dotnet library package: %s", output)
 }
 
