@@ -47,6 +47,9 @@ new-e2e-agent-platform-aix-ppc64:
     E2E_PROFILE: "ci"
     TARGETS: "./tests/agent-platform/tests"
     E2E_OUTPUT_DIR: "$CI_PROJECT_DIR/e2e-output"
+  before_script:
+    - !reference [.bazel:conduit:linux, before_script]
+    - !reference [.aix_remote, before_script]
   script:
     - shopt -s nullglob
     - bff_files=("$CI_PROJECT_DIR"/datadog-agent-*.aix.ppc64.bff)

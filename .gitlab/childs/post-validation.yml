@@ -39,6 +39,7 @@ new-e2e-cleanup-on-failure:
   rules:
     - when: always
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - mkdir -p ~/.aws
     - $CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_QA_E2E profile >> ~/.aws/config || exit $?
     - export AWS_PROFILE=agent-qa-ci

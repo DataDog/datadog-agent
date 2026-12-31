@@ -39,6 +39,7 @@
     - !reference [.bazel:test:reporting:ci_links]
     - bazel coverage --config=go --config=gorace --config=dd-agent-go-tests-only --build_tests_only --keep_going --build_event_json_file=$BEP_FILE //...
   after_script:
+    - !reference [.bazel:conduit:linux, after_script]
     - !reference [.bazel:test:reporting, after_script]
     - cp "$(bazel info output_path)/_coverage/_coverage_report.dat" "$CI_PROJECT_DIR/coverage-bazel-$CI_JOB_NAME_SLUG.out"
     - !reference [.upload_coverage_datadog]
@@ -59,6 +60,9 @@
   script:
     - !reference [.bazel:test:reporting:ci_links]
     - bazel test --keep_going --build_event_json_file=$BEP_FILE //...
+  after_script:
+    - !reference [.bazel:conduit:linux, after_script]
+    - !reference [.bazel:test:reporting, after_script]
 
 bazel:test:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:test:linux]

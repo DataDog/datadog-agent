@@ -11,6 +11,7 @@
   needs:
     - !reference [.needs_new_e2e_template]
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     # Setup AWS Credentials
     - mkdir -p ~/.aws
     - |
@@ -111,7 +112,9 @@
     - dda inv -- -e new-e2e-tests.run $DYNAMIC_TESTS_FLAG $MAX_RETRIES_FLAG --local-package $CI_PROJECT_DIR/$OMNIBUS_BASE_DIR --result-json $E2E_RESULT_JSON --targets $TARGETS --junit-tar junit-${CI_JOB_ID}.tgz ${EXTRA_PARAMS} --test-washer --logs-folder=$E2E_OUTPUT_DIR/logs --logs-post-processing --logs-post-processing-test-depth=$E2E_LOGS_PROCESSING_TEST_DEPTH
   after_script:
     # First, as after_script is time-bounded. The tests do not destroy their stacks in CI (REMOTE_STACK_CLEANING), this does
-    - dda inv -- -e new-e2e-tests.cleanup-job-stacks
+    - cleanup_rc=0; dda inv -- -e new-e2e-tests.cleanup-job-stacks || cleanup_rc=$?
+    - !reference [.bazel:conduit:linux, after_script]
+    - if [ "$cleanup_rc" -ne 0 ]; then exit "$cleanup_rc"; fi
     - $CI_PROJECT_DIR/tools/ci/junit_upload.sh "junit-${CI_JOB_ID}.tgz" "$E2E_RESULT_JSON"
     - |
       if [ -d "$E2E_COVERAGE_OUT_DIR" ]; then

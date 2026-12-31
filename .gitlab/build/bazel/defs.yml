@@ -8,8 +8,23 @@
   variables:
     BAZELISK_HOME: "$XDG_CACHE_HOME/bazelisk" # not all bazelisk versions may honor $XDG_CACHE_HOME
 
+# `build:` so after_script's `bazel info` does not open BES.
+# A failed start must not fail the job, and must not leave a BES backend with nothing listening.
+.bazel:conduit:linux:
+  before_script:
+    - |
+      if "$CI_PROJECT_DIR/tools/ci/conduit.sh" start; then
+        echo 'build --bes_backend=grpc://127.0.0.1:8080' >> "$CI_PROJECT_DIR/user.bazelrc"
+        echo 'build --build_event_publish_all_actions' >> "$CI_PROJECT_DIR/user.bazelrc"
+        "$CI_PROJECT_DIR/tools/ci/conduit.sh" metadata >> "$CI_PROJECT_DIR/user.bazelrc"
+      else
+        echo "conduit failed to start; job will run without traces"
+      fi
+  after_script:
+    - '"$CI_PROJECT_DIR/tools/ci/conduit.sh" stop || true'
+
 .bazel:defs:cache:progressive:
-  extends: .bazel:defs
+  extends: [.bazel:defs, .bazel:conduit:linux]
   cache:
     - &bazelversion_cache
       key:
@@ -37,7 +52,7 @@
     KUBERNETES_CPU_LIMIT: 16
 
 .bazel:defs:cache:omnibus-transition:
-  extends: .bazel:defs
+  extends: [.bazel:defs, .bazel:conduit:linux]
   cache:
     - !reference [ .cache_omnibus_ruby_deps, cache ]
     - *bazelversion_cache

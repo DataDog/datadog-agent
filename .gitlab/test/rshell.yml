@@ -64,6 +64,7 @@ rshell:fuzz:
     # Keep the Go module cache under the path .bazel:defs:cache:progressive caches.
     GOMODCACHE: $CI_PROJECT_DIR/.cache/go/mod
   before_script:
+    - !reference [.bazel:conduit:linux, before_script]
     - GOTOOLCHAIN="go$(cat .go-version)"
     - export GOTOOLCHAIN
     - go version
