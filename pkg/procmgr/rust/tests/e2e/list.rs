@@ -94,7 +94,7 @@ fn list_json() {
         .with_config("sleeper", test_helpers::sleep_config_yaml())
         .start();
 
-    env.daemon().wait_for_log_default("[sleeper] spawned");
+    env.assert_daemon_log_line_contains(&["[sleeper] spawned"]);
 
     let out = env.cli_list_json();
     out.assert_success();

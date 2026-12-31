@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-use crate::helpers::TestEnv;
+use crate::helpers::{ProcessExpect, TestEnv};
 use dd_procmgrd::test_helpers;
 
 #[test]
@@ -47,7 +47,7 @@ fn test_cli_config_with_runtime_processes() {
         .with_config("loaded", test_helpers::sleep_config_yaml())
         .start();
 
-    env.daemon().wait_for_log_default("[loaded] spawned");
+    env.assert_daemon_log_line_contains(&["[loaded] spawned"]);
 
     env.cli_config()
         .assert_success()
@@ -68,7 +68,7 @@ fn test_cli_status_basic() {
         .with_config("sleeper", test_helpers::sleep_config_yaml())
         .start();
 
-    env.daemon().wait_for_log_default("[sleeper] spawned");
+    env.assert_daemon_log_line_contains(&["[sleeper] spawned"]);
 
     env.cli_status()
         .assert_success()
@@ -96,8 +96,8 @@ fn test_cli_status_counts() {
         )
         .start();
 
-    env.daemon().wait_for_log_default("[runner-a] spawned");
-    env.daemon().wait_for_log_default("[runner-b] spawned");
+    env.assert_daemon_log_line_contains(&["[runner-a] spawned"]);
+    env.assert_daemon_log_line_contains(&["[runner-b] spawned"]);
 
     env.cli_status()
         .assert_success()
@@ -120,7 +120,7 @@ fn test_cli_status_json() {
         )
         .start();
 
-    env.daemon().wait_for_log_default("[sleeper] spawned");
+    env.assert_daemon_log_line_contains(&["[sleeper] spawned"]);
 
     let out = env.cli_status_json();
     out.assert_success();
@@ -149,8 +149,8 @@ fn test_cli_status_after_stop() {
         .with_config("svc-b", test_helpers::sleep_config_yaml())
         .start();
 
-    env.daemon().wait_for_log_default("[svc-a] spawned");
-    env.daemon().wait_for_log_default("[svc-b] spawned");
+    env.assert_daemon_log_line_contains(&["[svc-a] spawned"]);
+    env.assert_daemon_log_line_contains(&["[svc-b] spawned"]);
 
     env.cli_status()
         .assert_success()
@@ -182,9 +182,9 @@ fn test_cli_status_mixed_states() {
         )
         .start();
 
-    env.daemon().wait_for_log_default("[runner] spawned");
-    env.daemon().wait_for_log_default("[bad] failed to spawn");
-    env.daemon().wait_for_log_default("[quick] exited with");
+    env.assert_daemon_log_line_contains(&["[runner] spawned"]);
+    env.assert_process_state_within("bad", ProcessExpect::Failed);
+    env.assert_daemon_log_line_contains(&["[quick] exited with"]);
 
     let out = env.cli_status();
     out.assert_success()
@@ -215,8 +215,8 @@ fn test_cli_status_reflects_operations() {
         .with_config("svc-b", test_helpers::sleep_config_yaml())
         .start();
 
-    env.daemon().wait_for_log_default("[svc-a] spawned");
-    env.daemon().wait_for_log_default("[svc-b] spawned");
+    env.assert_daemon_log_line_contains(&["[svc-a] spawned"]);
+    env.assert_daemon_log_line_contains(&["[svc-b] spawned"]);
 
     env.cli_status()
         .assert_success()
@@ -239,7 +239,7 @@ fn test_cli_status_reflects_operations() {
         .assert_field("Exited", "0");
 
     env.create_sleep("svc-c", &[]).assert_success();
-    env.daemon().wait_for_log_default("[svc-c] spawned");
+    env.assert_daemon_log_line_contains(&["[svc-c] spawned"]);
 
     env.cli_status()
         .assert_success()

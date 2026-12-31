@@ -794,6 +794,7 @@ impl DaemonHandle {
     }
 
     /// Wait until a captured log line contains all `patterns`, or timeout.
+    #[must_use]
     pub fn wait_for_log_line_contains(&self, patterns: &[&str], timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         loop {
@@ -814,6 +815,8 @@ impl DaemonHandle {
     }
 
     /// Wait until a log line containing `pattern` appears, or timeout.
+    #[cfg(unix)]
+    #[must_use]
     pub fn wait_for_log(&self, pattern: &str, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         loop {
@@ -831,6 +834,8 @@ impl DaemonHandle {
     }
 
     /// Wait until a log line containing `pattern` appears using the default timeout.
+    #[cfg(unix)]
+    #[must_use]
     pub fn wait_for_log_default(&self, pattern: &str) -> bool {
         self.wait_for_log(pattern, DEFAULT_TIMEOUT)
     }
@@ -865,7 +870,8 @@ impl DaemonHandle {
     }
 
     /// Wait until the count of log lines matching `pattern` reaches at least `n`.
-    pub fn wait_for_log_count(&self, pattern: &str, n: usize, timeout: Duration) -> bool {
+    #[must_use]
+    fn wait_for_log_count(&self, pattern: &str, n: usize, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         loop {
             if self.count_log_matches(pattern) >= n {
@@ -1777,6 +1783,17 @@ impl TestEnv {
         );
     }
 
+    /// Wait until at least `min` captured daemon log lines contain `pattern`.
+    #[track_caller]
+    pub fn assert_daemon_log_count_at_least(&self, pattern: &str, min: usize) {
+        assert!(
+            self.daemon()
+                .wait_for_log_count(pattern, min, DEFAULT_TIMEOUT),
+            "expected at least {min} daemon log line(s) containing {pattern:?}, got:\n{}",
+            self.daemon().captured_logs().join("\n")
+        );
+    }
+
     /// Wait until the harness's default log file path contains `pattern`. It does not follow a
     /// `DD_PM_LOG_FILE` set by the test.
     #[cfg(target_os = "linux")]
@@ -1941,7 +1958,7 @@ impl TestEnv {
     }
 
     /// Access the daemon handle for log inspection, PID checks, etc.
-    pub fn daemon(&self) -> &DaemonHandle {
+    fn daemon(&self) -> &DaemonHandle {
         self.daemon.as_ref().expect("daemon not started")
     }
 
