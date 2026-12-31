@@ -1,0 +1,7 @@
+fixes:
+  - |
+    When the CO-RE network tracer fails to load and system-probe falls back
+    to the runtime-compiled or prebuilt tracer, the fallback tracer now uses
+    the host's ephemeral port range and NAT lookup mode. Previously it ignored
+    them. When USM is enabled, connections whose server port was above the
+    ephemeral port range could lose their protocol classification.

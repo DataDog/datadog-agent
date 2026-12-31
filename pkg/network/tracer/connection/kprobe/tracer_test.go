@@ -9,6 +9,7 @@ package kprobe
 
 import (
 	"fmt"
+	"slices"
 	"syscall"
 	"testing"
 
@@ -277,6 +278,83 @@ func runFallbackTests(t *testing.T, desc string, coreErr, rcErr bool, tests []st
 		})
 	}
 
+}
+
+// TestTracerFallbackKeepsConstantEditors checks that when the CO-RE tracer fails with a
+// non-verifier error, the runtime-compiled or prebuilt fallback still receives the constant
+// editors set up by the caller (e.g. the ephemeral port range and NAT lookup mode).
+func TestTracerFallbackKeepsConstantEditors(t *testing.T) {
+	if err := isCORETracerSupported(); err == errCORETracerNotSupported {
+		t.Skip("CORE tracer not supported on this platform")
+	} else {
+		require.NoError(t, err)
+	}
+
+	prevRCLoader := rcTracerLoader
+	prevPrebuiltLoader := prebuiltTracerLoader
+	prevCORELoader := coreTracerLoader
+	prevRunner := tracerOffsetGuesserRunner
+	t.Cleanup(func() {
+		tracerOffsetGuesserRunner = prevRunner
+		rcTracerLoader = prevRCLoader
+		prebuiltTracerLoader = prevPrebuiltLoader
+		coreTracerLoader = prevCORELoader
+	})
+
+	callerEditors := []manager.ConstantEditor{
+		{Name: "tcpv4_enabled", Value: uint64(1)},
+		{Name: "ephemeral_range_begin", Value: uint64(32768)},
+		{Name: "ephemeral_range_end", Value: uint64(60999)},
+		{Name: "nat_lookup_mode", Value: uint64(2)},
+	}
+	offsetEditors := []manager.ConstantEditor{{Name: "offset_saddr", Value: uint64(4)}}
+
+	tests := []struct {
+		name                  string
+		enableRC              bool
+		allowRCFallback       bool
+		allowPrebuiltFallback bool
+		tracerType            TracerType
+		expected              []manager.ConstantEditor
+	}{
+		{"runtime compiled", true, true, false, TracerTypeRuntimeCompiled, callerEditors},
+		{"prebuilt", false, false, true, TracerTypePrebuilt, append(slices.Clone(callerEditors), offsetEditors...)},
+	}
+
+	for _, te := range tests {
+		t.Run(te.name, func(t *testing.T) {
+			coreTracerLoader = func(_ *config.Config, mgrOpts manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+				// a CO-RE attempt adds its own editors to its copy of the options before failing to load
+				util.AddBoolConst(&mgrOpts, "core_only", true)
+				return nil, nil, assert.AnError
+			}
+			var got []manager.ConstantEditor
+			fallbackCalled := false
+			capture := func(_ *config.Config, mgrOpts manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+				fallbackCalled = true
+				got = slices.Clone(mgrOpts.ConstantEditors)
+				return nil, func() {}, nil
+			}
+			rcTracerLoader = capture
+			prebuiltTracerLoader = capture
+			tracerOffsetGuesserRunner = func(*config.Config) ([]manager.ConstantEditor, error) {
+				return offsetEditors, nil
+			}
+
+			cfg := config.New()
+			cfg.EnableCORE = true
+			cfg.EnableCORETracer = true
+			cfg.EnableRuntimeCompiler = te.enableRC
+			cfg.AllowRuntimeCompiledFallback = te.allowRCFallback
+			cfg.AllowPrebuiltFallback = te.allowPrebuiltFallback
+
+			_, _, tracerType, err := LoadTracer(cfg, manager.Options{ConstantEditors: slices.Clone(callerEditors)}, nil)
+			require.NoError(t, err)
+			require.True(t, fallbackCalled, "fallback loader was not called")
+			assert.Equal(t, te.tracerType, tracerType)
+			assert.Equal(t, te.expected, got)
+		})
+	}
 }
 
 func TestCORETracerSupported(t *testing.T) {
