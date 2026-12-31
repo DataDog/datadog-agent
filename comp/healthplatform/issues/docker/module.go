@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"time"
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 
@@ -19,6 +20,7 @@ import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
+	"github.com/DataDog/datadog-agent/pkg/config/env"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
@@ -68,11 +70,29 @@ const (
 
 // checker resolves Docker socket reachability and scopes reported issue ids to this host (docker sockets are host-local, not cluster-wide).
 type checker struct {
-	hostname hostnameinterface.Component
+	hostname         hostnameinterface.Component
+	startedAt        time.Time
+	detectedFeatures func() (env.FeatureMap, bool)
+}
+
+// safeFeatures returns the getter's feature map, or ok=false when it panics.
+func safeFeatures(get func() env.FeatureMap) (features env.FeatureMap, ok bool) {
+	defer func() {
+		if recover() != nil {
+			features, ok = nil, false
+		}
+	}()
+	return get(), true
 }
 
 func newChecker(hostname hostnameinterface.Component) *checker {
-	return &checker{hostname: hostname}
+	return &checker{
+		hostname:  hostname,
+		startedAt: time.Now(),
+		detectedFeatures: func() (env.FeatureMap, bool) {
+			return safeFeatures(env.GetDetectedFeatures)
+		},
+	}
 }
 
 // instanceIssueID scopes issueID to this host and the affected socket set, since the backend

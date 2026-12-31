@@ -197,6 +197,19 @@ COAT excludes zero-valued metrics, so resolved types with an active count of zer
 | `missedbytes` | `log-data-lost-after-rotation:<digest>` | `Log Data Lost After Rotation` | `log_data_lost_after_rotation` | `"Lost <bytes> of logs from <N> sources in the last 24 hours"`, or `"from source <name>"` when one source and service account for all of it | per-host (host-local failure) |
 | `missingclcrunners` | `missing-cluster-check-runners:<cluster_id>` | `Missing Cluster Check Runners` | `missing_cluster_check_runners` | `"Missing Cluster Check Runners"` | per cluster (`ResourceID`), identical across Cluster Agent replicas |
 
+### Docker socket issue impact keys
+
+Both `docker_socket_permission` and `docker_socket_unavailable` include these keys in `Issue.Extra`:
+
+| Key | Type | Meaning |
+| - | - | - |
+| `impact_since` | string, RFC3339 UTC | Set only when Docker was not detected at agent startup; the time the Docker checker was constructed (agent start). |
+| `docker_feature_detected` | bool | Whether `env.Docker` is in the startup feature map; a set `DOCKER_HOST` forces this to true. |
+| `other_container_runtimes` | string | Sorted, comma-joined detected features among `env.Containerd`, `env.Crio`, and `env.Podman`, such as `containerd`; empty means none. |
+
+The keys are omitted when feature detection did not run; `impact_since` is omitted when Docker was detected, so use `persisted_issue.first_seen` instead.
+The feature map is a startup snapshot, and `other_container_runtimes` is a hint only.
+
 ## Adding a new issue module
 
 1. Pick an `id`: kebab-case, unique across all modules.

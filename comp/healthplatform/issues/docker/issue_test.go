@@ -111,6 +111,94 @@ func TestBuildIssue_Extra(t *testing.T) {
 	assert.NotEmpty(t, fields["impact"].GetStringValue())
 }
 
+func TestBuildIssue_ImpactExtra(t *testing.T) {
+	tests := []struct {
+		name    string
+		context map[string]string
+		want    map[string]any
+	}{
+		{
+			name: "full",
+			context: map[string]string{
+				"impactSince":            "2026-01-02T03:04:05Z",
+				"dockerFeatureDetected":  "false",
+				"otherContainerRuntimes": "containerd",
+			},
+			want: map[string]any{
+				"impact_since":             "2026-01-02T03:04:05Z",
+				"docker_feature_detected":  false,
+				"other_container_runtimes": "containerd",
+			},
+		},
+		{
+			name: "feature present",
+			context: map[string]string{
+				"dockerFeatureDetected":  "true",
+				"otherContainerRuntimes": "",
+			},
+			want: map[string]any{
+				"docker_feature_detected":  true,
+				"other_container_runtimes": "",
+			},
+		},
+		{
+			name:    "empty context",
+			context: map[string]string{},
+		},
+		{
+			name:    "invalid bool",
+			context: map[string]string{"dockerFeatureDetected": "maybe"},
+		},
+		{
+			name: "nil context",
+		},
+	}
+	templates := map[string]interface {
+		BuildIssue(map[string]string) (*healthplatform.Issue, error)
+	}{
+		"permission":  NewDockerPermissionIssue(),
+		"unavailable": NewDockerSocketUnavailableIssue(),
+	}
+	for name, template := range templates {
+		t.Run(name, func(t *testing.T) {
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					issue, err := template.BuildIssue(tt.context)
+					require.NoError(t, err)
+					require.NotNil(t, issue)
+					assert.Empty(t, issue.Id)
+					require.NotNil(t, issue.Extra)
+					fields := issue.Extra.GetFields()
+					for _, key := range []string{"integration", "socket_paths", "os", "impact"} {
+						assert.Contains(t, fields, key)
+					}
+					assert.Len(t, fields, 4+len(tt.want))
+
+					if want, ok := tt.want["impact_since"]; ok {
+						assert.Contains(t, fields, "impact_since")
+						assert.Equal(t, want, fields["impact_since"].GetStringValue())
+					} else {
+						assert.NotContains(t, fields, "impact_since")
+					}
+					if want, ok := tt.want["docker_feature_detected"]; ok {
+						require.Contains(t, fields, "docker_feature_detected")
+						assert.IsType(t, false, fields["docker_feature_detected"].AsInterface())
+						assert.Equal(t, want, fields["docker_feature_detected"].GetBoolValue())
+					} else {
+						assert.NotContains(t, fields, "docker_feature_detected")
+					}
+					if want, ok := tt.want["other_container_runtimes"]; ok {
+						assert.Contains(t, fields, "other_container_runtimes")
+						assert.Equal(t, want, fields["other_container_runtimes"].GetStringValue())
+					} else {
+						assert.NotContains(t, fields, "other_container_runtimes")
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestNewModule(t *testing.T) {
 	m := &dockerPermissionsModule{template: NewDockerPermissionIssue(), checker: newChecker(nil)}
 	assert.Equal(t, PermissionIssueName, m.IssueName())

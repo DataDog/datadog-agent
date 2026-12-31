@@ -12,10 +12,105 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
+	"github.com/DataDog/datadog-agent/pkg/config/env"
 )
+
+func TestImpactContext_DockerFeatureAbsent(t *testing.T) {
+	c := &checker{
+		startedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		detectedFeatures: func() (env.FeatureMap, bool) {
+			return env.FeatureMap{env.Podman: {}, env.Containerd: {}}, true
+		},
+	}
+
+	ctx := c.impactContext()
+	assert.Equal(t, "false", ctx[contextKeyDockerFeatureDetected])
+	assert.Equal(t, "2026-01-02T03:04:05Z", ctx[contextKeyImpactSince])
+	assert.Equal(t, "containerd,podman", ctx[contextKeyOtherContainerRuntimes])
+}
+
+func TestImpactContext_ContainerdWithCri(t *testing.T) {
+	c := &checker{
+		detectedFeatures: func() (env.FeatureMap, bool) {
+			return env.FeatureMap{env.Containerd: {}, env.Cri: {}}, true
+		},
+	}
+
+	ctx := c.impactContext()
+	assert.Equal(t, "containerd", ctx[contextKeyOtherContainerRuntimes])
+}
+
+func TestImpactContext_DockerFeaturePresent(t *testing.T) {
+	c := &checker{
+		detectedFeatures: func() (env.FeatureMap, bool) {
+			return env.FeatureMap{env.Docker: {}}, true
+		},
+	}
+
+	ctx := c.impactContext()
+	assert.Equal(t, "true", ctx[contextKeyDockerFeatureDetected])
+	_, ok := ctx[contextKeyImpactSince]
+	assert.False(t, ok)
+	assert.Contains(t, ctx, contextKeyOtherContainerRuntimes)
+	assert.Equal(t, "", ctx[contextKeyOtherContainerRuntimes])
+}
+
+func TestImpactContext_DetectionNotRun(t *testing.T) {
+	c := &checker{
+		detectedFeatures: func() (env.FeatureMap, bool) {
+			return nil, false
+		},
+	}
+
+	ctx := c.impactContext()
+	assert.NotNil(t, ctx)
+	assert.Empty(t, ctx)
+	assert.Empty(t, (&checker{}).impactContext())
+}
+
+func TestApplyImpactContext(t *testing.T) {
+	reports := []runnerdef.IssueReport{
+		{Context: map[string]string{"socketPaths": "/a", "os": "linux"}},
+		{},
+	}
+	applyImpactContext(reports, map[string]string{contextKeyDockerFeatureDetected: "true"})
+
+	for _, report := range reports {
+		assert.Equal(t, "true", report.Context[contextKeyDockerFeatureDetected])
+	}
+	wantFirst := map[string]string{"socketPaths": "/a", "os": "linux", contextKeyDockerFeatureDetected: "true"}
+	wantSecond := map[string]string{contextKeyDockerFeatureDetected: "true"}
+	assert.Equal(t, wantFirst, reports[0].Context)
+	assert.Equal(t, wantSecond, reports[1].Context)
+
+	applyImpactContext(reports, map[string]string{})
+	assert.Equal(t, wantFirst, reports[0].Context)
+	assert.Equal(t, wantSecond, reports[1].Context)
+}
+
+func TestSafeDetectedFeatures(t *testing.T) {
+	env.SetFeatures(t, env.Docker)
+	features, ok := safeFeatures(env.GetDetectedFeatures)
+	assert.True(t, ok)
+	assert.Contains(t, features, env.Docker)
+
+	env.SetFeatures(t)
+	features, ok = safeFeatures(env.GetDetectedFeatures)
+	assert.True(t, ok)
+	assert.Empty(t, features)
+
+	features, ok = safeFeatures(func() env.FeatureMap {
+		panic("feature detection did not run")
+	})
+	assert.Nil(t, features)
+	assert.False(t, ok)
+}
 
 // shortTempDir returns a short temp dir, since t.TempDir() can exceed the ~104-byte unix socket path limit.
 func shortTempDir(t *testing.T) string {
