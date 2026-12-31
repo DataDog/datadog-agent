@@ -269,6 +269,10 @@ func (s *sender) GaugeNoIndex(metric string, value float64, hostname string, tag
 	s.appendScalarSample(metric, value, hostname, tags, metrics.GaugeType, false, true, 0)
 }
 
+func (s *sender) SeedRate(metric, hostname string, tags []string, timestamp float64) {
+	s.appendScalarSample(metric, 0, hostname, tags, metrics.RateType, false, false, timestamp)
+}
+
 func (s *sender) Rate(metric string, value float64, hostname string, tags []string) {
 	s.appendScalarSample(metric, value, hostname, tags, metrics.RateType, false, false, 0)
 }
@@ -360,6 +364,8 @@ func (n *noopSender) Commit() {}
 func (n *noopSender) Gauge(_ string, _ float64, _ string, _ []string) {}
 
 func (n *noopSender) GaugeNoIndex(_ string, _ float64, _ string, _ []string) {}
+
+func (n *noopSender) SeedRate(_ string, _ string, _ []string, _ float64) {}
 
 func (n *noopSender) Rate(_ string, _ float64, _ string, _ []string) {}
 

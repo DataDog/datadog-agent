@@ -21,3 +21,11 @@ func TestNewMockSenderNoGoroutineLeak(t *testing.T) {
 		_ = NewMockSender(t, checkid.ID("test"))
 	})
 }
+
+func TestSeedRateWithCheckTags(t *testing.T) {
+	s := NewMockSender(t, checkid.ID("test"))
+	s.SetupAcceptAll()
+	s.SetCheckCustomTags([]string{"check:tag"})
+	s.SeedRate("metric.rate", "host", []string{"pod:a"}, 22.5)
+	s.AssertCalled(t, "SeedRate", "metric.rate", "host", []string{"pod:a", "check:tag"}, 22.5)
+}

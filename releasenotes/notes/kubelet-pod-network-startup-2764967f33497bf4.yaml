@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    The Kubelet check now includes bytes transferred before the first network
+    sample in ``kubernetes.network.rx_bytes`` and ``kubernetes.network.tx_bytes``
+    for pods with their own network namespace that started since the previous
+    successful collection.

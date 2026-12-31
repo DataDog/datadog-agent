@@ -12,7 +12,9 @@ package cadvisor
 
 import (
 	"math"
+	"regexp"
 	"strings"
+	"time"
 
 	taggercommon "github.com/DataDog/datadog-agent/comp/core/tagger/common"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
@@ -80,6 +82,7 @@ type Provider struct {
 	memUsageBytes           map[string]*processCache
 	swapUsageBytes          map[string]*processCache
 	useStatsSummaryAsSource bool
+	lastScrape              time.Time
 	prometheus.Provider
 }
 
@@ -171,6 +174,15 @@ func NewProvider(filterStore workloadfilter.Component, config *common.KubeletCon
 	return provider, nil
 }
 
+// Provide records successful collections so the next run can identify new pods.
+func (p *Provider) Provide(kc kubelet.KubeUtilInterface, s sender.Sender) error {
+	if err := p.Provider.Provide(kc, s); err != nil {
+		return err
+	}
+	p.lastScrape = time.Now()
+	return nil
+}
+
 func (p *Provider) processContainerMetric(metricType, metricName string, metricFam *prom.MetricFamily, labels []string, sender sender.Sender) {
 	if _, ok := metricTypes[metricFam.Type]; !ok {
 		log.Errorf("Metric type %s unsupported for metric %s", metricFam.Type, metricFam.Name)
@@ -227,13 +239,36 @@ func (p *Provider) processContainerMetric(metricType, metricName string, metricF
 	}
 }
 
+// Kubelet uses /pod<uid>/ with cgroupfs and -pod<uid>.slice/ with
+// systemd. Static pods use a 32-character hash instead of a UUID.
+var podCgroup = regexp.MustCompile(`(?:^|/)(?:[^/]+-)?pod([0-9a-f]{8}(?:[-_][0-9a-f]{4}){3}[-_][0-9a-f]{12}|[0-9a-f]{32})(?:\.slice)?(?:/|$)`)
+
 func (p *Provider) processPodRate(metricName string, metricFam *prom.MetricFamily, labels []string, sender sender.Sender) {
 	if _, ok := metricTypes[metricFam.Type]; !ok {
 		log.Errorf("Metric type %s unsupported for metric %s", metricFam.Type, metricFam.Name)
 		return
 	}
 
-	samples := p.sumValuesByContext(metricFam, p.getPodUIDIfPodMetric)
+	networkBytes := metricName == common.KubeletMetricsPrefix+"network.rx_bytes" || metricName == common.KubeletMetricsPrefix+"network.tx_bytes"
+	unverified := make(map[string]bool)
+	samples := p.sumValuesByContext(metricFam, func(labels prom.Metric) string {
+		uid := p.getPodUIDIfPodMetric(labels)
+		if uid == "" || !networkBytes {
+			return uid
+		}
+
+		// A name can already resolve to a replacement pod. Check every
+		// interface before summing, since only the first row's labels survive.
+		match := podCgroup.FindStringSubmatch(labels["id"])
+		if match == nil || len(match[1]) != len(uid) {
+			// Unknown layout or static pod hash paired with an API mirror UID.
+			// Preserve normal rates but don't infer a zero baseline.
+			unverified[uid] = true
+		} else if strings.ReplaceAll(match[1], "_", "-") != uid {
+			return ""
+		}
+		return uid
+	})
 	for podUID, sample := range samples {
 		pod := p.getPodByUID(podUID)
 		if pod == nil {
@@ -259,6 +294,10 @@ func (p *Provider) processPodRate(metricName string, metricFam *prom.MetricFamil
 			}
 		}
 
+		if networkBytes && !unverified[podUID] {
+			common.PodNetworkRate(sender, pod, p.lastScrape, metricName, sample.Value, tags)
+			continue
+		}
 		sender.Rate(metricName, sample.Value, "", tags)
 	}
 }

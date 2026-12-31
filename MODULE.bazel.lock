@@ -4184,6 +4184,11 @@
           "version": "v1.5.1"
         },
         {
+          "importpath": "github.com/DataDog/go-libddwaf/v5",
+          "sha256": "46eb57215e4a0c49c8d3908a708a69aa4fa9af939267289092a1967284fc47f7",
+          "version": "v5.1.0"
+        },
+        {
           "importpath": "github.com/DataDog/go-runtime-metrics-internal",
           "sha256": "53d38f78815ac4c6d41723d9670a1d3a4d63a96cf4a7a84f97d3b6cc01e9a1df",
           "version": "v0.0.4-0.20260217080614-b0f4edc38a6d"

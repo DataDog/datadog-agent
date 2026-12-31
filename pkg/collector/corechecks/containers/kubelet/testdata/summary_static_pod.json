@@ -15,6 +15,7 @@
                 "uid": "9b3c1a2d4e5f67890123456789abcdef"
             },
             "startTime": "2023-09-06T04:58:47Z",
+            "network": {"name": "eth0", "txBytes": 9000},
             "containers": [
                 {
                     "name": "kube-apiserver",

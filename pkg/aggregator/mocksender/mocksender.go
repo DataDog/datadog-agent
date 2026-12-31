@@ -96,6 +96,12 @@ func (m *MockSender) SetupAcceptAll() {
 			mock.AnythingOfType("[]string"), // Tags
 		).Return()
 	}
+	m.On("SeedRate",
+		mock.AnythingOfType("string"),   // Metric
+		mock.AnythingOfType("string"),   // Hostname
+		mock.AnythingOfType("[]string"), // Tags
+		mock.AnythingOfType("float64"),  // Timestamp
+	).Return()
 	m.On("MonotonicCountWithFlushFirstValue",
 		mock.AnythingOfType("string"),   // Metric
 		mock.AnythingOfType("float64"),  // Value
