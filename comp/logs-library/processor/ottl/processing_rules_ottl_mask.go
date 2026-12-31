@@ -24,6 +24,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/DataDog/datadog-agent/comp/logs-library/processor/ottl/internal/ottlfuncs"
+	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 )
 
 func compileOTTLMaskStatement(pattern string) (*OTTLStatement, error) {
@@ -220,7 +221,7 @@ func (c *OTTLContext) setJSONValue(ctx context.Context, keys []ottlJSONKey, valu
 		return err
 	}
 	if parent == nil || parent.Type() == fastjson.TypeNull {
-		return errors.New("OTTL masking target has a missing parent")
+		return config.ErrOTTLMaskMissingParent
 	}
 	key, err := keys[len(keys)-1].resolve(ctx, c)
 	if err != nil {

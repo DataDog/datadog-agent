@@ -247,6 +247,8 @@ func TestSourceRegexMaskRunsBeforeGlobalOTTLFilter(t *testing.T) {
 }
 
 func TestOTTLMaskProcessingErrors(t *testing.T) {
+	const nestedPasswordMask = `set(attributes["credentials"]["password"], "***")`
+	const optionalPasswordMask = nestedPasswordMask + ` where attributes["credentials"] != nil`
 	for _, test := range []struct {
 		name, pattern, input, output string
 		keep, applied                bool
@@ -257,6 +259,14 @@ func TestOTTLMaskProcessingErrors(t *testing.T) {
 		{"malformed JSON drops", `set(attributes["password"], "***")`, "not JSON", "", false, false, "not JSON"},
 		{"failed where drops", `set(body, "***") where attributes["env"] == "prod"`, "not JSON", "", false, false, "not JSON"},
 		{"invalid array index drops", `set(attributes["items"][1], "***")`, `{"items":[]}`, "", false, false, "evaluation error"},
+		{"absent parent drops", nestedPasswordMask, `{"message":"healthy"}`, "", false, false, "missing parent"},
+		{"null parent drops", nestedPasswordMask, `{"credentials":null}`, "", false, false, "missing parent"},
+		{"guard keeps absent parent", optionalPasswordMask, ` { "message": "healthy" } `, ` { "message": "healthy" } `, true, false, ""},
+		{"guard keeps null parent", optionalPasswordMask, ` { "credentials": null } `, ` { "credentials": null } `, true, false, ""},
+		{"guard masks present parent", optionalPasswordMask, ` { "credentials": {"password": "example"} } `, `{"credentials":{"password":"***"}}`, true, true, ""},
+		{"guard still drops wrong parent type", optionalPasswordMask, `{"credentials":"password=example"}`, "", false, false, "evaluation error"},
+		{"guard still drops invalid JSON", optionalPasswordMask, `{"credentials":{"password":"example"}`, "", false, false, "not JSON"},
+		{"false guard removes shadowed parent", optionalPasswordMask, `{"credentials":{"password":"example"},"credentials":null}`, `{"credentials":null}`, true, true, ""},
 		{"unrelated nested overflow still masks", `set(attributes["m"], "***") where IsMap(attributes)`, `{"n":{"x":1e400},"m":"s"}`, `{"n":{"x":1e400},"m":"***"}`, true, true, ""},
 		{"unpaired surrogate drops", `set(attributes["m"], "***")`, `{"m":"\ud800x"}`, "", false, false, "not JSON"},
 		{"non-object JSON drops", `set(attributes["m"], "***")`, `[1,2]`, "", false, false, "not JSON"},
@@ -294,7 +304,7 @@ func TestOTTLMaskProcessingErrors(t *testing.T) {
 					applied = 1
 				}
 				require.EqualValues(t, applied, source.ProcessingInfo.GetCount(config.MaskSequences+":mask"))
-				for _, reason := range []string{"not JSON", "evaluation error"} {
+				for _, reason := range []string{"not JSON", "missing parent", "evaluation error"} {
 					failures := 0
 					if reason == test.failure {
 						failures = 1
@@ -308,11 +318,9 @@ func TestOTTLMaskProcessingErrors(t *testing.T) {
 	}
 }
 
-// A global rule that reads attributes runs on every source. On a log that is not a
-// JSON object the mask cannot run and the log is dropped. The status must say so,
-// instead of counting the rule as applied.
+// Status reports why a global mask dropped a log without counting it as applied.
 func TestOTTLMaskFailureIsReportedInStatus(t *testing.T) {
-	global := []*config.ProcessingRule{{Type: config.MaskSequences, Name: "mask_secret", OTTL: `set(attributes["secret"], "***")`}}
+	global := []*config.ProcessingRule{{Type: config.MaskSequences, Name: "mask_secret", OTTL: `set(attributes["credentials"]["secret"], "***")`}}
 	require.NoError(t, ottl.CompileProcessingRules(global))
 	source := sources.NewLogSource("status_source", &config.LogsConfig{})
 	p := &Processor{processingRules: global}
@@ -320,12 +328,15 @@ func TestOTTLMaskFailureIsReportedInStatus(t *testing.T) {
 	for range 3 {
 		require.False(t, p.applyRedactingRules(newMessage([]byte("failed login bob password=hunter2"), source, "")))
 	}
-	require.True(t, p.applyRedactingRules(newMessage([]byte(`{"secret":"x"}`), source, "")))
+	require.False(t, p.applyRedactingRules(newMessage([]byte(`{"message":"healthy"}`), source, "")))
+	require.True(t, p.applyRedactingRules(newMessage([]byte(`{"credentials":{"secret":"x"}}`), source, "")))
 
 	require.EqualValues(t, 3, source.ProcessingInfo.GetFailureCount("mask_sequences:mask_secret", "not JSON", "dropped"))
-	require.EqualValues(t, 1, source.ProcessingInfo.GetCount("mask_sequences:mask_secret"), "only the JSON log was masked")
+	require.EqualValues(t, 1, source.ProcessingInfo.GetFailureCount("mask_sequences:mask_secret", "missing parent", "dropped"))
+	require.EqualValues(t, 1, source.ProcessingInfo.GetCount("mask_sequences:mask_secret"))
 	require.Equal(t, []string{
 		"Rule [mask_sequences:mask_secret] applied to 1 log(s)",
+		"Rule [mask_sequences:mask_secret] could not run on 1 log(s): missing parent (dropped)",
 		"Rule [mask_sequences:mask_secret] could not run on 3 log(s): not JSON (dropped)",
 	}, source.ProcessingInfo.Info())
 }
@@ -393,7 +404,7 @@ func TestOTTLFailureWarning(t *testing.T) {
 	rules := []*config.ProcessingRule{
 		{Type: config.MaskSequences, Name: "mask_secret", OTTL: `set(attributes["secret"], "***")`},
 		{Type: config.ExcludeAtMatch, Name: "drop_debug", OTTL: `attributes["level"] == "debug"`},
-		{Type: config.MaskSequences, Name: "mask_token", OTTL: `set(attributes["token"], "***")`},
+		{Type: config.MaskSequences, Name: "mask_token", OTTL: `set(attributes["credentials"]["token"], "***")`},
 	}
 	require.NoError(t, ottl.CompileProcessingRules(rules))
 	masking := &Processor{processingRules: rules[:1]}
@@ -411,14 +422,14 @@ func TestOTTLFailureWarning(t *testing.T) {
 		filtering.applyRedactingRules(newMessage(plain, source, ""))
 		// The same rule on another source shares the rule's limiter, as a global rule does.
 		masking.applyRedactingRules(newMessage(plain, other, ""))
-		otherMask.applyRedactingRules(newMessage(plain, other, ""))
+		otherMask.applyRedactingRules(newMessage([]byte(`{"message":"missing-parent-payload"}`), other, ""))
 	})
 
 	require.Equal(t, []string{
 		`logs source "warn_source": OTTL mask_sequences rule "mask_secret" could not run (not JSON); the log was dropped; 1 log(s) affected so far`,
-		`logs source "warn_other_source": OTTL mask_sequences rule "mask_token" could not run (not JSON); the log was dropped; 1 log(s) affected so far`,
+		`logs source "warn_other_source": OTTL mask_sequences rule "mask_token" could not run (missing parent); the log was dropped; 1 log(s) affected so far`,
 	}, warnings(logs))
-	for _, leaked := range []string{"hunter2", "login", "bob", "OTTL attributes require"} {
+	for _, leaked := range []string{"hunter2", "login", "bob", "missing-parent-payload", "OTTL attributes require", "OTTL masking target"} {
 		require.NotContains(t, logs, leaked)
 	}
 	// The warnings are rate-limited, not the counts.

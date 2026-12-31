@@ -162,6 +162,10 @@ func ApplyMaskSequence(content []byte, rule *ProcessingRule) ([]byte, bool) {
 // message or its key names.
 var ErrOTTLNotJSON = errors.New("OTTL attributes require a JSON object")
 
+// ErrOTTLMaskMissingParent is returned when a mask assignment targets a field
+// whose parent is absent or null. Like ErrOTTLNotJSON, it contains no log data.
+var ErrOTTLMaskMissingParent = errors.New("OTTL masking target has a missing parent")
+
 // OTTLContext is the message-local state shared by compiled OTTL rules. Keeping
 // this interface here lets config consumers avoid linking the OTTL engine.
 type OTTLContext interface {

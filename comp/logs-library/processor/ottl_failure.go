@@ -18,6 +18,7 @@ import (
 // content or error text, which can quote either.
 const (
 	ottlReasonNotJSON         = "not JSON"
+	ottlReasonMissingParent   = "missing parent"
 	ottlReasonEvaluationError = "evaluation error"
 
 	// A failed mask drops the log: masking is fail-closed.
@@ -39,8 +40,11 @@ type dropWarner interface{ ShouldWarnDrop() bool }
 // nothing when rules run.
 func recordOTTLFailure(msg *message.Message, rule *config.ProcessingRule, err error, outcome string) {
 	reason := ottlReasonEvaluationError
-	if errors.Is(err, config.ErrOTTLNotJSON) {
+	switch {
+	case errors.Is(err, config.ErrOTTLNotJSON):
 		reason = ottlReasonNotJSON
+	case errors.Is(err, config.ErrOTTLMaskMissingParent):
+		reason = ottlReasonMissingParent
 	}
 	count := msg.RecordProcessingRuleFailure(rule.Type, rule.Name, reason, outcome)
 	if count == 0 {

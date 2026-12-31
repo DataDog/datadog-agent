@@ -30,7 +30,7 @@ logs:
         ottl: 'attributes["http"]["path"] == "/health" and attributes["http"]["status"] < 400'
       - type: mask_sequences
         name: redact_password
-        ottl: 'set(attributes["credentials"]["password"], "[REDACTED]") where IsMap(attributes["credentials"])'
+        ottl: 'set(attributes["credentials"]["password"], "[REDACTED]") where attributes["credentials"] != nil'
 ```
 
 These rules retain production logs, remove successful health checks, and redact
@@ -115,7 +115,7 @@ the statement, so `replace_placeholder` must not be set.
 log_processing_rules:
   - type: mask_sequences
     name: redact_password
-    ottl: 'set(attributes["credentials"]["password"], "[REDACTED]") where IsMap(attributes["credentials"])'
+    ottl: 'set(attributes["credentials"]["password"], "[REDACTED]") where attributes["credentials"] != nil'
   - type: mask_sequences
     name: redact_message
     ottl: 'replace_pattern(attributes["message"], "password=[^ ]+", "password=***")'
@@ -137,6 +137,12 @@ Statements support optional `where` conditions using the same paths and
 converters as filters. Fields inside existing objects and array elements can be
 masked; `set` can also add a final object field. Parent objects and array indexes
 must already exist. Assigning objects or arrays is unsupported.
+
+On a source that emits JSON objects, use `where attributes["credentials"] != nil`
+when an absent or null `credentials` parent means there is nothing to redact.
+If `credentials` is present with the wrong type, the assignment fails and the
+Agent drops the log. The guard reads `attributes`, so it also errors on plain
+text or malformed JSON.
 
 **Setup rejects writes that can never succeed.** A rule fails to compile if its
 target is the whole `attributes` object, an integer as the first `attributes`
@@ -235,14 +241,11 @@ as `failed login bob`, a line truncated at the size limit, or a bare array. An
 OTTL filter skips that log, and an OTTL mask drops it. To keep a global mask from
 dropping plain text:
 
-- **Put JSON-field rules on the sources that emit JSON**, in their
+- **Put JSON-field rules on the sources that emit JSON objects**, in their
   `log_processing_rules`, instead of in `logs_config.processing_rules`.
-- **Use `body` in global rules.** `replace_pattern(body, "password=[^ ]+", "password=***")`
-  works on any text.
-- **Or guard the rule with `where HasPrefix(body, "{")`**, which reads the text
-  without parsing it. A line that starts with `{` but isn't valid JSON still
-  fails. A guard such as `where IsMap(attributes["credentials"])` does not help,
-  because reading `attributes` is what fails.
+- **Use `body` when the same sensitive text pattern appears across sources.**
+  For example, `replace_pattern(body, "password=[^ ]+", "password=***")`
+  masks matching password values in the raw text without parsing it as JSON.
 
 Verbose Agent status (`agent status -v`) lists these failures under the source's
 Processing Rules, apart from the rules that were applied; plain `agent status`
@@ -252,11 +255,18 @@ doesn't show per-source rules:
 Rule [mask_sequences:redact_password] could not run on 45 log(s): not JSON (dropped)
 ```
 
-The reason is `not JSON`, or `evaluation error` for any other error, such as an
-array index past the end. The outcome is `dropped` for masks and `skipped` for
-filters. When a mask drops a log, the Agent log also warns, once for each rule,
-then at most every 10 minutes; a filter that can't run is only counted. Neither
-includes log content.
+The reason is one of the following.
+
+- `not JSON` for plain text, malformed JSON, or a JSON value other than an object.
+- `missing parent` when a mask attempts to assign to a field whose parent is
+  absent or null.
+- `evaluation error` for other errors, such as an invalid parent type or an
+  array index past the end.
+
+The outcome is `dropped` for masks and `skipped` for filters. The Agent log
+warns on the first drop for a mask rule and at most once every 10 minutes
+thereafter, using the same reason as status. A filter that can't run is only
+counted. Neither the warning nor the status entry includes log content.
 
 ### Validation and compilation
 
