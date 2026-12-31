@@ -994,11 +994,8 @@ def resolve_gitlab_ci_configuration(
             In this case, only `include`s will be resolved, not `extend`s or `!reference`s
         git_ref: From which git ref to read the input config file. No effect if input config is passed as a dict.
 
-    The pipeline context of the lint dry run (which drives `rules` evaluation) is the configuration's baseline
-    branch, as defined by its $COMPARE_TO_BRANCH variable, so that the simulated pipeline is self-consistent
-    (e.g. a release branch configuration, where $COMPARE_TO_BRANCH is the release branch, is validated as a
-    pipeline running on that release branch rather than on the default branch). Configurations without a
-    $COMPARE_TO_BRANCH are linted in the project's default branch context.
+    The configuration is only validated statically: use `test_gitlab_configuration` to also simulate the creation of
+    a pipeline, which evaluates its `rules`.
     """
 
     # Read includes
@@ -1009,37 +1006,14 @@ def resolve_gitlab_ci_configuration(
         return input_config
 
     agent = get_gitlab_repo()
-    lint_context = (
-        GITLAB_CI_LINT_CONTEXTS.get(PurePosixPath(input_config_or_file.replace("\\", "/")).as_posix(), {})
-        if isinstance(input_config_or_file, str)
-        else {}
-    )
-    lint_config = deepcopy(input_config)
-    if lint_context:
-        lint_config.setdefault('variables', {}).update(lint_context)
-    lint_request = {"content": yaml.safe_dump(lint_config), "dry_run": True, "include_jobs": True}
-    # Lint the configuration in the context of its baseline branch ($COMPARE_TO_BRANCH), since the `rules` of
-    # the configuration are written against it, rather than in the context of the default branch
-    lint_ref = (input_config.get('variables') or {}).get('COMPARE_TO_BRANCH')
-    if lint_ref:
-        lint_request["ref"] = lint_ref
-    res = agent.ci_lint.create(lint_request)
+    # No dry run: simulating the creation of the pipeline is slow and doesn't change the merged configuration
+    res = agent.ci_lint.create({"content": yaml.safe_dump(input_config)})
 
     if not res.valid:
         errors = '; '.join(res.errors)
         raise RuntimeError(f"{color_message('Invalid configuration', Color.RED)}: {errors}")
 
-    merged_config = yaml.safe_load(res.merged_yaml)
-    if lint_context:
-        original_variables = input_config.get('variables', {})
-        for name in lint_context:
-            if name in original_variables:
-                merged_config['variables'][name] = original_variables[name]
-            else:
-                merged_config.get('variables', {}).pop(name, None)
-        if not merged_config.get('variables'):
-            merged_config.pop('variables', None)
-    return merged_config
+    return yaml.safe_load(res.merged_yaml)
 
 
 def read_includes(ctx, yaml_files, includes=None, return_config=False, add_file_path=False, git_ref: str | None = None):
