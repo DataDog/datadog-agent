@@ -836,7 +836,7 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 	}
 
 	// Register the network event types so they are correctly reflected in the enabled_events map when
-	// requested by rules, activity dumps, security profiles or event sampling. The probes that track
+	// requested by rules, security profiles or event sampling. The probes that track
 	// network interfaces and sockets are activated in updateProbes whenever the network
 	// feature is enabled (see GetNetworkSelectors), because they are required to track these resources.
 	networkEventTypes := model.GetEventTypePerCategory(model.NetworkCategory)[model.NetworkCategory]

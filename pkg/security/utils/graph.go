@@ -54,7 +54,7 @@ type Graph struct {
 	SubGraphs []*SubGraph
 }
 
-// EncodeDOT encodes an activity dump in the DOT format
+// EncodeDOT encodes a graph in the DOT format
 func (g *Graph) EncodeDOT(tmpl string) (*bytes.Buffer, error) {
 	t := template.Must(template.New("tmpl").Parse(tmpl))
 	raw := new(bytes.Buffer)

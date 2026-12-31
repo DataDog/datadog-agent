@@ -9,6 +9,7 @@ package securityprofile
 
 import (
 	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -70,7 +71,7 @@ func wpEncodingProfile(t testing.TB) (*profile.Profile, time.Time) {
 
 // wpNewLoadedProfile returns an empty profile with the options of a profile loaded from the local storage.
 func wpNewLoadedProfile() *profile.Profile {
-	return profile.New(profile.WithObservedRollups(), profile.WithUnattributedActivity())
+	return profile.New()
 }
 
 // wpRenderImageTagDumps renders the activity dump of each image tag of a profile.
@@ -139,13 +140,127 @@ func TestWorkloadProfile_SecDumpRoundTrip(t *testing.T) {
 ~ /data 7.2[t0-t0]
 `, rendered, "the activity dump of the whole tree holds every node with every image tag")
 
-	decoded := wpNewLoadedProfile()
+	decoded := profile.New()
 	require.NoError(t, decoded.DecodeSecDumpProtobuf(bytes.NewReader(encoded.Bytes())))
+	require.NotNil(t, decoded.GetWorkloadSelector())
+	assert.Equal(t, testImageName, decoded.GetWorkloadSelector().Image)
+	assert.Equal(t, "*", decoded.GetWorkloadSelector().Tag, "multi-version SecDump decode should use wildcard selector tag")
 	reencoded, err := decoded.EncodeSecDumpProtobuf()
 	require.NoError(t, err)
 	again := &adproto.SecDump{}
 	require.NoError(t, again.UnmarshalVT(reencoded.Bytes()))
 	assert.Equal(t, rendered, wpRenderDump(again, base), "the decoded activity dump encodes the same tree")
+
+	profileEncoded, err := decoded.Encode(config.Profile)
+	require.NoError(t, err)
+	reloadedProfile := wpNewLoadedProfile()
+	require.NoError(t, reloadedProfile.DecodeFromReader(bytes.NewReader(profileEncoded.Bytes()), config.Profile))
+	assert.ElementsMatch(t, []string{wpTag1, wpTag2}, reloadedProfile.GetVersions())
+	assert.Contains(t, wpHeader(t, reloadedProfile, wpTag1).Tags, "image_name:"+testImageName)
+	assert.Contains(t, wpHeader(t, reloadedProfile, wpTag1).Tags, "image_tag:"+wpTag1)
+	assert.NotContains(t, wpHeader(t, reloadedProfile, wpTag1).Tags, "image_tag:"+wpTag2, "multi-version SecDump decode must not mix version tags")
+	assert.Contains(t, wpHeader(t, reloadedProfile, wpTag2).Tags, "image_tag:"+wpTag2)
+	assert.NotContains(t, wpHeader(t, reloadedProfile, wpTag2).Tags, "image_tag:"+wpTag1)
+	assert.Equal(t, wpHeader(t, p, wpTag1).Syscalls, wpHeader(t, reloadedProfile, wpTag1).Syscalls, "version 1 syscalls stay isolated")
+	assert.Equal(t, wpHeader(t, p, wpTag2).Syscalls, wpHeader(t, reloadedProfile, wpTag2).Syscalls, "version 2 syscalls stay isolated")
+}
+
+func TestWorkloadProfile_SecDumpDecodeTaglessNormalizesVersion(t *testing.T) {
+	t.Run("empty tree normalizes to latest", func(t *testing.T) {
+		dump := &adproto.SecDump{
+			Metadata: &adproto.Metadata{Name: "tagless-dump"},
+			Tags:     []string{"image_name:nginx", "env:prod"},
+			Syscalls: []uint32{2},
+		}
+		raw, err := dump.MarshalVT()
+		require.NoError(t, err)
+
+		decoded := profile.New()
+		require.NoError(t, decoded.DecodeSecDumpProtobuf(bytes.NewReader(raw)))
+		assert.Equal(t, []string{"latest"}, decoded.GetVersions(), "tagless SecDump should normalize empty image_tag to latest instead of creating an empty key")
+		assert.NotContains(t, decoded.GetVersions(), "")
+		assert.Contains(t, wpHeader(t, decoded, "latest").Tags, "env:prod")
+		assert.Equal(t, []uint32{2}, wpHeader(t, decoded, "latest").Syscalls)
+	})
+
+	t.Run("single tree version reuses tree tag", func(t *testing.T) {
+		dump := &adproto.SecDump{
+			Metadata: &adproto.Metadata{Name: "tagless-tree-dump"},
+			Tags:     []string{"image_name:nginx", "env:staging"},
+			Syscalls: []uint32{59},
+			Mounts: []*adproto.MountNode{
+				{
+					MountPoint: "/data",
+					NodeBase: &adproto.NodeBase{
+						Seen: map[string]*adproto.ImageTagTimes{
+							"v1": {FirstSeen: 1000, LastSeen: 2000},
+						},
+					},
+				},
+			},
+		}
+		raw, err := dump.MarshalVT()
+		require.NoError(t, err)
+
+		decoded := profile.New()
+		require.NoError(t, decoded.DecodeSecDumpProtobuf(bytes.NewReader(raw)))
+		assert.Equal(t, []string{"v1"}, decoded.GetVersions())
+		assert.Contains(t, wpHeader(t, decoded, "v1").Tags, "env:staging")
+		assert.Equal(t, []uint32{59}, wpHeader(t, decoded, "v1").Syscalls)
+		require.NotNil(t, decoded.GetWorkloadSelector())
+		assert.Equal(t, "v1", decoded.GetWorkloadSelector().Tag)
+	})
+}
+
+func TestWorkloadProfile_DumpHeaderDNSNames(t *testing.T) {
+	m, _ := newWPManager(t)
+	now := time.Now()
+	p := wpInsert(t, m, wpDNS(wpTag1, now, "v1.example.com", 1))
+	wpInsert(t, m, wpDNS(wpTag1, now, "shared.example.com", 1))
+	wpInsert(t, m, wpDNS(wpTag2, now, "shared.example.com", 28))
+	wpInsert(t, m, wpDNS(wpTag2, now, "v2.example.com", 1))
+	wpInsert(t, m, wpOpen("7.6", now, "/tmp/no-dns"))
+
+	dumps, err := p.EncodeImageTagDumps(config.Protobuf, false)
+	require.NoError(t, err)
+	require.Len(t, dumps, 3)
+
+	byTag := make(map[string]profile.ImageTagDump, len(dumps))
+	for _, d := range dumps {
+		byTag[d.ImageTag] = d
+	}
+
+	assert.ElementsMatch(t, []string{"v1.example.com", "shared.example.com"}, byTag[wpTag1].Header.DNSNames.Keys())
+	assert.ElementsMatch(t, []string{"v2.example.com", "shared.example.com"}, byTag[wpTag2].Header.DNSNames.Keys())
+	assert.Empty(t, byTag["7.6"].Header.DNSNames.Keys())
+
+	rawHeader, err := json.Marshal(byTag["7.6"].Header)
+	require.NoError(t, err)
+	assert.Contains(t, string(rawHeader), `"dns_names":[]`)
+
+	p.Lock()
+	p.PopulateHeaderDNSNamesLocked()
+	allDNS := p.Header.DNSNames.Keys()
+	p.Unlock()
+	assert.ElementsMatch(t, []string{"v1.example.com", "v2.example.com", "shared.example.com"}, allDNS)
+
+	p.Lock()
+	p.ActivityTree.EvictImageTag(wpTag1)
+	p.PopulateHeaderDNSNamesLocked()
+	afterEvictDNS := p.Header.DNSNames.Keys()
+	p.Unlock()
+	assert.ElementsMatch(t, []string{"v2.example.com", "shared.example.com"}, afterEvictDNS)
+
+	dumps, err = p.EncodeImageTagDumps(config.Protobuf, false)
+	require.NoError(t, err)
+	for _, d := range dumps {
+		switch d.ImageTag {
+		case wpTag1:
+			assert.Empty(t, d.Header.DNSNames.Keys())
+		case wpTag2:
+			assert.ElementsMatch(t, []string{"v2.example.com", "shared.example.com"}, d.Header.DNSNames.Keys())
+		}
+	}
 }
 
 func benchmarkWorkloadProfileEncoding(b *testing.B, encode func(p *profile.Profile) (*bytes.Buffer, error)) {

@@ -68,160 +68,67 @@ properties:
   activity_dump:
     node_type: section
     type: object
-    visibility: public
-    description: Activity dump section configures if/how the Agent sends activity
-      dumps to Datadog
-    tags: []
+    deprecated: true
+    comment: Deprecated in favor of security_profile.*.
     properties:
       enabled:
         node_type: setting
         type: boolean
         default: true
-        visibility: public
-        description: Set to true to activate the security profiles feature.
-      traced_cgroups_count:
-        node_type: setting
-        type: integer
-        default: 5
-        visibility: public
-        description: Defines the number of concurrent cgroups to be traced.
+        deprecated: true
+        comment: Deprecated in favor of security_profile.enabled.
       dump_duration:
         node_type: setting
         type: string
         format: duration
         default: 900s
-        visibility: public
-        description: Defines the duration of cgroups learning phase. Minimum value
-          is 10m.
-        example: 30m
-      auto_suppression:
-        node_type: section
-        type: object
-        properties:
-          enabled:
-            node_type: setting
-            type: boolean
-            default: true
+        deprecated: true
+        comment: Deprecated in favor of security_profile.period.
       cgroup_differentiate_args:
         node_type: setting
         type: boolean
         default: false
-      cgroup_dump_timeout:
-        node_type: setting
-        type: integer
-        default: 900
-        comment: The value is in minutes.
-      cgroup_wait_list_timeout:
-        node_type: setting
-        type: string
-        format: duration
-        default: 4500s
-      cleanup_period:
-        node_type: setting
-        type: string
-        format: duration
-        default: 30s
-      load_controller_period:
-        node_type: setting
-        type: string
-        format: duration
-        default: 60s
+        deprecated: true
+        comment: Deprecated in favor of security_profile.cgroup_differentiate_args.
       local_storage:
         node_type: section
         type: object
+        deprecated: true
+        comment: Deprecated in favor of security_profile.local_storage.
         properties:
           compression:
             node_type: setting
             type: boolean
             default: false
+            deprecated: true
+            comment: Deprecated in favor of security_profile.local_storage.compression.
           formats:
             node_type: setting
             type: array
             default:
             - profile
+            deprecated: true
             items:
               type: string
+            comment: Deprecated in favor of security_profile.local_storage.formats.
           max_dumps_count:
             node_type: setting
             type: integer
             default: 100
+            deprecated: true
+            comment: Deprecated in favor of security_profile.local_storage.max_dumps_count.
           output_directory:
             node_type: setting
             type: string
             default: ${run_path}/runtime-security/profiles
-      max_dump_count_per_workload:
-        node_type: setting
-        type: integer
-        default: 25
-      max_dump_size:
-        node_type: setting
-        type: integer
-        default: 1750
-      min_timeout:
-        node_type: setting
-        type: string
-        format: duration
-        default: 10m
-      rate_limiter:
-        node_type: setting
-        type: integer
-        default: 500
-      silent_workloads:
-        node_type: section
-        type: object
-        properties:
-          delay:
-            node_type: setting
-            type: string
-            format: duration
-            default: 10s
-          ticker:
-            node_type: setting
-            type: string
-            format: duration
-            default: 10s
-      syscall_monitor:
-        node_type: section
-        type: object
-        properties:
-          period:
-            node_type: setting
-            type: string
-            format: duration
-            default: 60s
-      tag_rules:
-        node_type: section
-        type: object
-        properties:
-          enabled:
-            node_type: setting
-            type: boolean
-            default: true
-      tags_resolution_period:
-        node_type: setting
-        type: string
-        format: duration
-        default: 60s
+            deprecated: true
+            comment: Deprecated in favor of security_profile.local_storage.output_directory.
       trace_systemd_cgroups:
         node_type: setting
         type: boolean
         default: false
-      traced_event_types:
-        node_type: setting
-        type: array
-        default:
-        - exec
-        - open
-        - dns
-        - imds
-        items:
-          type: string
-      workload_deny_list:
-        node_type: setting
-        type: array
-        default: []
-        items:
-          type: string
+        deprecated: true
+        comment: Deprecated in favor of security_profile.trace_systemd_cgroups.
   cmd_socket:
     node_type: setting
     type: string
@@ -608,16 +515,29 @@ properties:
   security_profile:
     node_type: section
     type: object
+    visibility: public
+    description: Security profile section configures how the Agent builds and persists
+      workload security profiles.
     properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: true
+        visibility: public
+        description: Set to true to activate the security profiles feature.
+      period:
+        node_type: setting
+        type: string
+        format: duration
+        default: 900s
+        visibility: public
+        description: Defines the interval at which active security profiles are persisted
+          to local or remote storage.
+        example: 30m
       anomaly_detection:
         node_type: section
         type: object
         properties:
-          default_minimum_stable_period:
-            node_type: setting
-            type: string
-            format: duration
-            default: 900s
           enabled:
             node_type: setting
             type: boolean
@@ -630,27 +550,16 @@ properties:
             description: |
               Minimum time between two anomaly detection events for the same
               activity. 0s disables the cooldown.
-          event_types:
+          per_image_tag:
             node_type: setting
-            type: array
-            default:
-            - exec
-            items:
-              type: string
-          minimum_stable_period:
-            node_type: section
-            type: object
-            properties:
-              dns:
-                node_type: setting
-                type: string
-                format: duration
-                default: 900s
-              exec:
-                node_type: setting
-                type: string
-                format: duration
-                default: 900s
+            type: boolean
+            default: false
+            comment: |
+              When true, an activity is new for an image tag when this
+              image tag didn't have it yet, even if another image tag of
+              the same image did: each image tag of an image reports its
+              own anomalies. When false (default), an activity is new only
+              when no image tag of the image had it.
           rate_limiter:
             node_type: section
             type: object
@@ -668,14 +577,6 @@ properties:
                 type: string
                 format: duration
                 default: 1s
-          silent_rule_events:
-            node_type: section
-            type: object
-            properties:
-              enabled:
-                node_type: setting
-                type: boolean
-                default: false
           tag_rules:
             node_type: section
             type: object
@@ -684,104 +585,241 @@ properties:
                 node_type: setting
                 type: boolean
                 default: true
-          unstable_profile_size_threshold:
-            node_type: setting
-            type: integer
-            default: 5000000
-          unstable_profile_time_threshold:
-            node_type: setting
-            type: string
-            format: duration
-            default: 1h
-          workload_warmup_period:
-            node_type: setting
-            type: string
-            format: duration
-            default: 180s
-      auto_suppression:
-        node_type: section
-        type: object
-        properties:
-          enabled:
-            node_type: setting
-            type: boolean
-            default: true
-          event_types:
-            node_type: setting
-            type: array
-            default:
-            - exec
-            - dns
-            items:
-              type: string
-      cache_size:
+      cgroup_differentiate_args:
         node_type: setting
-        type: integer
-        default: 10
-      dir:
+        type: boolean
+        default: false
+        comment: Defines if process nodes in security profiles should be differentiated
+          using process arguments.
+      clear_local_profiles_on_start:
         node_type: setting
-        type: string
-        default: ${run_path}/runtime-security/profiles
+        type: boolean
+        default: false
+        comment: |
+          Testing aid: when true, deletes every locally stored security
+          profile on startup. Not user-facing.
       dns_match_max_depth:
         node_type: setting
         type: integer
         default: 3
-      enabled:
+      event_types:
         node_type: setting
-        type: boolean
-        default: true
-      max_count:
+        type: array
+        default:
+        - exec
+        - open
+        - dns
+        - bind
+        - mount
+        - connect
+        - capabilities
+        - syscalls
+        items:
+          type: string
+        comment: Event types recorded in workload security profiles.
+      excluded_images:
+        node_type: setting
+        type: array
+        default: []
+        items:
+          type: string
+        comment: Container image patterns excluded from workload security profiling.
+      local_storage:
+        node_type: section
+        type: object
+        properties:
+          compression:
+            node_type: setting
+            type: boolean
+            default: false
+            comment: Defines if the local storage should compress persisted security
+              profiles.
+          formats:
+            node_type: setting
+            type: array
+            default:
+            - profile
+            items:
+              type: string
+            comment: Defines the formats that should be used to persist security
+              profiles locally.
+          max_dumps_count:
+            node_type: setting
+            type: integer
+            default: 100
+            comment: Defines the maximum count of security profiles that should
+              be kept locally.
+          output_directory:
+            node_type: setting
+            type: string
+            default: ${run_path}/runtime-security/profiles
+            comment: Defines the output directory for persisted security profiles
+              and graphs.
+      max_dump_size:
         node_type: setting
         type: integer
-        default: 400
+        default: 2560
+        comment: Maximum serialized size in KiB for a single security profile dump.
       max_image_tags:
         node_type: setting
         type: integer
         default: 20
         description: |
-          Maximum number of image tag versions retained per security profile,
-          for both v1 and v2. The least recently seen version and its exclusive
-          activities are evicted when the limit is exceeded. Values below 1
-          are treated as 1.
+          Maximum number of image tag versions retained per security profile.
+          The least recently seen version and its exclusive activities are
+          evicted when the limit is exceeded. Values below 1 are treated as 1.
+      max_syscalls_events_per_second:
+        node_type: setting
+        type: integer
+        default: 1024
+        comment: |
+          Maximum number of events sent per second to report the syscalls
+          of running processes. The syscalls of a process that execs or
+          exits are always reported. 0 disables the limit.
       node_eviction_timeout:
         node_type: setting
         type: string
         format: duration
         default: 0s
+      path_patterns:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: true
+            comment: |
+              Groups sibling files and directories that share a name shape
+              (session IDs, PIDs, dates, random IDs) into a single typed
+              pattern entry, such as sess-<num> or app-<date>.log.
+          max_children:
+            node_type: setting
+            type: integer
+            default: 15
+            comment: |
+              Number of entries above which a directory is grouped as
+              entries are added, then again each time it doubles. 0
+              disables it.
+          min_date_group_size:
+            node_type: setting
+            type: integer
+            default: 2
+            comment: |
+              Minimum number of siblings needed to group names when only
+              their date differs. Must be at least 2.
+          min_group_size:
+            node_type: setting
+            type: integer
+            default: 3
+            comment: |
+              Minimum number of siblings sharing a name shape needed to
+              group them when the profile is saved. Must be at least 2.
+          min_group_size_on_insert:
+            node_type: setting
+            type: integer
+            default: 5
+            comment: |
+              Minimum number of siblings sharing a name shape needed to
+              group them as entries are added. Must be at least 2.
       profile_cleanup_delay:
         node_type: setting
         type: string
         format: duration
         default: 60m
+      profile_reporting_delay:
+        node_type: section
+        type: object
+        properties:
+          duration:
+            node_type: setting
+            type: string
+            format: duration
+            default: 0s
+            comment: |
+              Duration after a workload's security profile is created
+              before it starts reporting out-of-profile events to the
+              backend. Only used when time_based is true. 0s reports
+              out-of-profile events as soon as the profile is created.
+          time_based:
+            node_type: setting
+            type: boolean
+            default: false
+            comment: |
+              When false (default), a profile withholds out-of-profile
+              events until it has been shipped to the backend at least once.
+              When true, it withholds them for duration after the profile is
+              created, independent of shipping.
+      profiling_startup_delay:
+        node_type: setting
+        type: string
+        format: duration
+        default: 0s
+        comment: |
+          Duration after system-probe starts during which workload
+          profiling ignores events, so profiles don't capture noisy activity
+          while system-probe is still stabilizing (resyncing from the OS,
+          loading rules, pushing approvers and discarders to the kernel).
+          0s (default) disables the delay.
+      sample_refresh_period:
+        node_type: setting
+        type: string
+        format: duration
+        default: 30s
+        comment: Interval between eBPF event sampling budget refreshes for security profiling.
+      tag_resolution:
+        node_type: section
+        type: object
+        properties:
+          max_pending_events:
+            node_type: setting
+            type: integer
+            default: 4096
+            comment: |
+              Maximum number of events, across all workloads, held while
+              waiting for their workload tags to be resolved.
+          max_pending_events_per_cgroup:
+            node_type: setting
+            type: integer
+            default: 512
+            comment: |
+              Maximum number of events per workload held while waiting for
+              its tags to be resolved.
+      trace_systemd_cgroups:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: Defines whether systemd service cgroups are profiled in addition to container cgroups.
       v2:
         node_type: section
         type: object
+        deprecated: true
+        comment: Deprecated in favor of security_profile.*.
         properties:
           anomaly_detection:
             node_type: section
             type: object
+            deprecated: true
+            comment: Deprecated in favor of security_profile.anomaly_detection.*.
             properties:
               per_image_tag:
                 node_type: setting
                 type: boolean
                 default: false
-                description: |
-                  When true, an activity is new for an image tag when this
-                  image tag didn't have it yet, even if another image tag of
-                  the same image did: each image tag of an image reports its
-                  own anomalies. When false (default), an activity is new only
-                  when no image tag of the image had it.
+                deprecated: true
+                comment: Deprecated in favor of security_profile.anomaly_detection.per_image_tag.
           clear_local_profiles_on_start:
             node_type: setting
             type: boolean
             default: false
-            comment: |
-              Testing aid: when true, deletes every locally stored security
-              profile on startup. Not user-facing.
+            deprecated: true
+            comment: Deprecated in favor of security_profile.clear_local_profiles_on_start.
           enabled:
             node_type: setting
             type: boolean
             default: true
+            deprecated: true
+            comment: Deprecated in favor of security_profile.enabled.
           event_types:
             node_type: setting
             type: array
@@ -794,128 +832,117 @@ properties:
             - connect
             - capabilities
             - syscalls
+            deprecated: true
             items:
               type: string
+            comment: Deprecated in favor of security_profile.event_types.
           excluded_images:
             node_type: setting
             type: array
             default: []
+            deprecated: true
             items:
               type: string
+            comment: Deprecated in favor of security_profile.excluded_images.
           max_dump_size:
             node_type: setting
             type: integer
             default: 2560
+            deprecated: true
+            comment: Deprecated in favor of security_profile.max_dump_size.
           max_syscalls_events_per_second:
             node_type: setting
             type: integer
             default: 1024
-            description: |
-              Maximum number of events sent per second to report the syscalls
-              of running processes. The syscalls of a process that execs or
-              exits are always reported. 0 disables the limit.
+            deprecated: true
+            comment: Deprecated in favor of security_profile.max_syscalls_events_per_second.
           path_patterns:
             node_type: section
             type: object
+            deprecated: true
+            comment: Deprecated in favor of security_profile.path_patterns.*.
             properties:
               enabled:
                 node_type: setting
                 type: boolean
                 default: true
-                description: |
-                  Groups sibling files and directories that share a name shape
-                  (session IDs, PIDs, dates, random IDs) into a single typed
-                  pattern entry, such as sess-<num> or app-<date>.log.
+                deprecated: true
+                comment: Deprecated in favor of security_profile.path_patterns.enabled.
               max_children:
                 node_type: setting
                 type: integer
                 default: 15
-                description: |
-                  Number of entries above which a directory is grouped as
-                  entries are added, then again each time it doubles. 0
-                  disables it.
+                deprecated: true
+                comment: Deprecated in favor of security_profile.path_patterns.max_children.
               min_date_group_size:
                 node_type: setting
                 type: integer
                 default: 2
-                description: |
-                  Minimum number of siblings needed to group names when only
-                  their date differs. Must be at least 2.
+                deprecated: true
+                comment: Deprecated in favor of security_profile.path_patterns.min_date_group_size.
               min_group_size:
                 node_type: setting
                 type: integer
                 default: 3
-                description: |
-                  Minimum number of siblings sharing a name shape needed to
-                  group them when the profile is saved. Must be at least 2.
+                deprecated: true
+                comment: Deprecated in favor of security_profile.path_patterns.min_group_size.
               min_group_size_on_insert:
                 node_type: setting
                 type: integer
                 default: 5
-                description: |
-                  Minimum number of siblings sharing a name shape needed to
-                  group them as entries are added. Must be at least 2.
+                deprecated: true
+                comment: Deprecated in favor of security_profile.path_patterns.min_group_size_on_insert.
           profile_reporting_delay:
             node_type: section
             type: object
+            deprecated: true
+            comment: Deprecated in favor of security_profile.profile_reporting_delay.*.
             properties:
               duration:
                 node_type: setting
                 type: string
                 format: duration
                 default: 0s
-                description: |
-                  Duration after a workload's security profile is created
-                  before it starts reporting out-of-profile events to the
-                  backend. Only used when time_based is true. 0s reports
-                  out-of-profile events as soon as the profile is created.
+                deprecated: true
+                comment: Deprecated in favor of security_profile.profile_reporting_delay.duration.
               time_based:
                 node_type: setting
                 type: boolean
                 default: false
-                description: |
-                  When false (default), a profile withholds out-of-profile
-                  events until it has been shipped to the backend at least once.
-                  When true, it withholds them for duration after the profile is
-                  created, independent of shipping.
+                deprecated: true
+                comment: Deprecated in favor of security_profile.profile_reporting_delay.time_based.
           profiling_startup_delay:
             node_type: setting
             type: string
             format: duration
             default: 0s
-            description: |
-              Duration after system-probe starts during which v2 workload
-              profiling ignores events, so profiles don't capture noisy activity
-              while system-probe is still stabilizing (resyncing from the OS,
-              loading rules, pushing approvers and discarders to the kernel).
-              0s (default) disables the delay.
+            deprecated: true
+            comment: Deprecated in favor of security_profile.profiling_startup_delay.
           sample_refresh_period:
             node_type: setting
             type: string
             format: duration
             default: 30s
+            deprecated: true
+            comment: Deprecated in favor of security_profile.sample_refresh_period.
           tag_resolution:
             node_type: section
             type: object
+            deprecated: true
+            comment: Deprecated in favor of security_profile.tag_resolution.*.
             properties:
               max_pending_events:
                 node_type: setting
                 type: integer
                 default: 4096
-                description: |
-                  Maximum number of events, across all workloads, held while
-                  waiting for their workload tags to be resolved.
+                deprecated: true
+                comment: Deprecated in favor of security_profile.tag_resolution.max_pending_events.
               max_pending_events_per_cgroup:
                 node_type: setting
                 type: integer
                 default: 512
-                description: |
-                  Maximum number of events per workload held while waiting for
-                  its tags to be resolved.
-      watch_dir:
-        node_type: setting
-        type: boolean
-        default: true
+                deprecated: true
+                comment: Deprecated in favor of security_profile.tag_resolution.max_pending_events_per_cgroup.
   self_test:
     node_type: section
     type: object

@@ -53,17 +53,22 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/ktime"
 )
 
-// newTestManagerV2WithLocalStorage builds a minimal ManagerV2 wired to a real on-disk local
+// newTestManagerWithLocalStorage builds a minimal Manager wired to a real on-disk local
 // storage backend, configured to persist profiles in the security-profile format (the format the
 // reload path reads back). Only the fields used by persistProfile are populated.
-func newTestManagerV2WithLocalStorage(t *testing.T) (*ManagerV2, string) {
+func newTestManagerWithLocalStorage(t *testing.T) (*Manager, string) {
 	t.Helper()
 
 	dir := t.TempDir()
 	localStorage, err := storage.NewDirectory(dir, 100)
 	require.NoError(t, err)
 
-	m := &ManagerV2{
+	m := &Manager{
+		config: &config.Config{
+			RuntimeSecurity: &config.RuntimeSecurityConfig{
+				SecurityProfileEnabled: true,
+			},
+		},
 		statsdClient: &statsd.NoOpClient{},
 		localStorage: localStorage,
 		configuredStorageRequests: perFormatStorageRequests([]config.StorageRequest{
@@ -74,12 +79,15 @@ func newTestManagerV2WithLocalStorage(t *testing.T) (*ManagerV2, string) {
 }
 
 func newTestProfileWithNodes(name string, nodeCount int) *profile.Profile {
+	now := time.Now()
 	p := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
 	p.Metadata = mtdt.Metadata{Name: name}
+	p.EnsureVersion("v1", []string{"image_name:img", "image_tag:v1"}, 4)
+	p.RecordVersionSeenLocked("v1", now)
 	imageTagID := p.ActivityTree.GetOrInsertImageTag("v1")
 	for range nodeCount {
 		nodeBase := activity_tree.NewNodeBase()
-		nodeBase.AppendImageTagID(imageTagID, time.Now())
+		nodeBase.AppendImageTagID(imageTagID, now)
 		p.ActivityTree.ProcessNodes = append(p.ActivityTree.ProcessNodes, &activity_tree.ProcessNode{
 			NodeBase: nodeBase,
 			Process: activity_tree.ProcessInfo{
@@ -94,16 +102,16 @@ func newTestProfileWithNodes(name string, nodeCount int) *profile.Profile {
 	return p
 }
 
-// TestManagerV2_persistProfile_persistsDisabledState verifies that a profile disabled by the
+// TestManager_persistProfile_persistsDisabledState verifies that a profile disabled by the
 // max-size safeguard is persisted to local storage carrying its disabled state, so it reloads as
 // disabled after an Agent restart instead of coming back enabled and re-learning the workload.
-func TestManagerV2_persistProfile_persistsDisabledState(t *testing.T) {
+func TestManager_persistProfile_persistsDisabledState(t *testing.T) {
 	selector := cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}
 
 	// A profile disabled by the safeguard (tree dropped) must still be written to disk and must
 	// reload as disabled.
 	t.Run("persists a disabled profile and reloads it as disabled", func(t *testing.T) {
-		m, dir := newTestManagerV2WithLocalStorage(t)
+		m, dir := newTestManagerWithLocalStorage(t)
 		p := newTestProfileWithNodes("disabled", 8)
 		p.Disable()
 		require.False(t, p.IsEnabled())
@@ -111,7 +119,7 @@ func TestManagerV2_persistProfile_persistsDisabledState(t *testing.T) {
 
 		require.NoError(t, m.persistProfile(p))
 
-		assert.False(t, p.HasAlreadyBeenSent(), "persisting a disabled profile must not open the send-gated learning window")
+		assert.False(t, p.HasVersionBeenSent("v1"), "persisting a disabled profile must not open the send-gated learning window")
 		filePath := filepath.Join(dir, "disabled."+config.Profile.String())
 		_, err := os.Stat(filePath)
 		require.NoError(t, err, "a disabled profile must be persisted so its state survives a restart")
@@ -125,7 +133,7 @@ func TestManagerV2_persistProfile_persistsDisabledState(t *testing.T) {
 
 	// An enabled profile keeps being persisted with its tree and reloads as enabled.
 	t.Run("persists an enabled profile and reloads it as enabled", func(t *testing.T) {
-		m, _ := newTestManagerV2WithLocalStorage(t)
+		m, _ := newTestManagerWithLocalStorage(t)
 		p := newTestProfileWithNodes("enabled", 8)
 		require.True(t, p.IsEnabled())
 
@@ -137,19 +145,19 @@ func TestManagerV2_persistProfile_persistsDisabledState(t *testing.T) {
 		require.True(t, ok, "the persisted enabled profile should be found on disk")
 		assert.True(t, reloaded.IsEnabled(), "an enabled profile must reload as enabled")
 		assert.False(t, reloaded.ActivityTree.IsEmpty(), "an enabled profile keeps its tree")
-		assert.True(t, p.HasAlreadyBeenSent(), "persisting an enabled profile ends the send-gated learning window")
+		assert.True(t, p.HasVersionBeenSent("v1"), "persisting an enabled profile ends the send-gated learning window")
 	})
 }
 
-// TestManagerV2_evictUnusedNodes_skipsDisabledProfile verifies the eviction tick leaves disabled
+// TestManager_evictUnusedNodes_skipsDisabledProfile verifies the eviction tick leaves disabled
 // profiles untouched: Disable() already empties the activity tree, so there is nothing to evict,
 // and re-enabling a disabled profile is owned by a separate path, not the eviction loop.
-func TestManagerV2_evictUnusedNodes_skipsDisabledProfile(t *testing.T) {
+func TestManager_evictUnusedNodes_skipsDisabledProfile(t *testing.T) {
 	cgr, err := cgroup.NewResolver(&statsd.NoOpClient{}, nil, nil)
 	require.NoError(t, err)
 
 	maxSize := 1 << 20
-	m := &ManagerV2{
+	m := &Manager{
 		statsdClient: &statsd.NoOpClient{},
 		resolvers:    &resolvers.EBPFResolvers{CGroupResolver: cgr},
 		profiles:     make(map[cgroupModel.WorkloadSelector]*profile.Profile),
@@ -157,8 +165,8 @@ func TestManagerV2_evictUnusedNodes_skipsDisabledProfile(t *testing.T) {
 		config: &config.Config{
 			RuntimeSecurity: &config.RuntimeSecurityConfig{
 				SecurityProfileNodeEvictionTimeout: time.Hour,
-				ActivityDumpTraceSystemdCgroups:    false,
-				SecurityProfileV2MaxDumpSize:       func() int { return maxSize },
+				SecurityProfileTraceSystemdCgroups: false,
+				SecurityProfileMaxDumpSize:         func() int { return maxSize },
 			},
 		},
 	}
@@ -176,11 +184,11 @@ func TestManagerV2_evictUnusedNodes_skipsDisabledProfile(t *testing.T) {
 	assert.False(t, p.IsEnabled(), "eviction must not re-enable a disabled profile")
 }
 
-// TestManagerV2_SendStats_reportsProfileCount verifies the profile-count gauge follows the V2
+// TestManager_SendStats_reportsProfileCount verifies the profile-count gauge follows the
 // manager: each tracked profile, enabled or disabled, is reported as 1, and an empty manager reports zero.
-func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
-	newManager := func() (*ManagerV2, *gaugeRecorder) {
-		m, _ := newTestManagerV2WithLocalStorage(t)
+func TestManager_SendStats_reportsProfileCount(t *testing.T) {
+	newManager := func() (*Manager, *gaugeRecorder) {
+		m, _ := newTestManagerWithLocalStorage(t)
 		recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
 		m.statsdClient = recorder
 		m.profiles = make(map[cgroupModel.WorkloadSelector]*profile.Profile)
@@ -242,9 +250,9 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 
 		require.NoError(t, m.SendStats())
 
-		require.Len(t, recorder.countTags[metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted], 1, "the second profile evicts the first one")
+		require.Len(t, recorder.countTags[metrics.MetricSecurityProfileLocalStorageProfilesDeleted], 1, "the second profile evicts the first one")
 		assert.ElementsMatch(t, []string{"reason:max_profiles", "profile_image_name:gcr.io/org/app", "profile_image_tag:*"},
-			recorder.countTags[metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted][0])
+			recorder.countTags[metrics.MetricSecurityProfileLocalStorageProfilesDeleted][0])
 	})
 
 	t.Run("adds the short image stored on the profile", func(t *testing.T) {
@@ -253,7 +261,7 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
 		prof := profile.New(profile.WithWorkloadSelector(selector))
 		// The short image is the workload tag copied onto the version context when tags resolve.
-		prof.PrepareNewVersion("v1", []string{"image_name:gcr.io/org/app", "short_image:app"}, 1, 0)
+		prof.EnsureVersion("v1", []string{"image_name:gcr.io/org/app", "short_image:app"}, 1)
 		prof.Disable()
 		m.profiles[selector] = prof
 
@@ -275,7 +283,7 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		}, got)
 
 		gotSize := map[string]struct{}{}
-		for _, tags := range recorder.tags[metrics.MetricSecurityProfileV2ProfileSize] {
+		for _, tags := range recorder.tags[metrics.MetricSecurityProfileProfileSize] {
 			gotSize[strings.Join(tags, ",")] = struct{}{}
 		}
 		// Every tracked profile carries its status on the RAM series, disabled ones included.
@@ -289,7 +297,7 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
 		prof := profile.New(profile.WithWorkloadSelector(selector))
 		prof.Metadata = mtdt.Metadata{Name: "disk-only"}
-		prof.PrepareNewVersion("v1", []string{"image_name:gcr.io/org/app", "short_image:app"}, 1, 0)
+		prof.EnsureVersion("v1", []string{"image_name:gcr.io/org/app", "short_image:app"}, 1)
 		encoded, err := prof.Encode(config.Profile)
 		require.NoError(t, err)
 		require.NoError(t, m.localStorage.Persist(config.StorageRequest{Format: config.Profile}, prof, encoded))
@@ -301,7 +309,7 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 			"profile_image_tag:*",
 			"storage:disk",
 			"profile_short_image:app",
-		}}, recorder.tags[metrics.MetricSecurityProfileV2ProfileSize])
+		}}, recorder.tags[metrics.MetricSecurityProfileProfileSize])
 	})
 
 	t.Run("reports zero when no workload profile is tracked", func(t *testing.T) {
@@ -316,37 +324,35 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 	})
 }
 
-// TestManagerV2_shouldSendAnomalyDetection checks that each image tag of an image has its own waiting period.
+// TestManager_shouldSendAnomalyDetection checks that each image tag of an image has its own waiting period.
 //
 //	security profile    image
 //	├─ header v1    first seen start
 //	└─ header v2    first seen start + 1h
-func TestManagerV2_shouldSendAnomalyDetection(t *testing.T) {
+func TestManager_shouldSendAnomalyDetection(t *testing.T) {
 	start := time.Now()
 	twoVersions := func() *profile.Profile {
-		p := profile.New(profile.WithObservedRollups())
+		p := profile.New()
 		p.EnsureVersion("v1", nil, 10)
 		p.EnsureVersion("v2", nil, 10)
 		p.RecordVersionSeen("v1", start)
 		p.RecordVersionSeen("v2", start.Add(time.Hour))
 		return p
 	}
-	timeBased := func(period time.Duration) *ManagerV2 {
-		return &ManagerV2{config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{
-			SecurityProfileV2ProfileReportingDelayTimeBased: true,
-			SecurityProfileV2ProfileReportingDelayDuration:  period,
+	timeBased := func(period time.Duration) *Manager {
+		return &Manager{config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{
+			SecurityProfileProfileReportingDelayTimeBased: true,
+			SecurityProfileProfileReportingDelayDuration:  period,
 		}}}
 	}
 
 	t.Run("default withholds each version until a send carried it", func(t *testing.T) {
 		p := twoVersions()
-		m := &ManagerV2{config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{}}}
+		m := &Manager{config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{}}}
 		assert.False(t, m.shouldSendAnomalyDetection(p, "v1", start))
 		p.MarkVersionsSent(p.VersionRefs("v1"))
 		assert.True(t, m.shouldSendAnomalyDetection(p, "v1", start))
 		assert.False(t, m.shouldSendAnomalyDetection(p, "v2", start), "a send that didn't carry v2 doesn't end its waiting period")
-		p.SetHasAlreadyBeenSent()
-		assert.False(t, m.shouldSendAnomalyDetection(p, "v2", start), "the waiting period of v2 doesn't follow the profile")
 	})
 
 	t.Run("the send of a profile carries the versions that saw an event", func(t *testing.T) {
@@ -463,13 +469,13 @@ func TestBaseMountNamespaceFromEvent(t *testing.T) {
 	})
 }
 
-func TestManagerV2_withinProfilingStartupDelay(t *testing.T) {
+func TestManager_withinProfilingStartupDelay(t *testing.T) {
 	const startMono = int64(time.Hour)
-	newManager := func(delay time.Duration) *ManagerV2 {
-		return &ManagerV2{
+	newManager := func(delay time.Duration) *Manager {
+		return &Manager{
 			startTimeMono: startMono,
 			config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{
-				SecurityProfileV2ProfilingStartupDelay: delay,
+				SecurityProfileProfilingStartupDelay: delay,
 			}},
 		}
 	}
@@ -486,14 +492,15 @@ func TestManagerV2_withinProfilingStartupDelay(t *testing.T) {
 	})
 }
 
-func newTestManagerV2(t *testing.T) (*ManagerV2, *lru.Cache[uint64, sampleCookieEntry]) {
+func newTestManager(t *testing.T) (*Manager, *lru.Cache[uint64, sampleCookieEntry]) {
 	t.Helper()
 
 	cookieMap, err := lru.New[uint64, sampleCookieEntry](128)
 	require.NoError(t, err)
 	timeResolver, err := ktime.NewResolver()
 	require.NoError(t, err)
-	m := &ManagerV2{
+	m := &Manager{
+		config:                &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{SecurityProfileEnabled: true}},
 		resolvers:             &resolvers.EBPFResolvers{TimeResolver: timeResolver},
 		sampleCookieMap:       cookieMap,
 		sampleRefreshReceived: atomic.NewUint64(0),
@@ -504,15 +511,15 @@ func newTestManagerV2(t *testing.T) (*ManagerV2, *lru.Cache[uint64, sampleCookie
 	return m, cookieMap
 }
 
-func TestManagerV2_HandleSampleRefresh(t *testing.T) {
+func TestManager_HandleSampleRefresh(t *testing.T) {
 	t.Run("unknown_cookie", func(t *testing.T) {
-		m, _ := newTestManagerV2(t)
+		m, _ := newTestManager(t)
 		m.HandleSampleRefresh(42)
 		assert.Equal(t, uint64(1), m.sampleRefreshMisses.Load())
 	})
 
 	t.Run("valid_cookie_updates_process_and_event_node", func(t *testing.T) {
-		m, cookieMap := newTestManagerV2(t)
+		m, cookieMap := newTestManager(t)
 		prof := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
 		imageTagID := prof.ActivityTree.GetOrInsertImageTag("v1")
 
@@ -543,7 +550,7 @@ func TestManagerV2_HandleSampleRefresh(t *testing.T) {
 	})
 
 	t.Run("valid_cookie_nil_event_node_updates_process_only", func(t *testing.T) {
-		m, cookieMap := newTestManagerV2(t)
+		m, cookieMap := newTestManager(t)
 		prof := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
 		imageTagID := prof.ActivityTree.GetOrInsertImageTag("v1")
 
@@ -568,7 +575,7 @@ func TestManagerV2_HandleSampleRefresh(t *testing.T) {
 	})
 
 	t.Run("nil_process_node_removes_cookie", func(t *testing.T) {
-		m, cookieMap := newTestManagerV2(t)
+		m, cookieMap := newTestManager(t)
 		prof := profile.New()
 
 		cookieMap.Add(uint64(2), sampleCookieEntry{
@@ -584,7 +591,7 @@ func TestManagerV2_HandleSampleRefresh(t *testing.T) {
 	// the image tag of the cookie left the tree (version evicted, or profile disabled), while its process node still
 	// holds another image tag
 	t.Run("image_tag_gone_from_tree_removes_cookie", func(t *testing.T) {
-		m, cookieMap := newTestManagerV2(t)
+		m, cookieMap := newTestManager(t)
 		prof := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
 		processNode := &activity_tree.ProcessNode{}
 		processNode.NodeBase = activity_tree.NewNodeBase()
@@ -601,7 +608,7 @@ func TestManagerV2_HandleSampleRefresh(t *testing.T) {
 	})
 
 	t.Run("empty_seen_map_removes_cookie", func(t *testing.T) {
-		m, cookieMap := newTestManagerV2(t)
+		m, cookieMap := newTestManager(t)
 		prof := profile.New()
 		processNode := &activity_tree.ProcessNode{}
 		processNode.NodeBase = activity_tree.NewNodeBase()
@@ -617,7 +624,7 @@ func TestManagerV2_HandleSampleRefresh(t *testing.T) {
 	})
 
 	t.Run("cookie_retargeted_while_waiting_for_lock", func(t *testing.T) {
-		m, cookieMap := newTestManagerV2(t)
+		m, cookieMap := newTestManager(t)
 		prof := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
 		imageTagID := prof.ActivityTree.GetOrInsertImageTag("v1")
 
@@ -690,12 +697,12 @@ func (r *gaugeRecorder) Count(name string, value int64, tags []string, rate floa
 	return r.Gauge(name, float64(value), tags, rate)
 }
 
-func TestManagerV2_queueEventForTagResolution_resolvesTimestampFirst(t *testing.T) {
+func TestManager_queueEventForTagResolution_resolvesTimestampFirst(t *testing.T) {
 	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
-	m := &ManagerV2{
+	m := &Manager{
 		config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{
-			SecurityProfileV2TagResolutionMaxPendingEvents:          100,
-			SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup: 100,
+			SecurityProfileTagResolutionMaxPendingEvents:          100,
+			SecurityProfileTagResolutionMaxPendingEventsPerCgroup: 100,
 		}},
 		statsdClient:              recorder,
 		profilePendingEvents:      make(map[containerutils.CGroupID]*pendingProfile),
@@ -738,7 +745,7 @@ func TestManagerV2_queueEventForTagResolution_resolvesTimestampFirst(t *testing.
 	assert.Empty(t, m.profilePendingEvents)
 	assert.EqualValues(t, 0, m.queueSize.Load())
 
-	latencies := recorder.values[metrics.MetricSecurityProfileV2TagResolutionLatency]
+	latencies := recorder.values[metrics.MetricSecurityProfileTagResolutionLatency]
 	require.Len(t, latencies, 1)
 	assert.Greater(t, latencies[0], 4.0)
 	assert.Less(t, latencies[0], 60.0)
@@ -767,10 +774,10 @@ func (f *fakeContainerTagger) GlobalTags(_ types.TagCardinality) ([]string, erro
 	return nil, nil
 }
 
-// newInsertionTestManagerV2 builds a ManagerV2 able to insert events in profiles: profiles and anomaly
+// newInsertionTestManager builds a Manager able to insert events in profiles: profiles and anomaly
 // detection are enabled, and anomalies are sent as soon as a profile starts. The returned slice collects the
 // events sent as anomalies.
-func newInsertionTestManagerV2(t testing.TB) (*ManagerV2, *[]*model.Event) {
+func newInsertionTestManager(t testing.TB) (*Manager, *[]*model.Event) {
 	t.Helper()
 
 	cgr, err := cgroup.NewResolver(&statsd.NoOpClient{}, nil, nil)
@@ -793,21 +800,20 @@ func newInsertionTestManagerV2(t testing.TB) (*ManagerV2, *[]*model.Event) {
 	maxSize := 1 << 20
 
 	var anomalies []*model.Event
-	m := &ManagerV2{
+	m := &Manager{
 		config: &config.Config{
 			RuntimeSecurity: &config.RuntimeSecurityConfig{
-				SecurityProfileEnabled:                                  true,
-				SecurityProfileV2Enabled:                                true,
-				SecurityProfileMaxImageTags:                             20,
-				AnomalyDetectionEnabled:                                 true,
-				SecurityProfileV2EventTypes:                             []model.EventType{model.ExecEventType, model.FileOpenEventType, model.DNSEventType, model.BindEventType, model.ConnectEventType},
-				SecurityProfileV2MaxDumpSize:                            func() int { return maxSize },
-				SecurityProfileV2ProfileReportingDelayTimeBased:         true,
-				SecurityProfileV2AnomalyDetectionPerImageTag:            true,
-				SecurityProfileDNSMatchMaxDepth:                         3,
-				SecurityProfileCleanupDelay:                             time.Minute,
-				SecurityProfileV2TagResolutionMaxPendingEvents:          100,
-				SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup: 100,
+				SecurityProfileEnabled:                                true,
+				SecurityProfileMaxImageTags:                           20,
+				AnomalyDetectionEnabled:                               true,
+				SecurityProfileEventTypes:                             []model.EventType{model.ExecEventType, model.FileOpenEventType, model.DNSEventType, model.BindEventType, model.ConnectEventType},
+				SecurityProfileMaxDumpSize:                            func() int { return maxSize },
+				SecurityProfileProfileReportingDelayTimeBased:         true,
+				SecurityProfileAnomalyDetectionPerImageTag:            true,
+				SecurityProfileDNSMatchMaxDepth:                       3,
+				SecurityProfileCleanupDelay:                           time.Minute,
+				SecurityProfileTagResolutionMaxPendingEvents:          100,
+				SecurityProfileTagResolutionMaxPendingEventsPerCgroup: 100,
 			},
 		},
 		statsdClient: &statsd.NoOpClient{},
@@ -827,7 +833,6 @@ func newInsertionTestManagerV2(t testing.TB) (*ManagerV2, *[]*model.Event) {
 		tagResolutionCappedTotal:  atomic.NewUint64(0),
 		resolvedCgroups:           make(map[containerutils.CGroupID]struct{}),
 		localStorage:              localStorage,
-		eventFiltering:            make(map[eventFilteringEntry]*atomic.Uint64),
 		insertionErrors:           make(map[insertionErrorKey]*atomic.Uint64),
 		pendingProfileRemovals:    make(map[cgroupModel.WorkloadSelector]time.Time),
 		sampleCookieMap:           cookieMap,
@@ -846,9 +851,9 @@ func newInsertionTestManagerV2(t testing.TB) (*ManagerV2, *[]*model.Event) {
 
 var testPorts = map[string]uint16{"known": 4251, "new": 4252}
 
-// newTestEventV2 forges an event of the provided type, in the test container running the provided image tag.
+// newTestEvent forges an event of the provided type, in the test container running the provided image tag.
 // The same variant always produces the same activity, two variants produce two distinct profile entries.
-func newTestEventV2(eventType model.EventType, imageTag string, variant string) *model.Event {
+func newTestEvent(eventType model.EventType, imageTag string, variant string) *model.Event {
 	event := model.NewFakeEvent()
 	event.Type = uint32(eventType)
 	event.Timestamp = time.Now()
@@ -899,7 +904,7 @@ func newTestEventV2(eventType model.EventType, imageTag string, variant string) 
 	return event
 }
 
-var testEventTypesV2 = []model.EventType{model.ExecEventType, model.FileOpenEventType, model.DNSEventType, model.BindEventType, model.ConnectEventType}
+var testEventTypes = []model.EventType{model.ExecEventType, model.FileOpenEventType, model.DNSEventType, model.BindEventType, model.ConnectEventType}
 
 // findTestEventNode returns the profile node holding the activity of the variant, or nil
 func findTestEventNode(p *profile.Profile, eventType model.EventType, variant string) *activity_tree.NodeBase {
@@ -946,12 +951,12 @@ func findTestEventNodeIn(nodes []*activity_tree.ProcessNode, eventType model.Eve
 	return nil
 }
 
-func TestManagerV2_insertEventIntoProfile(t *testing.T) {
-	for _, eventType := range testEventTypesV2 {
+func TestManager_insertEventIntoProfile(t *testing.T) {
+	for _, eventType := range testEventTypes {
 		t.Run(eventType.String(), func(t *testing.T) {
-			m, _ := newInsertionTestManagerV2(t)
+			m, _ := newInsertionTestManager(t)
 
-			p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(eventType, "v1", "known"))
+			p, inserted, _ := m.insertEventIntoProfile(newTestEvent(eventType, "v1", "known"))
 			require.NotNil(t, p)
 			assert.True(t, inserted, "a first activity should create a new entry")
 			assert.Equal(t, testSelector, *p.GetWorkloadSelector(), "the profile should be shared by all the tags of the image")
@@ -961,7 +966,7 @@ func TestManagerV2_insertEventIntoProfile(t *testing.T) {
 			assert.True(t, ok, "the node should be tagged with v1")
 
 			// the same activity under another tag of the image only adds the tag to the existing entry
-			p2, inserted, _ := m.insertEventIntoProfile(newTestEventV2(eventType, "v2", "known"))
+			p2, inserted, _ := m.insertEventIntoProfile(newTestEvent(eventType, "v2", "known"))
 			require.Same(t, p, p2)
 			assert.False(t, inserted, "a known activity under another tag shouldn't create a new entry")
 			assert.ElementsMatch(t, []string{"v1", "v2"}, p.GetVersions())
@@ -970,23 +975,23 @@ func TestManagerV2_insertEventIntoProfile(t *testing.T) {
 			_, _, ok = node.GetSeenTimes(p.ActivityTree.GetImageTagID("v2"))
 			assert.True(t, ok, "the existing node should be tagged with v2")
 
-			_, inserted, _ = m.insertEventIntoProfile(newTestEventV2(eventType, "v2", "new"))
+			_, inserted, _ = m.insertEventIntoProfile(newTestEvent(eventType, "v2", "new"))
 			assert.True(t, inserted, "a new activity should create a new entry")
 			assert.NotNil(t, findTestEventNode(p, eventType, "new"))
 		})
 	}
 }
 
-func TestManagerV2_insertEventIntoProfile_maxImageTags(t *testing.T) {
+func TestManager_insertEventIntoProfile_maxImageTags(t *testing.T) {
 	for _, limit := range []int{20, 3, 1, 0, -1} {
 		t.Run(fmt.Sprintf("limit_%d", limit), func(t *testing.T) {
-			m, _ := newInsertionTestManagerV2(t)
+			m, _ := newInsertionTestManager(t)
 			m.config.RuntimeSecurity.SecurityProfileMaxImageTags = limit
 			wantLimit := max(1, limit)
 
 			for i := 0; i < wantLimit+5; i++ {
 				tag := fmt.Sprintf("v%d", i)
-				p, _, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, tag, "known"))
+				p, _, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, tag, "known"))
 				require.NotNil(t, p)
 				assert.Len(t, p.GetVersions(), min(i+1, wantLimit))
 				assert.Contains(t, p.GetVersions(), tag, "the current version must not be evicted")
@@ -995,15 +1000,15 @@ func TestManagerV2_insertEventIntoProfile_maxImageTags(t *testing.T) {
 	}
 }
 
-func TestManagerV2_insertEventIntoProfile_evictsLeastRecentlySeenVersion(t *testing.T) {
-	for _, eventType := range testEventTypesV2 {
+func TestManager_insertEventIntoProfile_evictsLeastRecentlySeenVersion(t *testing.T) {
+	for _, eventType := range testEventTypes {
 		t.Run(eventType.String(), func(t *testing.T) {
-			m, _ := newInsertionTestManagerV2(t)
+			m, _ := newInsertionTestManager(t)
 			m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 2
 
-			p, _, _ := m.insertEventIntoProfile(newTestEventV2(eventType, "v1", "known"))
+			p, _, _ := m.insertEventIntoProfile(newTestEvent(eventType, "v1", "known"))
 			require.NotNil(t, p)
-			_, inserted, _ := m.insertEventIntoProfile(newTestEventV2(eventType, "v2", "new"))
+			_, inserted, _ := m.insertEventIntoProfile(newTestEvent(eventType, "v2", "new"))
 			require.True(t, inserted)
 
 			v1, ok := p.GetVersionContext("v1")
@@ -1015,7 +1020,7 @@ func TestManagerV2_insertEventIntoProfile_evictsLeastRecentlySeenVersion(t *test
 			v2.LastSeenNano = 2
 			originalTags := append([]string(nil), v1.Tags...)
 
-			event := newTestEventV2(eventType, "v1", "known")
+			event := newTestEvent(eventType, "v1", "known")
 			event.ProcessContext.Process.ContainerContext.Tags = append(event.ProcessContext.Process.ContainerContext.Tags, "service:another-container")
 			_, inserted, _ = m.insertEventIntoProfile(event)
 			require.False(t, inserted)
@@ -1023,7 +1028,7 @@ func TestManagerV2_insertEventIntoProfile_evictsLeastRecentlySeenVersion(t *test
 			assert.Equal(t, uint64(1), v1.FirstSeenNano)
 			assert.Equal(t, append(originalTags, "service:another-container"), v1.Tags, "refreshing a version must add the tags it doesn't hold yet")
 
-			_, inserted, _ = m.insertEventIntoProfile(newTestEventV2(eventType, "v3", "known"))
+			_, inserted, _ = m.insertEventIntoProfile(newTestEvent(eventType, "v3", "known"))
 			assert.False(t, inserted, "activities shared with a retained version must stay learned")
 			assert.ElementsMatch(t, []string{"v1", "v3"}, p.GetVersions())
 			assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:v1", "service:another-container", "image_tag:v3"}, p.GetDumpTags(), "only the tags of the retained versions must be sent with the profile")
@@ -1038,16 +1043,16 @@ func TestManagerV2_insertEventIntoProfile_evictsLeastRecentlySeenVersion(t *test
 	}
 }
 
-func TestManagerV2_versionEviction_freesSpaceBeforeSizeCheck(t *testing.T) {
-	eventTypes := append(append([]model.EventType(nil), testEventTypesV2...), model.SyscallsEventType, model.CapabilitiesEventType)
+func TestManager_versionEviction_freesSpaceBeforeSizeCheck(t *testing.T) {
+	eventTypes := append(append([]model.EventType(nil), testEventTypes...), model.SyscallsEventType, model.CapabilitiesEventType)
 	for _, eventType := range eventTypes {
 		t.Run(eventType.String(), func(t *testing.T) {
-			m, _ := newInsertionTestManagerV2(t)
+			m, _ := newInsertionTestManager(t)
 			m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 1
-			m.config.RuntimeSecurity.SecurityProfileV2EventTypes = eventTypes
+			m.config.RuntimeSecurity.SecurityProfileEventTypes = eventTypes
 
 			makeEvent := func(tag string) *model.Event {
-				evt := newTestEventV2(eventType, tag, "known")
+				evt := newTestEvent(eventType, tag, "known")
 				switch eventType {
 				case model.SyscallsEventType:
 					evt.Syscalls.Syscalls = []model.Syscall{unix.SYS_OPENAT}
@@ -1062,7 +1067,7 @@ func TestManagerV2_versionEviction_freesSpaceBeforeSizeCheck(t *testing.T) {
 			require.True(t, inserted)
 			maxSize := int(p.ComputeHeapSize())
 			require.Positive(t, maxSize)
-			m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return maxSize }
+			m.config.RuntimeSecurity.SecurityProfileMaxDumpSize = func() int { return maxSize }
 
 			// Enough versions for any eviction drift to matter: the tracked size must never go negative.
 			for i := 2; i < 55; i++ {
@@ -1077,11 +1082,11 @@ func TestManagerV2_versionEviction_freesSpaceBeforeSizeCheck(t *testing.T) {
 	}
 }
 
-func TestManagerV2_insertEventIntoProfile_limitsPersistedVersions(t *testing.T) {
-	m, _ := newInsertionTestManagerV2(t)
+func TestManager_insertEventIntoProfile_limitsPersistedVersions(t *testing.T) {
+	m, _ := newInsertionTestManager(t)
 	var p *profile.Profile
 	for i, tag := range []string{"v1", "v2", "v3"} {
-		p, _, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, tag, "known"))
+		p, _, _ = m.insertEventIntoProfile(newTestEvent(model.ExecEventType, tag, "known"))
 		require.NotNil(t, p)
 		ctx, ok := p.GetVersionContext(tag)
 		require.True(t, ok)
@@ -1095,7 +1100,7 @@ func TestManagerV2_insertEventIntoProfile_limitsPersistedVersions(t *testing.T) 
 	m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 2
 
 	// The incoming tag already exists in the saved profile: it still needs trimming.
-	reloaded, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+	reloaded, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 	require.NotNil(t, reloaded)
 	require.NotSame(t, p, reloaded)
 	assert.False(t, inserted)
@@ -1109,12 +1114,12 @@ func TestManagerV2_insertEventIntoProfile_limitsPersistedVersions(t *testing.T) 
 	assert.ElementsMatch(t, []string{"v1", "v3"}, roundtrip.GetVersions(), "evicted versions must not be persisted again")
 }
 
-func TestManagerV2_versionEviction_sampleRefresh(t *testing.T) {
-	m, _ := newInsertionTestManagerV2(t)
+func TestManager_versionEviction_sampleRefresh(t *testing.T) {
+	m, _ := newInsertionTestManager(t)
 	m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 2
 
 	for i, tag := range []string{"v1", "v2"} {
-		event := newTestEventV2(model.FileOpenEventType, tag, "known")
+		event := newTestEvent(model.FileOpenEventType, tag, "known")
 		event.Open.SampleCookie = uint64(i + 1)
 		p, _, _ := m.insertEventIntoProfile(event)
 		require.NotNil(t, p)
@@ -1136,58 +1141,58 @@ func TestManagerV2_versionEviction_sampleRefresh(t *testing.T) {
 	require.True(t, ok)
 	assert.Greater(t, v1.LastSeenNano, uint64(2), "sample refreshes must count as version activity")
 
-	_, _, _ = m.insertEventIntoProfile(newTestEventV2(model.FileOpenEventType, "v3", "known"))
+	_, _, _ = m.insertEventIntoProfile(newTestEvent(model.FileOpenEventType, "v3", "known"))
 	assert.ElementsMatch(t, []string{"v1", "v3"}, p.GetVersions())
 	assert.True(t, m.sampleCookieMap.Contains(1), "cookies of retained versions must stay cached")
 	assert.False(t, m.sampleCookieMap.Contains(2), "cookies of an evicted version must be purged even when their node is shared")
 	assert.True(t, m.sampleCookieMap.Contains(3), "cookies belonging to another profile must not be purged")
 
-	_, _, _ = m.insertEventIntoProfile(newTestEventV2(model.FileOpenEventType, "v2", "known"))
+	_, _, _ = m.insertEventIntoProfile(newTestEvent(model.FileOpenEventType, "v2", "known"))
 	assert.False(t, m.sampleCookieMap.Contains(2), "a returning version must not revive old cookies")
 	m.HandleSampleRefresh(2)
 	assert.Equal(t, uint64(1), m.sampleRefreshMisses.Load())
 }
 
-func TestManagerV2_onEventTagsResolved(t *testing.T) {
-	for _, eventType := range testEventTypesV2 {
+func TestManager_onEventTagsResolved(t *testing.T) {
+	for _, eventType := range testEventTypes {
 		t.Run(eventType.String(), func(t *testing.T) {
 			t.Run("new entries trigger an anomaly as soon as the profile starts", func(t *testing.T) {
-				m, anomalies := newInsertionTestManagerV2(t)
+				m, anomalies := newInsertionTestManager(t)
 
-				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "known"))
+				m.onEventTagsResolved(newTestEvent(eventType, "v1", "known"))
 				require.Len(t, *anomalies, 1)
 				assert.Equal(t, eventType, (*anomalies)[0].GetEventType())
 				assert.True(t, (*anomalies)[0].IsAnomalyDetectionEvent(), "the anomaly should be flagged as such")
 
-				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "known"))
+				m.onEventTagsResolved(newTestEvent(eventType, "v1", "known"))
 				assert.Len(t, *anomalies, 1, "a known activity shouldn't trigger an anomaly")
 
-				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "new"))
+				m.onEventTagsResolved(newTestEvent(eventType, "v1", "new"))
 				assert.Len(t, *anomalies, 2, "a new activity should trigger an anomaly")
 			})
 
 			t.Run("no anomaly before the first persistence by default", func(t *testing.T) {
-				m, anomalies := newInsertionTestManagerV2(t)
-				m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayTimeBased = false
+				m, anomalies := newInsertionTestManager(t)
+				m.config.RuntimeSecurity.SecurityProfileProfileReportingDelayTimeBased = false
 
-				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "known"))
+				m.onEventTagsResolved(newTestEvent(eventType, "v1", "known"))
 				assert.Empty(t, *anomalies, "no anomaly should be sent before the first persistence")
 				p := m.profiles[testSelector]
 				require.NotNil(t, p)
 				assert.NotNil(t, findTestEventNode(p, eventType, "known"), "the activity should still be learned")
 
 				p.MarkVersionsSent(p.VersionRefs("v1"))
-				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "known"))
+				m.onEventTagsResolved(newTestEvent(eventType, "v1", "known"))
 				assert.Empty(t, *anomalies, "an activity learned before the first persistence shouldn't trigger an anomaly")
-				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "new"))
+				m.onEventTagsResolved(newTestEvent(eventType, "v1", "new"))
 				assert.Len(t, *anomalies, 1, "a new activity should trigger an anomaly after the first persistence")
 			})
 
 			t.Run("no anomaly when anomaly detection is disabled", func(t *testing.T) {
-				m, anomalies := newInsertionTestManagerV2(t)
+				m, anomalies := newInsertionTestManager(t)
 				m.config.RuntimeSecurity.AnomalyDetectionEnabled = false
 
-				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "known"))
+				m.onEventTagsResolved(newTestEvent(eventType, "v1", "known"))
 				assert.Empty(t, *anomalies)
 				p := m.profiles[testSelector]
 				require.NotNil(t, p)
@@ -1195,11 +1200,11 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 			})
 
 			t.Run("a known activity is sent again once the event cooldown has elapsed", func(t *testing.T) {
-				m, anomalies := newInsertionTestManagerV2(t)
+				m, anomalies := newInsertionTestManager(t)
 				m.config.RuntimeSecurity.AnomalyDetectionEventCooldown = time.Hour
 
 				start := time.Now()
-				first := newTestEventV2(eventType, "v1", "known")
+				first := newTestEvent(eventType, "v1", "known")
 				first.Timestamp = start
 				m.onEventTagsResolved(first)
 				require.Len(t, *anomalies, 1)
@@ -1212,7 +1217,7 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 				require.True(t, ok, "sending an anomaly should record lastAnomalySent")
 				assert.True(t, lastSent.Equal(start))
 
-				again := newTestEventV2(eventType, "v1", "known")
+				again := newTestEvent(eventType, "v1", "known")
 				again.Timestamp = start.Add(30 * time.Minute)
 				m.onEventTagsResolved(again)
 				assert.Len(t, *anomalies, 1, "an activity re-seen within the event cooldown shouldn't trigger an anomaly")
@@ -1221,7 +1226,7 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 				assert.True(t, lastSent.Equal(start), "a suppressed occurrence shouldn't move lastAnomalySent")
 
 				v1ID := p.ActivityTree.GetImageTagID("v1")
-				otherTag := newTestEventV2(eventType, "v2", "known")
+				otherTag := newTestEvent(eventType, "v2", "known")
 				otherTag.Timestamp = start.Add(30 * time.Minute)
 				m.onEventTagsResolved(otherTag)
 				assert.Len(t, *anomalies, 2, "v2 didn't have the activity yet: it reports its own anomaly, whatever the cooldown of v1")
@@ -1234,12 +1239,12 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 				require.True(t, ok)
 				assert.True(t, lastSent.Equal(start), "the anomaly of v2 doesn't move the cooldown of v1")
 
-				otherTagAgain := newTestEventV2(eventType, "v2", "known")
+				otherTagAgain := newTestEvent(eventType, "v2", "known")
 				otherTagAgain.Timestamp = start.Add(75 * time.Minute)
 				m.onEventTagsResolved(otherTagAgain)
 				assert.Len(t, *anomalies, 2, "the cooldown of v1 has elapsed, but v2 is within its own cooldown: no anomaly for v2")
 
-				later := newTestEventV2(eventType, "v1", "known")
+				later := newTestEvent(eventType, "v1", "known")
 				later.Timestamp = start.Add(2 * time.Hour)
 				m.onEventTagsResolved(later)
 				assert.Len(t, *anomalies, 3, "an activity re-seen after the event cooldown should trigger an anomaly")
@@ -1249,60 +1254,60 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 			})
 
 			t.Run("per image name, an activity another image tag has is not new", func(t *testing.T) {
-				m, anomalies := newInsertionTestManagerV2(t)
-				m.config.RuntimeSecurity.SecurityProfileV2AnomalyDetectionPerImageTag = false
+				m, anomalies := newInsertionTestManager(t)
+				m.config.RuntimeSecurity.SecurityProfileAnomalyDetectionPerImageTag = false
 				m.config.RuntimeSecurity.AnomalyDetectionEventCooldown = time.Hour
 
 				start := time.Now()
-				first := newTestEventV2(eventType, "v1", "known")
+				first := newTestEvent(eventType, "v1", "known")
 				first.Timestamp = start
 				m.onEventTagsResolved(first)
 				require.Len(t, *anomalies, 1)
 
-				otherTag := newTestEventV2(eventType, "v2", "known")
+				otherTag := newTestEvent(eventType, "v2", "known")
 				otherTag.Timestamp = start.Add(30 * time.Minute)
 				m.onEventTagsResolved(otherTag)
 				assert.Len(t, *anomalies, 1, "the image already has the activity: it isn't new for v2")
 
-				otherNew := newTestEventV2(eventType, "v2", "new")
+				otherNew := newTestEvent(eventType, "v2", "new")
 				otherNew.Timestamp = start.Add(30 * time.Minute)
 				m.onEventTagsResolved(otherNew)
 				assert.Len(t, *anomalies, 2, "an activity no image tag had is new")
 			})
 
 			t.Run("each image tag has its own waiting period", func(t *testing.T) {
-				m, anomalies := newInsertionTestManagerV2(t)
-				m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayTimeBased = false
+				m, anomalies := newInsertionTestManager(t)
+				m.config.RuntimeSecurity.SecurityProfileProfileReportingDelayTimeBased = false
 
-				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "known"))
+				m.onEventTagsResolved(newTestEvent(eventType, "v1", "known"))
 				p := m.profiles[testSelector]
 				require.NotNil(t, p)
 				p.MarkVersionsSent(p.VersionRefs("v1"))
 
-				m.onEventTagsResolved(newTestEventV2(eventType, "v2", "new"))
+				m.onEventTagsResolved(newTestEvent(eventType, "v2", "new"))
 				assert.Empty(t, *anomalies, "v2 is in its waiting period, although the one of v1 is over")
-				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "other"))
+				m.onEventTagsResolved(newTestEvent(eventType, "v1", "other"))
 				assert.Len(t, *anomalies, 1, "v1 is out of its waiting period")
 
 				p.MarkVersionsSent(p.VersionRefs("v2"))
-				m.onEventTagsResolved(newTestEventV2(eventType, "v2", "known"))
+				m.onEventTagsResolved(newTestEvent(eventType, "v2", "known"))
 				assert.Len(t, *anomalies, 2, "out of its waiting period, v2 reports the activity it didn't have yet")
-				m.onEventTagsResolved(newTestEventV2(eventType, "v2", "new"))
+				m.onEventTagsResolved(newTestEvent(eventType, "v2", "new"))
 				assert.Len(t, *anomalies, 2, "v2 learned the activity during its waiting period")
 			})
 		})
 	}
 }
 
-// TestManagerV2_eventCooldownSurvivesReload persists a profile to local storage and reloads it in another manager,
+// TestManager_eventCooldownSurvivesReload persists a profile to local storage and reloads it in another manager,
 // as after a restart. The reloaded activity keeps its emission history: an alerted one is held until the event
 // cooldown elapses and is then sent once, an activity learned without an anomaly stays quiet.
-func TestManagerV2_eventCooldownSurvivesReload(t *testing.T) {
-	for _, eventType := range testEventTypesV2 {
+func TestManager_eventCooldownSurvivesReload(t *testing.T) {
+	for _, eventType := range testEventTypes {
 		t.Run(eventType.String(), func(t *testing.T) {
 			dir := t.TempDir()
-			newManager := func() (*ManagerV2, *[]*model.Event) {
-				m, anomalies := newInsertionTestManagerV2(t)
+			newManager := func() (*Manager, *[]*model.Event) {
+				m, anomalies := newInsertionTestManager(t)
 				m.config.RuntimeSecurity.AnomalyDetectionEventCooldown = time.Hour
 				localStorage, err := storage.NewDirectory(dir, 100)
 				require.NoError(t, err)
@@ -1313,7 +1318,7 @@ func TestManagerV2_eventCooldownSurvivesReload(t *testing.T) {
 				return m, anomalies
 			}
 			at := func(variant string, timestamp time.Time) *model.Event {
-				event := newTestEventV2(eventType, "v1", variant)
+				event := newTestEvent(eventType, "v1", variant)
 				event.Timestamp = timestamp
 				return event
 			}
@@ -1349,26 +1354,26 @@ func TestManagerV2_eventCooldownSurvivesReload(t *testing.T) {
 	}
 }
 
-// TestManagerV2_eventCooldownFollowsMerges folds the node of an emitting event into the node of an activity
+// TestManager_eventCooldownFollowsMerges folds the node of an emitting event into the node of an activity
 // learned without an anomaly, between the insertion of the event and the start of its cooldown, as a
 // concurrent persistence would. The cooldown must run on the surviving node, which holds the sample cookies.
-func TestManagerV2_eventCooldownFollowsMerges(t *testing.T) {
+func TestManager_eventCooldownFollowsMerges(t *testing.T) {
 	const cooldown = time.Hour
-	m, anomalies := newInsertionTestManagerV2(t)
+	m, anomalies := newInsertionTestManager(t)
 	rs := m.config.RuntimeSecurity
 	rs.AnomalyDetectionEventCooldown = cooldown
 	patterns := activity_tree.DefaultPathPatternConfig()
-	rs.SecurityProfileV2PathPatternsEnabled = true
-	rs.SecurityProfileV2PathPatternsMaxChildren = patterns.MaxChildren
-	rs.SecurityProfileV2PathPatternsMinGroupSizeOnInsert = patterns.MinGroupSizeOnInsert
-	rs.SecurityProfileV2PathPatternsMinGroupSize = patterns.MinGroupSize
-	rs.SecurityProfileV2PathPatternsMinDateGroupSize = patterns.MinDateGroupSize
+	rs.SecurityProfilePathPatternsEnabled = true
+	rs.SecurityProfilePathPatternsMaxChildren = patterns.MaxChildren
+	rs.SecurityProfilePathPatternsMinGroupSizeOnInsert = patterns.MinGroupSizeOnInsert
+	rs.SecurityProfilePathPatternsMinGroupSize = patterns.MinGroupSize
+	rs.SecurityProfilePathPatternsMinDateGroupSize = patterns.MinDateGroupSize
 	m.sampleMaps = map[model.EventType]*ebpf.Map{model.FileOpenEventType: nil}
 
 	start := time.Now()
 	nextCookie := uint64(0)
 	open := func(dir string, timestamp time.Time) *model.Event {
-		event := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		event := newTestEvent(model.FileOpenEventType, "v1", "known")
 		event.Open.File.PathnameStr = "/tmp/" + dir + "/file"
 		event.Open.File.BasenameStr = "file"
 		event.Timestamp = timestamp
@@ -1429,18 +1434,18 @@ func TestManagerV2_eventCooldownFollowsMerges(t *testing.T) {
 	assert.Len(t, *anomalies, 2, "the merged activity re-seen after the event cooldown should trigger exactly one anomaly")
 }
 
-func TestManagerV2_insertEventIntoProfile_maxSize(t *testing.T) {
+func TestManager_insertEventIntoProfile_maxSize(t *testing.T) {
 	t.Run("a profile reaching the max size is disabled and stops learning", func(t *testing.T) {
-		m, anomalies := newInsertionTestManagerV2(t)
+		m, anomalies := newInsertionTestManager(t)
 
-		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		p, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		require.NotNil(t, p)
 		require.True(t, inserted)
 		maxSize := int(p.ComputeHeapSize())
 		require.Positive(t, maxSize)
-		m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return maxSize }
+		m.config.RuntimeSecurity.SecurityProfileMaxDumpSize = func() int { return maxSize }
 
-		p, inserted, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "new"))
+		p, inserted, _ = m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "new"))
 		assert.Nil(t, p)
 		assert.False(t, inserted)
 
@@ -1450,23 +1455,23 @@ func TestManagerV2_insertEventIntoProfile_maxSize(t *testing.T) {
 		assert.True(t, disabled.ActivityTree.IsEmpty(), "a disabled profile drops its activity tree")
 		assert.Zero(t, disabled.ComputeHeapSize())
 
-		m.onEventTagsResolved(newTestEventV2(model.ExecEventType, "v1", "new"))
+		m.onEventTagsResolved(newTestEvent(model.ExecEventType, "v1", "new"))
 		assert.Empty(t, *anomalies, "a disabled profile shouldn't trigger anomalies")
 		assert.True(t, disabled.ActivityTree.IsEmpty(), "a disabled profile shouldn't learn new activities")
-		assert.Positive(t, m.eventFiltering[eventFilteringEntry{model.ExecEventType, model.ProfileAtMaxSize, NA}].Load())
+		assert.Positive(t, m.eventFiltering[model.ExecEventType].Load())
 	})
 
 	t.Run("tags count toward the max size and disable the profile", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 
-		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		p, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		require.NotNil(t, p)
 		require.True(t, inserted)
 		baseSize := p.ComputeHeapSize()
 		// Allow a small headroom above the initial tree+tags, then push over the limit using only tags.
-		m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return int(baseSize) + 256 }
+		m.config.RuntimeSecurity.SecurityProfileMaxDumpSize = func() int { return int(baseSize) + 256 }
 
-		ev := newTestEventV2(model.ExecEventType, "v1", "known")
+		ev := newTestEvent(model.ExecEventType, "v1", "known")
 		for i := range 20 {
 			ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags,
 				fmt.Sprintf("custom_label_%d:value-%s", i, strings.Repeat("x", 20)))
@@ -1479,16 +1484,16 @@ func TestManagerV2_insertEventIntoProfile_maxSize(t *testing.T) {
 	})
 
 	t.Run("a profile below the max size keeps learning", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 
-		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		p, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		require.NotNil(t, p)
 		assert.True(t, inserted)
 		assert.True(t, p.IsEnabled())
 	})
 }
 
-func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
+func TestManager_cleanupPendingProfiles(t *testing.T) {
 	const cleanupDelay = time.Minute
 
 	newInstance := func() *tags.Workload {
@@ -1508,7 +1513,7 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m, _ := newInsertionTestManagerV2(t)
+			m, _ := newInsertionTestManager(t)
 			m.config.RuntimeSecurity.SecurityProfileCleanupDelay = cleanupDelay
 			recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
 			m.statsdClient = recorder
@@ -1549,14 +1554,14 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 	}
 
 	t.Run("a new event of the workload cancels the pending removal", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		m.config.RuntimeSecurity.SecurityProfileCleanupDelay = cleanupDelay
 
-		_, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		_, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		require.True(t, inserted)
 		m.pendingProfileRemovals[testSelector] = time.Now().Add(-2 * cleanupDelay)
 
-		_, _, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		_, _, _ = m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		assert.NotContains(t, m.pendingProfileRemovals, testSelector)
 
 		m.cleanupPendingProfiles()
@@ -1564,7 +1569,7 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 	})
 
 	t.Run("cleanup after profile lookup does not detach revived profile", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		m.config.RuntimeSecurity.SecurityProfileCleanupDelay = cleanupDelay
 		dir := t.TempDir()
 		localStorage, err := storage.NewDirectory(dir, 100)
@@ -1574,7 +1579,7 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 			config.NewStorageRequest(config.LocalStorage, config.Profile, false, dir),
 		})
 
-		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		p, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		require.True(t, inserted)
 		require.NotNil(t, p)
 
@@ -1596,7 +1601,7 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 		insertDone := make(chan struct{})
 		go func() {
 			defer close(insertDone)
-			resumedProfile, resumedInserted, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "new"))
+			resumedProfile, resumedInserted, _ = m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "new"))
 		}()
 
 		select {
@@ -1628,16 +1633,16 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 	})
 }
 
-// TestManagerV2_onCGroupDeleted goes through the actual lifecycle of a workload, instead of queuing the removal
+// TestManager_onCGroupDeleted goes through the actual lifecycle of a workload, instead of queuing the removal
 // by hand: the deletion of the cgroup of the only workload of a profile unlinks it, and the profile is removed
 // once the cleanup delay is over.
-func TestManagerV2_onCGroupDeleted(t *testing.T) {
+func TestManager_onCGroupDeleted(t *testing.T) {
 	const cleanupDelay = time.Minute
 
-	m, _ := newInsertionTestManagerV2(t)
+	m, _ := newInsertionTestManager(t)
 	m.config.RuntimeSecurity.SecurityProfileCleanupDelay = cleanupDelay
 
-	p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+	p, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 	require.True(t, inserted)
 	require.Len(t, p.Instances, 1, "the workload of the event should be linked to the profile")
 
@@ -1654,7 +1659,7 @@ func TestManagerV2_onCGroupDeleted(t *testing.T) {
 	assert.NotContains(t, m.profiles, testSelector, "the profile should be removed once the cleanup delay is over")
 
 	t.Run("multi-cgroup container stays linked when a child cgroup is deleted", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		rootCGroupID := containerutils.CGroupID("/docker/" + testContainerID)
 		childCGroup := model.CGroupContext{
 			CGroupID:      containerutils.CGroupID("/docker/" + testContainerID + "/init.scope"),
@@ -1667,7 +1672,7 @@ func TestManagerV2_onCGroupDeleted(t *testing.T) {
 		require.NoError(t, m.resolvers.CGroupResolver.RegisterListener(cgroup.CGroupDeleted, m.onCGroupDeleted))
 		require.NotNil(t, m.resolvers.CGroupResolver.Add(childCGroup))
 
-		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		p, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		require.True(t, inserted)
 		require.Len(t, p.Instances, 1)
 
@@ -1677,7 +1682,7 @@ func TestManagerV2_onCGroupDeleted(t *testing.T) {
 		assert.Contains(t, m.resolvedCgroups, rootCGroupID)
 		assert.NotContains(t, m.pendingProfileRemovals, testSelector)
 
-		nextEvent := newTestEventV2(model.DNSEventType, "v1", "new")
+		nextEvent := newTestEvent(model.DNSEventType, "v1", "new")
 		nextEvent.ProcessCacheEntry.Pid = 99
 		nextEvent.ProcessCacheEntry.FileEvent.Inode = 99
 		nextEvent.ProcessCacheEntry.CGroup.CGroupPathKey.Inode = 4242
@@ -1692,7 +1697,7 @@ func TestManagerV2_onCGroupDeleted(t *testing.T) {
 	})
 
 	t.Run("inode fallback rejects deleted or mismatched cgroup entries", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 
 		otherCGroup := model.CGroupContext{
 			CGroupID:      "/docker/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
@@ -1701,23 +1706,22 @@ func TestManagerV2_onCGroupDeleted(t *testing.T) {
 		require.NotNil(t, m.resolvers.CGroupResolver.Add(otherCGroup))
 		m.resolvers.CGroupResolver.Delete(4242)
 
-		event := newTestEventV2(model.ExecEventType, "v1", "known")
+		event := newTestEvent(model.ExecEventType, "v1", "known")
 		event.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 4242
-		assert.Nil(t, m.getOrCreateWorkload(event, testSelector, containerutils.ContainerID(testContainerID)))
+		assert.Nil(t, m.getCacheEntryForEvent(event, containerutils.ContainerID(testContainerID)))
 
 		event.ProcessContext.Process.CGroup.CGroupPathKey.Inode = otherCGroup.CGroupPathKey.Inode
-		assert.Nil(t, m.getOrCreateWorkload(event, testSelector, containerutils.ContainerID(testContainerID)))
+		assert.Nil(t, m.getCacheEntryForEvent(event, containerutils.ContainerID(testContainerID)))
 	})
 }
 
-// TestManagerV2_ProcessEventWithoutCWS verifies that without CWS, whatever the profile flags,
+// TestManager_ProcessEventWithoutCWS verifies that without CWS, whatever the profile flags,
 // ProcessEvent returns before it records the cgroup or queues the event.
-func TestManagerV2_ProcessEventWithoutCWS(t *testing.T) {
-	m := &ManagerV2{
+func TestManager_ProcessEventWithoutCWS(t *testing.T) {
+	m := &Manager{
 		config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{
-			SecurityProfileEnabled:      true,
-			SecurityProfileV2Enabled:    true,
-			SecurityProfileV2EventTypes: []model.EventType{model.ExecEventType},
+			SecurityProfileEnabled:    true,
+			SecurityProfileEventTypes: []model.EventType{model.ExecEventType},
 		}},
 		profilePendingEvents: make(map[containerutils.CGroupID]*pendingProfile),
 		resolvedCgroups:      make(map[containerutils.CGroupID]struct{}),
@@ -1732,15 +1736,43 @@ func TestManagerV2_ProcessEventWithoutCWS(t *testing.T) {
 	assert.Empty(t, m.resolvedCgroups)
 }
 
-// newTagResolutionTestManagerV2 builds a ManagerV2 whose ProcessEvent queues the events of the
+// TestManager_DisabledIsNoOp verifies that with profiles disabled, NewManager leaves the local profile
+// directory alone and every ProfileManager method of the returned manager is a no-op.
+func TestManager_DisabledIsNoOp(t *testing.T) {
+	dir := t.TempDir()
+	profilePath := filepath.Join(dir, "workload.profile")
+	require.NoError(t, os.WriteFile(profilePath, nil, 0o600))
+
+	cfg := &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{
+		SecurityProfileClearLocalProfilesOnStart: true,
+		SecurityProfileLocalStorageDirectory:     dir,
+		SecurityProfileLocalStorageMaxDumpsCount: 10,
+	}}
+	m, err := NewManager(cfg, &statsd.NoOpClient{}, nil, nil, &kernel.Version{}, nil, nil, nil, "test-host", time.Now(), nil)
+	require.NoError(t, err)
+	assert.FileExists(t, profilePath)
+
+	var pm ProfileManager = m
+	pm.Start(t.Context())
+	pm.ProcessEvent(newTestEvent(model.ExecEventType, "v1", "known"))
+	pm.DrainPendingEvents()
+	pm.HandleSampleRefresh(1)
+	assert.NoError(t, pm.SendStats())
+	_, err = pm.ListSecurityProfiles(nil)
+	assert.ErrorIs(t, err, ErrSecurityProfileManagerDisabled)
+	_, err = pm.SaveSecurityProfile(nil)
+	assert.ErrorIs(t, err, ErrSecurityProfileManagerDisabled)
+}
+
+// newTagResolutionTestManager builds a Manager whose ProcessEvent queues the events of the
 // containers its tagger doesn't know.
-func newTagResolutionTestManagerV2(t *testing.T, maxPendingPerCgroup, maxPending int) *ManagerV2 {
+func newTagResolutionTestManager(t *testing.T, maxPendingPerCgroup, maxPending int) *Manager {
 	t.Helper()
 
-	m, _ := newInsertionTestManagerV2(t)
+	m, _ := newInsertionTestManager(t)
 	m.config.RuntimeSecurity.RuntimeEnabled = true
-	m.config.RuntimeSecurity.SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup = maxPendingPerCgroup
-	m.config.RuntimeSecurity.SecurityProfileV2TagResolutionMaxPendingEvents = maxPending
+	m.config.RuntimeSecurity.SecurityProfileTagResolutionMaxPendingEventsPerCgroup = maxPendingPerCgroup
+	m.config.RuntimeSecurity.SecurityProfileTagResolutionMaxPendingEvents = maxPending
 	m.profilePendingEvents = make(map[containerutils.CGroupID]*pendingProfile)
 	m.resolvedCgroups = make(map[containerutils.CGroupID]struct{})
 	m.queueSize = atomic.NewUint64(0)
@@ -1755,10 +1787,10 @@ func untaggedTestCGroupID(i int) containerutils.CGroupID {
 	return containerutils.CGroupID(fmt.Sprintf("/docker/%064x", i+1))
 }
 
-// newUntaggedTestEventV2 forges an open event in a container whose tags never resolve, like the
+// newUntaggedTestEvent forges an open event in a container whose tags never resolve, like the
 // containers started by a Docker-in-Docker daemon.
-func newUntaggedTestEventV2(i int) *model.Event {
-	event := newTestEventV2(model.FileOpenEventType, "v1", "new")
+func newUntaggedTestEvent(i int) *model.Event {
+	event := newTestEvent(model.FileOpenEventType, "v1", "new")
 	cgroupID := untaggedTestCGroupID(i)
 	event.ProcessContext.Process.ContainerContext.ContainerID = containerutils.FindContainerID(cgroupID)
 	event.ProcessContext.Process.ContainerContext.Tags = nil
@@ -1766,14 +1798,14 @@ func newUntaggedTestEventV2(i int) *model.Event {
 	return event
 }
 
-func TestManagerV2_ProcessEvent_capsPendingEventsPerCgroup(t *testing.T) {
+func TestManager_ProcessEvent_capsPendingEventsPerCgroup(t *testing.T) {
 	const maxPendingPerCgroup = 4
-	m := newTagResolutionTestManagerV2(t, maxPendingPerCgroup, 100)
+	m := newTagResolutionTestManager(t, maxPendingPerCgroup, 100)
 
 	for range maxPendingPerCgroup + 10 {
-		m.ProcessEvent(newUntaggedTestEventV2(0))
+		m.ProcessEvent(newUntaggedTestEvent(0))
 	}
-	m.ProcessEvent(newUntaggedTestEventV2(1))
+	m.ProcessEvent(newUntaggedTestEvent(1))
 
 	require.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(0))
 	require.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(1))
@@ -1784,11 +1816,11 @@ func TestManagerV2_ProcessEvent_capsPendingEventsPerCgroup(t *testing.T) {
 	assert.Zero(t, m.tagResolutionCappedTotal.Load())
 }
 
-// TestManagerV2_ProcessEvent_skipsAgentOpens checks that the opens that the scanners of the Agent
+// TestManager_ProcessEvent_skipsAgentOpens checks that the opens that the scanners of the Agent
 // make in its own pod or container, and that reach system-probe only for profiling, stay out of
 // the profiles, while the opens that rules approve, their other events, and the opens of a binary
 // at the path of the Agent in another container still reach them.
-func TestManagerV2_ProcessEvent_skipsAgentOpens(t *testing.T) {
+func TestManager_ProcessEvent_skipsAgentOpens(t *testing.T) {
 	agentPath := filepath.Join(defaultpaths.GetInstallPath(), "bin/agent/agent")
 	atAgentPath := func(event *model.Event) *model.Event {
 		event.ProcessContext.Process.FileEvent.PathnameStr = agentPath
@@ -1796,26 +1828,26 @@ func TestManagerV2_ProcessEvent_skipsAgentOpens(t *testing.T) {
 	}
 	sampled := func(event *model.Event) *model.Event {
 		event.Open.SampleCookie = 1
-		event.Flags |= model.EventFlagsSavedByAD
+		event.Flags |= model.EventFlagsSavedBySecurityProfile
 		return event
 	}
 
-	m := newTagResolutionTestManagerV2(t, 4, 100)
-	agentOpen := sampled(atAgentPath(newUntaggedTestEventV2(0)))
+	m := newTagResolutionTestManager(t, 4, 100)
+	agentOpen := sampled(atAgentPath(newUntaggedTestEvent(0)))
 	m.agentWorkload = newAgentWorkload("", agentOpen.ProcessContext.Process.ContainerContext.ContainerID)
 	m.ProcessEvent(agentOpen)
-	m.ProcessEvent(sampled(newUntaggedTestEventV2(1)))
-	m.ProcessEvent(sampled(atAgentPath(newUntaggedTestEventV2(2))))
+	m.ProcessEvent(sampled(newUntaggedTestEvent(1)))
+	m.ProcessEvent(sampled(atAgentPath(newUntaggedTestEvent(2))))
 
 	assert.NotContains(t, m.profilePendingEvents, untaggedTestCGroupID(0))
 	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(1))
 	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(2))
 	assert.EqualValues(t, 1, m.agentOpensSkipped.Load())
 
-	m = newTagResolutionTestManagerV2(t, 4, 100)
+	m = newTagResolutionTestManager(t, 4, 100)
 	m.agentWorkload = newAgentWorkload(agentPodUID, "")
 	for i, pod := range []string{agentPodUID, "0d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6"} {
-		event := sampled(atAgentPath(newUntaggedTestEventV2(i)))
+		event := sampled(atAgentPath(newUntaggedTestEvent(i)))
 		event.ProcessContext.Process.ContainerContext.PodUID = pod
 		m.ProcessEvent(event)
 	}
@@ -1823,15 +1855,15 @@ func TestManagerV2_ProcessEvent_skipsAgentOpens(t *testing.T) {
 	assert.NotContains(t, m.profilePendingEvents, untaggedTestCGroupID(0), "a sampled open of the agent in its pod")
 	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(1), "a sampled open at the path of the agent in another pod")
 
-	m = newTagResolutionTestManagerV2(t, 4, 100)
-	approvedOpen := atAgentPath(newUntaggedTestEventV2(0))
+	m = newTagResolutionTestManager(t, 4, 100)
+	approvedOpen := atAgentPath(newUntaggedTestEvent(0))
 	m.agentWorkload = newAgentWorkload("", approvedOpen.ProcessContext.Process.ContainerContext.ContainerID)
 	m.ProcessEvent(approvedOpen)
 
 	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(0), "an open that a rule approved stays in the profile")
 
-	m = newTagResolutionTestManagerV2(t, 4, 100)
-	agentExec := newTestEventV2(model.ExecEventType, "v1", "new")
+	m = newTagResolutionTestManager(t, 4, 100)
+	agentExec := newTestEvent(model.ExecEventType, "v1", "new")
 	agentExec.ProcessContext.Process.ContainerContext.ContainerID = containerutils.FindContainerID(untaggedTestCGroupID(0))
 	agentExec.ProcessContext.Process.ContainerContext.Tags = nil
 	agentExec.ProcessContext.Process.CGroup.CGroupID = untaggedTestCGroupID(0)
@@ -1842,22 +1874,22 @@ func TestManagerV2_ProcessEvent_skipsAgentOpens(t *testing.T) {
 	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(0), "an exec of the agent stays in its profile")
 }
 
-func TestManagerV2_ProcessEvent_capsPendingEventsTotal(t *testing.T) {
+func TestManager_ProcessEvent_capsPendingEventsTotal(t *testing.T) {
 	const (
 		maxPendingPerCgroup = 4
 		maxPending          = 8
 	)
-	m := newTagResolutionTestManagerV2(t, maxPendingPerCgroup, maxPending)
+	m := newTagResolutionTestManager(t, maxPendingPerCgroup, maxPending)
 
 	fullCgroups := maxPending / maxPendingPerCgroup
 	for c := range fullCgroups {
 		for range maxPendingPerCgroup {
-			m.ProcessEvent(newUntaggedTestEventV2(c))
+			m.ProcessEvent(newUntaggedTestEvent(c))
 		}
 	}
 	require.EqualValues(t, maxPending, m.queueSize.Load())
 
-	m.ProcessEvent(newUntaggedTestEventV2(fullCgroups))
+	m.ProcessEvent(newUntaggedTestEvent(fullCgroups))
 
 	require.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(fullCgroups))
 	assert.Zero(t, m.profilePendingEvents[untaggedTestCGroupID(fullCgroups)].events.Len())
@@ -1866,13 +1898,13 @@ func TestManagerV2_ProcessEvent_capsPendingEventsTotal(t *testing.T) {
 	assert.Zero(t, m.tagResolutionCappedCgroup.Load())
 }
 
-func TestManagerV2_eventsWithError(t *testing.T) {
+func TestManager_eventsWithError(t *testing.T) {
 	brokenLineage := &model.ErrProcessBrokenLineage{Err: errors.New("missing parent")}
 	critical := &path.ErrPathResolution{Err: errors.New("dentry not found")}
-	countOf := func(m *ManagerV2, eventType model.EventType, errorType string, outcome string) uint64 {
+	countOf := func(m *Manager, eventType model.EventType, errorType string, outcome string) uint64 {
 		return m.insertionErrors[insertionErrorKey{eventType: eventType, errorType: errorType, outcome: outcome}].Load()
 	}
-	total := func(m *ManagerV2) uint64 {
+	total := func(m *Manager) uint64 {
 		var total uint64
 		for _, count := range m.insertionErrors {
 			total += count.Load()
@@ -1893,8 +1925,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	}
 
 	t.Run("dropped before insertion", func(t *testing.T) {
-		m := newTagResolutionTestManagerV2(t, 10, 10)
-		event := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		m := newTagResolutionTestManager(t, 10, 10)
+		event := newTestEvent(model.FileOpenEventType, "v1", "known")
 		event.Error = errors.New("unknown")
 
 		m.ProcessEvent(event)
@@ -1907,8 +1939,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 
 	t.Run("broken lineage goes through", func(t *testing.T) {
-		m := newTagResolutionTestManagerV2(t, 10, 10)
-		event := newUntaggedTestEventV2(0)
+		m := newTagResolutionTestManager(t, 10, 10)
+		event := newUntaggedTestEvent(0)
 		event.Error = brokenLineage
 
 		m.ProcessEvent(event)
@@ -1927,8 +1959,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 		{"full DNS response with another error", func(e *model.Event) { e.Type = uint32(model.FullDNSResponseEventType) }},
 	} {
 		t.Run("not counted: "+tt.name, func(t *testing.T) {
-			m := newTagResolutionTestManagerV2(t, 10, 10)
-			event := newTestEventV2(model.FileOpenEventType, "v1", "known")
+			m := newTagResolutionTestManager(t, 10, 10)
+			event := newTestEvent(model.FileOpenEventType, "v1", "known")
 			event.Error = model.ErrNoProcessContext
 			tt.setup(event)
 
@@ -1939,8 +1971,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	}
 
 	t.Run("undecoded full DNS response counted as dns", func(t *testing.T) {
-		m := newTagResolutionTestManagerV2(t, 10, 10)
-		event := newTestEventV2(model.FullDNSResponseEventType, "v1", "known")
+		m := newTagResolutionTestManager(t, 10, 10)
+		event := newTestEvent(model.FullDNSResponseEventType, "v1", "known")
 		event.Error = model.ErrFailedDNSPacketDecoding
 
 		m.ProcessEvent(event)
@@ -1950,8 +1982,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 
 	t.Run("dropped during insertion", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		event := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		m, _ := newInsertionTestManager(t)
+		event := newTestEvent(model.FileOpenEventType, "v1", "known")
 		event.SetPathResolutionError(&event.Open.File, critical)
 
 		_, inserted, _ := m.insertEventIntoProfile(event)
@@ -1962,10 +1994,10 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 
 	t.Run("path errors that leave the activity intact are kept", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		kernelMount := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		m, _ := newInsertionTestManager(t)
+		kernelMount := newTestEvent(model.FileOpenEventType, "v1", "known")
 		kernelMount.SetPathResolutionError(&kernelMount.Open.File, &path.ErrPathResolutionNotCritical{Err: errors.New("kernel mount")})
-		otherFile := newTestEventV2(model.FileOpenEventType, "v1", "new")
+		otherFile := newTestEvent(model.FileOpenEventType, "v1", "new")
 		otherFile.SetPathResolutionError(&otherFile.ProcessCacheEntry.LinuxBinprm.FileEvent, critical)
 
 		_, inserted, _ := m.insertEventIntoProfile(kernelMount)
@@ -1981,8 +2013,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 
 	t.Run("a path error hides the decoding failure of a dns packet", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		event := newTestEventV2(model.DNSEventType, "v1", "known")
+		m, _ := newInsertionTestManager(t)
+		event := newTestEvent(model.DNSEventType, "v1", "known")
 		event.SetPathResolutionError(&event.ProcessCacheEntry.LinuxBinprm.FileEvent, critical)
 
 		_, inserted, _ := m.insertEventIntoProfile(event)
@@ -1992,8 +2024,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 
 	t.Run("an exec whose binary path couldn't be resolved is dropped despite its broken lineage", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		event := newTestEventV2(model.ExecEventType, "v1", "known")
+		m, _ := newInsertionTestManager(t)
+		event := newTestEvent(model.ExecEventType, "v1", "known")
 		event.SetPathResolutionError(&event.ProcessCacheEntry.FileEvent, critical)
 		breakLineage(event, false)
 
@@ -2008,8 +2040,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 
 	t.Run("broken lineage outside of the container is kept", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		event := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		m, _ := newInsertionTestManager(t)
+		event := newTestEvent(model.FileOpenEventType, "v1", "known")
 		breakLineage(event, false)
 
 		p, inserted, _ := m.insertEventIntoProfile(event)
@@ -2024,8 +2056,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	t.Run("broken lineage inside of the container is unattributed", func(t *testing.T) {
 		for _, eventType := range []model.EventType{model.FileOpenEventType, model.DNSEventType, model.BindEventType, model.ConnectEventType} {
 			t.Run(eventType.String(), func(t *testing.T) {
-				m, anomalies := newInsertionTestManagerV2(t)
-				event := newTestEventV2(eventType, "v1", "known")
+				m, anomalies := newInsertionTestManager(t)
+				event := newTestEvent(eventType, "v1", "known")
 				breakLineage(event, true)
 
 				m.onEventTagsResolved(event)
@@ -2045,8 +2077,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 
 	t.Run("broken lineage found by the activity tree only is unattributed", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		event := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		m, _ := newInsertionTestManager(t)
+		event := newTestEvent(model.FileOpenEventType, "v1", "known")
 		breakLineage(event, true)
 		event.Error = nil
 
@@ -2062,8 +2094,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	t.Run("no process context in the container is unattributed", func(t *testing.T) {
 		for _, eventType := range []model.EventType{model.FileOpenEventType, model.DNSEventType, model.BindEventType, model.ConnectEventType} {
 			t.Run(eventType.String(), func(t *testing.T) {
-				m, anomalies := newInsertionTestManagerV2(t)
-				event := newTestEventV2(eventType, "v1", "known")
+				m, anomalies := newInsertionTestManager(t)
+				event := newTestEvent(eventType, "v1", "known")
 				placeholder := model.NewPlaceholderProcessCacheEntry(42, 42, false)
 				placeholder.ContainerContext = event.ProcessCacheEntry.ContainerContext
 				event.ProcessCacheEntry = placeholder
@@ -2085,8 +2117,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 
 	t.Run("no process context in the container is dropped for an exec", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		event := newTestEventV2(model.ExecEventType, "v1", "known")
+		m, _ := newInsertionTestManager(t)
+		event := newTestEvent(model.ExecEventType, "v1", "known")
 		placeholder := model.NewPlaceholderProcessCacheEntry(42, 42, false)
 		placeholder.ContainerContext = event.ProcessCacheEntry.ContainerContext
 		event.ProcessCacheEntry = placeholder
@@ -2101,8 +2133,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 
 	t.Run("broken lineage inside of the container is dropped for an exec", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		event := newTestEventV2(model.ExecEventType, "v1", "known")
+		m, _ := newInsertionTestManager(t)
+		event := newTestEvent(model.ExecEventType, "v1", "known")
 		breakLineage(event, true)
 
 		_, inserted, _ := m.insertEventIntoProfile(event)
@@ -2113,8 +2145,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 
 	t.Run("insertion failure unrelated to the error of the event", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		event := newTestEventV2(model.ExecEventType, "v1", "known")
+		m, _ := newInsertionTestManager(t)
+		event := newTestEvent(model.ExecEventType, "v1", "known")
 		event.Error = &path.ErrPathResolution{Err: errors.New("dentry not found")}
 		event.ProcessCacheEntry.Ancestor = nil
 
@@ -2126,8 +2158,8 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 
 	t.Run("undecoded full DNS response failing insertion counted as dns", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		event := newTestEventV2(model.FullDNSResponseEventType, "v1", "known")
+		m, _ := newInsertionTestManager(t)
+		event := newTestEvent(model.FullDNSResponseEventType, "v1", "known")
 		event.Error = model.ErrFailedDNSPacketDecoding
 
 		_, inserted, _ := m.insertEventIntoProfile(event)
@@ -2138,15 +2170,15 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 
 	t.Run("broken lineage inside of the container is kept for a known process", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		execTime := time.Now()
-		known := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		known := newTestEvent(model.FileOpenEventType, "v1", "known")
 		known.ProcessCacheEntry.Cookie = 42
 		known.ProcessCacheEntry.ExecTime = execTime
 		_, inserted, _ := m.insertEventIntoProfile(known)
 		require.True(t, inserted)
 
-		event := newTestEventV2(model.FileOpenEventType, "v1", "new")
+		event := newTestEvent(model.FileOpenEventType, "v1", "new")
 		event.ProcessCacheEntry.Cookie = 42
 		event.ProcessCacheEntry.ExecTime = execTime
 		breakLineage(event, true)
@@ -2161,11 +2193,11 @@ func TestManagerV2_eventsWithError(t *testing.T) {
 	})
 }
 
-func TestManagerV2_seedMountsForWorkload(t *testing.T) {
+func TestManager_seedMountsForWorkload(t *testing.T) {
 	t.Run("skips seeding when mount event type is disabled", func(t *testing.T) {
 		const baseNs = uint32(4026531840)
 
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		mr, err := mount.NewResolver(nil, nil, mount.ResolverOpts{})
 		require.NoError(t, err)
 		m.resolvers.MountResolver = mr
@@ -2178,7 +2210,7 @@ func TestManagerV2_seedMountsForWorkload(t *testing.T) {
 			FSType:         "overlay",
 		}))
 
-		ev := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		ev := newTestEvent(model.FileOpenEventType, "v1", "known")
 		ev.ProcessCacheEntry.Process.MntNS = baseNs
 
 		p, inserted, _ := m.insertEventIntoProfile(ev)
@@ -2193,8 +2225,8 @@ func TestManagerV2_seedMountsForWorkload(t *testing.T) {
 			foreignNs = uint32(4026531841)
 		)
 
-		m, _ := newInsertionTestManagerV2(t)
-		m.config.RuntimeSecurity.SecurityProfileV2EventTypes = append(m.config.RuntimeSecurity.SecurityProfileV2EventTypes, model.FileMountEventType)
+		m, _ := newInsertionTestManager(t)
+		m.config.RuntimeSecurity.SecurityProfileEventTypes = append(m.config.RuntimeSecurity.SecurityProfileEventTypes, model.FileMountEventType)
 		mr, err := mount.NewResolver(nil, nil, mount.ResolverOpts{})
 		require.NoError(t, err)
 		m.resolvers.MountResolver = mr
@@ -2214,7 +2246,7 @@ func TestManagerV2_seedMountsForWorkload(t *testing.T) {
 			FSType:         "ext4",
 		}))
 
-		ev := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		ev := newTestEvent(model.FileOpenEventType, "v1", "known")
 		rootEntry := ev.ProcessCacheEntry
 		rootEntry.Process.MntNS = baseNs
 
@@ -2256,8 +2288,8 @@ func TestManagerV2_seedMountsForWorkload(t *testing.T) {
 		require.NotZero(t, clonedNs)
 		baseNs := clonedNs ^ 1
 
-		m, _ := newInsertionTestManagerV2(t)
-		m.config.RuntimeSecurity.SecurityProfileV2EventTypes = append(m.config.RuntimeSecurity.SecurityProfileV2EventTypes, model.FileMountEventType)
+		m, _ := newInsertionTestManager(t)
+		m.config.RuntimeSecurity.SecurityProfileEventTypes = append(m.config.RuntimeSecurity.SecurityProfileEventTypes, model.FileMountEventType)
 		mr, err := mount.NewResolver(nil, nil, mount.ResolverOpts{UseProcFS: true})
 		require.NoError(t, err)
 		m.resolvers.MountResolver = mr
@@ -2270,7 +2302,7 @@ func TestManagerV2_seedMountsForWorkload(t *testing.T) {
 			FSType:         "overlay",
 		}))
 
-		ev := newTestEventV2(model.ExecEventType, "v1", "known")
+		ev := newTestEvent(model.ExecEventType, "v1", "known")
 		rootEntry := ev.ProcessCacheEntry
 		rootEntry.Process.MntNS = baseNs
 
@@ -2307,8 +2339,8 @@ func TestManagerV2_seedMountsForWorkload(t *testing.T) {
 		require.NotZero(t, clonedNs)
 		baseNs := clonedNs ^ 1
 
-		m, _ := newInsertionTestManagerV2(t)
-		m.config.RuntimeSecurity.SecurityProfileV2EventTypes = append(m.config.RuntimeSecurity.SecurityProfileV2EventTypes, model.FileMountEventType)
+		m, _ := newInsertionTestManager(t)
+		m.config.RuntimeSecurity.SecurityProfileEventTypes = append(m.config.RuntimeSecurity.SecurityProfileEventTypes, model.FileMountEventType)
 		mr, err := mount.NewResolver(nil, nil, mount.ResolverOpts{UseProcFS: true})
 		require.NoError(t, err)
 		m.resolvers.MountResolver = mr
@@ -2322,7 +2354,7 @@ func TestManagerV2_seedMountsForWorkload(t *testing.T) {
 		}))
 
 		// First event in clonedNs uses an exited PID (0xffffffff), so procfs sync fails and yields 0 mounts.
-		evDead := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		evDead := newTestEvent(model.FileOpenEventType, "v1", "known")
 		rootEntry := evDead.ProcessCacheEntry
 		rootEntry.Process.MntNS = baseNs
 
@@ -2350,7 +2382,7 @@ func TestManagerV2_seedMountsForWorkload(t *testing.T) {
 		require.NoError(t, mr.Insert(liveMount))
 
 		selfPid := uint32(os.Getpid())
-		evMount := newTestEventV2(model.FileMountEventType, "v1", "known")
+		evMount := newTestEvent(model.FileMountEventType, "v1", "known")
 		evMount.Mount.Mount = liveMount
 		liveChild := model.NewPlaceholderProcessCacheEntry(selfPid, selfPid, false)
 		liveChild.ContainerContext = rootEntry.ContainerContext
@@ -2378,21 +2410,21 @@ func TestManagerV2_seedMountsForWorkload(t *testing.T) {
 	})
 }
 
-func TestManagerV2_seedMountsForWorkload_maxSize(t *testing.T) {
+func TestManager_seedMountsForWorkload_maxSize(t *testing.T) {
 	const (
 		baseNs     = uint32(4026531840)
 		foreignNs  = uint32(4026531841)
 		mountCount = 50
 	)
 
-	// newSeedingTest returns a profile and workload ready to be seeded with mountCount mounts in the base
+	// newSeedingTest returns a profile and cgroup inode ready to be seeded with mountCount mounts in the base
 	// namespace, plus mountCount mounts in a foreign namespace entered by the event's process if withForeign is set.
-	newSeedingTest := func(t *testing.T, maxSize int, withForeign bool) (*ManagerV2, *profile.Profile, *tags.Workload, *model.Event) {
+	newSeedingTest := func(t *testing.T, maxSize int, withForeign bool) (*Manager, *profile.Profile, uint64, *model.Event) {
 		t.Helper()
 
-		m, _ := newInsertionTestManagerV2(t)
-		m.config.RuntimeSecurity.SecurityProfileV2EventTypes = append(m.config.RuntimeSecurity.SecurityProfileV2EventTypes, model.FileMountEventType)
-		m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return maxSize }
+		m, _ := newInsertionTestManager(t)
+		m.config.RuntimeSecurity.SecurityProfileEventTypes = append(m.config.RuntimeSecurity.SecurityProfileEventTypes, model.FileMountEventType)
+		m.config.RuntimeSecurity.SecurityProfileMaxDumpSize = func() int { return maxSize }
 		mr, err := mount.NewResolver(nil, nil, mount.ResolverOpts{})
 		require.NoError(t, err)
 		m.resolvers.MountResolver = mr
@@ -2414,7 +2446,7 @@ func TestManagerV2_seedMountsForWorkload_maxSize(t *testing.T) {
 			}))
 		}
 
-		ev := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		ev := newTestEvent(model.FileOpenEventType, "v1", "known")
 		rootEntry := ev.ProcessCacheEntry
 		rootEntry.Process.MntNS = baseNs
 		if withForeign {
@@ -2429,24 +2461,24 @@ func TestManagerV2_seedMountsForWorkload_maxSize(t *testing.T) {
 
 		selector, err := m.buildWorkloadSelector(ev)
 		require.NoError(t, err)
-		workload := m.getOrCreateWorkload(ev, selector, getWorkloadIDFromEvent(ev))
-		require.NotNil(t, workload)
-		p, err := m.getOrCreateProfile(selector, ev, workload)
+		cacheEntry := m.getCacheEntryForEvent(ev, getWorkloadIDFromEvent(ev))
+		require.NotNil(t, cacheEntry)
+		p, err := m.getOrCreateProfileForEvent(selector, selector, ev, cacheEntry, ev.ProcessContext.Process.ContainerContext.Tags)
 		require.NoError(t, err)
-		return m, p, workload, ev
+		return m, p, cacheEntry.GetCGroupInode(), ev
 	}
 
 	// fullBaseSize is the profile size once every base namespace mount is seeded
-	refManager, ref, refWorkload, refEv := newSeedingTest(t, 1<<30, false)
-	refManager.seedMountsForWorkload(ref, refWorkload, refEv, wpEventImageTag(refEv))
+	refManager, ref, refCGroupInode, refEv := newSeedingTest(t, 1<<30, false)
+	refManager.seedMountsForCGroup(ref, refCGroupInode, refEv, wpEventImageTag(refEv))
 	require.Len(t, ref.ActivityTree.Mounts, mountCount)
 	fullBaseSize := ref.ComputeHeapSize()
 
 	t.Run("base namespace seeding stops at the max size and the profile is disabled", func(t *testing.T) {
 		maxSize := int(fullBaseSize / 2)
-		m, p, workload, ev := newSeedingTest(t, maxSize, false)
+		m, p, cgroupInode, ev := newSeedingTest(t, maxSize, false)
 
-		m.seedMountsForWorkload(p, workload, ev, wpEventImageTag(ev))
+		m.seedMountsForCGroup(p, cgroupInode, ev, wpEventImageTag(ev))
 		assert.Greater(t, len(p.ActivityTree.Mounts), 1)
 		assert.Less(t, len(p.ActivityTree.Mounts), mountCount, "seeding should stop once the profile reaches the max size")
 		assert.GreaterOrEqual(t, p.ComputeHeapSize(), int64(maxSize))
@@ -2458,13 +2490,13 @@ func TestManagerV2_seedMountsForWorkload_maxSize(t *testing.T) {
 		assert.True(t, p.ActivityTree.IsEmpty(), "a disabled profile drops its activity tree")
 		assert.Empty(t, p.ActivityTree.Mounts)
 		assert.Zero(t, p.ComputeHeapSize())
-		assert.Positive(t, m.eventFiltering[eventFilteringEntry{model.FileOpenEventType, model.ProfileAtMaxSize, NA}].Load())
+		assert.Positive(t, m.eventFiltering[model.FileOpenEventType].Load())
 	})
 
 	t.Run("foreign namespace is not seeded once the base namespace reached the max size", func(t *testing.T) {
-		m, p, workload, ev := newSeedingTest(t, int(fullBaseSize), true)
+		m, p, cgroupInode, ev := newSeedingTest(t, int(fullBaseSize), true)
 
-		m.seedMountsForWorkload(p, workload, ev, wpEventImageTag(ev))
+		m.seedMountsForCGroup(p, cgroupInode, ev, wpEventImageTag(ev))
 		assert.Len(t, p.ActivityTree.Mounts, mountCount)
 		for _, mn := range p.ActivityTree.Mounts {
 			assert.True(t, mn.InBaseNamespace, "no foreign namespace mount should be seeded past the max size: %s", mn.MountPoint)
@@ -2504,8 +2536,8 @@ func (f *subscribableFakeTagger) Subscribe(_ string, _ *types.Filter) (types.Sub
 	return &fakeSubscription{ch: f.ch}, nil
 }
 
-func TestManagerV2_SubscriptionDrainsShortLivedContainerPendingEvents(t *testing.T) {
-	m, anomalies := newInsertionTestManagerV2(t)
+func TestManager_SubscriptionDrainsShortLivedContainerPendingEvents(t *testing.T) {
+	m, anomalies := newInsertionTestManager(t)
 	m.config.RuntimeSecurity.RuntimeEnabled = true
 
 	tagger := &subscribableFakeTagger{
@@ -2526,9 +2558,9 @@ func TestManagerV2_SubscriptionDrainsShortLivedContainerPendingEvents(t *testing
 	}
 
 	ctx := t.Context()
-	require.NoError(t, m.resolvers.TagsResolver.SubscribeContainerTags(ctx, "security-profile-v2", m.onTagsUpdated))
+	require.NoError(t, m.resolvers.TagsResolver.SubscribeContainerTags(ctx, "security-profile", m.onTagsUpdated))
 
-	ev := newTestEventV2(model.ExecEventType, "v1", "known")
+	ev := newTestEvent(model.ExecEventType, "v1", "known")
 	ev.ProcessContext.Process.ContainerContext.Tags = nil
 	m.ProcessEvent(ev)
 
@@ -2612,8 +2644,8 @@ func (f *lateFirstLookupTagger) GlobalTags(types.TagCardinality) ([]string, erro
 	return nil, nil
 }
 
-func TestManagerV2_ProcessEventDrainsWhenTagsResolveDuringInitialQueue(t *testing.T) {
-	m, _ := newInsertionTestManagerV2(t)
+func TestManager_ProcessEventDrainsWhenTagsResolveDuringInitialQueue(t *testing.T) {
+	m, _ := newInsertionTestManager(t)
 	m.config.RuntimeSecurity.RuntimeEnabled = true
 
 	tagger := &lateFirstLookupTagger{
@@ -2621,7 +2653,7 @@ func TestManagerV2_ProcessEventDrainsWhenTagsResolveDuringInitialQueue(t *testin
 	}
 	m.resolvers.TagsResolver = tags.NewResolver(0, tagger, m.resolvers.CGroupResolver, nil)
 
-	ev := newTestEventV2(model.ExecEventType, "v1", "known")
+	ev := newTestEvent(model.ExecEventType, "v1", "known")
 	ev.ProcessContext.Process.ContainerContext.Tags = nil
 	m.ProcessEvent(ev)
 
@@ -2646,92 +2678,12 @@ func (f *fakeActivityDumpHandler) HandleActivityDump(_ string, _ string, _ []byt
 	return nil
 }
 
-func TestManagerV2_ActivityDumpCLI(t *testing.T) {
-	t.Run("list and stop by container ID, cgroup ID, and name", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		dir := t.TempDir()
-		localStorage, err := storage.NewDirectory(dir, 100)
-		require.NoError(t, err)
-		m.localStorage = localStorage
-		m.config.RuntimeSecurity.ActivityDumpCgroupDumpTimeout = 30 * time.Minute
-		m.configuredStorageRequests = perFormatStorageRequests([]config.StorageRequest{
-			config.NewStorageRequest(config.LocalStorage, config.Profile, false, dir),
-			config.NewStorageRequest(config.LocalStorage, config.JSON, false, dir),
-		})
-
-		secondContainerID := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
-		secondCGroupID := "/docker/" + secondContainerID
-		secondEntry := m.resolvers.CGroupResolver.Add(model.CGroupContext{
-			CGroupID:      containerutils.CGroupID(secondCGroupID),
-			CGroupPathKey: model.PathKey{Inode: 4243, MountID: 1},
-		})
-		require.NotNil(t, secondEntry)
-
-		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+func TestManager_Persistence(t *testing.T) {
+	t.Run("partial storage errors", func(t *testing.T) {
+		m, _ := newInsertionTestManager(t)
+		p, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		require.True(t, inserted)
 		require.NotNil(t, p)
-
-		secondEvent := newTestEventV2(model.ExecEventType, "v1", "new")
-		secondEvent.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(secondContainerID)
-		_, inserted, _ = m.insertEventIntoProfile(secondEvent)
-		require.True(t, inserted)
-
-		listMsg, err := m.ListActivityDumps(&api.ActivityDumpListParams{})
-		require.NoError(t, err)
-		require.Len(t, listMsg.GetDumps(), 1)
-		assert.Equal(t, p.Metadata.Name, listMsg.GetDumps()[0].GetMetadata().GetName())
-		assert.Equal(t, secondContainerID, listMsg.GetDumps()[0].GetMetadata().GetContainerID())
-
-		for _, stopParams := range []*api.ActivityDumpStopParams{
-			{ContainerID: testContainerID},
-			{ContainerID: secondContainerID},
-			{CGroupID: "/docker/" + testContainerID},
-			{CGroupID: secondCGroupID},
-			{Name: p.Metadata.Name},
-		} {
-			stopMsg, err := m.StopActivityDump(stopParams)
-			require.NoError(t, err)
-			assert.Empty(t, stopMsg.GetError())
-		}
-		assert.False(t, p.HasAlreadyBeenSent(), "on-demand stop flush must not open the anomaly reporting window")
-
-		m.onCGroupDeleted(secondEntry)
-		listMsg, err = m.ListActivityDumps(&api.ActivityDumpListParams{})
-		require.NoError(t, err)
-		require.Len(t, listMsg.GetDumps(), 1)
-		assert.Equal(t, testContainerID, listMsg.GetDumps()[0].GetMetadata().GetContainerID())
-
-		_, err = m.StopActivityDump(&api.ActivityDumpStopParams{ContainerID: secondContainerID})
-		require.Error(t, err, "exited container must not match while another container of the image is active")
-
-		firstEntry := m.resolvers.CGroupResolver.GetCacheEntryContainerID(containerutils.ContainerID(testContainerID))
-		require.NotNil(t, firstEntry)
-		m.onCGroupDeleted(firstEntry)
-		stopMsg, err := m.StopActivityDump(&api.ActivityDumpStopParams{ContainerID: testContainerID})
-		require.NoError(t, err, "last exited container must still match during the cleanup grace window")
-		assert.Empty(t, stopMsg.GetError())
-
-		profilePath := filepath.Join(dir, p.Metadata.Name+"."+config.Profile.String())
-		jsonPath := filepath.Join(dir, p.Metadata.Name+"."+config.JSON.String())
-		_, err = os.Stat(profilePath)
-		require.NoError(t, err)
-		_, err = os.Stat(jsonPath)
-		require.NoError(t, err)
-	})
-
-	t.Run("validation, disabled manager, and partial storage errors", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
-		require.True(t, inserted)
-		require.NotNil(t, p)
-
-		stopMsg, err := m.StopActivityDump(&api.ActivityDumpStopParams{})
-		require.Error(t, err)
-		assert.Contains(t, stopMsg.GetError(), "you must specify one selector")
-
-		stopMsg, err = m.StopActivityDump(&api.ActivityDumpStopParams{ContainerID: "missing"})
-		require.Error(t, err)
-		assert.Contains(t, stopMsg.GetError(), "missing")
 
 		brokenDir := filepath.Join(t.TempDir(), "profiles")
 		localStorage, err := storage.NewDirectory(brokenDir, 100)
@@ -2751,29 +2703,17 @@ func TestManagerV2_ActivityDumpCLI(t *testing.T) {
 		})
 
 		require.Error(t, m.persistProfile(p))
-		assert.False(t, p.HasAlreadyBeenSent(), "profile must not be marked sent when all storage backends fail")
+		assert.False(t, p.HasVersionBeenSent("v1"), "profile must not be marked sent when all storage backends fail")
 
 		remoteHandler.err = nil
-		stopMsg, err = m.StopActivityDump(&api.ActivityDumpStopParams{Name: p.Metadata.Name})
-		require.Error(t, err)
-		assert.NotEmpty(t, stopMsg.GetError())
-		assert.Equal(t, 1, remoteHandler.persisted, "remote storage must still be attempted when local storage fails")
-		assert.False(t, p.HasAlreadyBeenSent(), "on-demand stop must not mark profile as sent")
-
 		require.Error(t, m.persistProfile(p))
-		assert.Equal(t, 2, remoteHandler.persisted)
-		assert.True(t, p.HasAlreadyBeenSent(), "periodic persist marks profile sent when at least one backend succeeds")
-
-		m.config.RuntimeSecurity.SecurityProfileV2Enabled = false
-		_, err = m.ListActivityDumps(&api.ActivityDumpListParams{})
-		assert.ErrorIs(t, err, ErrSecurityProfileManagerDisabled)
-		_, err = m.StopActivityDump(&api.ActivityDumpStopParams{Name: p.Metadata.Name})
-		assert.ErrorIs(t, err, ErrSecurityProfileManagerDisabled)
+		assert.Equal(t, 1, remoteHandler.persisted, "remote storage must still be attempted when local storage fails")
+		assert.True(t, p.HasVersionBeenSent("v1"), "periodic persist marks profile sent when at least one backend succeeds")
 	})
 
 	t.Run("shutdown flushes local storage without remote upload", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		m.config.RuntimeSecurity.ActivityDumpCgroupDumpTimeout = 30 * time.Minute
+		m, _ := newInsertionTestManager(t)
+		m.config.RuntimeSecurity.SecurityProfilePeriod = 30 * time.Minute
 		dir := t.TempDir()
 		localStorage, err := storage.NewDirectory(dir, 100)
 		require.NoError(t, err)
@@ -2788,7 +2728,7 @@ func TestManagerV2_ActivityDumpCLI(t *testing.T) {
 			config.NewStorageRequest(config.RemoteStorage, config.Profile, true, ""),
 		})
 
-		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		p, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		require.True(t, inserted)
 		require.NotNil(t, p)
 
@@ -2799,11 +2739,11 @@ func TestManagerV2_ActivityDumpCLI(t *testing.T) {
 		_, err = os.Stat(filepath.Join(dir, p.Metadata.Name+"."+config.Profile.String()))
 		require.NoError(t, err)
 		assert.Equal(t, 0, remoteHandler.persisted)
-		assert.False(t, p.HasAlreadyBeenSent())
+		assert.False(t, p.HasVersionBeenSent("v1"))
 	})
 
-	t.Run("concurrent insert, list, and stop", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+	t.Run("concurrent insert, list, and persist", func(t *testing.T) {
+		m, _ := newInsertionTestManager(t)
 		dir := t.TempDir()
 		localStorage, err := storage.NewDirectory(dir, 100)
 		require.NoError(t, err)
@@ -2818,7 +2758,7 @@ func TestManagerV2_ActivityDumpCLI(t *testing.T) {
 			CGroupPathKey: model.PathKey{Inode: 4244, MountID: 1},
 		}))
 
-		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		p, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		require.True(t, inserted)
 		require.NotNil(t, p)
 
@@ -2827,7 +2767,7 @@ func TestManagerV2_ActivityDumpCLI(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := range 20 {
-				ev := newTestEventV2(model.ExecEventType, "v1", "known")
+				ev := newTestEvent(model.ExecEventType, "v1", "known")
 				if i%2 == 1 {
 					ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(secondContainerID)
 				}
@@ -2837,27 +2777,29 @@ func TestManagerV2_ActivityDumpCLI(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range 20 {
-				_, err := m.ListActivityDumps(&api.ActivityDumpListParams{})
+				_, err := m.ListSecurityProfiles(&api.SecurityProfileListParams{})
 				assert.NoError(t, err)
 			}
 		}()
 		go func() {
 			defer wg.Done()
 			for range 10 {
-				_, err := m.StopActivityDump(&api.ActivityDumpStopParams{ContainerID: testContainerID})
+				m.persistLock.Lock()
+				err := m.persistProfile(p)
+				m.persistLock.Unlock()
 				assert.NoError(t, err)
 			}
 		}()
 		wg.Wait()
 	})
 }
-func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
+func TestManager_cooldownExpiryHeap(t *testing.T) {
 	const cooldown = time.Minute
 	t0 := time.Now()
 
-	newManager := func(t *testing.T) (*ManagerV2, *lru.Cache[uint64, sampleCookieEntry]) {
+	newManager := func(t *testing.T) (*Manager, *lru.Cache[uint64, sampleCookieEntry]) {
 		t.Helper()
-		m, cookieMap := newTestManagerV2(t)
+		m, cookieMap := newTestManager(t)
 		m.config = &config.Config{
 			RuntimeSecurity: &config.RuntimeSecurityConfig{
 				AnomalyDetectionEventCooldown: cooldown,
@@ -2872,8 +2814,9 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 
 	newNode := func(sentAt time.Time, cookie uint64, cookieMap *lru.Cache[uint64, sampleCookieEntry]) *activity_tree.NodeBase {
 		nb := activity_tree.NewNodeBase()
-		nb.RecordAnomalySent(sentAt)
-		cookieMap.Add(cookie, sampleCookieEntry{eventNodeBase: &nb})
+		nb.AppendImageTagID(1, sentAt)
+		nb.RecordAnomalySentForImageTag(1, sentAt)
+		cookieMap.Add(cookie, sampleCookieEntry{imageTag: "v1", eventNodeBase: &nb})
 		return &nb
 	}
 
@@ -2883,12 +2826,12 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		n2 := newNode(t0, 2, cookieMap)
 		n3 := newNode(t0.Add(20*time.Second), 3, cookieMap)
 
-		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{n1, n2, n3}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "v1", 1, []*activity_tree.NodeBase{n1, n2, n3}, t0)
 		require.Len(t, m.cooldownExpiryHeap, 3)
 
 		// Reschedule n2 after n3
-		n2.RecordAnomalySent(t0.Add(30 * time.Second))
-		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{n2}, t0.Add(30*time.Second))
+		n2.RecordAnomalySentForImageTag(1, t0.Add(30*time.Second))
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "v1", 1, []*activity_tree.NodeBase{n2}, t0.Add(30*time.Second))
 		require.Len(t, m.cooldownExpiryHeap, 3)
 		assert.Same(t, n1, m.cooldownExpiryHeap[0].node)
 
@@ -2920,18 +2863,20 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 	t.Run("retargets folded nodes in the heap", func(t *testing.T) {
 		m, cookieMap := newManager(t)
 		prof := profile.New()
+		require.Equal(t, uint64(1), prof.ActivityTree.GetOrInsertImageTag("v1"))
 		from := newNode(t0, 1, cookieMap)
 		to := activity_tree.NewNodeBase()
-		to.RecordAnomalySent(t0.Add(20 * time.Second))
+		to.AppendImageTagID(1, t0)
+		to.RecordAnomalySentForImageTag(1, t0.Add(20*time.Second))
 		other := newNode(t0.Add(10*time.Second), 2, cookieMap)
-		cookieMap.Add(1, sampleCookieEntry{profile: prof, eventNodeBase: from})
+		cookieMap.Add(1, sampleCookieEntry{profile: prof, imageTag: "v1", eventNodeBase: from})
 
-		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{from, other}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "v1", 1, []*activity_tree.NodeBase{from, other}, t0)
 		m.retargetSampleCookies(prof, map[*activity_tree.NodeBase]*activity_tree.NodeBase{from: &to})
 
 		_, tracked := m.cooldownExpiries[from]
 		assert.False(t, tracked)
-		assert.Contains(t, m.cooldownExpiries[&to], "")
+		assert.Contains(t, m.cooldownExpiries[&to], "v1")
 		require.Len(t, m.cooldownExpiryHeap, 2)
 		assert.Same(t, other, m.cooldownExpiryHeap[0].node)
 	})
@@ -2955,7 +2900,7 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 
 		m.scheduleCooldownExpiry(model.FileOpenEventType, "v1", 1, []*activity_tree.NodeBase{&from}, t0)
 		m.scheduleCooldownExpiry(model.FileOpenEventType, "v2", 2, []*activity_tree.NodeBase{&from}, t0)
-		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{other}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "v1", 1, []*activity_tree.NodeBase{other}, t0)
 		require.Len(t, m.cooldownExpiries[&from], 2)
 
 		m.retargetCooldownExpiries(prof, map[*activity_tree.NodeBase]*activity_tree.NodeBase{&from: &to})
@@ -2963,7 +2908,7 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		_, tracked := m.cooldownExpiries[&from]
 		assert.False(t, tracked, "the folded node leaves the expiries")
 		assert.Len(t, m.cooldownExpiries[&to], 2, "both image tags move to the absorbing node")
-		assert.Contains(t, m.cooldownExpiries[other], "", "the expiry of another node is untouched")
+		assert.Contains(t, m.cooldownExpiries[other], "v1", "the expiry of another node is untouched")
 		assert.Len(t, m.cooldownExpiryHeap, 3)
 	})
 }
@@ -2974,7 +2919,7 @@ func wpEventImageTag(event *model.Event) string {
 	return imageTag
 }
 
-func TestManagerV2_WorkloadProfileNodesEvicted(t *testing.T) {
+func TestManager_WorkloadProfileNodesEvicted(t *testing.T) {
 	// A process node holding the given image tags, last seen at the given time.
 	addNode := func(p *profile.Profile, seen time.Time, imageTags ...string) {
 		pn := &activity_tree.ProcessNode{NodeBase: activity_tree.NewNodeBase()}
@@ -2986,7 +2931,7 @@ func TestManagerV2_WorkloadProfileNodesEvicted(t *testing.T) {
 	}
 
 	t.Run("timeout counts (node, tag) entries", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
 		m.statsdClient = recorder
 		m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout = time.Hour
@@ -3013,15 +2958,17 @@ func TestManagerV2_WorkloadProfileNodesEvicted(t *testing.T) {
 	})
 
 	t.Run("too_many_tags counts evicted tag entries", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
 		m.statsdClient = recorder
 		m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 2
 
 		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
 		p := profile.New(profile.WithWorkloadSelector(selector))
-		p.PrepareNewVersion("v1", nil, 2, 1)
-		p.PrepareNewVersion("v2", nil, 2, 2)
+		p.EnsureVersion("v1", nil, 2)
+		p.RecordVersionSeen("v1", time.Unix(0, 1))
+		p.EnsureVersion("v2", nil, 2)
+		p.RecordVersionSeen("v2", time.Unix(0, 2))
 		// one node holding both tags: v1 is the least recently seen version, so its one entry is evicted
 		addNode(p, time.Now(), "v1", "v2")
 
@@ -3053,15 +3000,16 @@ func TestManagerV2_WorkloadProfileNodesEvicted(t *testing.T) {
 	})
 }
 
-func TestManagerV2_SendStats_eventsDroppedReasons(t *testing.T) {
-	m, _ := newTestManagerV2WithLocalStorage(t)
+func TestManager_SendStats_eventsDroppedReasons(t *testing.T) {
+	m, _ := newTestManagerWithLocalStorage(t)
 	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
 	m.statsdClient = recorder
 	m.config = &config.Config{
 		RuntimeSecurity: &config.RuntimeSecurityConfig{
-			SecurityProfileV2EventTypes:                             []model.EventType{model.FileOpenEventType},
-			SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup: 100,
-			SecurityProfileV2TagResolutionMaxPendingEvents:          1000,
+			SecurityProfileEnabled:                                true,
+			SecurityProfileEventTypes:                             []model.EventType{model.FileOpenEventType},
+			SecurityProfileTagResolutionMaxPendingEventsPerCgroup: 100,
+			SecurityProfileTagResolutionMaxPendingEvents:          1000,
 		},
 	}
 	m.profilePendingEvents = make(map[containerutils.CGroupID]*pendingProfile)
@@ -3102,8 +3050,8 @@ func TestManagerV2_SendStats_eventsDroppedReasons(t *testing.T) {
 	require.NoError(t, m.SendStats())
 
 	got := map[string]float64{}
-	for i, tags := range recorder.tags[metrics.MetricSecurityProfileV2TagResolutionEventsDropped] {
-		got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileV2TagResolutionEventsDropped][i]
+	for i, tags := range recorder.tags[metrics.MetricSecurityProfileTagResolutionEventsDropped] {
+		got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileTagResolutionEventsDropped][i]
 	}
 	assert.Equal(t, map[string]float64{
 		"source:runtime,event_type:open,reason:stale_timeout": 4,
@@ -3111,13 +3059,14 @@ func TestManagerV2_SendStats_eventsDroppedReasons(t *testing.T) {
 	}, got)
 }
 
-func TestManagerV2_SendStats_eventsReceivedResolution(t *testing.T) {
-	m, _ := newTestManagerV2WithLocalStorage(t)
+func TestManager_SendStats_eventsReceivedResolution(t *testing.T) {
+	m, _ := newTestManagerWithLocalStorage(t)
 	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
 	m.statsdClient = recorder
 	m.config = &config.Config{
 		RuntimeSecurity: &config.RuntimeSecurityConfig{
-			SecurityProfileV2EventTypes: []model.EventType{model.FileOpenEventType},
+			SecurityProfileEnabled:    true,
+			SecurityProfileEventTypes: []model.EventType{model.FileOpenEventType},
 		},
 	}
 	m.queueSize = atomic.NewUint64(0)
@@ -3140,8 +3089,8 @@ func TestManagerV2_SendStats_eventsReceivedResolution(t *testing.T) {
 	require.NoError(t, m.SendStats())
 
 	got := map[string]float64{}
-	for i, tags := range recorder.tags[metrics.MetricSecurityProfileV2EventsReceived] {
-		got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileV2EventsReceived][i]
+	for i, tags := range recorder.tags[metrics.MetricSecurityProfileEventsReceived] {
+		got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileEventsReceived][i]
 	}
 	assert.Equal(t, map[string]float64{
 		"source:runtime,event_type:open,resolution:immediate": 3,
@@ -3152,8 +3101,8 @@ func TestManagerV2_SendStats_eventsReceivedResolution(t *testing.T) {
 // The workload profile of an image tag is counted once in workload_profile.created when its version is created:
 // source:runtime when the first event of the image tag creates it, source:disk for each version of a security profile
 // reloaded from the local storage. A version already tracked isn't counted again.
-func TestManagerV2_createdWorkloadProfilesMetric(t *testing.T) {
-	m, _ := newInsertionTestManagerV2(t)
+func TestManager_createdWorkloadProfilesMetric(t *testing.T) {
+	m, _ := newInsertionTestManager(t)
 	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
 	m.statsdClient = recorder
 	metric := metrics.MetricWorkloadProfileCreated
@@ -3175,7 +3124,7 @@ func TestManagerV2_createdWorkloadProfilesMetric(t *testing.T) {
 		return got
 	}
 
-	first := newTestEventV2(model.ExecEventType, "v1", "known")
+	first := newTestEvent(model.ExecEventType, "v1", "known")
 	first.ProcessCacheEntry.ContainerContext.Tags = append(first.ProcessCacheEntry.ContainerContext.Tags, "short_image:app")
 	p, inserted, _ := m.insertEventIntoProfile(first)
 	require.True(t, inserted)
@@ -3183,10 +3132,10 @@ func TestManagerV2_createdWorkloadProfilesMetric(t *testing.T) {
 	assert.Equal(t, []string{"v1/runtime"}, created(), "the first event of v1 creates its workload profile")
 	assert.Contains(t, recorder.tags[metric][0], "profile_short_image:app", "the short image of the first event is known when its workload profile is created")
 
-	_, _, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "new"))
+	_, _, _ = m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "new"))
 	assert.Equal(t, []string{"v1/runtime"}, created(), "a workload profile already tracked isn't counted again")
 
-	_, _, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v2", "known"))
+	_, _, _ = m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v2", "known"))
 	assert.Equal(t, []string{"v1/runtime", "v2/runtime"}, created(), "a new image tag of the same image is a new workload profile")
 
 	encoded, err := p.Encode(config.Profile)
@@ -3195,22 +3144,22 @@ func TestManagerV2_createdWorkloadProfilesMetric(t *testing.T) {
 	delete(m.profiles, testSelector)
 	recorder.tags = map[string][][]string{}
 
-	reloaded, _, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+	reloaded, _, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 	require.NotNil(t, reloaded)
 	require.NotSame(t, p, reloaded)
 	assert.ElementsMatch(t, []string{"v1/disk", "v2/disk"}, created(), "each version reloaded from the local storage is counted as disk")
 }
 
 func TestCapabilitiesMonitored(t *testing.T) {
-	newManager := func(enabled, hostUserNS bool, eventTypes ...model.EventType) *ManagerV2 {
-		return &ManagerV2{config: &config.Config{
+	newManager := func(enabled, hostUserNS bool, eventTypes ...model.EventType) *Manager {
+		return &Manager{config: &config.Config{
 			Probe: &pconfig.Config{
 				CapabilitiesMonitoringEnabled:           enabled,
 				CapabilitiesMonitoringHostUserNSEnabled: hostUserNS,
 			},
 			RuntimeSecurity: &config.RuntimeSecurityConfig{
-				SecurityProfileV2Enabled:    true,
-				SecurityProfileV2EventTypes: eventTypes,
+				SecurityProfileEnabled:    true,
+				SecurityProfileEventTypes: eventTypes,
 			},
 		}}
 	}
@@ -3219,11 +3168,11 @@ func TestCapabilitiesMonitored(t *testing.T) {
 	assert.False(t, newManager(false, true, model.CapabilitiesEventType).capabilitiesMonitored(), "monitoring disabled or unsupported")
 	assert.False(t, newManager(true, false, model.CapabilitiesEventType).capabilitiesMonitored(), "capable or netlink_capable can't be hooked")
 	assert.False(t, newManager(true, true, model.ExecEventType).capabilitiesMonitored(), "capabilities not profiled")
-	assert.False(t, (&ManagerV2{}).capabilitiesMonitored(), "no config")
+	assert.False(t, (&Manager{}).capabilitiesMonitored(), "no config")
 }
 
-func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
-	m, _ := newInsertionTestManagerV2(t)
+func TestManager_ConcurrentTagsAccessNoRace(t *testing.T) {
+	m, _ := newInsertionTestManager(t)
 	var anomalyMu sync.Mutex
 	m.sendAnomalyDetection = func(event *model.Event) {
 		anomalyMu.Lock()
@@ -3239,7 +3188,7 @@ func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
 			CGroupID:      containerutils.CGroupID("/docker/" + cid),
 			CGroupPathKey: model.PathKey{Inode: inode, MountID: 1},
 		})
-		ev := newTestEventV2(model.FileOpenEventType, imageTag, suffix)
+		ev := newTestEvent(model.FileOpenEventType, imageTag, suffix)
 		ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(cid)
 		ev.ProcessCacheEntry.CGroup = cgce.GetCGroupContext()
 		ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags, extraTags...)
@@ -3267,14 +3216,13 @@ func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
 		}
 	}()
 
-	// Concurrent FillProfileContextFromWorkloadID (verifies no lock-order inversion deadlock or race)
+	// Concurrent GetVersionContextTags reads (verifies no lock-order inversion deadlock or race)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		for i := range 100 {
-			var ctx model.SecurityProfileContext
-			m.FillProfileContextFromWorkloadID(containerutils.ContainerID(fmt.Sprintf("%064x", 10+i%5)), &ctx, "v1")
-			for _, tag := range ctx.Tags {
+		for range 100 {
+			tags, _ := p.GetVersionContextTags("v1")
+			for _, tag := range tags {
 				_ = len(tag)
 			}
 		}
@@ -3286,7 +3234,7 @@ func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
 		defer wg.Done()
 		for range 50 {
 			_, _ = p.EncodeImageTagDumps(config.Protobuf, false)
-			msg := p.ToSecurityProfileMessage(m.resolvers.TimeResolver)
+			msg := p.ToSecurityProfileMessage()
 			for _, inst := range msg.Instances {
 				for _, tag := range inst.Tags {
 					_ = len(tag)
@@ -3320,9 +3268,9 @@ func TestManagerV2_ConcurrentTagsAccessNoRace(t *testing.T) {
 	wg.Wait()
 }
 
-func BenchmarkManagerV2_insertEventIntoProfile_ManyInstances(b *testing.B) {
+func BenchmarkManager_insertEventIntoProfile_ManyInstances(b *testing.B) {
 	const numInstances = 50
-	m, _ := newInsertionTestManagerV2(b)
+	m, _ := newInsertionTestManager(b)
 
 	events := make([]*model.Event, numInstances)
 	for i := range numInstances {
@@ -3331,7 +3279,7 @@ func BenchmarkManagerV2_insertEventIntoProfile_ManyInstances(b *testing.B) {
 			CGroupID:      containerutils.CGroupID("/docker/" + cid),
 			CGroupPathKey: model.PathKey{Inode: uint64(10000 + i), MountID: 1},
 		})
-		ev := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		ev := newTestEvent(model.FileOpenEventType, "v1", "known")
 		ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(cid)
 		ev.ProcessCacheEntry.CGroup = cgce.GetCGroupContext()
 		ev.ProcessCacheEntry.ContainerContext.Tags = append(ev.ProcessCacheEntry.ContainerContext.Tags,
@@ -3459,12 +3407,12 @@ func (f fakeFilterBundle) GetResult(obj workloadfilter.Filterable) workloadfilte
 }
 func (f fakeFilterBundle) GetErrors() []error { return nil }
 
-func TestManagerV2_ExcludedCgroups_HostLifecycleAndFallback(t *testing.T) {
-	m, _ := newInsertionTestManagerV2(t)
+func TestManager_ExcludedCgroups_HostLifecycleAndFallback(t *testing.T) {
+	m, _ := newInsertionTestManager(t)
 	m.config.RuntimeSecurity.EventSamplingOpenEnabled = true
 	m.config.RuntimeSecurity.EventSamplingConnectEnabled = true
 	m.config.RuntimeSecurity.EventSamplingBindEnabled = true
-	m.config.RuntimeSecurity.SecurityProfileV2EventTypes = append(m.config.RuntimeSecurity.SecurityProfileV2EventTypes, model.SyscallsEventType)
+	m.config.RuntimeSecurity.SecurityProfileEventTypes = append(m.config.RuntimeSecurity.SecurityProfileEventTypes, model.SyscallsEventType)
 	excl := newFakeExclusionMap()
 	m.excludedCgroupsMap = excl
 
@@ -3481,15 +3429,15 @@ func TestManagerV2_ExcludedCgroups_HostLifecycleAndFallback(t *testing.T) {
 	m.onCGroupDeleted(hostEntry)
 	assert.NotContains(t, excl.entries, uint64(9001))
 
-	execEvt := newTestEventV2(model.ExecEventType, "v1", "known")
+	execEvt := newTestEvent(model.ExecEventType, "v1", "known")
 	execEvt.ProcessContext.Process.ContainerContext.ContainerID = ""
 	execEvt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 9002
 	m.ProcessEvent(execEvt)
 	assert.NotContains(t, excl.entries, uint64(9002))
 
 	m.startTimeMono = int64(time.Hour)
-	m.config.RuntimeSecurity.SecurityProfileV2ProfilingStartupDelay = time.Minute
-	connectEvt := newTestEventV2(model.ConnectEventType, "v1", "known")
+	m.config.RuntimeSecurity.SecurityProfileProfilingStartupDelay = time.Minute
+	connectEvt := newTestEvent(model.ConnectEventType, "v1", "known")
 	connectEvt.TimestampRaw = uint64(m.startTimeMono)
 	connectEvt.ProcessContext.Process.ContainerContext.ContainerID = ""
 	connectEvt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 9003
@@ -3499,7 +3447,7 @@ func TestManagerV2_ExcludedCgroups_HostLifecycleAndFallback(t *testing.T) {
 
 	m.config.RuntimeSecurity.SBOMResolverUsageEnabled = true
 	m.config.RuntimeSecurity.SBOMUsageHostEnabled = true
-	openEvt := newTestEventV2(model.FileOpenEventType, "v1", "known")
+	openEvt := newTestEvent(model.FileOpenEventType, "v1", "known")
 	openEvt.TimestampRaw = uint64(m.startTimeMono)
 	openEvt.ProcessContext.Process.ContainerContext.ContainerID = ""
 	openEvt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 9004
@@ -3508,9 +3456,9 @@ func TestManagerV2_ExcludedCgroups_HostLifecycleAndFallback(t *testing.T) {
 	assert.NotContains(t, excl.entries, uint64(9004))
 }
 
-func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
+func TestManager_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 	t.Run("image_excluder_and_dedup", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		m.config.RuntimeSecurity.EventSamplingOpenEnabled = true
 		imgExcluder, err := newImageExcluder([]string{testImageName + ":*"})
 		require.NoError(t, err)
@@ -3518,7 +3466,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 		excl := newFakeExclusionMap()
 		m.excludedCgroupsMap = excl
 
-		evt := newTestEventV2(model.FileOpenEventType, "v1", "known")
+		evt := newTestEvent(model.FileOpenEventType, "v1", "known")
 		evt.Open.SampleCookie = 1
 		p, inserted, _ := m.insertEventIntoProfile(evt)
 		assert.Nil(t, p)
@@ -3526,7 +3474,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4242])
 		assert.Equal(t, 1, excl.puts)
 
-		m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		m.insertEventIntoProfile(evt)
 		assert.Equal(t, 1, excl.puts)
 
@@ -3550,19 +3498,19 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 	})
 
 	t.Run("container_filter", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		m.containerFilters = fakeFilterBundle{excluded: true}
 		excl := newFakeExclusionMap()
 		m.excludedCgroupsMap = excl
 
-		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		p, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		assert.Nil(t, p)
 		assert.False(t, inserted)
 		assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4242])
 	})
 
 	t.Run("shared_image_excluded_tag_and_namespace", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		imgExcluder, err := newImageExcluder([]string{testImageName + ":debug"})
 		require.NoError(t, err)
 		m.imageExcluder = imgExcluder
@@ -3575,7 +3523,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 		excl := newFakeExclusionMap()
 		m.excludedCgroupsMap = excl
 
-		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		p, inserted, _ := m.insertEventIntoProfile(newTestEvent(model.ExecEventType, "v1", "known"))
 		require.NotNil(t, p)
 		require.True(t, inserted)
 		assert.NotContains(t, excl.entries, uint64(4242))
@@ -3586,7 +3534,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 			CGroupPathKey: model.PathKey{Inode: 7171, MountID: 1},
 		})
 		require.NotNil(t, tagCG)
-		tagEvt := newTestEventV2(model.ExecEventType, "debug", "new")
+		tagEvt := newTestEvent(model.ExecEventType, "debug", "new")
 		tagEvt.ProcessContext.Process.ContainerContext.ContainerID = excludedTagContainerID
 		tagEvt.ProcessContext.Process.CGroup.CGroupID = tagCG.GetCGroupID()
 		tagEvt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 7171
@@ -3602,7 +3550,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 			CGroupPathKey: model.PathKey{Inode: 7272, MountID: 1},
 		})
 		require.NotNil(t, nsCG)
-		nsEvt := newTestEventV2(model.ExecEventType, "v1", "new")
+		nsEvt := newTestEvent(model.ExecEventType, "v1", "new")
 		nsEvt.ProcessContext.Process.ContainerContext.ContainerID = excludedNSContainerID
 		nsEvt.ProcessContext.Process.ContainerContext.Tags = append(nsEvt.ProcessContext.Process.ContainerContext.Tags, "kube_namespace:kube-system")
 		nsEvt.ProcessContext.Process.CGroup.CGroupID = nsCG.GetCGroupID()
@@ -3615,7 +3563,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 	})
 
 	t.Run("alias_cgroup_cleanup_on_delete", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		m.containerFilters = fakeFilterBundle{excluded: true}
 		excl := newFakeExclusionMap()
 		m.excludedCgroupsMap = excl
@@ -3634,7 +3582,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 		})
 		require.NotNil(t, subCG)
 
-		evt := newTestEventV2(model.ExecEventType, "v1", "known")
+		evt := newTestEvent(model.ExecEventType, "v1", "known")
 		p, inserted, _ := m.insertEventIntoProfile(evt)
 		assert.Nil(t, p)
 		assert.False(t, inserted)
@@ -3660,7 +3608,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 	})
 
 	t.Run("late_namespace_include_clears_exclusion", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		m.containerFilters = fakeFilterBundle{
 			match: func(obj workloadfilter.Filterable) bool {
 				c, ok := obj.(*workloadfilter.Container)
@@ -3687,7 +3635,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 		aliasCG.AddPID(43)
 		aliasCG.AddPID(42)
 
-		earlyEvt := newTestEventV2(model.ExecEventType, "v1", "known")
+		earlyEvt := newTestEvent(model.ExecEventType, "v1", "known")
 		earlyEvt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 4243
 		p, inserted, _ := m.insertEventIntoProfile(earlyEvt)
 		assert.Nil(t, p)
@@ -3697,7 +3645,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 
 		m.excludedCgroupsCache.Purge()
 
-		lateEvt := newTestEventV2(model.ExecEventType, "v1", "known")
+		lateEvt := newTestEvent(model.ExecEventType, "v1", "known")
 		lateEvt.ProcessContext.Process.ContainerContext.Tags = append(lateEvt.ProcessContext.Process.ContainerContext.Tags, "kube_namespace:allowed-ns")
 		p, inserted, _ = m.insertEventIntoProfile(lateEvt)
 		require.NotNil(t, p)
@@ -3711,9 +3659,9 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 	})
 
 	t.Run("startup_replay_does_not_deadlock", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
-		m.config.RuntimeSecurity.ActivityDumpCgroupDumpTimeout = 30 * time.Minute
-		m.config.RuntimeSecurity.SecurityProfileV2EventTypes = append(m.config.RuntimeSecurity.SecurityProfileV2EventTypes, model.SyscallsEventType)
+		m, _ := newInsertionTestManager(t)
+		m.config.RuntimeSecurity.SecurityProfilePeriod = 30 * time.Minute
+		m.config.RuntimeSecurity.SecurityProfileEventTypes = append(m.config.RuntimeSecurity.SecurityProfileEventTypes, model.SyscallsEventType)
 		excl := newFakeExclusionMap()
 		require.NoError(t, excl.Put(uint64(4242), config.ExcludedCgroupHost))
 		usageMap := newFakeSyscallUsageMap()
@@ -3745,7 +3693,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 	})
 
 	t.Run("pod_pending_namespace_defers_kernel_exclusion", func(t *testing.T) {
-		m, _ := newInsertionTestManagerV2(t)
+		m, _ := newInsertionTestManager(t)
 		imgExcluder, err := newImageExcluder([]string{testImageName + ":debug"})
 		require.NoError(t, err)
 		m.imageExcluder = imgExcluder
@@ -3771,7 +3719,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 		require.NotNil(t, allowedCG)
 		require.Equal(t, podUID, allowedCG.GetContainerContext().PodUID)
 
-		earlyExec := newTestEventV2(model.ExecEventType, "v1", "known")
+		earlyExec := newTestEvent(model.ExecEventType, "v1", "known")
 		earlyExec.ProcessContext.Process.ContainerContext.ContainerID = allowedContainer
 		earlyExec.ProcessContext.Process.ContainerContext.PodUID = podUID
 		earlyExec.ProcessContext.Process.CGroup.CGroupID = allowedCG.GetCGroupID()
@@ -3781,7 +3729,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 		assert.False(t, inserted)
 		assert.NotContains(t, excl.entries, uint64(7373))
 
-		sampledBind := newTestEventV2(model.BindEventType, "v1", "known")
+		sampledBind := newTestEvent(model.BindEventType, "v1", "known")
 		sampledBind.ProcessContext.Process.ContainerContext.ContainerID = allowedContainer
 		sampledBind.ProcessContext.Process.ContainerContext.PodUID = podUID
 		sampledBind.ProcessContext.Process.ContainerContext.Tags = append(sampledBind.ProcessContext.Process.ContainerContext.Tags, "kube_namespace:allowed-ns")
@@ -3798,7 +3746,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 			CGroupPathKey: model.PathKey{Inode: 7474, MountID: 1},
 		})
 		require.NotNil(t, deniedCG)
-		deniedEvt := newTestEventV2(model.ExecEventType, "v1", "known")
+		deniedEvt := newTestEvent(model.ExecEventType, "v1", "known")
 		deniedEvt.ProcessContext.Process.ContainerContext.ContainerID = deniedContainer
 		deniedEvt.ProcessContext.Process.ContainerContext.PodUID = podUID
 		deniedEvt.ProcessContext.Process.ContainerContext.Tags = append(deniedEvt.ProcessContext.Process.ContainerContext.Tags, "kube_namespace:kube-system")
@@ -3814,7 +3762,7 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 			CGroupPathKey: model.PathKey{Inode: 7575, MountID: 1},
 		})
 		require.NotNil(t, imgExclCG)
-		imgExclEvt := newTestEventV2(model.ExecEventType, "debug", "known")
+		imgExclEvt := newTestEvent(model.ExecEventType, "debug", "known")
 		imgExclEvt.ProcessContext.Process.ContainerContext.ContainerID = imgExclContainer
 		imgExclEvt.ProcessContext.Process.ContainerContext.PodUID = podUID
 		imgExclEvt.ProcessContext.Process.CGroup.CGroupID = imgExclCG.GetCGroupID()
@@ -3826,8 +3774,8 @@ func TestManagerV2_ExcludedCgroups_ExcludedWorkloads(t *testing.T) {
 	})
 }
 
-func TestManagerV2_ExcludedCgroups_DisabledProfileAtMaxSize(t *testing.T) {
-	m, _ := newInsertionTestManagerV2(t)
+func TestManager_ExcludedCgroups_DisabledProfileAtMaxSize(t *testing.T) {
+	m, _ := newInsertionTestManager(t)
 	excl := newFakeExclusionMap()
 	m.excludedCgroupsMap = excl
 
@@ -3838,12 +3786,12 @@ func TestManagerV2_ExcludedCgroups_DisabledProfileAtMaxSize(t *testing.T) {
 	})
 	require.NotNil(t, secondCG)
 
-	firstEvt := newTestEventV2(model.ExecEventType, "v1", "known")
+	firstEvt := newTestEvent(model.ExecEventType, "v1", "known")
 	p, inserted, _ := m.insertEventIntoProfile(firstEvt)
 	require.True(t, inserted)
 	require.NotNil(t, p)
 
-	secondEvt := newTestEventV2(model.ExecEventType, "v1", "other")
+	secondEvt := newTestEvent(model.ExecEventType, "v1", "other")
 	secondEvt.ProcessContext.Process.ContainerContext.ContainerID = secondContainerID
 	secondEvt.ProcessContext.Process.CGroup.CGroupID = secondCG.GetCGroupID()
 	secondEvt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 5252
@@ -3851,8 +3799,8 @@ func TestManagerV2_ExcludedCgroups_DisabledProfileAtMaxSize(t *testing.T) {
 	require.True(t, inserted)
 	require.Len(t, p.Instances, 2)
 
-	m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return 1 }
-	_, inserted, _ = m.insertEventIntoProfile(newTestEventV2(model.FileOpenEventType, "v1", "known"))
+	m.config.RuntimeSecurity.SecurityProfileMaxDumpSize = func() int { return 1 }
+	_, inserted, _ = m.insertEventIntoProfile(newTestEvent(model.FileOpenEventType, "v1", "known"))
 	assert.False(t, inserted)
 	assert.False(t, p.IsEnabled())
 	assert.Equal(t, config.ExcludedCgroupProfile, excl.entries[4242])
@@ -3864,7 +3812,7 @@ func TestManagerV2_ExcludedCgroups_DisabledProfileAtMaxSize(t *testing.T) {
 		CGroupPathKey: model.PathKey{Inode: 6262, MountID: 1},
 	})
 	require.NotNil(t, thirdCG)
-	thirdEvt := newTestEventV2(model.ExecEventType, "v1", "known")
+	thirdEvt := newTestEvent(model.ExecEventType, "v1", "known")
 	thirdEvt.ProcessContext.Process.ContainerContext.ContainerID = thirdContainerID
 	thirdEvt.ProcessContext.Process.CGroup.CGroupID = thirdCG.GetCGroupID()
 	thirdEvt.ProcessContext.Process.CGroup.CGroupPathKey.Inode = 6262

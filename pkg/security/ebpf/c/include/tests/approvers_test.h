@@ -455,14 +455,14 @@ int test_open_sample_sbom_filter() {
     file.path_key.ino = 3011;
     assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), SAMPLED, "executable file must be sampled in sbom-only mode");
 
-    // On an allowed v2 profile cgroup, non-code files are still sampled when v2 is enabled.
+    // On an allowed security profile cgroup, non-code files are still sampled when security profile is enabled.
     set_test_pid_cgroup(pid, 21, allowed_cgroup);
     d.name = name_yaml;
     d.len = sizeof(name_yaml) - 1;
     file.metadata.mode = S_IFREG | 0644;
     file.path_key.ino = 3012;
-    enum SYSCALL_STATE want_allowed_yaml = is_security_profile_v2_enabled() ? SAMPLED : DISCARDED;
-    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), want_allowed_yaml, "allowed cgroup non-code open should follow v2 state");
+    enum SYSCALL_STATE want_allowed_yaml = is_security_profile_enabled() ? SAMPLED : DISCARDED;
+    assert_equals(approve_open_sample((struct dentry *)&d, &file, syscall), want_allowed_yaml, "allowed cgroup non-code open should follow security profile state");
 
     return 1;
 }

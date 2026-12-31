@@ -7,7 +7,7 @@
 #include "helpers/syscalls.h"
 
 // set by approve_syscall, kept when the resolver flags are rebuilt
-#define RESOLVER_CARRY_OVER_FLAGS (RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP | SAMPLE_REFRESH_NEEDED | RESOLVER_FLAG_SAMPLED)
+#define RESOLVER_CARRY_OVER_FLAGS (RESOLVER_FLAG_SAVED_BY_SECURITY_PROFILE | SAMPLE_REFRESH_NEEDED | RESOLVER_FLAG_SAMPLED)
 
 // INTERNAL events are forwarded unconditionally (e.g. cgroup tracking) and ACCEPTED events are already approved,
 // so neither should be filtered by discarders.
@@ -82,8 +82,8 @@ static __always_inline int resolve_dentry_tail_call(void *ctx, struct dentry_res
             params->discarder.is_leaf = i == 0;
 
             if (is_discarded_by_inode(params)) {
-                if (input->flags & (RESOLVER_FLAG_ACTIVITY_DUMP_RUNNING | RESOLVER_FLAG_SAMPLED)) {
-                    input->flags |= RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP;
+                if (input->flags & RESOLVER_FLAG_SAMPLED) {
+                    input->flags |= RESOLVER_FLAG_SAVED_BY_SECURITY_PROFILE;
                 } else {
                     return DENTRY_DISCARDED;
                 }
@@ -402,34 +402,6 @@ exit:
 
 TAIL_CALL_FNC(dentry_resolver_erpc_mmap, ctx_t *ctx) {
     return dentry_resolver_erpc_mmap(ctx, KPROBE_OR_FENTRY_TYPE);
-}
-
-TAIL_CALL_FNC(dentry_resolver_ad_filter, ctx_t *ctx) {
-    struct syscall_cache_t *syscall = peek_syscall(EVENT_ANY);
-    if (!syscall) {
-        return 0;
-    }
-
-    if (is_activity_dump_running(ctx, bpf_get_current_pid_tgid() >> 32, bpf_ktime_get_ns(), syscall->type)) {
-        syscall->resolver.flags |= RESOLVER_FLAG_ACTIVITY_DUMP_RUNNING;
-    }
-
-    tail_call_dr_progs(ctx, KPROBE_OR_FENTRY_TYPE, DR_DENTRY_RESOLVER_KERN_KEY);
-    return 0;
-}
-
-TAIL_CALL_TRACEPOINT_FNC(dentry_resolver_ad_filter, void *ctx) {
-    struct syscall_cache_t *syscall = peek_syscall(EVENT_ANY);
-    if (!syscall) {
-        return 0;
-    }
-
-    if (is_activity_dump_running(ctx, bpf_get_current_pid_tgid() >> 32, bpf_ktime_get_ns(), syscall->type)) {
-        syscall->resolver.flags |= RESOLVER_FLAG_ACTIVITY_DUMP_RUNNING;
-    }
-
-    tail_call_dr_progs(ctx, TRACEPOINT_TYPE, DR_DENTRY_RESOLVER_KERN_KEY);
-    return 0;
 }
 
 #endif

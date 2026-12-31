@@ -26,9 +26,9 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
 
-var _ = declareInlineConfig(TestSecurityProfileV2Mounts)
+var _ = declareInlineConfig(TestSecurityProfileMounts)
 
-func TestSecurityProfileV2Mounts(t *testing.T) {
+func TestSecurityProfileMounts(t *testing.T) {
 	t.Skip("skipped until the test is fixed, then it will be reintroduced")
 
 	SkipIfNotAvailable(t)
@@ -82,7 +82,7 @@ func TestSecurityProfileV2Mounts(t *testing.T) {
 	selector := &api.WorkloadSelectorMessage{Name: utils.GetTagValue("image_name", tags), Tag: "*"}
 
 	// The workload never setns's, so every mount it reports lives in its base mount
-	// namespace and must be flagged accordingly in the saved V2 profile.
+	// namespace and must be flagged accordingly in the saved security profile.
 	assert.Eventually(t, func() bool {
 		msg, err := p.GetProfileManager().SaveSecurityProfile(&api.SecurityProfileSaveParams{Selector: selector})
 		if err != nil || msg.GetError() != "" {

@@ -511,9 +511,8 @@ func (a *APIServer) Start(ctx context.Context) {
 func (a *APIServer) GetConfig(_ context.Context, _ *api.GetConfigParams) (*api.SecurityConfigMessage, error) {
 	if a.cfg != nil {
 		return &api.SecurityConfigMessage{
-			FIMEnabled:          a.cfg.FIMEnabled,
-			RuntimeEnabled:      a.cfg.RuntimeEnabled,
-			ActivityDumpEnabled: a.probe.IsActivityDumpEnabled(),
+			FIMEnabled:     a.cfg.FIMEnabled,
+			RuntimeEnabled: a.cfg.RuntimeEnabled,
 		}, nil
 	}
 	return &api.SecurityConfigMessage{}, nil
@@ -932,7 +931,7 @@ func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSen
 
 	as := &APIServer{
 		events:          make(chan *api.SecurityEventMessage, cfg.EventServerBurst*3),
-		activityDumps:   make(chan *api.ActivityDumpStreamMessage, model.MaxTracedCgroupsCount*2),
+		activityDumps:   make(chan *api.ActivityDumpStreamMessage, 256),
 		expiredEvents:   make(map[rules.RuleID]*atomic.Int64),
 		expiredDumps:    atomic.NewInt64(0),
 		statsdClient:    client,
