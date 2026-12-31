@@ -60,6 +60,12 @@ namespace Datadog.AgentCustomActions
         }
 
         [CustomAction]
+        public static ActionResult SetupInstallerRollback(Session session)
+        {
+            return Datadog.CustomActions.SetupInstallerCustomAction.SetupInstallerRollback(session);
+        }
+
+        [CustomAction]
         public static ActionResult EnsureNpmServiceDependency(Session session)
         {
             return Datadog.CustomActions.ServiceCustomAction.EnsureNpmServiceDependency(session);

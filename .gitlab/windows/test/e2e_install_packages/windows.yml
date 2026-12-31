@@ -53,6 +53,7 @@
       - E2E_MSI_TEST: TestIntegrationFolderPermissions
       - E2E_MSI_TEST: TestIntegrationRollback
       - E2E_MSI_TEST: TestUpgradeRollback
+      - E2E_MSI_TEST: TestInstallerPackageRollback
       - E2E_MSI_TEST: TestUpgradeRollbackFromBeforeProcmgr
       - E2E_MSI_TEST: TestUpgradeRollbackWithoutCWS
       - E2E_MSI_TEST: TestUpgradeChangeUser

@@ -216,6 +216,25 @@ func (i *installerImpl) Install(ctx context.Context, url string, args []string) 
 	})
 }
 
+// SetupInstallerRollback restores the Agent package from the MSI that remains installed
+// after an MSI upgrade or uninstall rolls back.
+//
+// It skips the restore while an Agent experiment is in progress. The repository then
+// belongs to a Fleet operation, which restores the stable Agent itself when it sees the
+// experiment; replacing the package here would erase the experiment and the stable
+// package that recovery depends on.
+func SetupInstallerRollback(ctx context.Context, i Installer, path string) error {
+	state, err := i.State(ctx, packageDatadogAgent)
+	if err != nil {
+		return fmt.Errorf("could not get agent package state: %w", err)
+	}
+	if state.HasExperiment() {
+		log.Warnf("skipping installer setup rollback: agent experiment %s is in progress (stable %s)", state.Experiment, state.Stable)
+		return nil
+	}
+	return i.SetupInstaller(ctx, path)
+}
+
 // SetupInstaller with given path sets up the installer/agent package.
 func (i *installerImpl) SetupInstaller(ctx context.Context, path string) error {
 	i.m.Lock()

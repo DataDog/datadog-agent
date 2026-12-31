@@ -24,6 +24,8 @@ namespace WixSetup.Datadog_Agent
 
         public ManagedAction SetupInstaller { get; set; }
 
+        public ManagedAction SetupInstallerRemovalRollback { get; set; }
+
         public ManagedAction EnsureGeneratedFilesRemoved { get; }
 
         public ManagedAction WriteConfig { get; }
@@ -829,6 +831,28 @@ namespace WixSetup.Datadog_Agent
                                "DD_INSTALLER_REGISTRY_AUTH=[DD_INSTALLER_REGISTRY_AUTH], " +
                                "DD_INSTALLER_REGISTRY_USERNAME=[DD_INSTALLER_REGISTRY_USERNAME], " +
                                "DD_INSTALLER_REGISTRY_PASSWORD=[DD_INSTALLER_REGISTRY_PASSWORD]")
+                .HideTarget(true);
+
+            // Rollback for the MSI being removed. It is scheduled before PurgeOciPackages so that a
+            // failure during or after purge still rolls back through it. It runs after Windows
+            // restores the MSI files and reruns setup-installer --rollback with the restored MSI,
+            // rebuilding the Agent package directory, package record, and links. setup-installer
+            // skips the restore while an Agent experiment is in progress, leaving recovery to Fleet.
+            // Other OCI packages and Agent extensions removed by purge or the pre-remove hook are
+            // not restored here.
+            SetupInstallerRemovalRollback = new CustomAction<CustomActions>(
+                    new Id(nameof(SetupInstallerRemovalRollback)),
+                    CustomActions.SetupInstallerRollback,
+                    Return.check,
+                    When.After,
+                    new Step(RunPreRemoveHook.Id),
+                    (Conditions.Uninstalling | Conditions.RemovingForUpgrade) & Conditions.NOT_FleetManagedInstall
+                )
+            {
+                Execute = Execute.rollback,
+                Impersonate = false
+            }
+                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION], DATABASE=[DATABASE], FLEET_INSTALL=[FLEET_INSTALL]")
                 .HideTarget(true);
 
             // Post-install hook: runs after the new agent is installed or upgraded

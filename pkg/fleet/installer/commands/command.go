@@ -384,6 +384,7 @@ func installCommand() *cobra.Command {
 }
 
 func setupInstallerCommand() *cobra.Command {
+	var rollback bool
 	cmd := &cobra.Command{
 		Use:     "setup-installer <stablePath>",
 		Short:   "Sets up the installer package",
@@ -396,9 +397,16 @@ func setupInstallerCommand() *cobra.Command {
 			}
 			defer func() { i.stop(err) }()
 			i.span.SetTag("params.stablePath", args[0])
+			i.span.SetTag("params.rollback", rollback)
+			if rollback {
+				return installer.SetupInstallerRollback(i.ctx, i.Installer, args[0])
+			}
 			return i.SetupInstaller(i.ctx, args[0])
 		},
 	}
+	// Used by the MSI rollback action. Hidden because it is not meant to be run by hand.
+	cmd.Flags().BoolVar(&rollback, "rollback", false, "Restore the Agent package during an MSI rollback, unless an Agent experiment is in progress")
+	_ = cmd.Flags().MarkHidden("rollback")
 	return cmd
 }
 
