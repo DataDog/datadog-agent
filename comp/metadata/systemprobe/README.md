@@ -18,6 +18,9 @@ the system-probe configuration isn't available or can't be fetched from the syst
 `system_probe_config.sysprobe_socket`), `system_probe_metadata` only contains `agent_version`.
 `full_configuration` is also omitted if it alone can't be fetched.
 
+The settings listed in `inventories_configuration_excluded_settings`, read from the core Agent configuration (`datadog.yaml`), are removed from every
+`*_configuration` field.
+
 # Format
 
 The payload is a JSON dict with the following fields

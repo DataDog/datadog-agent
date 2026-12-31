@@ -157,7 +157,7 @@ Full up-to-date details in `doc/impl/framework/config/reference/keyword.md`.
 | `description` | all | Mandatory when `public`. Use the `\|` block scalar for multi-line. |
 | `visibility` | all | `public` or `undocumented` (default). |
 | `env_vars` | setting | Overrides the derived `DD_*` name; first match wins. |
-| `env_parser` | setting | `comma_separated`, `space_separated`, `json`. Needed for complex types. |
+| `env_parser` | setting | `space_separated` (the default for arrays of strings) or `json`. Needed for complex types. |
 | `sensitive` | setting | Scrubs the value from logs, flare and Fleet Automation. |
 | `items` | setting | Mandatory for `array`. |
 | `properties` | section / object setting | Child settings on a section; value sub-schema on an object setting. |
@@ -189,7 +189,7 @@ Three are usable for new settings:
   `config.NewMock(t).GetString("my_feature.path")`.
 
 `golang_type:*`, `no-env` and the legacy `env_parser` values
-(`comma_and_space_separated`, `traces_span`, `csv_comma_separated`,
+(`comma_separated`, `comma_and_space_separated`, `traces_span`, `csv_comma_separated`,
 `comma_then_space_separated`, `json_list_or_*`) exist only to support existing
 settings — do not use them for new ones.
 

@@ -13,6 +13,7 @@ go_library(
         "//comp/core/config",
         "//comp/core/hostname/hostnameinterface/def",
         "//comp/core/log/def",
+        "//comp/metadata/internal/util",
         "//pkg/config/model",
         "//pkg/serializer/marshaler",
         "//pkg/util/flavor",
@@ -37,5 +38,7 @@ dd_agent_go_test(
         "//pkg/util/scrubber",
         "//pkg/version",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@in_yaml_go_yaml_v3//:yaml",
     ],
 )

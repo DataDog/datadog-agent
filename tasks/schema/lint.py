@@ -1275,6 +1275,7 @@ def check_object_shape(schema):
 
 LEGACY_ENV_PARSERS = frozenset(
     {
+        "comma_separated",
         "comma_and_space_separated",
         "traces_span",
         "csv_comma_separated",
@@ -1302,8 +1303,7 @@ def check_legacy_env_parser(schema):
     return [
         (
             node_path,
-            f"'env_parser: {node['env_parser']}' is a legacy parser. Fix: use 'comma_separated', 'space_separated' "
-            f"or 'json'.",
+            f"'env_parser: {node['env_parser']}' is a legacy parser. Fix: use 'space_separated' or 'json'.",
         )
         for node_path, node in walk_nodes(schema)
         if node.get("env_parser") in LEGACY_ENV_PARSERS

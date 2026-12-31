@@ -131,6 +131,8 @@ no_env_tag:
 
 # Settings using a legacy 'env_parser'.
 legacy_env_parser:
+  - admission_controller.auto_instrumentation.container_registry_allow_list
+  - admission_controller.auto_instrumentation.excluded_containers
   - apm_config.analyzed_spans
   - apm_config.features
   - apm_config.filter_tags.reject
@@ -140,6 +142,9 @@ legacy_env_parser:
   - apm_config.ignore_resources
   - apm_config.obfuscation.credit_cards.keep_values
   - otelcollector.converter.features
+  - private_action_runner.actions_allowlist
+  - private_action_runner.domain_allowlist
+  - private_action_runner.http_allowlist
   - private_action_runner.kubernetes_allowed_custom_resources
   - private_action_runner.restricted_shell.allowed_commands
   - private_action_runner.restricted_shell.allowed_paths

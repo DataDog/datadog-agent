@@ -153,6 +153,7 @@ func (sb *systemprobe) getConfigLayers() map[string]interface{} {
 	}
 	for source, conf := range configBySources {
 		if layer, ok := layersName[model.Source(source)]; ok {
+			util.RemoveExcludedSettings(sb.conf, conf)
 			if yamlStr, err := yaml.Marshal(conf); err == nil {
 				metadata[layer] = string(yamlStr)
 			} else {
@@ -163,10 +164,12 @@ func (sb *systemprobe) getConfigLayers() map[string]interface{} {
 		}
 	}
 
-	if str, err := fetchSystemProbeConfig(sysprobeConf, nil); err == nil {
-		metadata["full_configuration"] = str
-	} else {
+	if str, err := fetchSystemProbeConfig(sysprobeConf, nil); err != nil {
 		sb.log.Debugf("error fetching system-probe config: %s", err)
+	} else if str, err = util.RemoveExcludedSettingsFromYAML(sb.conf, str); err != nil {
+		sb.log.Debugf("error removing excluded settings from system-probe config: %s", err)
+	} else {
+		metadata["full_configuration"] = str
 	}
 
 	return metadata

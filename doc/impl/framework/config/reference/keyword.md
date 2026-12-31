@@ -589,14 +589,14 @@ Defines how the env var value is parsed into the setting's type. This is only re
 
 | Value | Behaviour |
 | --- | --- |
-| `comma_separated` | Splits on commas |
-| `space_separated` | Splits on spaces |
+| `space_separated` | Splits on spaces. This is the default for arrays of strings: without an `env_parser`, their env var is split on whitespace. |
 | `json` | Parses the entire env var value as a JSON payload matching the setting's type |
 
 Legacy parsers, **do not use for new settings** (`schema.lint` rejects them, except on the settings already using them):
 
 | Value | Behaviour |
 | --- | --- |
+| `comma_separated` | Splits on commas. Used by `admission_controller.auto_instrumentation.container_registry_allow_list`, `admission_controller.auto_instrumentation.excluded_containers`, `private_action_runner.actions_allowlist`, `private_action_runner.domain_allowlist`, `private_action_runner.http_allowlist`. |
 | `comma_and_space_separated` | Both commas and spaces act as separators. Used by OTEL for `otelcollector.converter.features`. |
 | `traces_span` | Parses a comma-separated list of `service\|operation=rate` tokens into a map. Used by APM for `apm_config.analyzed_spans`. |
 | `csv_comma_separated` | Parses a CSV-encoded list of strings (supports quoted fields and leading whitespace). Used by APM for `apm_config.ignore_resources`. |

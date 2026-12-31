@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	hostnamemock "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
@@ -254,4 +256,56 @@ func TestDataGetConfigsFullConfigurationSetting(t *testing.T) {
 		d.getConfigs(data)
 		assert.Empty(t, data)
 	})
+}
+
+func TestDataGetConfigsExcludedSettings(t *testing.T) {
+	t.Setenv("DD_LOGS_CONFIG_USE_HTTP", "true")
+	t.Setenv("DD_LOGS_CONFIG_USE_COMPRESSION", "true")
+	t.Setenv("DD_CLUSTER_NAME", "excluded-cluster")
+	hostname, _ := hostnamemock.NewMock("data-hostname")
+	conf := config.NewMock(t)
+	conf.Set("inventories_configuration_excluded_settings", []string{"logs_config.use_http", "cluster_name"}, pkgconfigmodel.SourceFile)
+	layers := map[pkgconfigmodel.Source]string{
+		pkgconfigmodel.SourceFile:               "file_configuration",
+		pkgconfigmodel.SourceAgentRuntime:       "agent_runtime_configuration",
+		pkgconfigmodel.SourceLocalConfigProcess: "source_local_configuration",
+		pkgconfigmodel.SourceRC:                 "remote_configuration",
+		pkgconfigmodel.SourceFleetPolicies:      "fleet_policies_configuration",
+		pkgconfigmodel.SourceCLI:                "cli_configuration",
+	}
+	for source := range layers {
+		conf.Set("logs_config.use_http", true, source)
+		conf.Set("logs_config.use_compression", true, source)
+		conf.Set("cluster_name", "excluded-cluster", source)
+	}
+
+	data := make(map[string]interface{})
+	NewData(conf, logmock.New(t), hostname).getConfigs(data)
+
+	names := []string{"full_configuration", "provided_configuration", "environment_variable_configuration"}
+	for _, name := range layers {
+		names = append(names, name)
+	}
+	for _, name := range names {
+		var parsed map[string]interface{}
+		require.NoError(t, yaml.Unmarshal([]byte(data[name].(string)), &parsed), name)
+		assert.NotContains(t, parsed, "cluster_name", name)
+		require.Contains(t, parsed, "logs_config", name)
+		assert.NotContains(t, parsed["logs_config"], "use_http", name)
+		assert.Contains(t, parsed["logs_config"], "use_compression", name)
+	}
+	assert.Equal(t, "excluded-cluster", conf.GetString("cluster_name"))
+}
+
+func TestDataGetConfigsExcludedSettingsFromEnv(t *testing.T) {
+	t.Setenv("DD_INVENTORIES_CONFIGURATION_EXCLUDED_SETTINGS", "cluster_name logs_config.use_http")
+	hostname, _ := hostnamemock.NewMock("data-hostname")
+	data := make(map[string]interface{})
+	NewData(config.NewMock(t), logmock.New(t), hostname).getConfigs(data)
+
+	var full map[string]interface{}
+	require.NoError(t, yaml.Unmarshal([]byte(data["full_configuration"].(string)), &full))
+	assert.NotContains(t, full, "cluster_name")
+	require.Contains(t, full, "logs_config")
+	assert.NotContains(t, full["logs_config"], "use_http")
 }

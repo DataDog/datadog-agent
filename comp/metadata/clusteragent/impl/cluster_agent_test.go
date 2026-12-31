@@ -92,3 +92,16 @@ func TestWritePayload(t *testing.T) {
 	require.NoError(t, err)
 	assertClusterAgentPayload(t, p.Metadata)
 }
+
+func TestGetPayloadExcludedSettings(t *testing.T) {
+	dca := getClusterAgentComp(t)
+	dca.conf.Set("cluster_checks.enabled", true, model.SourceFile)
+	dca.conf.Set("cluster_checks.exclude_checks", []string{"my-removed-check"}, model.SourceFile)
+	dca.conf.Set("inventories_configuration_excluded_settings", []string{"cluster_checks.exclude_checks"}, model.SourceFile)
+
+	metadata := dca.getPayload().(*Payload).Metadata
+	for _, layer := range []string{"full_configuration", "file_configuration", "provided_configuration"} {
+		assert.Contains(t, metadata[layer], "cluster_checks:", layer)
+		assert.NotContains(t, metadata[layer], "my-removed-check", layer)
+	}
+}

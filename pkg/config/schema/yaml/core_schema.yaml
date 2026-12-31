@@ -1212,6 +1212,19 @@ properties:
       agent metadata payload sent to Datadog.
 
       The setting `inventories_configuration_enabled` still takes precedence.
+  inventories_configuration_excluded_settings:
+    node_type: setting
+    type: array
+    default: []
+    items:
+      type: string
+    env_parser: space_separated
+    comment: |-
+      Excludes settings holding extremely large data that would make the Agent metadata payloads exceed their size limit
+      (Agent, system-probe, security-agent, cluster-agent and serverless payloads).
+      Each entry is the full name of a setting (ex: `logs_config.processing_rules`) or of a section. They are removed from
+      `full_configuration`, `provided_configuration` and the per-source configurations (`file_configuration`, ...), but
+      not from `agent_files_metadata`.
   metadata_ip_resolution_from_hostname:
     node_type: setting
     type: boolean
