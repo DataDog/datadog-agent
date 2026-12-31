@@ -51,6 +51,8 @@ const MSG_SERVICE_FAILED: u32 = 0xC000_0008;
 /// (WINA-180). Shutdown has its own timeouts.
 const SCM_STOP_WAIT_HINT: Duration = Duration::from_secs(180);
 const EXIT_GATE: Duration = Duration::from_secs(5);
+/// How often the exit gate checks for a stop request while it waits.
+const EXIT_GATE_POLL: Duration = Duration::from_millis(50);
 
 /// Global status handle set by `service_main` before use in the control handler.
 /// On the GNU ABI `SERVICE_STATUS_HANDLE` is `*mut c_void`, not `isize`.
@@ -237,13 +239,34 @@ impl crate::DaemonHost for ScmHost {
             Err(e) => warn!("ProcessManager exited with error: {e:#}"),
         }
 
-        // Keep the service alive long enough for SCM to treat the start as
-        // successful (mirrors Go's runTimeExitGate). If the process has
-        // already been running longer than EXIT_GATE this is a no-op.
-        if let Some(running_since) = self.running_since
-            && let Some(remaining) = EXIT_GATE.checked_sub(running_since.elapsed())
-        {
-            std::thread::sleep(remaining);
+        if let Some(running_since) = self.running_since {
+            hold_exit_gate(
+                || running_since.elapsed(),
+                crate::stop::is_requested,
+                std::thread::sleep,
+            );
+        }
+    }
+}
+
+/// Keeps the service alive until it has been running for EXIT_GATE, so SCM treats a start
+/// followed by a quick exit as successful (mirrors Go's runTimeExitGate). This only matters when
+/// the service exits on its own: for example, `Restart-Service datadogagent` restarts dependent
+/// services, and one with nothing to run would otherwise make the restart report an error.
+///
+/// When SCM (or Ctrl+C) asked the service to stop, there is no start to protect, so the gate
+/// returns at once, including when the stop arrives while the gate is already waiting.
+/// Otherwise a stop right after a start (e.g. an MSI rollback right after StartDDServices) would
+/// wait out the remainder of EXIT_GATE.
+fn hold_exit_gate(
+    running_for: impl Fn() -> Duration,
+    stop_requested: impl Fn() -> bool,
+    sleep: impl Fn(Duration),
+) {
+    while !stop_requested() {
+        match EXIT_GATE.checked_sub(running_for()) {
+            Some(remaining) if !remaining.is_zero() => sleep(remaining.min(EXIT_GATE_POLL)),
+            _ => return,
         }
     }
 }
@@ -346,6 +369,48 @@ fn run_console_fallback() -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs `hold_exit_gate` on a fake clock. `stop_at` is when a stop request arrives, if any.
+    /// Returns how long the gate held the service.
+    fn exit_gate_hold(started_at: Duration, stop_at: Option<Duration>) -> Duration {
+        let now = std::cell::Cell::new(started_at);
+        hold_exit_gate(
+            || now.get(),
+            || stop_at.is_some_and(|t| now.get() >= t),
+            |d| now.set(now.get() + d),
+        );
+        now.get() - started_at
+    }
+
+    #[test]
+    fn the_exit_gate_holds_a_quick_self_exit_until_exit_gate() {
+        assert_eq!(
+            exit_gate_hold(Duration::from_secs(1), None),
+            Duration::from_secs(4)
+        );
+    }
+
+    #[test]
+    fn the_exit_gate_does_not_hold_a_service_running_longer_than_exit_gate() {
+        assert_eq!(exit_gate_hold(Duration::from_secs(6), None), Duration::ZERO);
+    }
+
+    #[test]
+    fn the_exit_gate_does_not_hold_a_requested_stop() {
+        assert_eq!(
+            exit_gate_hold(Duration::ZERO, Some(Duration::ZERO)),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn the_exit_gate_ends_early_when_a_stop_arrives_while_it_waits() {
+        let held = exit_gate_hold(Duration::ZERO, Some(Duration::from_secs(2)));
+        assert!(
+            held >= Duration::from_secs(2) && held < Duration::from_secs(2) + EXIT_GATE_POLL * 2,
+            "held {held:?}"
+        );
+    }
 
     #[test]
     fn test_stopped_exit_codes_clean() {
