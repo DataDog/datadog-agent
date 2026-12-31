@@ -89,8 +89,10 @@ func TestNewAppTimeoutsAndShutdowner(t *testing.T) {
 	t.Setenv(envFxStopTimeoutOverride, "34")
 	var shutdowner fx.Shutdowner
 	app := NewApp(FxAgentBase(), fx.Populate(&shutdowner))
-	assert.Equal(t, 12*time.Second, app.StartTimeout())
-	assert.Equal(t, 34*time.Second, app.StopTimeout())
+	for _, a := range []*fx.App{app, NewApp(FxAgentBase(), fx.Error(errors.New("failed")))} {
+		assert.Equal(t, 12*time.Second, a.StartTimeout())
+		assert.Equal(t, 34*time.Second, a.StopTimeout())
+	}
 	require.NoError(t, app.Start(context.Background()))
 	require.NoError(t, shutdowner.Shutdown()) // before Done, which must still see it
 	select {

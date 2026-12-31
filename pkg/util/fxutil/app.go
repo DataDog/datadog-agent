@@ -14,8 +14,9 @@ import (
 // dig container) be garbage collected once every component is built.
 //
 // An fx.App stays reachable from its lifecycle, shutdowner and signal relay for as
-// long as the process runs. NewApp therefore takes those three from a second, empty
-// fx.App and hands them to the components, so nothing refers to the graph's own app.
+// long as the process runs. NewApp therefore gives the components the lifecycle and
+// shutdowner of a second, empty fx.App and returns that app, so nothing refers to the
+// one that holds the graph.
 //
 // The options must provide an fxevent.Logger, as FxAgentBase does. The timeouts are
 // always those of TemporaryAppTimeouts: fx.StartTimeout and fx.StopTimeout in opts
