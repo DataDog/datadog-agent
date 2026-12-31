@@ -253,12 +253,13 @@ func NewSBOMResolver(c *config.RuntimeSecurityConfig, statsdClient statsd.Client
 	return resolver, nil
 }
 
-// Start starts the goroutine of the SBOM resolver
-func (r *Resolver) Start(ctx context.Context) error {
+// Start starts the goroutines of the SBOM resolver. A failed first scan of the
+// host packages leaves the host index to the checks of rescanHost.
+func (r *Resolver) Start(ctx context.Context) {
 	if r.cfg.SBOMResolverHostEnabled {
 		r.hostSBOM = NewSBOM("", nil, "")
 		if err := r.scanHost(); err != nil {
-			return err
+			seclog.Warnf("Failed to scan the host packages: %v", err)
 		}
 
 		check := time.NewTicker(hostCheckInterval)
@@ -285,8 +286,6 @@ func (r *Resolver) Start(ctx context.Context) error {
 			}
 		}
 	}()
-
-	return nil
 }
 
 // scanFailed releases the scan slot of sbom and, even with no process of it on
@@ -398,8 +397,9 @@ func (r *Resolver) rescan(sbom *SBOM, fingerprint string) {
 
 // rescanHost checks the host package databases on every tick until ctx is
 // done, and scans the host packages again when they changed, so the host index
-// follows the packages installed after it was built. A write to the package
-// databases rescans the host at once as well, through the refresh rules.
+// follows the packages installed after it was built, and builds it after a
+// failed first scan. A write to the package databases rescans the host at once
+// as well, through the refresh rules.
 func (r *Resolver) rescanHost(ctx context.Context, tick <-chan time.Time) {
 	for {
 		select {
@@ -439,7 +439,8 @@ func (r *Resolver) scanHost() error {
 
 	// The databases are fingerprinted before the scan reads them, so that a
 	// write while it reads them makes the next check scan again. A scan that
-	// fails waits for the next write, or for hostRescanInterval.
+	// fails waits for the next write, for its root to open, or for
+	// hostRescanInterval.
 	r.hostFingerprint, r.hostScanned = r.sbomCollector.Fingerprint(hostRoot), time.Now()
 	report, err := r.generateSBOM(hostRoot)
 	if err != nil {

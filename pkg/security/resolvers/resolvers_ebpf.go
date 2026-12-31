@@ -98,14 +98,7 @@ func NewEBPFResolvers(config *config.Config, manager *manager.Manager, statsdCli
 		return nil, err
 	}
 
-	var sbomResolver *sbom.Resolver
-
-	if config.RuntimeSecurity.SBOMResolverEnabled {
-		sbomResolver, err = sbom.NewSBOMResolver(config.RuntimeSecurity, statsdClient, opts.WorkloadMeta)
-		if err != nil {
-			return nil, err
-		}
-	}
+	sbomResolver := newSBOMResolver(config.RuntimeSecurity, statsdClient, opts.WorkloadMeta)
 
 	cgroupsResolver, err := cgroup.NewResolver(statsdClient, nil, dentryResolver)
 	if err != nil {
@@ -125,7 +118,7 @@ func NewEBPFResolvers(config *config.Config, manager *manager.Manager, statsdCli
 		return nil, err
 	}
 
-	if config.RuntimeSecurity.SBOMResolverEnabled {
+	if sbomResolver != nil {
 		if err := cgroupsResolver.RegisterListener(cgroup.CGroupDeleted, sbomResolver.OnCGroupDeletedEvent); err != nil {
 			return nil, err
 		}
@@ -158,25 +151,9 @@ func NewEBPFResolvers(config *config.Config, manager *manager.Manager, statsdCli
 		pathResolver = &path.NoOpResolver{}
 	}
 
-	var usageRecorder *inuse.Recorder
-	if config.RuntimeSecurity.SBOMResolverUsageEnabled {
-		recorderConfig := inuse.DefaultConfig()
-		recorderConfig.Host = config.RuntimeSecurity.SBOMUsageHostEnabled
-		recorderConfig.ForwardInterval = config.RuntimeSecurity.SBOMResolverForwardInterval
-		recorderConfig.RunGap = config.RuntimeSecurity.SBOMResolverEnrichmentInterval
-		usageRecorder, err = inuse.New(recorderConfig, statsdClient, containerImage(opts.WorkloadMeta, tagsResolver), mountResolver)
-		if err != nil {
-			return nil, err
-		}
-		// A container can hold several cgroups, and goes with the last one.
-		remaining := func(id containerutils.ContainerID) bool {
-			return cgroupsResolver.GetCacheEntryContainerID(id) != nil
-		}
-		if err := cgroupsResolver.RegisterListener(cgroup.CGroupDeleted, func(entry *cgroupModel.CacheEntry) {
-			usageRecorder.OnCGroupDeleted(entry, remaining)
-		}); err != nil {
-			return nil, err
-		}
+	usageRecorder, err := newUsageRecorder(config.RuntimeSecurity, statsdClient, containerImage(opts.WorkloadMeta, tagsResolver), mountResolver, cgroupsResolver)
+	if err != nil {
+		return nil, err
 	}
 
 	processOpts := process.NewResolverOpts()
@@ -251,6 +228,55 @@ func NewEBPFResolvers(config *config.Config, manager *manager.Manager, statsdCli
 	return resolvers, nil
 }
 
+// newSBOMResolver returns the SBOM resolver, or nil where it is off. It logs a
+// resolver that fails to build, turns its settings off in cfg, and returns nil,
+// so that the event monitor starts without it.
+func newSBOMResolver(cfg *config.RuntimeSecurityConfig, statsdClient statsd.ClientInterface, wmeta workloadmeta.Component) *sbom.Resolver {
+	if !cfg.SBOMResolverEnabled {
+		return nil
+	}
+	r, err := sbom.NewSBOMResolver(cfg, statsdClient, wmeta)
+	if err != nil {
+		seclog.Warnf("Failed to create the SBOM resolver, turning it off: %v", err)
+		cfg.SBOMResolverEnabled = false
+		cfg.SBOMResolverHostEnabled = false
+		return nil
+	}
+	return r
+}
+
+// newUsageRecorder returns the usage recorder, or nil where the runtime usage
+// enrichment of SBOMs is off. The recorder asks mounts for the mount of each
+// event of a host file, and drops the containers whose cgroups go away.
+// newUsageRecorder logs a recorder that fails to build, turns the enrichment
+// off in cfg, and returns nil, so that the event monitor starts without it.
+func newUsageRecorder(cfg *config.RuntimeSecurityConfig, statsdClient statsd.ClientInterface, image func(id string) (string, bool), mounts inuse.MountResolver, cgroupsResolver *cgroup.Resolver) (*inuse.Recorder, error) {
+	if !cfg.SBOMResolverUsageEnabled {
+		return nil, nil
+	}
+	recorderConfig := inuse.DefaultConfig()
+	recorderConfig.Host = cfg.SBOMUsageHostEnabled
+	recorderConfig.ForwardInterval = cfg.SBOMResolverForwardInterval
+	recorderConfig.RunGap = cfg.SBOMResolverEnrichmentInterval
+	r, err := inuse.New(recorderConfig, statsdClient, image, mounts)
+	if err != nil {
+		seclog.Warnf("Failed to create the usage recorder, turning off the runtime usage enrichment of SBOMs: %v", err)
+		cfg.SBOMResolverUsageEnabled = false
+		cfg.SBOMUsageHostEnabled = false
+		return nil, nil
+	}
+	// A container can hold several cgroups, and goes with the last one.
+	remaining := func(id containerutils.ContainerID) bool {
+		return cgroupsResolver.GetCacheEntryContainerID(id) != nil
+	}
+	if err := cgroupsResolver.RegisterListener(cgroup.CGroupDeleted, func(entry *cgroupModel.CacheEntry) {
+		r.OnCGroupDeleted(entry, remaining)
+	}); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
 // Start the resolvers
 func (r *EBPFResolvers) Start(ctx context.Context) error {
 	if err := r.ProcessResolver.Start(ctx); err != nil {
@@ -279,9 +305,7 @@ func (r *EBPFResolvers) Start(ctx context.Context) error {
 
 	r.CGroupResolver.Start(ctx)
 	if r.SBOMResolver != nil {
-		if err := r.SBOMResolver.Start(ctx); err != nil {
-			return err
-		}
+		r.SBOMResolver.Start(ctx)
 	}
 	if r.UsageRecorder != nil {
 		r.UsageRecorder.Start(ctx)

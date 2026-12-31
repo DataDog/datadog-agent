@@ -19,7 +19,7 @@ import (
 // UsageConsumer serves the core agent the files that ran in each workload, as
 // the usage recorder of the probe records them. It runs whenever
 // sbom.enrichment.usage.enabled is on, next to the CWS consumer where CWS
-// runs. Alone, it brings up the security probe and its usage recorder, and
+// runs. Alone, it brings up the security probe for the usage recorder, and
 // leaves the rule engine and the billing metrics to the CWS consumer, so that
 // CWS billing covers the hosts that run CWS.
 type UsageConsumer struct {
