@@ -9,6 +9,20 @@ config.
 The payload is sent at least every 20min (see `inventories_max_interval` in the config) or whenever it's updated with at most 1
 update every minute (see `inventories_min_interval`).
 
+## Shortening the interval remotely
+
+The core Agent subscribes to the `inventory_short_interval` remote flag (Remote Config product `AGENT_REMOTE_FLAGS`), so
+Datadog can go back to an interval of 10 minutes without a new release or a restart. This package registers the flag, but
+it applies to every inventory payload of the core Agent:
+
+- It only replaces the default interval. `inventories_max_interval` wins over the flag, and so do the payloads that have
+  their own interval (package signing, host system information).
+- It applies after the payload that is already scheduled, and doesn't trigger a payload by itself, so that the agents
+  receiving the flag don't all send at once.
+- When the flag is disabled or removed from the remote configuration, the interval goes back to its default the same way.
+
+The Cluster Agent and serverless-init don't receive remote flags.
+
 # Content
 
 The `Set` method from the component allow the rest of the codebase to add any information to the payload.

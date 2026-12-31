@@ -92,6 +92,8 @@ type Provides struct {
 	Endpoint             api.AgentEndpointProvider
 	// Subscriber registers the remote flag handler dropping full_configuration.
 	Subscriber pkgremoteflags.RemoteFlagSubscriber `group:"remoteFlagSubscriber"`
+	// IntervalSubscriber registers the remote flag handler shortening the interval of all the inventory payloads.
+	IntervalSubscriber pkgremoteflags.RemoteFlagSubscriber `group:"remoteFlagSubscriber"`
 }
 
 // NewComponent creates a new inventoryagent component
@@ -119,6 +121,7 @@ func NewComponent(deps Requires) Provides {
 		StatusHeaderProvider: status.NewHeaderInformationProvider(ia),
 		Endpoint:             api.NewAgentEndpointProvider(ia.writePayloadAsJSON, "/metadata/inventory-agent", "GET"),
 		Subscriber:           newFullConfigFlagHandler(deps.Config, deps.Log),
+		IntervalSubscriber:   util.NewShortIntervalFlagSubscriber(deps.Log),
 	}
 }
 
