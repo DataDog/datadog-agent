@@ -213,7 +213,7 @@ func readEvents(ctx context.Context, api evtapi.API, sub evtsubscribe.PullSubscr
 				if err := sub.Error(); err != nil {
 					return err
 				}
-				return errors.New("WorkSpaces Event Log subscription ended")
+				return errors.New("VDI session Event Log subscription ended")
 			}
 			for _, record := range records {
 				if ctx.Err() != nil {

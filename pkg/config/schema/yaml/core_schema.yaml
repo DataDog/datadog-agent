@@ -10755,14 +10755,14 @@ properties:
         default: false
         tags:
         - platform_only:windows
-        comment: Enables Windows session events for AWS WorkSpaces (WINA-3241).
+        comment: Enables Windows session events for AWS WorkSpaces and Azure Virtual Desktop.
       product:
         node_type: setting
         type: string
         default: workspaces
         tags:
         - platform_only:windows
-        comment: Product reported in VDI session events. Only workspaces is supported.
+        comment: Product reported in VDI session events. Set to workspaces or azure_virtual_desktop; the product is not detected automatically.
   vector:
     node_type: section
     type: object

@@ -174,6 +174,98 @@ func TestSessionLifecycleAndReplay(t *testing.T) {
 	}
 }
 
+func TestAzureVirtualDesktopSessionLifecycle(t *testing.T) {
+	parse := func(raw []byte) Observation {
+		t.Helper()
+		o, err := ParseLocalSessionManagerXML(raw, fixtureAgentAccount)
+		require.NoError(t, err)
+		return o
+	}
+	var records []Observation
+	var logonXML string
+	for _, tc := range []struct {
+		kind Kind
+		seq  uint64
+	}{
+		{Logon, 1}, {Disconnect, 3}, {Reconnect, 4}, {Logoff, 5},
+	} {
+		raw, err := os.ReadFile(fmt.Sprintf("testdata/avd-lsm-%d.xml", tc.kind))
+		require.NoError(t, err)
+		o := parse(raw)
+		require.Equal(t, Observation{
+			Kind:             tc.kind,
+			OccurredAt:       fixtureBoot.Add(time.Duration(tc.seq)*time.Second + 125*time.Millisecond).UnixMilli(),
+			WindowsSessionID: 2,
+			RecordID:         tc.seq,
+			Account:          Account{Name: "alice", Domain: "PILOT"},
+		}, o)
+		records = append(records, o)
+		if tc.kind == Logon {
+			logonXML = string(raw)
+		}
+	}
+	second := parse([]byte(strings.NewReplacer(
+		"PILOT\\alice", "PILOT\\bob", "<SessionID>2", "<SessionID>3",
+		"<EventRecordID>1", "<EventRecordID>2", "08:00:01.125", "08:00:02.125",
+	).Replace(logonXML)))
+	reused := records[0]
+	reused.RecordID, reused.OccurredAt, reused.Account.Name = 6, records[3].OccurredAt+1000, "carol"
+	sequence := []Observation{records[0], second, records[1], records[2], records[3], reused}
+	build := func(ev lifecycleevents.Event) []byte {
+		t.Helper()
+		body, err := lifecycleevents.BuildPayload("fixture-host", lifecycleevents.ProductAzureVirtualDesktop, ev)
+		require.NoError(t, err)
+		return body
+	}
+
+	tracker := newTracker(t, "", fixtureBoot)
+	before := applyAll(t, tracker, sequence[:3]...)
+	require.Len(t, before, 3)
+	cached := snapshot(t, tracker)
+	after := applyAll(t, tracker, sequence[3:]...)
+	require.Len(t, after, 3)
+	events := append(before, after...)
+	var payloads []map[string]any
+	for i, name := range []string{"alice", "bob", "alice", "alice", "alice", "carol"} {
+		vdi := vdiPayloadFromBody(t, build(events[i]))
+		require.Equal(t, "azure", vdi["provider"])
+		require.Equal(t, "azure_virtual_desktop", vdi["product"])
+		require.Equal(t, map[string]any{"name": name, "domain": "PILOT"}, vdi["user"])
+		payloads = append(payloads, vdi)
+	}
+	aliceUID := payloads[0]["session_uid"]
+	require.NotEqual(t, aliceUID, payloads[1]["session_uid"])
+	for _, vdi := range payloads[2:5] {
+		require.Equal(t, aliceUID, vdi["session_uid"])
+	}
+	require.Equal(t, "session.active", payloads[2]["event_type"])
+	require.Equal(t, "disconnected", payloads[2]["connection_state"])
+	require.NotContains(t, payloads[2], "ended_at")
+	require.Equal(t, "session.active", payloads[3]["event_type"])
+	require.Equal(t, "connected", payloads[3]["connection_state"])
+	require.Equal(t, "session.ended", payloads[4]["event_type"])
+	require.Equal(t, float64(records[3].OccurredAt), payloads[4]["ended_at"])
+	require.Equal(t, "session.started", payloads[5]["event_type"])
+	require.NotEqual(t, aliceUID, payloads[5]["session_uid"])
+
+	restored := newTracker(t, cached, fixtureBoot)
+	replay := applyAll(t, restored, sequence...)
+	require.Len(t, replay, len(after))
+	for i, ev := range replay {
+		require.Equal(t, build(after[i]), build(ev))
+	}
+	require.Empty(t, applyAll(t, newTracker(t, snapshot(t, restored), fixtureBoot), sequence...))
+
+	upn := parse([]byte(strings.Replace(logonXML, "PILOT\\alice", "alice@example.invalid", 1)))
+	require.Empty(t, upn.Account)
+	unattributed := applyAll(t, newTracker(t, "", fixtureBoot), upn)
+	require.Len(t, unattributed, 1)
+	body := build(unattributed[0])
+	require.Contains(t, string(body), "Azure Virtual Desktop: Windows session started")
+	require.NotContains(t, string(body), "alice@example.invalid")
+	require.NotContains(t, vdiPayloadFromBody(t, body), "user")
+}
+
 func TestConflictingAccountClearsLifetimeAttribution(t *testing.T) {
 	records := fixtures(t)
 	records[1].Account = Account{Name: "bob", Domain: "EXAMPLE"}
@@ -544,6 +636,13 @@ func TestSubmissionDropAndPrivacy(t *testing.T) {
 
 func vdiPayload(t *testing.T, msg *message.Message) map[string]any {
 	t.Helper()
+	vdi := vdiPayloadFromBody(t, msg.GetContent())
+	require.Equal(t, map[string]any{"name": "alice", "domain": "EXAMPLE"}, vdi["user"])
+	return vdi
+}
+
+func vdiPayloadFromBody(t *testing.T, body []byte) map[string]any {
+	t.Helper()
 	var payload struct {
 		Data struct {
 			Attributes struct {
@@ -555,11 +654,9 @@ func vdiPayload(t *testing.T, msg *message.Message) map[string]any {
 			} `json:"attributes"`
 		} `json:"data"`
 	}
-	body := msg.GetContent()
 	require.NoError(t, json.Unmarshal(body, &payload))
 	vdi := payload.Data.Attributes.Attributes.Custom.VDI
 	require.NotEmpty(t, vdi)
-	require.Equal(t, map[string]any{"name": "alice", "domain": "EXAMPLE"}, vdi["user"])
 	require.NotRegexp(t, `(?i)\bS-1-[0-9]+-|\b[0-9]{1,3}(?:\.[0-9]{1,3}){3}\b`, body)
 	for _, excluded := range []string{"upn", "Address", "EventXML", "LOCAL"} {
 		require.NotContains(t, string(body), excluded)

@@ -106,7 +106,54 @@ func TestSubmitWorkSpacesFixtures(t *testing.T) {
 	}
 }
 
+func TestAzureVirtualDesktopSessionActionText(t *testing.T) {
+	fixtures, _ := loadFixtures(t)
+	for _, tc := range []struct{ action, eventType, state, attributed, neutral string }{
+		{ActionSignedIn, "session.started", "", "signed in", "started"},
+		{ActionDisconnected, "session.active", "disconnected", "disconnected", "disconnected"},
+		{ActionReconnected, "session.active", "connected", "reconnected", "reconnected"},
+		{ActionSignedOut, "session.ended", "", "signed out", "ended"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			for _, verified := range []bool{true, false} {
+				ev := fixtures[0].Event
+				ev.Action, ev.EventType = tc.action, tc.eventType
+				ev.SessionFields = &SessionFields{ConnectionState: tc.state}
+				ev.User = &User{Name: "alice", Domain: "EXAMPLE", Verified: verified}
+				body, err := BuildPayload(fixtureHost, ProductAzureVirtualDesktop, ev)
+				require.NoError(t, err)
+				assertNoRawData(t, body)
+				require.NotContains(t, string(body), "WorkSpaces")
+				attrs, vdi := decodeVDIPayload(t, body)
+				require.Equal(t, "azure", vdi["provider"])
+				require.Equal(t, "azure_virtual_desktop", vdi["product"])
+				require.Equal(t, tc.eventType, vdi["event_type"])
+				require.Equal(t, ev.EventUID, vdi["event_uid"])
+				require.Equal(t, ev.SessionUID, vdi["session_uid"])
+				summary := "Windows session " + tc.neutral
+				if verified {
+					summary = "EXAMPLE\\alice " + tc.attributed
+					require.Equal(t, map[string]any{"name": "alice", "domain": "EXAMPLE"}, vdi["user"])
+				} else {
+					require.NotContains(t, vdi, "user")
+					require.NotContains(t, string(body), "alice")
+				}
+				require.Equal(t, "Azure Virtual Desktop: "+summary, attrs["title"])
+				require.Equal(t, summary+" on fixture-host.", attrs["message"])
+			}
+		})
+	}
+}
+
 func decodePayload(t *testing.T, body []byte) (map[string]any, map[string]any) {
+	t.Helper()
+	attrs, vdi := decodeVDIPayload(t, body)
+	require.Equal(t, "aws", vdi["provider"])
+	require.Equal(t, "workspaces", vdi["product"])
+	return attrs, vdi
+}
+
+func decodeVDIPayload(t *testing.T, body []byte) (map[string]any, map[string]any) {
 	t.Helper()
 	var root map[string]any
 	require.NoError(t, json.Unmarshal(body, &root))
@@ -133,8 +180,6 @@ func decodePayload(t *testing.T, body []byte) (map[string]any, map[string]any) {
 		assertAllowedKeys(t, object(t, vdi, "user"), "name domain")
 	}
 	require.Equal(t, float64(1), vdi["schema_version"])
-	require.Equal(t, "aws", vdi["provider"])
-	require.Equal(t, "workspaces", vdi["product"])
 	return attrs, vdi
 }
 
@@ -309,22 +354,29 @@ func TestDisplayTimeQuality(t *testing.T) {
 
 func TestRejectInvalidProduct(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
-	const product = "workspaces_personal"
 	ev := fixtures[0].Event
-	t.Run("BuildPayload", func(t *testing.T) {
-		body, err := BuildPayload(fixtureHost, product, ev)
-		require.EqualError(t, err, "invalid product")
-		require.NotContains(t, err.Error(), product)
-		require.Nil(t, body)
-	})
-	t.Run("Submit", func(t *testing.T) {
-		fwd := &recordingForwarder{}
-		err := Submit(fwd, fixtureHost, product, ev)
-		require.EqualError(t, err, "build VDI lifecycle event: invalid product")
-		require.NotContains(t, err.Error(), product)
-		require.Zero(t, fwd.calls)
-		require.Zero(t, fwd.blockingCalls)
-	})
+	for _, product := range []string{"workspaces_personal", "avd", "AZURE_VIRTUAL_DESKTOP", ""} {
+		name := product
+		if name == "" {
+			name = "empty"
+		}
+		t.Run(name, func(t *testing.T) {
+			require.False(t, SupportedProduct(product))
+			body, buildErr := BuildPayload(fixtureHost, product, ev)
+			require.EqualError(t, buildErr, "invalid product")
+			require.Nil(t, body)
+
+			fwd := &recordingForwarder{}
+			submitErr := Submit(fwd, fixtureHost, product, ev)
+			require.EqualError(t, submitErr, "build VDI lifecycle event: invalid product")
+			require.Zero(t, fwd.calls)
+			require.Zero(t, fwd.blockingCalls)
+			if product != "" {
+				require.NotContains(t, buildErr.Error(), product)
+				require.NotContains(t, submitErr.Error(), product)
+			}
+		})
+	}
 }
 
 func TestRejectInvalidEvents(t *testing.T) {

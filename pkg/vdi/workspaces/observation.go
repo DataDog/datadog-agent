@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-// Package workspaces maps Windows Event Log observations to WorkSpaces lifecycle events.
+// Package workspaces maps Windows Event Log observations to VDI lifecycle events.
 // Local identity and checkpoints are a stand-in for WINA-3087 and must be reconciled when it lands.
 package workspaces
 
