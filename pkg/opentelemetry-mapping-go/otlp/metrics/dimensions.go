@@ -15,16 +15,13 @@
 package metrics
 
 import (
-	"sort"
+	"math/bits"
+	"slices"
 	"strings"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
 
 	"github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/otlp/metrics/internal/utils"
-)
-
-const (
-	dimensionSeparator = string(byte(0))
 )
 
 // Dimensions of a metric that identify a timeseries uniquely.
@@ -137,35 +134,44 @@ func (d *Dimensions) WithoutUnit() *Dimensions {
 	return &newDims
 }
 
-// Uses a logic similar to what is done in the span processor to build metric keys:
-// https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/b2327211df976e0a57ef0425493448988772a16b/processor/spanmetricsprocessor/processor.go#L353-L387
-// TODO: make this a public util function?
-func concatDimensionValue(metricKeyBuilder *strings.Builder, value string) {
-	metricKeyBuilder.WriteString(value)
-	metricKeyBuilder.WriteString(dimensionSeparator)
+// String returns a key identifying the series: name, host and originID, then the sorted tags,
+// each prefixed with its uvarint length. The prefixes make the encoding injective over
+// (name, host, originID, tag multiset) for any field contents; tag order does not matter.
+func (d *Dimensions) String() string {
+	// Sort a copy, since d.tags may be shared; up to len(buf) tags stay on the stack.
+	var buf [16]string
+	tags := append(buf[:0], d.tags...)
+	slices.Sort(tags)
+
+	size := lenPrefixedSize(d.name) + lenPrefixedSize(d.host) + lenPrefixedSize(d.originID)
+	for _, tag := range tags {
+		size += lenPrefixedSize(tag)
+	}
+
+	var b strings.Builder
+	b.Grow(size)
+	writeLenPrefixed(&b, d.name)
+	writeLenPrefixed(&b, d.host)
+	writeLenPrefixed(&b, d.originID)
+	for _, tag := range tags {
+		writeLenPrefixed(&b, tag)
+	}
+	return b.String()
 }
 
-// String maps dimensions to a string to use as an identifier.
-// The tags order does not matter.
-func (d *Dimensions) String() string {
-	// Allocate the slice with exact capacity upfront to avoid any re-growth.
-	dimensions := make([]string, len(d.tags), len(d.tags)+3)
-	copy(dimensions, d.tags)
-	dimensions = append(dimensions, "name:"+d.name)
-	dimensions = append(dimensions, "host:"+d.host)
-	dimensions = append(dimensions, "originID:"+d.originID)
-	sort.Strings(dimensions)
+// lenPrefixedSize is the number of bytes writeLenPrefixed writes for s.
+func lenPrefixedSize(s string) int {
+	// A uvarint takes one byte per 7 bits of the value, and one byte for 0.
+	return (bits.Len64(uint64(len(s))|1)+6)/7 + len(s)
+}
 
-	// Pre-compute total length so the Builder does a single allocation.
-	totalLen := 0
-	for _, dim := range dimensions {
-		totalLen += len(dim) + 1 // +1 for dimensionSeparator
+// writeLenPrefixed writes len(s) as a uvarint, then s.
+func writeLenPrefixed(b *strings.Builder, s string) {
+	// 7 bits per byte, low group first; a clear high bit ends the length.
+	n := uint64(len(s))
+	for ; n >= 0x80; n >>= 7 {
+		b.WriteByte(byte(n) | 0x80)
 	}
-
-	var metricKeyBuilder strings.Builder
-	metricKeyBuilder.Grow(totalLen)
-	for _, dim := range dimensions {
-		concatDimensionValue(&metricKeyBuilder, dim)
-	}
-	return metricKeyBuilder.String()
+	b.WriteByte(byte(n))
+	b.WriteString(s)
 }
