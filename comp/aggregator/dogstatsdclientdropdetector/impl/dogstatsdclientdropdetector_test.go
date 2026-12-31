@@ -230,6 +230,8 @@ func TestComponentReportsAndResolvesUDSDropIssue(t *testing.T) {
 	require.Equal(t, 30*time.Minute, detector.recoveryConfirmationDuration)
 	advance := useTestClock(detector)
 	unhealthy := clientByteStats{sent: 980, dropped: 20, droppedQueue: 12, droppedWriter: 8}
+	advance(123 * time.Millisecond)
+	startedAt := detector.now().UTC().Format(time.RFC3339Nano)
 	completeWindow(detector, unhealthy)
 
 	issueID := goClientState(detector).issueID
@@ -251,16 +253,24 @@ func TestComponentReportsAndResolvesUDSDropIssue(t *testing.T) {
 	require.Equal(t, 16.0, issue.Extra.GetFields()["bytes_dropped_writer"].GetNumberValue())
 	require.True(t, issue.Extra.GetFields()["drop_reason_breakdown_complete"].GetBoolValue())
 	require.Zero(t, issue.Extra.GetFields()["bytes_dropped_unclassified"].GetNumberValue())
+	require.Equal(t, 40.0, issue.Extra.GetFields()["bytes_dropped_total"].GetNumberValue())
+	require.Equal(t, startedAt, issue.Extra.GetFields()["loss_started_at"].GetStringValue())
 	firstDescription := issue.Description
 
 	completeWindow(detector, clientByteStats{sent: 970, dropped: 30})
 	require.Equal(t, firstDescription, healthPlatform.GetIssue(issueID).Description)
+	completeWindow(detector, clientByteStats{sent: 999, dropped: 1})
 	advance(activeIssueRefreshInterval)
 	completeWindow(detector, clientByteStats{sent: 960, dropped: 40})
-	require.Equal(t, 0.04, healthPlatform.GetIssue(issueID).Extra.GetFields()["dropped_ratio"].GetNumberValue())
+	issue = healthPlatform.GetIssue(issueID)
+	require.Equal(t, 0.04, issue.Extra.GetFields()["dropped_ratio"].GetNumberValue())
+	require.Equal(t, 40.0, issue.Extra.GetFields()["bytes_dropped"].GetNumberValue())
+	require.Equal(t, 111.0, issue.Extra.GetFields()["bytes_dropped_total"].GetNumberValue())
+	require.Equal(t, startedAt, issue.Extra.GetFields()["loss_started_at"].GetStringValue())
 
 	completeWindow(detector, clientByteStats{sent: 700, dropped: 300})
 	require.Equal(t, healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH, healthPlatform.GetIssue(issueID).Severity)
+	require.Equal(t, 411.0, healthPlatform.GetIssue(issueID).Extra.GetFields()["bytes_dropped_total"].GetNumberValue())
 
 	// Drop-reason telemetry alone is not proof that the primary ratio recovered.
 	completeWindow(detector, clientByteStats{droppedQueue: 1})
@@ -325,10 +335,12 @@ func TestComponentPendingTransitionsRequireConsistentEvidence(t *testing.T) {
 	observe(100, 0)
 	require.Nil(t, healthPlatform.GetIssue(issueID), "a healthy window must cancel a pending open")
 
+	startedAt := detector.now().UTC().Format(time.RFC3339Nano)
 	observe(98, 2)
 	advance(detector.unhealthyConfirmationDuration)
 	observe(98, 2)
-	require.NotNil(t, healthPlatform.GetIssue(issueID))
+	require.Equal(t, 4.0, healthPlatform.GetIssue(issueID).Extra.GetFields()["bytes_dropped_total"].GetNumberValue())
+	require.Equal(t, startedAt, healthPlatform.GetIssue(issueID).Extra.GetFields()["loss_started_at"].GetStringValue())
 
 	observe(100, 0)
 	advance(detector.recoveryConfirmationDuration)
@@ -339,6 +351,13 @@ func TestComponentPendingTransitionsRequireConsistentEvidence(t *testing.T) {
 	advance(detector.recoveryConfirmationDuration)
 	observe(100, 0)
 	require.Nil(t, healthPlatform.GetIssue(issueID))
+
+	startedAt = detector.now().UTC().Format(time.RFC3339Nano)
+	observe(97, 3)
+	advance(detector.unhealthyConfirmationDuration)
+	observe(97, 3)
+	require.Equal(t, 6.0, healthPlatform.GetIssue(issueID).Extra.GetFields()["bytes_dropped_total"].GetNumberValue())
+	require.Equal(t, startedAt, healthPlatform.GetIssue(issueID).Extra.GetFields()["loss_started_at"].GetStringValue())
 }
 
 func TestComponentSparseTelemetryConfirmsTransitions(t *testing.T) {
@@ -365,6 +384,37 @@ func TestComponentSparseTelemetryConfirmsTransitions(t *testing.T) {
 	require.Nil(t, healthPlatform.GetIssue(state.issueID))
 }
 
+func TestComponentReportsLossBelowThresholdWhileRecovering(t *testing.T) {
+	detector, healthPlatform := newTestComponent(t)
+	advance := useTestClock(detector)
+	issueID := goClientState(detector).issueID
+	unhealthy := clientByteStats{sent: 980, dropped: 20}
+	completeWindow(detector, unhealthy)
+	advance(detector.unhealthyConfirmationDuration)
+	completeWindow(detector, unhealthy)
+	opened := healthPlatform.GetIssue(issueID)
+	require.Equal(t, 40.0, opened.Extra.GetFields()["bytes_dropped_total"].GetNumberValue())
+
+	belowThreshold := clientByteStats{sent: 9990, dropped: 10}
+	completeWindow(detector, belowThreshold)
+	require.Equal(t, 40.0, healthPlatform.GetIssue(issueID).Extra.GetFields()["bytes_dropped_total"].GetNumberValue())
+	advance(activeIssueRefreshInterval)
+	completeWindow(detector, belowThreshold)
+
+	refreshed := healthPlatform.GetIssue(issueID)
+	require.Equal(t, 60.0, refreshed.Extra.GetFields()["bytes_dropped_total"].GetNumberValue())
+	require.Equal(t, opened.Extra.GetFields()["loss_started_at"].GetStringValue(), refreshed.Extra.GetFields()["loss_started_at"].GetStringValue())
+	openedExtra, refreshedExtra := opened.Extra.AsMap(), refreshed.Extra.AsMap()
+	delete(openedExtra, "bytes_dropped_total")
+	delete(refreshedExtra, "bytes_dropped_total")
+	require.Equal(t, openedExtra, refreshedExtra)
+	require.Equal(t, opened.Severity, refreshed.Severity)
+
+	advance(detector.recoveryConfirmationDuration - activeIssueRefreshInterval)
+	completeWindow(detector, clientByteStats{sent: 1000})
+	require.Nil(t, healthPlatform.GetIssue(issueID), "a loss refresh must not delay recovery")
+}
+
 func TestComponentRetriesFailedIssueReport(t *testing.T) {
 	issueID := dogstatsdclientdrops.UDSIssueIDForHost(dogstatsdclientdrops.ClientLibraryGo, dogstatsdclientdrops.ClientTransportUDS, hostuuid.GetUUID(), testHostname)
 	healthPlatform := &reportErrorHealthPlatform{
@@ -387,6 +437,14 @@ func TestComponentRetriesFailedIssueReport(t *testing.T) {
 	completeWindow(detector, unhealthy)
 	require.True(t, state.issueActive)
 	require.False(t, state.confirmationPending)
+	require.Equal(t, 6.0, healthPlatform.GetIssue(issueID).Extra.GetFields()["bytes_dropped_total"].GetNumberValue())
+
+	advance(activeIssueRefreshInterval)
+	healthPlatform.reportErr = errors.New("refresh failed")
+	completeWindow(detector, unhealthy)
+	healthPlatform.reportErr = nil
+	completeWindow(detector, unhealthy)
+	require.Equal(t, 10.0, healthPlatform.GetIssue(issueID).Extra.GetFields()["bytes_dropped_total"].GetNumberValue())
 }
 
 func TestComponentReconcilesPersistedIssueState(t *testing.T) {
@@ -423,6 +481,7 @@ func TestComponentReconcilesPersistedIssueState(t *testing.T) {
 		detector := newTestComponentWithHealthPlatform(t, healthPlatform, testHostname)
 		restoredIssue := baseStore.GetIssue(issueID)
 		require.NotNil(t, restoredIssue)
+		require.NotContains(t, restoredIssue.Extra.GetFields(), "bytes_dropped_total")
 		require.Contains(t, restoredIssue.Description, "awaiting current client telemetry")
 		require.Equal(t, "uds-stream", restoredIssue.Extra.GetFields()["client_transport"].GetStringValue())
 		require.False(t, restoredIssue.Extra.GetFields()["detection_evidence_available"].GetBoolValue())
@@ -440,6 +499,26 @@ func TestComponentReconcilesPersistedIssueState(t *testing.T) {
 
 		require.Nil(t, baseStore.GetIssue(issueID))
 		require.Equal(t, []string{issueID}, baseStore.ResolvedIDs())
+	})
+
+	t.Run("restored total starts at the first new loss even below threshold", func(t *testing.T) {
+		issueID := dogstatsdclientdrops.UDSIssueIDForHost(dogstatsdclientdrops.ClientLibraryGo, dogstatsdclientdrops.ClientTransportUDS, hostuuid.GetUUID(), testHostname)
+		store := &persistedOnlyHealthPlatform{
+			Mock:         healthplatformmock.New(t),
+			activeByName: map[string][]string{dogstatsdclientdrops.GoUDSIssueName: {issueID}},
+		}
+		detector := newTestComponentWithHealthPlatform(t, store, testHostname)
+		advance := useTestClock(detector)
+		completeWindow(detector, clientByteStats{sent: 1000})
+		require.NotContains(t, store.GetIssue(issueID).Extra.GetFields(), "bytes_dropped_total")
+		advance(time.Minute)
+		startedAt := detector.now().UTC().Format(time.RFC3339Nano)
+		completeWindow(detector, clientByteStats{sent: 999, dropped: 1})
+		advance(time.Minute)
+		completeWindow(detector, clientByteStats{sent: 980, dropped: 20})
+		loss := store.GetIssue(issueID).Extra.GetFields()
+		require.Equal(t, 21.0, loss["bytes_dropped_total"].GetNumberValue())
+		require.Equal(t, startedAt, loss["loss_started_at"].GetStringValue())
 	})
 
 	t.Run("does not resolve absent issue after restart", func(t *testing.T) {
