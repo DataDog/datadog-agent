@@ -25,8 +25,9 @@ import (
 // conflicts and ensure that clients of the obfuscator can decide where obfuscation should occur.
 const Version = 1
 
-// Obfuscator quantizes and obfuscates spans. The obfuscator is not safe for
-// concurrent use.
+// Obfuscator quantizes and obfuscates spans. It is safe for concurrent use
+// after construction; Stop must only be called after all concurrent
+// obfuscation calls have finished.
 type Obfuscator struct {
 	opts                 *Config
 	sqlOptsStr           string          // string representation of the options, used for caching

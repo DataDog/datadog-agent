@@ -1,0 +1,4 @@
+---
+fixes:
+  - |
+    APM : Fix a data race and cross-DBMS cache key collision in Trace Agent SQL obfuscation when ``sqllexer`` mode is enabled.

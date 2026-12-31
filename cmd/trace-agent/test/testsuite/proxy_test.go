@@ -104,8 +104,8 @@ apm_config:
 proxy:
   http: %[1]s
   https: %[1]s
-  no_proxy: ["localhost:8888"]
-`, proxy.URL))); err != nil {
+  no_proxy: ["%[2]s"]
+`, proxy.URL, r.BackendAddr()))); err != nil {
 		t.Fatal(err)
 	}
 

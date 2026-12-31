@@ -152,7 +152,12 @@ func buildBinaries(verbose bool) error {
 	if verbose {
 		log.Printf("agent: installing in %s...", binpath)
 	}
-	cmd := utiltest.IsolatedGoBuildCmd(tmpDir, binpath, "-tags", "otlp", "github.com/DataDog/datadog-agent/cmd/trace-agent")
+	buildArgs := []string{"-tags", "otlp"}
+	if raceEnabled {
+		buildArgs = append(buildArgs, "-race")
+	}
+	buildArgs = append(buildArgs, "github.com/DataDog/datadog-agent/cmd/trace-agent")
+	cmd := utiltest.IsolatedGoBuildCmd(tmpDir, binpath, buildArgs...)
 	o, err := cmd.CombinedOutput()
 	if err != nil {
 		if verbose {
@@ -347,7 +352,18 @@ func (s *agentRunner) runAgentConfig(path string) <-chan error {
 	cmd := exec.Command(filepath.Join(s.bindir, "trace-agent"), "--config", path)
 	s.log.Reset()
 	cmd.Stdout = s.log
-	cmd.Stderr = io.Discard
+	if raceEnabled {
+		cmd.Stderr = s.log
+		gorace := os.Getenv("GORACE")
+		if gorace == "" {
+			gorace = "halt_on_error=1"
+		} else if !strings.Contains(gorace, "halt_on_error") {
+			gorace += " halt_on_error=1"
+		}
+		cmd.Env = append(os.Environ(), "GORACE="+gorace)
+	} else {
+		cmd.Stderr = io.Discard
+	}
 	if err := cmd.Start(); err != nil {
 		log.Print("error starting process: ", err)
 	}

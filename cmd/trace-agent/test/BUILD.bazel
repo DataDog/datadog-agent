@@ -8,6 +8,8 @@ go_library(
         "backend.go",
         "buffer.go",
         "doc.go",
+        "race_disabled.go",
+        "race_enabled.go",
         "runner.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/cmd/trace-agent/test",

@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -180,34 +179,18 @@ func BenchmarkObfuscateJSONConcurrently(b *testing.B) {
 		cfg = &JSONConfig{
 			KeepValues: []string{"company_wallet_configuration_id"},
 		}
-		o        = newJSONObfuscator(cfg, &Obfuscator{})
-		expected = "{\"email\":\"?\",\"company_wallet_configuration_id\":1}"
+		o        = newJSONObfuscator(cfg, NewObfuscator(Config{}))
+		in       = `{"email":"dev@datadoghq.com","company_wallet_configuration_id":1}`
+		expected = `{"email":"?","company_wallet_configuration_id":1}`
 	)
 
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		rs := make(chan string, 1)
-
-		// Concurrency issues were reproduced at 100 times, but we leave this at 100K
-		// to stress test the obfuscator.
-		const times = 100000
-		var wg sync.WaitGroup
-		for range times {
-			wg.Go(func() {
-				in := "{\"email\":\"dev@datadoghq.com\",\"company_wallet_configuration_id\":1}"
-				rs <- obfuscateJSONString(in, o)
-			})
-		}
-
-		for range times {
-			v := <-rs
-			if v == expected {
-				continue
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if v := obfuscateJSONString(in, o); v != expected {
+				b.Errorf("mangled payload after obfuscation: %q", v)
+				return
 			}
-			b.Fatalf("mangled payload after obfuscation: %q", v)
 		}
-
-		wg.Wait()
-		close(rs)
-	}
+	})
 }

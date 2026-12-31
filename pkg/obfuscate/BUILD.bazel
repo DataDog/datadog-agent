@@ -32,6 +32,7 @@ dd_agent_go_test(
     name = "obfuscate_test",
     srcs = [
         "cache_test.go",
+        "concurrent_test.go",
         "credit_cards_test.go",
         "http_test.go",
         "ip_address_test.go",
