@@ -30,6 +30,8 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 )
 
 // hostInstallUsageAgentConfig turns on the host SBOM and its runtime usage
@@ -808,14 +810,34 @@ const osOnlyDropIn = "/etc/systemd/system/datadog-agent.service.d/sbom-os-only.c
 // log, in the time zone of the host.
 const agentLogTime = "2006-01-02 15:04:05 MST"
 
+// saveCoverageBeforeRestart flushes the Agent's coverage counters before a
+// stop or restart resets them in coverage pipelines.
+func (s *hostInstallUsageSuite) saveCoverageBeforeRestart() {
+	on, _ := runner.GetProfile().ParamStore().GetBoolWithDefault(parameters.CoveragePipeline, false)
+	dir, _ := runner.GetProfile().ParamStore().GetWithDefault(parameters.CoverageOutDir, "")
+	if on && dir != "" && s.Env().Agent.Client.IsReady() {
+		assert.NoError(s.T(), s.SaveCoverage(dir), "save coverage before restarting the Agent")
+	}
+}
+
+// waitForAgentReady waits for the Agent IPC server to accept commands after a
+// systemd start or restart, so the next test and suite coverage teardown do
+// not race a starting Agent.
+func (s *hostInstallUsageSuite) waitForAgentReady() {
+	assert.Eventually(s.T(), s.Env().Agent.Client.IsReady, time.Minute, time.Second, "the Agent never became ready")
+}
+
 // TestUnreadableStaticPath checks that an OS-only host scan names the directory
 // that hides a static path from dd-agent, and keeps /root quiet, which hides
 // root/buildinfo/content_manifests. A scan for languages would name /root.
 func (s *hostInstallUsageSuite) TestUnreadableStaticPath() {
 	host := s.Env().RemoteHost
 	s.T().Cleanup(func() {
+		s.saveCoverageBeforeRestart()
 		host.MustExecute("sudo rm -rf " + hiddenStaticDir + " " + osOnlyDropIn + " && sudo systemctl daemon-reload && sudo systemctl restart datadog-agent")
+		s.waitForAgentReady()
 	})
+	s.saveCoverageBeforeRestart()
 	host.MustExecute(fmt.Sprintf(`set -e
 sudo install -d -m 0700 %[1]s
 sudo touch %[1]s/curated.json
@@ -828,6 +850,7 @@ sudo systemctl stop datadog-agent`, hiddenStaticDir, path.Dir(osOnlyDropIn), osO
 	stopped, err := time.Parse(agentLogTime, strings.TrimSpace(host.MustExecute("date '+%Y-%m-%d %H:%M:%S %Z'")))
 	s.Require().NoError(err)
 	host.MustExecute("sudo systemctl start datadog-agent")
+	s.waitForAgentReady()
 
 	s.EventuallyWithTf(func(c *assert.CollectT) {
 		out, err := host.Execute("sudo grep -h 'SBOM scan of / could not read' /var/log/datadog/agent.log")
@@ -894,13 +917,14 @@ sudo cp /var/lib/dpkg/status %[1]s/var/lib/dpkg/`, root))
 // time on the host clock while the Agent is stopped. TestZZ callers run last.
 func (s *hostInstallUsageSuite) restartOnHostRoot(root, setup string) (hostname string, stopped time.Time) {
 	host := s.Env().RemoteHost
-	// The hostname comes last: the command first warns when the Agent, which
-	// the test before restarted, is still starting.
-	out := strings.TrimSpace(host.MustExecute("sudo datadog-agent hostname"))
-	hostname = out[strings.LastIndexByte(out, '\n')+1:]
+	s.Require().Eventually(s.Env().Agent.Client.IsReady, time.Minute, time.Second, "the Agent never became ready")
+	hostname = strings.TrimSpace(s.Env().Agent.Client.Hostname())
 	s.T().Cleanup(func() {
+		s.saveCoverageBeforeRestart()
 		host.MustExecute("sudo rm -rf " + root + " " + hostRootDropIn + " && sudo systemctl daemon-reload && sudo systemctl restart datadog-agent")
+		s.waitForAgentReady()
 	})
+	s.saveCoverageBeforeRestart()
 	host.MustExecute(fmt.Sprintf(`set -e
 %[4]s
 sudo mkdir -p %[2]s
@@ -910,6 +934,7 @@ sudo systemctl stop datadog-agent`, root, path.Dir(hostRootDropIn), hostRootDrop
 	// The SBOMs carry the time of their scan, on the clock of the host.
 	stopped = time.Unix(s.hostInt("date +%s"), 0)
 	host.MustExecute("sudo systemctl start datadog-agent")
+	s.waitForAgentReady()
 	return hostname, stopped
 }
 
