@@ -25,9 +25,9 @@ func TestMetricSourceAWSMicroVMString(t *testing.T) {
 	}
 }
 
-// Both GPU checks report GPU metrics, whose origin GPU billing relies on.
+// The GPU checks report GPU metrics, whose origin GPU billing relies on.
 func TestCheckNameToMetricSourceGPUChecks(t *testing.T) {
-	for _, name := range []string{"gpu", "amd_gpu", "tpu", "gpu_topology"} {
+	for _, name := range []string{"gpu", "amd_gpu", "tpu", "gpu_topology", "job_scheduler_goodput"} {
 		assert.Equal(t, MetricSourceGPU, CheckNameToMetricSource(name), name)
 	}
 }
