@@ -3,20 +3,18 @@
 from __future__ import annotations
 
 import functools
-from collections import Counter
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
-import yaml
+from tasks.libs.linter.allowlist import ErrorKind, LintError, Registry, format_invalid_entry
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 REGISTRY_PATH = Path("test/new-e2e/internet-access.yaml")
 SCANNED_DIRS = (Path("test/new-e2e"), Path("test/e2e-framework"))
 POLICY_DOC = Path("test/new-e2e/codereview_guideline.md")
-STATUSES = ("justified", "debt", "untriaged")
-
-_FIELDS = ("file", "function", "status", "reason")
+KEY_FIELDS = {"file": lambda file: Path(file).as_posix(), "function": str}
 _IDENT = "WithInternetAccess"
 _IDENT_NODES = {"identifier", "field_identifier"}
 _FUNC_NODES = {"function_declaration", "method_declaration"}
@@ -124,79 +122,56 @@ def _enclosing_function(node) -> str | None:
     return f"{receiver_type.text.decode()}.{name}"
 
 
-# === Registry === #
+# === Checks === #
+
+
+class UsageErrorKind(StrEnum):
+    OUTSIDE_FUNCTION = "outside_function"
 
 
 @dataclass(frozen=True)
-class Entry:
-    file: Path
-    function: str
-    status: str
-    reason: str
+class UsageError(LintError):
+    """A problem with a usage found at `line`."""
+
+    line: int | None = None
 
 
-@dataclass
-class Registry:
-    entries: list[Entry]
-    errors: list[str] = field(default_factory=list)
+def check_usages(registry: Registry, usages: Iterable[Usage], scope: Collection[Path] | None = None) -> list[LintError]:
+    """Return one error per usage outside a function, unregistered usage, or stale entry within `scope`.
 
-    @classmethod
-    def parse(cls, text: str) -> Registry:
-        """Parse the registry YAML `text`, keeping one error per invalid entry."""
-        data = yaml.safe_load(text)
-        raw_entries = data.get("entries") if isinstance(data, dict) else None
-        if not isinstance(raw_entries, list):
-            return cls([], [f"{REGISTRY_PATH.as_posix()}: expected a top-level 'entries' list"])
-        registry, seen = cls([]), set()
-        for index, raw in enumerate(raw_entries, start=1):
-            where = f"{REGISTRY_PATH.as_posix()}: entry #{index}"
-            if not isinstance(raw, dict) or set(raw) != set(_FIELDS):
-                registry.errors.append(f"{where}: expected exactly the fields {', '.join(_FIELDS)}")
-            elif not all(isinstance(raw[name], str) and raw[name].strip() for name in _FIELDS):
-                registry.errors.append(f"{where}: every field must be a non-empty string")
-            elif raw["status"] not in STATUSES:
-                registry.errors.append(f"{where}: status must be one of {', '.join(STATUSES)}")
-            elif (Path(raw["file"]), raw["function"]) in seen:
-                registry.errors.append(f"{where}: duplicate entry for {raw['file']} {raw['function']}")
-            else:
-                entry = Entry(Path(raw["file"]), raw["function"], raw["status"], raw["reason"])
-                seen.add((entry.file, entry.function))
-                registry.entries.append(entry)
-        return registry
+    A `scope` of None checks every entry for staleness.
+    """
+    errors: list[LintError] = []
+    lines: dict[tuple[str, ...], int] = {}
+    for usage in usages:
+        if usage.function is None:
+            errors.append(UsageError(UsageErrorKind.OUTSIDE_FUNCTION, (usage.file.as_posix(),), line=usage.line))
+        else:
+            lines.setdefault((usage.file.as_posix(), usage.function), usage.line)
+    for error in registry.check(lines):
+        if error.kind == ErrorKind.UNLISTED:
+            errors.append(UsageError(error.kind, error.key, line=lines[error.key]))
+        elif _in_scope(Path(error.key[0]), scope):
+            errors.append(error)
+    return errors
 
-    def check(self, usages: Iterable[Usage], scope: Collection[Path] | None = None) -> list[str]:
-        """Return one error per usage outside a function, unregistered usage, or stale entry within `scope`.
 
-        A `scope` of None checks every entry for staleness.
-        """
-        errors = []
-        found: dict[tuple[Path, str], int] = {}
-        for usage in usages:
-            if usage.function is None:
-                errors.append(
-                    f"{usage.file.as_posix()}:{usage.line}: {_IDENT} used outside a function; move it into one"
-                )
-            else:
-                found.setdefault((usage.file, usage.function), usage.line)
-        registered = {(entry.file, entry.function) for entry in self.entries}
-        for (file, function), line in sorted(found.items()):
-            if (file, function) not in registered:
-                errors.append(
-                    f"{file.as_posix()}:{line}: {function} uses {_IDENT} but is not listed in {REGISTRY_PATH.as_posix()}.\n"
-                    f"Remove the Internet dependency (see {POLICY_DOC.as_posix()}), or request an exception from "
-                    f"@DataDog/agent-devx by adding:\n"
-                    f"- file: {file.as_posix()}\n  function: {function}\n  status: justified\n"
-                    f"  reason: <why this test needs Internet access>"
-                )
-        for entry in self.entries:
-            if _in_scope(entry.file, scope) and (entry.file, entry.function) not in found:
-                errors.append(
-                    f"{REGISTRY_PATH.as_posix()}: stale entry {entry.file.as_posix()} {entry.function} "
-                    f"matches no {_IDENT} usage; remove it"
-                )
-        return errors
+# === Output === #
 
-    def summary(self) -> str:
-        """Return a one-line count of entries per status."""
-        counts = Counter(entry.status for entry in self.entries)
-        return f"{len(self.entries)} Internet access exceptions: " + ", ".join(f"{counts[s]} {s}" for s in STATUSES)
+
+def format_error(error: LintError) -> str:
+    """Return the message to show to the user for `error`."""
+    match error:
+        case UsageError(kind=UsageErrorKind.OUTSIDE_FUNCTION, key=(file,), line=line):
+            return f"{file}:{line}: {_IDENT} used outside a function; move it into one"
+        case UsageError(kind=ErrorKind.UNLISTED, key=(file, function), line=line):
+            return (
+                f"{file}:{line}: {function} uses {_IDENT} but is not listed in {REGISTRY_PATH.as_posix()}.\n"
+                f"Remove the Internet dependency (see {POLICY_DOC.as_posix()}), or request an exception from "
+                f"@DataDog/agent-devx by adding:\n"
+                f"- file: {file}\n  function: {function}\n  status: justified\n"
+                f"  reason: <why this test needs Internet access>"
+            )
+        case LintError(kind=ErrorKind.STALE_ENTRY, key=(file, function)):
+            return f"{REGISTRY_PATH.as_posix()}: stale entry {file} {function} matches no {_IDENT} usage; remove it"
+    return format_invalid_entry(error, REGISTRY_PATH, KEY_FIELDS)

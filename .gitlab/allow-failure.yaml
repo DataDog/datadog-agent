@@ -1,0 +1,243 @@
+# Allowlist of GitLab CI jobs that can run automatically while ignoring their own failures with allow_failure.
+# Owned by @DataDog/agent-devx: adding an entry requires their review. Enforced by `dda inv linter.gitlab-ci-allow-failure`.
+# status: justified (the job must run automatically and ignore its failures), debt (invalid reason, must be fixed),
+#         untriaged (not reviewed yet).
+# Policy: see "Jobs that ignore their failures" in .gitlab/codereview_guideline.md.
+entries:
+- job: bazel:build:aix-ppc64
+  status: debt
+  reason: The AIX link can hit a TOC overflow (exit code 100).
+- job: check_pkg_size
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): document why failures are ignored, or remove allow_failure'
+- job: cleanup_aix-ppc64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): document why failures are ignored, or remove allow_failure'
+- job: close_failing_tests_stale_issues
+  status: untriaged
+  reason: Notification job, monitored by https://app.datadoghq.com/monitors/132367692.
+- job: config_schema_review
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-automation): document why failures are ignored, or remove allow_failure'
+- job: config_schema_review_commenter
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-automation): document why failures are ignored, or remove allow_failure'
+- job: deploy_packages_aix-ppc64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): document why failures are ignored, or remove allow_failure'
+- job: docker_integration_tests
+  status: debt
+  reason: Not stable yet because of rate limits and the beta status of micro VMs.
+- job: files_inventory_check
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): document why failures are ignored, or remove allow_failure'
+- job: kmt_run_secagent_tests_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_run_secagent_tests_arm64_docker
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_run_secagent_tests_arm64_ebpfless
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_run_secagent_tests_arm64_wprofiles
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_run_secagent_tests_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_run_secagent_tests_x64_docker
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_run_secagent_tests_x64_ebpfless
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_run_secagent_tests_x64_wprofiles
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_secagent_cleanup_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_secagent_cleanup_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_secagent_tests_join1_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_secagent_tests_join1_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_secagent_tests_join2_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_secagent_tests_join2_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_setup_env_secagent_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_setup_env_secagent_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_sysprobe_cleanup_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: kmt_sysprobe_cleanup_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: lint_github_actions_shellcheck
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): document why failures are ignored, or remove allow_failure'
+- job: logs_tokenizer_benchmark
+  status: untriaged
+  reason: Fails when the comparison can't run, for example when the base lacks a benchmarked API.
+- job: logs_tokenizer_benchmark_check
+  status: debt
+  reason: Only reports until the runner is shown to give no false regressions.
+- job: new-e2e-agent-platform-aix-ppc64
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet): document why failures are ignored, or remove allow_failure'
+- job: new-e2e-agent-platform-install-script-macos-x64
+  status: debt
+  reason: Temporarily runs on main to stress test the macOS setup.
+- job: new-e2e-cleanup-on-failure
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): document why failures are ignored, or remove allow_failure'
+- job: new-e2e-containers-benchmarkeks-baseline
+  status: untriaged
+  reason: The benchmark job fails and points to this one when it fails.
+- job: new-e2e-containers-benchmarkeks-init
+  status: untriaged
+  reason: The benchmark job runs anyway and provisions the cluster again if needed.
+- job: new-e2e-containers-benchmarkeks-instructions
+  status: untriaged
+  reason: A comment that couldn't be posted must not block the pull request.
+- job: new-e2e-containers-benchmarkeks-pr-comment
+  status: untriaged
+  reason: A comment that couldn't be posted must not block the pull request.
+- job: new-e2e-containers-benchmarkeks-pr-comment-on-failure
+  status: untriaged
+  reason: A comment that couldn't be posted must not block the pull request.
+- job: new-e2e-containers-eks-init
+  status: untriaged
+  reason: 'TODO(@DataDog/container-integrations, @DataDog/container-platform): document why failures are ignored, or remove allow_failure'
+- job: new-e2e-containers-openshift-init
+  status: untriaged
+  reason: 'TODO(@DataDog/container-integrations, @DataDog/container-platform): document why failures are ignored, or remove allow_failure'
+- job: new-e2e-cspm-openshift-init
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-cspm, @DataDog/agent-security): document why failures are ignored, or remove allow_failure'
+- job: new-e2e-cws
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-security): document why failures are ignored, or remove allow_failure'
+- job: new-e2e-npm-eks-init
+  status: untriaged
+  reason: 'TODO(@DataDog/cloud-network-monitoring): document why failures are ignored, or remove allow_failure'
+- job: new-e2e-otel-eks-init
+  status: untriaged
+  reason: 'TODO(@DataDog/opentelemetry-agent): document why failures are ignored, or remove allow_failure'
+- job: new-e2e-sbom-eks-init
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-security): document why failures are ignored, or remove allow_failure'
+- job: new-e2e-ssi-eks-init
+  status: untriaged
+  reason: 'TODO(@DataDog/injection-platform): document why failures are ignored, or remove allow_failure'
+- job: new-e2e-ssi-gke-init
+  status: untriaged
+  reason: 'TODO(@DataDog/injection-platform): document why failures are ignored, or remove allow_failure'
+- job: notify-on-tagged-success
+  status: untriaged
+  reason: Notification job, monitored by https://app.datadoghq.com/monitors/132367692.
+- job: notify-slack
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): document why failures are ignored, or remove allow_failure'
+- job: notify_ebpf_complexity_changes
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: notify_gitlab_ci_changes
+  status: untriaged
+  reason: Notification job, monitored by https://app.datadoghq.com/monitors/132367692.
+- job: oracle
+  status: debt
+  reason: Allowed to fail since incident-51958.
+- job: package_aix-ppc64
+  status: debt
+  reason: Avoids blocking nightly pipelines on AIX errors.
+- job: run_codeql_scan
+  status: untriaged
+  reason: Must not impact the overall status of the pipeline.
+- job: scan_packages_windows-fips-x64
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): document why failures are ignored, or remove allow_failure'
+- job: scan_packages_windows-x64
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): document why failures are ignored, or remove allow_failure'
+- job: send_pkg_size
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): document why failures are ignored, or remove allow_failure'
+- job: single-machine-performance-regression_detector
+  status: untriaged
+  reason: The parent trigger job decides whether a failure blocks, through SMP_ALLOW_FAILURE.
+- job: single-machine-performance-regression_detector-pr-comment
+  status: untriaged
+  reason: A comment service failure must not change the detector result.
+- job: single_machine_performance-kjob
+  status: untriaged
+  reason: 'TODO(@DataDog/single-machine-performance): document why failures are ignored, or remove allow_failure'
+- job: single_machine_performance-kjob-pr-comment
+  status: untriaged
+  reason: A comment service failure must not change the KJob result.
+- job: single_machine_performance-kjob-trigger
+  status: untriaged
+  reason: 'TODO(@DataDog/single-machine-performance): document why failures are ignored, or remove allow_failure'
+- job: single_machine_performance-kjob-with-build-trigger
+  status: untriaged
+  reason: 'TODO(@DataDog/single-machine-performance): document why failures are ignored, or remove allow_failure'
+- job: test_fuzz
+  status: untriaged
+  reason: 'TODO(@DataDog/chaos-engineering): document why failures are ignored, or remove allow_failure'
+- job: tests_aix-ppc64
+  status: debt
+  reason: Avoids blocking nightly pipelines on AIX errors.
+- job: tests_gpu
+  status: untriaged
+  reason: 'TODO(@DataDog/accelerator-telemetry): document why failures are ignored, or remove allow_failure'
+- job: trace-agent-v04-2cpus-normal_load-fixed_sps
+  status: debt
+  reason: Workaround for GitHub showing the benchmarks as pending on PRs that do not run them.
+- job: trace-agent-v04-2cpus-stress_load-fixed_sps
+  status: debt
+  reason: Workaround for GitHub showing the benchmarks as pending on PRs that do not run them.
+- job: trace-agent-v05-2cpus-normal_load-fixed_sps
+  status: debt
+  reason: Workaround for GitHub showing the benchmarks as pending on PRs that do not run them.
+- job: trace-agent-v05-2cpus-stress_load-fixed_sps
+  status: debt
+  reason: Workaround for GitHub showing the benchmarks as pending on PRs that do not run them.
+- job: trace_dupcheck_commenter
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-apm): document why failures are ignored, or remove allow_failure'
+- job: trace_dupcheck_diff
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-apm): document why failures are ignored, or remove allow_failure'
+- job: trigger-flakes-finder
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): document why failures are ignored, or remove allow_failure'
+- job: trigger-single-machine-performance-regression_detector
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): document why failures are ignored, or remove allow_failure'
+- job: unit_tests_notify
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): document why failures are ignored, or remove allow_failure'
+- job: upload_dependencies_secagent_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: upload_dependencies_secagent_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: upload_secagent_tests_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'
+- job: upload_secagent_tests_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): document why failures are ignored, or remove allow_failure'

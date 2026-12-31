@@ -4,6 +4,7 @@ observer-ablation-driver-tests        @DataDog/agent-anomaly-detection
 
 # CI / DevX
 test_and_lint_gitlab_configuration   @DataDog/agent-devx
+lint_gitlab_ci_allow_failure         @DataDog/agent-devx
 test_gitlab_compare_to               @DataDog/agent-devx
 invoke_unit_tests                    @DataDog/agent-devx
 post-validation                      @DataDog/agent-devx

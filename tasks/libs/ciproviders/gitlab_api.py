@@ -666,7 +666,7 @@ def clean_gitlab_ci_configuration(yml: dict) -> dict:
 def is_leaf_job(job_name, job_contents):
     """A 'leaf' job is a job that will be executed by gitlab-ci, that is a job that is not meant to be only extended (usually jobs starting with '.') or special gitlab objects (variables, stages...)."""
 
-    return not job_name.startswith('.') and ('script' in job_contents or 'trigger' in job_contents)
+    return not job_name.startswith('.') and any(key in job_contents for key in ('script', 'run', 'trigger'))
 
 
 def filter_gitlab_ci_configuration(
