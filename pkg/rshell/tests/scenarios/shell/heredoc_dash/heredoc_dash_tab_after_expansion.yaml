@@ -1,0 +1,7 @@
+description: Heredoc-dash preserves tabs that follow variable or command expansions on the same line.
+input:
+  script: "x=first\nempty=\"\"\ncat <<-EOF\n\t$x\tsecond\n\t$empty\tafter_empty\n\t$(echo hi)\tafter_cmd\n\t$x\t$x\tthird\n\tEOF\n"
+expect:
+  stdout: "first\tsecond\n\tafter_empty\nhi\tafter_cmd\nfirst\tfirst\tthird\n"
+  stderr: ""
+  exit_code: 0
