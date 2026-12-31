@@ -2282,6 +2282,8 @@ pub fn wait_for_pid_gone(pid: u32, timeout: Duration) -> bool {
 /// Kills a child's process group when dropped, unless disarmed. Stopping the daemon does not end a
 /// child it failed to stop, so a failed shutdown test would leave that child running. The child
 /// leads its own group.
+///
+/// Declare it before the daemon or environment, so a panic stops the daemon first.
 #[cfg(unix)]
 #[derive(Default)]
 pub struct KillGroupOnDrop(Option<u32>);
