@@ -537,7 +537,7 @@ func setup(
 	demux aggregator.Demultiplexer,
 	metadata serverlessdef.Component,
 ) (cloudservice.CloudService, *serverlessInitLog.Config, *cloudservice.TracingContext, *metrics.ServerlessMetricAgent, logsAgent.ServerlessLogsAgent, *enhancedmetrics.Collector, bool) {
-	tracelog.SetLogger(log.NewWrapper(2))
+	tracelog.SetLogger(log.NewWrapper(1))
 
 	defaultSource := cloudService.GetDefaultLogsSource()
 	agentLogConfig := serverlessInitLog.CreateConfig(defaultSource, logsFlushTimeout)

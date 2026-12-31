@@ -48,7 +48,7 @@ func NewComponent(deps Requires) (Provides, error) {
 		return Provides{}, err
 	}
 
-	l := pkglog.NewWrapper(1)
+	l := pkglog.NewWrapper(0)
 	deps.Lc.Append(compdef.Hook{OnStop: func(context.Context) error {
 		l.Flush()
 		return nil

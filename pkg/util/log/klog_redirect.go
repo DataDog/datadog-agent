@@ -24,10 +24,11 @@ type KlogRedirectLogger struct {
 	stackDepth int
 }
 
-// NewKlogRedirectLogger creates a new KlogRedirectLogger with provided stack depth
+// NewKlogRedirectLogger redirects klog messages. When caller detection falls
+// back to the configured depth, 0 reports the caller of Write.
 func NewKlogRedirectLogger(stackDepth int) KlogRedirectLogger {
 	return KlogRedirectLogger{
-		stackDepth: stackDepth,
+		stackDepth: stackDepth + 1, // Skip Write on the fallback path.
 	}
 }
 

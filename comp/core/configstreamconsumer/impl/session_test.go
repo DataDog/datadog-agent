@@ -28,7 +28,7 @@ import (
 func newTestConsumer(t *testing.T) *consumer {
 	t.Helper()
 	c := &consumer{
-		log:         pkglog.NewWrapper(1),
+		log:         pkglog.NewWrapper(0),
 		telemetry:   telemetrymock.New(t),
 		params:      configstreamconsumer.NewParams("test-agent", ""),
 		readyCh:     make(chan struct{}),

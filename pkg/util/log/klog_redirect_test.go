@@ -16,8 +16,8 @@ import (
 )
 
 func TestNewKlogRedirectLoggerStackDepth(t *testing.T) {
-	klogRedirectLogger := NewKlogRedirectLogger(2)
-	assert.Equal(t, 2, klogRedirectLogger.stackDepth, "KlogRedirectLogger stack depth should match the provided value")
+	klogRedirectLogger := NewKlogRedirectLogger(0)
+	assert.Equal(t, 1, klogRedirectLogger.stackDepth, "fallback depth includes the writer frame")
 }
 
 func TestKlogRedirectLoggerWrite(t *testing.T) {
@@ -28,7 +28,7 @@ func TestKlogRedirectLoggerWrite(t *testing.T) {
 	l, _ := LoggerFromWriterWithMinLevelAndLvlFuncMsgFormat(w, DebugLvl)
 	SetupLogger(l, DebugStr)
 
-	klogRedirectLogger := NewKlogRedirectLogger(2)
+	klogRedirectLogger := NewKlogRedirectLogger(1)
 
 	// first level of the string indicates the log level
 	// Known levels are: I, W, E, F

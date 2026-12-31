@@ -11,17 +11,11 @@ type Wrapper struct {
 	stackDepth int
 }
 
-// NewWrapper returns a new Wrapper. This should only be use by the log component. stackDepth is
-// the number of call frames the wrapper's methods add to the stack: 1 reports the wrapper's
-// caller (a wrapper with a single method), 0 the wrapper method itself.
+// NewWrapper returns a logger for the log component. A stackDepth of 0 reports
+// the caller of the wrapper method; 1 reports that caller's caller.
 func NewWrapper(stackDepth int) *Wrapper {
-	return &Wrapper{stackDepth: stackDepth}
+	return &Wrapper{stackDepth: stackDepth + 1} // Skip the wrapper method.
 }
-
-// Until the log migration to component is done, we use *StackDepth to pkglog: the log component's methods
-// add one frame to the call stack, so the component is created with one frame of depth.
-//
-// We check the current log level to avoid calling Sprintf when it's not needed (Sprintf from Tracef uses a lot a CPU)
 
 // Trace implements Component#Trace.
 func (l *Wrapper) Trace(v ...interface{}) { TraceStackDepth(l.stackDepth, v...) }

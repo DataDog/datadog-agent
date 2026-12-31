@@ -73,7 +73,7 @@ var _ ExtraFactories = (*extraFactoriesWithAgentCore)(nil)
 const (
 	// zapCoreStackDepth skips the slog handler and wrapper frames in the logging
 	// pipeline to show the actual caller location in log output.
-	zapCoreStackDepth = 7
+	zapCoreStackDepth = 6
 )
 
 // NewExtraFactoriesWithAgentCore creates a new ExtraFactories instance when the Agent Core is available.

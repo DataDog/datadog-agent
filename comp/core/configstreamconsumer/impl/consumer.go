@@ -182,7 +182,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 
 	// pkglog.NewWrapper avoids the config → configstreamconsumer → log → config FX cycle
 	// in system-probe's binary (log.Component depends on config).
-	logger := pkglog.NewWrapper(1)
+	logger := pkglog.NewWrapper(0)
 
 	clientTLS, err := loadIPCCert(
 		configstreambootstrap.IPCCertFilepath(),

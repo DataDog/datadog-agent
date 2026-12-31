@@ -164,7 +164,7 @@ func TestBufferedLogsKeepCallerPosition(t *testing.T) {
 			return line + 1
 		}},
 
-		// *StackDepth functions called directly: depth 1 designates the direct caller.
+		// *StackDepth functions called directly: depth 0 designates the direct caller.
 		{name: "TraceStackDepth", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)
 			TraceStackDepth(0, "hello")
@@ -261,7 +261,7 @@ func TestBufferedLogsKeepCallerPosition(t *testing.T) {
 			return line + 1
 		}},
 
-		// The *Func variants wrap *StackDepth with a depth of 2. Trace and Debug are missing for
+		// The *Func variants wrap *StackDepth with a depth of 1. Trace and Debug are missing for
 		// the same reason as the *fStackDepth ones.
 		{name: "InfoFunc", emit: func() int {
 			_, _, line, _ := runtime.Caller(0)

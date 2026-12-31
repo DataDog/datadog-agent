@@ -30,7 +30,7 @@ import (
 // - When the instance of logger.Component is reachable in less than 5 stack frames.
 // - It doesn't make the migration to log.Component easier.
 func NewTemporaryLoggerWithoutInit() logdef.Component {
-	return pkglog.NewWrapper(1)
+	return pkglog.NewWrapper(0)
 }
 
 // Requires declares the input types to the logger component constructor
@@ -64,7 +64,7 @@ func NewComponent(deps Requires) (Provides, error) {
 		return Provides{}, err
 	}
 
-	l := pkglog.NewWrapper(1)
+	l := pkglog.NewWrapper(0)
 	deps.Lc.Append(compdef.Hook{OnStop: func(context.Context) error {
 		l.Flush()
 		return nil

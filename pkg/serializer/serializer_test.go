@@ -602,7 +602,7 @@ func TestSendMetadataDoesNotLogPayload(t *testing.T) {
 	f := &forwarder.MockedForwarder{}
 	mockConfig := configmock.New(t)
 	compressor := metricscompressionimpl.NewComponent(metricscompressionimpl.Requires{Cfg: mockConfig}).Comp
-	s := NewSerializer(f, nil, compressor, mockConfig, pkglog.NewWrapper(1), "testhost")
+	s := NewSerializer(f, nil, compressor, mockConfig, pkglog.NewWrapper(0), "testhost")
 	f.On("SubmitMetadata", mock.Anything, mock.Anything).Return(nil).Times(1)
 
 	payload := rawJSONPayload(`{"agent_metadata":{"enc_info":{"handles":["my_key"],"hash_secret_id":{"my_key":"234c1d086201f04697450c7bcbe1e75a927ff021529b3a9eb785b40e9e0339fa"}}}}`)
