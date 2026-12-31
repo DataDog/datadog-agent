@@ -43,11 +43,8 @@ func NewCIProfile() (Profile, error) {
 	// Set Pulumi password
 	passVal, err := secretStore.Get(parameters.PulumiPassword)
 	if err != nil {
-		// The password only matters for the shared state backend: with no
-		// PULUMI_BACKEND_URL the state is job-local and the passphrase
-		// protects nothing that outlives the job, so fall back to an ephemeral
-		// value. This lets suites run on credentials that cannot read the
-		// parameter (e.g. untrusted CI identities on custom runners).
+		// Without PULUMI_BACKEND_URL the state is job-local, so an unreadable
+		// password (untrusted CI identity) can fall back to an ephemeral value.
 		if os.Getenv("PULUMI_BACKEND_URL") != "" {
 			return nil, fmt.Errorf("unable to get pulumi state password, err: %w", err)
 		}

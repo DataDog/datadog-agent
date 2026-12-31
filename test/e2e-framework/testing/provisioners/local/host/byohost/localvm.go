@@ -22,6 +22,9 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/docker/cli/cli/command"
+	"github.com/docker/cli/cli/config"
+	cliflags "github.com/docker/cli/cli/flags"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	dockerclient "github.com/moby/moby/client"
@@ -190,15 +193,16 @@ const localFakeintakeContainer = "e2e-fakeintake-local"
 var localFakeintakeImage = "public.ecr.aws/datadog/fakeintake:" + fakeintakeversion.Tag
 
 // newLocalDockerClient returns a client for the Docker daemon of the host running the test,
-// configured from the environment like the docker CLI: DOCKER_HOST (the local socket when unset,
-// the docker-in-docker daemon in CI), DOCKER_TLS_VERIFY, DOCKER_CERT_PATH and DOCKER_API_VERSION.
-// The API version is negotiated with the daemon unless DOCKER_API_VERSION pins it. Talking to the
-// daemon's API spares the docker CLI, which the CI image running the AIX suites does not ship.
-// It registers a t.Cleanup that closes the client.
-func newLocalDockerClient(t *testing.T) *dockerclient.Client {
+// resolved like the docker CLI resolves it (DOCKER_HOST > current context > default socket).
+// Talking to the daemon's API spares the docker CLI, which the AIX CI image does not ship.
+// Registers a t.Cleanup closing the client.
+func newLocalDockerClient(t *testing.T) dockerclient.APIClient {
 	t.Helper()
 
-	docker, err := dockerclient.New(dockerclient.FromEnv)
+	docker, err := command.NewAPIClientFromFlags(
+		&cliflags.ClientOptions{},
+		config.LoadDefaultConfigFile(io.Discard),
+	)
 	require.NoError(t, err, "creating the Docker client")
 	t.Cleanup(func() { _ = docker.Close() })
 	return docker
@@ -206,7 +210,7 @@ func newLocalDockerClient(t *testing.T) *dockerclient.Client {
 
 // startLocalFakeintakeContainer starts the fakeintake container on the host running the test,
 // on a random port, and returns that port. It registers a t.Cleanup that removes the container.
-func startLocalFakeintakeContainer(t *testing.T, docker *dockerclient.Client, remoteConfig bool) uint32 {
+func startLocalFakeintakeContainer(t *testing.T, docker dockerclient.APIClient, remoteConfig bool) uint32 {
 	t.Helper()
 	ctx := t.Context()
 
@@ -254,9 +258,9 @@ func startLocalFakeintakeContainer(t *testing.T, docker *dockerclient.Client, re
 	return uint32(port)
 }
 
-// pullImage pulls image into the Docker daemon. It waits for the pull to complete, draining the
-// progress stream, and returns the error the daemon reported in that stream, if any.
-func pullImage(ctx context.Context, docker *dockerclient.Client, image string) error {
+// pullImage pulls image, waits for the pull, and returns the error reported
+// in the progress stream, if any.
+func pullImage(ctx context.Context, docker dockerclient.APIClient, image string) error {
 	pull, err := docker.ImagePull(ctx, image, dockerclient.ImagePullOptions{})
 	if err != nil {
 		return err
@@ -264,9 +268,9 @@ func pullImage(ctx context.Context, docker *dockerclient.Client, image string) e
 	return pull.Wait(ctx)
 }
 
-// removeLocalFakeintakeContainer force-removes the fakeintake container, like `docker rm -f`: a
-// missing container is not an error. It doesn't use the test's context, canceled before cleanups.
-func removeLocalFakeintakeContainer(docker *dockerclient.Client) error {
+// removeLocalFakeintakeContainer removes the container like `docker rm -f`; a missing
+// container is not an error (background context: the test's is canceled before cleanups).
+func removeLocalFakeintakeContainer(docker dockerclient.APIClient) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	_, err := docker.ContainerRemove(ctx, localFakeintakeContainer, dockerclient.ContainerRemoveOptions{Force: true})
