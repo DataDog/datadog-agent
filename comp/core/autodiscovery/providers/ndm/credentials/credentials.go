@@ -3,9 +3,9 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-// Package credentials reads the SNMP credentials Fleet Automation writes to the
-// Agent configuration, shared by the NDM config provider and the NDM discovery
-// component.
+// Package credentials holds the SNMP credentials Fleet Automation or an RC
+// Secrets delivery writes to the Agent configuration, shared by the NDM config
+// provider and the NDM discovery component.
 package credentials
 
 import (
@@ -49,7 +49,7 @@ type credentialsDocument struct {
 	Credentials []Credential `yaml:"credentials"`
 }
 
-// Store reads the credential file Fleet Automation writes.
+// Store reads and writes the credential file.
 type Store struct {
 	cfg model.Reader
 }

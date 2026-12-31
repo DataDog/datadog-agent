@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	cfgcomp "github.com/DataDog/datadog-agent/comp/core/config"
+	delegatedauthnoop "github.com/DataDog/datadog-agent/comp/core/delegatedauth/noop-impl"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	rcservice "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/def"
@@ -104,11 +105,12 @@ func newDependencies(t *testing.T, overrides map[string]interface{}, factory rcx
 	t.Helper()
 	lifecycle := compdef.NewTestLifecycle(t)
 	return Dependencies{
-		Lifecycle: lifecycle,
-		Config:    cfgcomp.NewMockWithOverrides(t, overrides),
-		Logger:    logmock.New(t),
-		RCService: option.New[rcservice.Component](&fakeRCService{status: orgEnabled}),
-		Factory:   factory,
+		Lifecycle:     lifecycle,
+		Config:        cfgcomp.NewMockWithOverrides(t, overrides),
+		Logger:        logmock.New(t),
+		RCService:     option.New[rcservice.Component](&fakeRCService{status: orgEnabled}),
+		Factory:       factory,
+		DelegatedAuth: delegatedauthnoop.NewComponent().Comp,
 	}, lifecycle
 }
 
@@ -425,4 +427,43 @@ func TestOldClientDoesNotFailItsReplacement(t *testing.T) {
 	require.Equal(t, rcx509client.StateRunning, comp.State())
 
 	require.NoError(t, comp.closeClient(context.Background()))
+}
+
+func TestSecretsHandlersAreRegisteredOnlyWithSecrets(t *testing.T) {
+	handler := rcx509client.SecretsHandler{
+		URI:    "rc.x509.magic_tunnel.team.secrets.v1.TeamSecretsService/DeliverSecrets",
+		Handle: func(context.Context, uint64, []byte) ([]byte, error) { return nil, nil },
+	}
+
+	for name, tc := range map[string]struct {
+		secretsEnabled bool
+		want           []string
+	}{
+		"secrets enabled":  {secretsEnabled: true, want: []string{handler.URI}},
+		"secrets disabled": {secretsEnabled: false, want: nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var gotConfig rcx509client.ClientConfig
+			deps, _ := newDependencies(t, map[string]interface{}{
+				enabledSetting:        true,
+				secretsEnabledSetting: tc.secretsEnabled,
+			}, func(config rcx509client.ClientConfig) (rcx509client.Client, error) {
+				gotConfig = config
+				return newFakeClient(), nil
+			})
+			// A component that does not deliver secrets provides a zero handler.
+			deps.SecretsHandlers = []rcx509client.SecretsHandler{handler, {}}
+
+			provided := New(deps)
+			require.Equal(t, rcx509client.StateInitialized, provided.Comp.State())
+			_, err := provided.Comp.(*component).factory(provided.Comp.(*component).config)
+			require.NoError(t, err)
+
+			var uris []string
+			for _, h := range gotConfig.SecretsHandlers {
+				uris = append(uris, h.URI)
+			}
+			require.Equal(t, tc.want, uris)
+		})
+	}
 }

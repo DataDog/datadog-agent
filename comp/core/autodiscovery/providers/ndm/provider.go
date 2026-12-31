@@ -44,6 +44,13 @@ type Provider struct {
 
 	managed atomic.Pointer[deviceDigests] // union of devicesByPath, read without the lock
 
+	// renderMutex serializes Update and Refresh, and guards the last snapshot
+	// they render.
+	renderMutex      sync.Mutex
+	lastOwned        map[string]map[string]json.RawMessage
+	lastMalformed    map[string]error
+	lastSnapshotErrs map[string]map[string]error
+
 	configChanges chan integration.ConfigChanges
 	shutdownCh    chan struct{}
 	closeOnce     sync.Once
@@ -169,8 +176,11 @@ func (p *Provider) close() {
 }
 
 // Update handles a complete NDM Remote Configuration snapshot, emitting all of
-// its changes as one ConfigChanges. Not safe to call concurrently with itself.
+// its changes as one ConfigChanges.
 func (p *Provider) Update(updates map[string]state.RawConfig, applyStateCallback func(string, state.ApplyStatus)) {
+	p.renderMutex.Lock()
+	defer p.renderMutex.Unlock()
+
 	owned := make(map[string]map[string]json.RawMessage, len(updates))
 	malformed := make(map[string]error)
 	for path, raw := range updates {
@@ -193,10 +203,24 @@ func (p *Provider) Update(updates map[string]state.RawConfig, applyStateCallback
 	snapshotErrs := p.snapshot(p.snapshotDocuments(owned, malformed))
 
 	changes, statuses := p.render(owned, malformed, snapshotErrs)
+	p.lastOwned, p.lastMalformed, p.lastSnapshotErrs = owned, malformed, snapshotErrs
 
 	for path, status := range statuses {
 		applyStateCallback(path, status)
 	}
+	p.sendChanges(changes)
+}
+
+// Refresh renders the last snapshot again, so the check configs pick up what
+// changed on the Agent since, such as the SNMP credentials.
+func (p *Provider) Refresh() {
+	p.renderMutex.Lock()
+	defer p.renderMutex.Unlock()
+
+	if p.lastOwned == nil && p.lastMalformed == nil {
+		return
+	}
+	changes, _ := p.render(p.lastOwned, p.lastMalformed, p.lastSnapshotErrs)
 	p.sendChanges(changes)
 }
 

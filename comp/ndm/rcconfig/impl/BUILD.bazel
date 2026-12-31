@@ -6,12 +6,14 @@ go_library(
     srcs = [
         "devconfig.go",
         "rcconfig.go",
+        "secrets.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/ndm/rcconfig/impl",
     visibility = ["//visibility:public"],
     deps = [
         "//comp/core/autodiscovery/def",
         "//comp/core/autodiscovery/providers/ndm",
+        "//comp/core/autodiscovery/providers/ndm/credentials",
         "//comp/core/autodiscovery/providers/ndm/discovery",
         "//comp/core/autodiscovery/providers/ndm/handler",
         "//comp/core/autodiscovery/providers/ndm/snmp",
@@ -22,6 +24,7 @@ go_library(
         "//comp/ndm/rcconfig/def",
         "//comp/ndmdiscovery/def",
         "//comp/remote-config/rcclient/types",
+        "//comp/remote-config/rcx509client/def",
         "//pkg/config/remote/data",
         "//pkg/config/utils",
         "//pkg/remoteconfig/state",
@@ -31,16 +34,23 @@ go_library(
 
 dd_agent_go_test(
     name = "impl_test",
-    srcs = ["rcconfig_test.go"],
+    srcs = [
+        "rcconfig_test.go",
+        "secrets_test.go",
+    ],
     embed = [":impl"],
     deps = [
+        "//comp/core/autodiscovery/providers/ndm/credentials",
+        "//comp/core/autodiscovery/providers/ndm/credentials/ndmsecretsv1",
         "//comp/core/autodiscovery/providers/types",
         "//comp/core/log/mock",
         "//comp/def",
         "//comp/ndmdiscovery/def",
         "//pkg/config/mock",
         "//pkg/config/remote/data",
+        "@com_github_datadog_libdd_rc_ffi_hosts_go//rcproto/magic_tunnel/remote_config/rc_secrets",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@org_golang_google_protobuf//proto",
     ],
 )
