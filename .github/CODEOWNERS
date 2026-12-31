@@ -147,6 +147,7 @@
 
 /.gitlab/.ci-linters.yml                                                  @DataDog/agent-devx
 /.gitlab/allow-failure.yaml                                               @DataDog/agent-devx
+/.gitlab/codereview_guideline.md                                          @DataDog/agent-devx
 /.gitlab/.pre/*                                                           @DataDog/agent-devx
 /.gitlab/aix/aix.yml                                                      @DataDog/agent-devx @DataDog/agent-delivery
 /.gitlab/.post/*                                                        @DataDog/agent-devx
