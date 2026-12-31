@@ -360,7 +360,6 @@ func TestHeartbeat_EmittedMetric_CarriesARNTag(t *testing.T) {
 
 		var hbMetric *emittedMetric
 		for _, m := range emitter.getEmittedMetrics() {
-			m := m
 			if m.name == activeInstancesMetricName {
 				hbMetric = &m
 				break

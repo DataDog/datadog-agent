@@ -83,7 +83,7 @@ func parseToFloat(v interface{}) (float64, error) {
 		}
 		return 0, fmt.Errorf("value must be numeric string, got: %q", x)
 	case int, int64, float32, float64:
-		return reflect.ValueOf(v).Convert(reflect.TypeOf(float64(0))).Float(), nil
+		return reflect.ValueOf(v).Convert(reflect.TypeFor[float64]()).Float(), nil
 	default:
 		return 0, fmt.Errorf("unsupported type: %T", v)
 	}

@@ -13,7 +13,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/containers/kubelet/common"
@@ -107,9 +106,7 @@ func TestProvider_Provide(t *testing.T) {
 			}
 
 			config := &common.KubeletConfig{
-				OpenmetricsInstance: types.OpenmetricsInstance{
-					Tags: []string{"instance_tag:something"},
-				},
+				Tags: []string{"instance_tag:something"},
 			}
 
 			p := &Provider{

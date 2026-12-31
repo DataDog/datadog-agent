@@ -320,13 +320,11 @@ func newTestUploader(ctx context.Context, opts uploaderOpts) (*DatadogSymbolUplo
 	}
 
 	cfg := &SymbolUploaderConfig{
-		SymbolUploaderOptions: SymbolUploaderOptions{
-			Enabled:              true,
-			UploadDynamicSymbols: opts.uploadDynamicSymbols,
-			UploadGoPCLnTab:      opts.uploadGoPCLnTab,
-			SymbolQueryInterval:  0,
-			SymbolEndpoints:      endpoints,
-		},
+		Enabled:              true,
+		UploadDynamicSymbols: opts.uploadDynamicSymbols,
+		UploadGoPCLnTab:      opts.uploadGoPCLnTab,
+		SymbolQueryInterval:  0,
+		SymbolEndpoints:      endpoints,
 	}
 	return NewDatadogSymbolUploader(ctx, cfg)
 }
@@ -761,12 +759,10 @@ func TestElfFromMemoryMapping(t *testing.T) {
 // when HTTP/2 is disabled
 func TestTransport(t *testing.T) {
 	cfg := &SymbolUploaderConfig{
-		SymbolUploaderOptions: SymbolUploaderOptions{
-			Enabled:         true,
-			UseHTTP2:        false, // This forces creation of custom transport
-			SymbolEndpoints: []SymbolEndpoint{{Site: "test.com", APIKey: "key"}},
-		},
-		Version: "test",
+		Enabled:         true,
+		UseHTTP2:        false, // This forces creation of custom transport
+		SymbolEndpoints: []SymbolEndpoint{{Site: "test.com", APIKey: "key"}},
+		Version:         "test",
 	}
 
 	uploader, err := NewDatadogSymbolUploader(t.Context(), cfg)
@@ -835,12 +831,10 @@ func TestNewDatadogSymbolUploaderPropagatesReportConfig(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := &SymbolUploaderConfig{
-				SymbolUploaderOptions: SymbolUploaderOptions{
-					Enabled:         true,
-					SymbolEndpoints: []SymbolEndpoint{{Site: "test.com", APIKey: "key"}},
-					Report:          tt.report,
-				},
-				Version: "test",
+				Enabled:         true,
+				SymbolEndpoints: []SymbolEndpoint{{Site: "test.com", APIKey: "key"}},
+				Report:          tt.report,
+				Version:         "test",
 			}
 
 			uploader, err := NewDatadogSymbolUploader(t.Context(), cfg)

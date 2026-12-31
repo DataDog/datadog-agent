@@ -90,7 +90,7 @@ func TestHistogramSketches(t *testing.T) {
 		buckets := make([]uint64, N+2)
 		buckets[0] = 0
 		count := uint64(0)
-		for i := 0; i < N; i++ {
+		for i := range N {
 			bounds[i] = float64(i)
 			// the bucket with bounds (i, i+1) has the
 			// cdf delta between the bounds as a value.
@@ -138,7 +138,7 @@ func TestHistogramSketches(t *testing.T) {
 	defaultEps := 1.0 / 128.0
 	tol := 1e-8
 	cfg := quantile.Default()
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -314,7 +314,7 @@ func TestExactHistogramStats(t *testing.T) {
 				bounds := []float64{1_000, 10_000, 100_000}
 
 				dp := m.Histogram().DataPoints()
-				for i := 0; i < 2; i++ {
+				for i := range 2 {
 					p := dp.AppendEmpty()
 					p.ExplicitBounds().FromRaw(bounds)
 					counts := []uint64{0, 0, 0, 0}
@@ -333,7 +333,7 @@ func TestExactHistogramStats(t *testing.T) {
 		})
 	}
 
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	for _, testInstance := range tests {
 		t.Run(testInstance.name, func(t *testing.T) {
@@ -417,7 +417,7 @@ func TestInfiniteBounds(t *testing.T) {
 		},
 	}
 
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	for _, testInstance := range tests {
 		t.Run(testInstance.name, func(t *testing.T) {
@@ -663,7 +663,7 @@ func TestKnownDistributionsQuantile(t *testing.T) {
 	// The relative error depends on the bucket widths of the distribution.
 	const acceptableRelativeError = 0.04
 
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 
 	for _, tt := range []struct {

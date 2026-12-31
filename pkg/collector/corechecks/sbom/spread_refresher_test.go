@@ -8,7 +8,6 @@
 package sbom
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -52,16 +51,14 @@ func TestSpreadRefresherCoversEveryImage(t *testing.T) {
 			store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 				fx.Provide(func() log.Component { return logmock.New(t) }),
 				fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
-				fx.Supply(context.Background()),
+				fx.Supply(t.Context()),
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 
 			for i := range imageCount {
 				store.Set(&workloadmeta.ContainerImageMetadata{
-					EntityID: workloadmeta.EntityID{
-						Kind: workloadmeta.KindContainerImageMetadata,
-						ID:   fmt.Sprintf("sha256:%064d", i),
-					},
+					Kind: workloadmeta.KindContainerImageMetadata,
+					ID:   fmt.Sprintf("sha256:%064d", i),
 				})
 			}
 

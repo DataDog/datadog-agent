@@ -16,7 +16,7 @@ import (
 //go:embed fixtures/sample_config*
 var fixturesFS embed.FS
 
-// baseInstallerPackageSuite is the base test suite for tests of the installer MSI
+// baseInstallerPackageSuite is the base test suite for tests of the Datadog Installer bundled in the Agent MSI
 type baseInstallerPackageSuite struct {
 	BaseSuite
 }

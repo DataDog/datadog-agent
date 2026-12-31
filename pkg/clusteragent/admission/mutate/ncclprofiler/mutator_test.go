@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 const (
@@ -26,11 +25,9 @@ const (
 
 func newTestPod() *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "training-pod",
-			Namespace: "default",
-			Labels:    map[string]string{EnabledLabel: "true"},
-		},
+		Name:      "training-pod",
+		Namespace: "default",
+		Labels:    map[string]string{EnabledLabel: "true"},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{Name: "trainer", Image: "pytorch:latest"},

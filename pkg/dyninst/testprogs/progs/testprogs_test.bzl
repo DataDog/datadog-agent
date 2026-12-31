@@ -35,6 +35,8 @@ def _fixture_test_impl(ctx):
     asserts.false(env, mode.msan)
     asserts.false(env, mode.debug)
     asserts.false(env, mode.strip)
+    asserts.false(env, mode.stamp)
+    asserts.equals(env, [], target[GoArchive].source.cover.to_list())
     files = target[DefaultInfo].files.to_list()
     asserts.equals(env, 1, len(files))
     asserts.true(env, files[0].short_path.endswith("/binaries/arch={},toolchain={}/simple".format(ctx.attr.arch, ctx.attr.version)))
@@ -46,7 +48,12 @@ _fixture_test = analysistest.make(
     config_settings = {
         str(Label("@rules_go//go/config:debug")): True,
         str(Label("@rules_go//go/config:race")): True,
+        # Mirror the coverage instrumentation of --config=e2e-coverage and the
+        # stamping of --config=release, which nightly pipelines pass to Bazel.
+        "//command_line_option:collect_code_coverage": True,
         "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:instrumentation_filter": "^//pkg/",
+        "//command_line_option:stamp": True,
         "//command_line_option:strip": "always",
     },
 )

@@ -83,7 +83,6 @@ func NewMetadata(resource registry.Resource, version string, isMetadataProducer 
 		Name:                                 resource.Resource,
 		Kind:                                 resource.Kind,
 		NodeType:                             resource.NodeType,
-		MaxMessageBytes:                      resource.MaxMessageBytes,
 	}
 }
 
@@ -200,23 +199,19 @@ func (c *ResourceCollector) Process(rcfg *collectors.CollectorRunConfig, list in
 // NewProcessorContext creates the processor context of a run of a collector.
 func NewProcessorContext(rcfg *collectors.CollectorRunConfig, metadata *collectors.CollectorMetadata) *processors.K8sProcessorContext {
 	return &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:                 rcfg.Config,
-			MsgGroupID:          rcfg.MsgGroupRef.Inc(),
-			NodeType:            metadata.NodeType,
-			ManifestProducer:    !rcfg.Config.ManifestPipelineEnabled, // The dedicated manifest pipeline sends the manifests.
-			ClusterID:           rcfg.ClusterID,
-			Kind:                metadata.Kind,
-			APIVersion:          metadata.GroupVersion(),
-			CollectorGroup:      metadata.Group,
-			CollectorName:       metadata.Name,
-			CollectorTags:       metadata.CollectorTags(),
-			TerminatedResources: rcfg.TerminatedResources,
-			AgentVersion:        rcfg.AgentVersion,
-			Clock:               clock.New(),
-			MaxMessageBytes:     metadata.MaxMessageBytes,
-		},
-		APIClient: rcfg.APIClient,
-		HostName:  rcfg.HostName,
+		Cfg:                 rcfg.Config,
+		MsgGroupID:          rcfg.MsgGroupRef.Inc(),
+		NodeType:            metadata.NodeType,
+		ManifestProducer:    !rcfg.Config.ManifestPipelineEnabled, // The dedicated manifest pipeline sends the manifests.
+		ClusterID:           rcfg.ClusterID,
+		Kind:                metadata.Kind,
+		APIVersion:          metadata.GroupVersion(),
+		CollectorGroup:      metadata.Group,
+		CollectorName:       metadata.Name,
+		CollectorTags:       metadata.CollectorTags(),
+		TerminatedResources: rcfg.TerminatedResources,
+		AgentVersion:        rcfg.AgentVersion,
+		Clock:               clock.New(),
+		APIClient:           rcfg.APIClient,
 	}
 }

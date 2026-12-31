@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var defaultAggregations = []observer.Aggregate{observer.AggregateAverage}
-
 func TestDetectorSeriesFilter(t *testing.T) {
 	storage := newTimeSeriesStorage()
 	add := func(key uint64, namespace string, metricType metrics.MetricType, kind observer.MetricKind) observer.SeriesRef {
@@ -46,9 +44,9 @@ func TestDetectorSeriesFilter(t *testing.T) {
 		{"explicit unknown type", observer.DetectionFilter{MetricType: &unknownType}, []observer.SeriesRef{unset}},
 		{"unknown kind", observer.DetectionFilter{MetricKind: &unknownKind}, []observer.SeriesRef{unknownGauge}},
 		{"no match", observer.DetectionFilter{MetricKind: &linear, MetricType: &count}, nil},
-		{"aggregation does not select series", observer.DetectionFilter{
-			MetricKind: &stable, Aggregations: []observer.Aggregate{observer.AggregateSum},
-		}, []observer.SeriesRef{stableGauge, stableCount}},
+		{"metric types", observer.DetectionFilter{
+			MetricKind: &stable, MetricTypes: []metrics.MetricType{metrics.CountType},
+		}, []observer.SeriesRef{stableCount}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var beforeKind observer.MetricKind
@@ -61,7 +59,7 @@ func TestDetectorSeriesFilter(t *testing.T) {
 			}
 			selection := detectorSeriesFilter(tc.filter)
 			require.Equal(t, observer.SeriesFilter{
-				MetricKind: tc.filter.MetricKind, MetricType: tc.filter.MetricType,
+				MetricKind: tc.filter.MetricKind, MetricType: tc.filter.MetricType, MetricTypes: tc.filter.MetricTypes,
 				ExcludeNamespaces: []string{observer.TelemetryNamespace},
 			}, selection)
 			require.ElementsMatch(t, tc.want, storage.ListSeriesRefsInto(selection, nil))
@@ -71,31 +69,6 @@ func TestDetectorSeriesFilter(t *testing.T) {
 			if tc.filter.MetricType != nil {
 				require.Equal(t, beforeType, *tc.filter.MetricType)
 			}
-		})
-	}
-}
-
-func TestDetectorAggregations(t *testing.T) {
-	avg, sum, count := observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount
-	for _, tc := range []struct {
-		name      string
-		requested []observer.Aggregate
-		want      []observer.Aggregate
-	}{
-		{"nil", nil, []observer.Aggregate{avg}},
-		{"empty", []observer.Aggregate{}, []observer.Aggregate{avg}},
-		{"sum", []observer.Aggregate{sum}, []observer.Aggregate{sum}},
-		{"ordered duplicates", []observer.Aggregate{count, sum, avg, count, sum}, []observer.Aggregate{count, sum, avg}},
-		{"invalid", []observer.Aggregate{observer.AggregateNone, observer.Aggregate(-1), observer.Aggregate(100)}, nil},
-		{"mixed", []observer.Aggregate{observer.AggregateNone, sum, observer.Aggregate(100), avg}, []observer.Aggregate{sum, avg}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			before := append([]observer.Aggregate{}, tc.requested...)
-			values, n := detectorAggregations(tc.requested)
-			require.Equal(t, tc.want, append([]observer.Aggregate(nil), values[:n]...))
-			require.Equal(t, before, append([]observer.Aggregate{}, tc.requested...), "borrowed selection must not change")
-			require.Zero(t, testing.AllocsPerRun(100, func() { values, n = detectorAggregations(tc.requested) }))
-			require.Equal(t, tc.want, append([]observer.Aggregate(nil), values[:n]...))
 		})
 	}
 }
@@ -180,17 +153,17 @@ func TestDetectorPointWindowActivation(t *testing.T) {
 			storage := newDetectorTestStorage()
 			for timestamp := int64(1); timestamp <= 3; timestamp++ {
 				storage.Add("ns", "metric", float64(timestamp), timestamp, nil)
-				detector.Detect(storage, timestamp, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+				detector.Detect(storage, timestamp, observer.DetectionFilter{})
 				require.False(t, detector.Ready())
 				require.Zero(t, detectorStateCount(detector))
 			}
 
 			storage.Add("ns", "metric", 4, 4, nil)
-			detector.Detect(storage, 4, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+			detector.Detect(storage, 4, observer.DetectionFilter{})
 			require.Equal(t, 1, detectorStateCount(detector))
 
 			storage.Add("ns", "metric", 5, 5, nil)
-			detector.Detect(storage, 5, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+			detector.Detect(storage, 5, observer.DetectionFilter{})
 			require.True(t, detector.Ready())
 		})
 	}
@@ -211,14 +184,6 @@ func detectorStateCount(detector observer.Detector) int {
 	default:
 		return 0
 	}
-}
-
-func TestAppendPointWindow(t *testing.T) {
-	points := make([]observer.Point, 0, 3)
-	for timestamp := int64(1); timestamp <= 5; timestamp++ {
-		points = appendPointWindow(points, 3, observer.Point{Timestamp: timestamp})
-	}
-	require.Equal(t, []observer.Point{{Timestamp: 3}, {Timestamp: 4}, {Timestamp: 5}}, points)
 }
 
 func TestLocalizeChangepointCUSUM_RespectsBoundsAndLastMinimum(t *testing.T) {
@@ -266,11 +231,11 @@ func (*seriesListOnlyStorage) GetContext(observer.SeriesRef) (observer.MetricCon
 	return observer.MetricContext{}, false
 }
 
-func (s *seriesListOnlyStorage) GetSeriesRange(observer.SeriesRef, int64, int64, observer.Aggregate) *observer.Series {
+func (s *seriesListOnlyStorage) GetSeriesRange(observer.SeriesRef, int64, int64) *observer.Series {
 	return nil
 }
 
-func (s *seriesListOnlyStorage) ForEachPoint(observer.SeriesRef, int64, int64, observer.Aggregate, func(*observer.Series, observer.Point)) bool {
+func (s *seriesListOnlyStorage) ForEachPoint(observer.SeriesRef, int64, int64, func(*observer.Series, observer.Point)) bool {
 	return false
 }
 
@@ -278,7 +243,7 @@ func (s *seriesListOnlyStorage) PointCountUpTo(observer.SeriesRef, int64) int {
 	return 0
 }
 
-func (s *seriesListOnlyStorage) SumRange(observer.SeriesRef, int64, int64, observer.Aggregate) float64 {
+func (s *seriesListOnlyStorage) SumRange(observer.SeriesRef, int64, int64) float64 {
 	return 0
 }
 

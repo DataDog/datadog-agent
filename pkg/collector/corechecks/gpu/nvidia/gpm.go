@@ -125,7 +125,7 @@ func newGPMCollectorWithMetrics(device ddnvml.Device, metricsToCollect map[nvml.
 		}
 	}()
 
-	for i := 0; i < sampleBufferSize; i++ {
+	for i := range sampleBufferSize {
 		sample, err := collector.lib.GpmSampleAlloc()
 		if err != nil {
 			// the driver does not support GPM, retrying cannot help
@@ -164,7 +164,7 @@ func newGPMCollectorWithMetrics(device ddnvml.Device, metricsToCollect map[nvml.
 
 func (c *gpmCollector) removeUnsupportedMetrics() error {
 	// Now collect two samples and try to get the metrics, to discard any unsupported ones.
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		err := c.collectSample()
 		if err != nil {
 			return err
@@ -330,25 +330,25 @@ func (c *gpmCollector) Collect() ([]Sample, error) {
 		}
 
 		samples = append(samples, &Metric{
-			baseSample: baseSample{priority: High}, // All GPM metrics have priority over other collectors
-			Name:       metricData.name,
-			Value:      value,
-			Type:       metricData.metricType,
+			priority: High, // All GPM metrics have priority over other collectors
+			Name:     metricData.name,
+			Value:    value,
+			Type:     metricData.metricType,
 		})
 		if c.emitLegacySMActive && nvml.GpmMetricId(metric.MetricId) == nvml.GPM_METRIC_SM_UTIL {
 			samples = append(samples, &Metric{
-				baseSample: baseSample{priority: High},
-				Name:       "sm_active",
-				Value:      metric.Value,
-				Type:       metricData.metricType,
+				priority: High,
+				Name:     "sm_active",
+				Value:    metric.Value,
+				Type:     metricData.metricType,
 			})
 		}
 		if c.emitGrEngineSMActive && nvml.GpmMetricId(metric.MetricId) == nvml.GPM_METRIC_GRAPHICS_UTIL {
 			samples = append(samples, &Metric{
-				baseSample: baseSample{priority: c.grEngineSMActivePriority},
-				Name:       "sm_active",
-				Value:      value,
-				Type:       metricData.metricType,
+				priority: c.grEngineSMActivePriority,
+				Name:     "sm_active",
+				Value:    value,
+				Type:     metricData.metricType,
 			})
 		}
 	}

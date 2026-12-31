@@ -100,7 +100,7 @@ func (s *windowsPARPhoneHomeHappyPathSuite) parControlState() (string, error) {
 
 // parseProcmgrState extracts the value of the "State:" line of `dd-procmgr describe`.
 func parseProcmgrState(out string) (string, bool) {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		if value, found := strings.CutPrefix(line, "State:"); found {
 			return strings.TrimSpace(value), true

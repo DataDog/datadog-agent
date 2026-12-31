@@ -58,8 +58,7 @@ func proof(tokenFile, orgUUID string, now time.Time) (string, error) {
 	content, err := oidctoken.ReadFile(tokenFile)
 	if err != nil {
 		// The path can contain the org UUID, which must stay out of logs and flares.
-		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) {
+		if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 			err = fmt.Errorf("reading the workload token file set by delegated_auth.oidc.token_file: %w", pathErr.Err)
 		}
 		return "", err

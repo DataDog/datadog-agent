@@ -267,11 +267,11 @@ func cString(strs []byte, off uint32) (string, error) {
 		return "", fmt.Errorf("string offset %d out of bounds", off)
 	}
 	s := strs[off:]
-	end := bytes.IndexByte(s, 0)
-	if end < 0 {
+	value, _, ok := bytes.Cut(s, []byte{0})
+	if !ok {
 		return "", fmt.Errorf("unterminated string at %d", off)
 	}
-	return string(s[:end]), nil
+	return string(value), nil
 }
 
 func parseRelo(r *btf.CORERelocation, spec *btf.Spec) (relo, error) {

@@ -30,7 +30,7 @@ func removeStaleLegacyFilters(device model.NetDevice, netnsHandle *os.File, m *m
 		return err
 	}
 
-	link := &netlink.Device{LinkAttrs: netlink.LinkAttrs{Index: int(device.IfIndex)}}
+	link := &netlink.Device{Index: int(device.IfIndex)}
 	var errs []error
 	for _, parent := range []uint32{netlink.HANDLE_MIN_INGRESS, netlink.HANDLE_MIN_EGRESS} {
 		filters, err := ntl.Sock.FilterList(link, parent)

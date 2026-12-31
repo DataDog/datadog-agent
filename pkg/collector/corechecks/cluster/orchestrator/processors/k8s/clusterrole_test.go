@@ -33,9 +33,7 @@ import (
 func TestClusterRoleHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.ClusterRole{}
 	resource := &rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "test-clusterrole",
-		},
+		Name: "test-clusterrole",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("rbac.authorization.k8s.io", "clusterroles")
@@ -80,18 +78,16 @@ func TestClusterRoleProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sClusterRole,
-			Kind:             "ClusterRole",
-			APIVersion:       "rbac.authorization.k8s.io/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sClusterRole,
+		Kind:             "ClusterRole",
+		APIVersion:       "rbac.authorization.k8s.io/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process cluster roles
@@ -161,19 +157,17 @@ func createTestClusterRole(name, namespace string) *rbacv1.ClusterRole {
 				},
 			},
 		},
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Name:            name,
-			Namespace:       namespace,
-			ResourceVersion: "1200",
-			UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Name:            name,
+		Namespace:       namespace,
+		ResourceVersion: "1200",
+		UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
 		Rules: []rbacv1.PolicyRule{
 			{
 				APIGroups: []string{""},

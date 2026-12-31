@@ -21,6 +21,7 @@ import (
 	"path"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,8 @@ import (
 	"unsafe"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/DataDog/datadog-go/v5/statsd"
 
 	delegatedauthmock "github.com/DataDog/datadog-agent/comp/core/delegatedauth/mock"
 	schemanoopimpl "github.com/DataDog/datadog-agent/comp/core/schema/noop-impl"
@@ -40,7 +43,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
 	"github.com/DataDog/datadog-agent/pkg/security/serializers"
 	spconfig "github.com/DataDog/datadog-agent/pkg/system-probe/config"
-	"github.com/DataDog/datadog-go/v5/statsd"
 
 	"github.com/DataDog/datadog-agent/pkg/security/events"
 	"github.com/DataDog/datadog-agent/pkg/security/rules/bundled"
@@ -51,6 +53,20 @@ import (
 
 	"github.com/stretchr/testify/assert"
 )
+
+func formatOptBool(v *bool) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.FormatBool(*v)
+}
+
+func formatOptInt(v *int) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.Itoa(*v)
+}
 
 // ActionMessage is used to send a message from an action function to its callback
 type ActionMessage int
@@ -178,7 +194,7 @@ func (tm *testModule) GetEventDiscarder(tb testing.TB, action func() error, cb o
 
 	message := make(chan ActionMessage, 1)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(tb.Context())
 	defer cancel()
 
 	tm.RegisterDiscarderPushedHandler(func(event eval.Event, field eval.Field, eventType eval.EventType) bool {
@@ -273,7 +289,7 @@ func (tm *testModule) GetSignal(tb testing.TB, action func() error, cb onRuleHan
 func (tm *testModule) getSignalFromRule(tb testing.TB, action func() error, cb func(event *model.Event, rule *rules.Rule) error, ruleID ...string) error {
 	tb.Helper()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(tb.Context())
 	defer cancel()
 
 	message := make(chan ActionMessage, 1)
@@ -337,7 +353,7 @@ func (tm *testModule) RegisterRuleEventHandler(cb onRuleHandler) {
 
 func (tm *testModule) GetCustomEventSent(tb testing.TB, action func() error, cb func(rule *rules.Rule, event *events.CustomEvent) bool, timeout time.Duration, eventType model.EventType, ruleID string) error {
 	tb.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(tb.Context())
 	defer cancel()
 
 	message := make(chan ActionMessage, 1)
@@ -381,7 +397,7 @@ func (tm *testModule) GetCustomEventSent(tb testing.TB, action func() error, cb 
 
 func (tm *testModule) GetEventSent(tb testing.TB, action func() error, cb func(rule *rules.Rule, event *model.Event) bool, timeout time.Duration, ruleID eval.RuleID) error {
 	tb.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(tb.Context())
 	defer cancel()
 
 	message := make(chan ActionMessage, 1)
@@ -471,8 +487,8 @@ func (tm *testModule) DrainProbeEvents() {
 	}
 }
 
-func (tm *testModule) GetProbeEvent(action func() error, cb func(event *model.Event) bool, timeout time.Duration, eventTypes ...model.EventType) error {
-	ctx, cancel := context.WithCancel(context.Background())
+func (tm *testModule) GetProbeEvent(ctx context.Context, action func() error, cb func(event *model.Event) bool, timeout time.Duration, eventTypes ...model.EventType) error {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	message := make(chan ActionMessage, 1)
@@ -801,6 +817,14 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		}
 	}
 
+	hasEventSamplingOverrides := opts.eventSamplingOpenRateUnlimited ||
+		opts.eventSamplingOpenEnabled != nil ||
+		opts.eventSamplingConnectEnabled != nil ||
+		opts.eventSamplingBindEnabled != nil ||
+		opts.eventSamplingBindRate != nil ||
+		opts.eventSamplingBindThreshold != nil ||
+		opts.eventSamplingDynamicEnabled != nil
+
 	buffer := new(bytes.Buffer)
 	if err := tmpl.Execute(buffer, map[string]interface{}{
 		"TestPoliciesDir":                         cfgDir,
@@ -808,7 +832,6 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		"DisableApprovers":                        opts.disableApprovers,
 		"DisableDiscarders":                       opts.disableDiscarders,
 		"EnableSecurityProfile":                   opts.enableSecurityProfile,
-		"EnableSecurityProfileV2":                 true,
 		"SecurityProfileNodeEvictionTimeout":      opts.securityProfileNodeEvictionTimeout,
 		"SecurityProfileSampleRefreshPeriod":      opts.securityProfileSampleRefreshPeriod,
 		"SecurityProfileMaxImageTags":             opts.securityProfileMaxImageTags,
@@ -822,6 +845,14 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		"ProfilingStartupDelay":                   opts.profilingStartupDelay,
 		"ProfileReportingWaitPersistence":         opts.profileReportingWaitPersistence,
 		"EventSamplingOpenRateUnlimited":          opts.eventSamplingOpenRateUnlimited,
+		"EventSamplingOpenEnabled":                formatOptBool(opts.eventSamplingOpenEnabled),
+		"EventSamplingConnectEnabled":             formatOptBool(opts.eventSamplingConnectEnabled),
+		"EventSamplingBindEnabled":                formatOptBool(opts.eventSamplingBindEnabled),
+		"EventSamplingBindRate":                   formatOptInt(opts.eventSamplingBindRate),
+		"EventSamplingBindThreshold":              formatOptInt(opts.eventSamplingBindThreshold),
+		"EventSamplingDynamicEnabled":             formatOptBool(opts.eventSamplingDynamicEnabled),
+		"HasEventSamplingOverrides":               hasEventSamplingOverrides,
+		"EventStreamBufferSize":                   opts.eventStreamBufferSize,
 		"DisableEventSampling":                    opts.disableEventSampling,
 		"ErpcDentryResolutionEnabled":             erpcDentryResolutionEnabled,
 		"MapDentryResolutionEnabled":              mapDentryResolutionEnabled,

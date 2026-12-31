@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 )
@@ -28,12 +27,10 @@ func TestExtractClusterNodeInfo(t *testing.T) {
 		{
 			name: "deprecated labels",
 			node: &corev1.Node{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "node-1",
-					Labels: map[string]string{
-						"beta.kubernetes.io/instance-type":         "c4a-standard-1",
-						"failure-domain.beta.kubernetes.io/region": "us-east1",
-					},
+				Name: "node-1",
+				Labels: map[string]string{
+					"beta.kubernetes.io/instance-type":         "c4a-standard-1",
+					"failure-domain.beta.kubernetes.io/region": "us-east1",
 				},
 				Status: corev1.NodeStatus{
 					NodeInfo: corev1.NodeSystemInfo{
@@ -77,12 +74,10 @@ func TestExtractClusterNodeInfo(t *testing.T) {
 		{
 			name: "current labels",
 			node: &corev1.Node{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "node-1",
-					Labels: map[string]string{
-						"node.kubernetes.io/instance-type": "c4a-standard-1",
-						"topology.kubernetes.io/region":    "us-east1",
-					},
+				Name: "node-1",
+				Labels: map[string]string{
+					"node.kubernetes.io/instance-type": "c4a-standard-1",
+					"topology.kubernetes.io/region":    "us-east1",
 				},
 				Status: corev1.NodeStatus{
 					NodeInfo: corev1.NodeSystemInfo{

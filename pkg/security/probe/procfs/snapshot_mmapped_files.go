@@ -93,9 +93,9 @@ func statFileFields(dirfd int, p string, flags int) model.FileFields {
 		MTime:  uint64(time.Unix(fileStats.Mtime.Sec, int64(fileStats.Mtime.Nsec)).UnixNano()),
 		Device: kernelDevice(fileStats.Dev_major, fileStats.Dev_minor),
 		NLink:  fileStats.Nlink,
-	}
-	fileFields.Inode = fileStats.Ino
-	fileFields.MountID = uint32(fileStats.Mnt_id)
+
+		Inode:   fileStats.Ino,
+		MountID: uint32(fileStats.Mnt_id)}
 
 	return fileFields
 }

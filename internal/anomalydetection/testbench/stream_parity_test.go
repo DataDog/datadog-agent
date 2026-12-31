@@ -172,7 +172,7 @@ func writeParityLogParquet(t *testing.T, path string) {
 	tagsBuilder := builder.Field(5).(*array.ListBuilder)
 	tagValueBuilder := tagsBuilder.ValueBuilder().(*array.StringBuilder)
 
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		runIDBuilder.Append("run")
 		timeBuilder.Append(int64(1_000_000 + i*1_000))
 		contentBuilder.Append([]byte("request failed while connecting to database"))
@@ -213,7 +213,7 @@ func writeParityMetricParquet(t *testing.T, path string) {
 	tagValueBuilder := tagsBuilder.ValueBuilder().(*array.StringBuilder)
 	droppedBuilder := builder.Field(5).(*array.BooleanBuilder)
 
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		runIDBuilder.Append("run")
 		timeBuilder.Append(int64(1_000_000 + i*1_000))
 		metricNameBuilder.Append("system.cpu.user")

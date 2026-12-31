@@ -287,7 +287,7 @@ func TestParseNvidiaXidBoundsRawMessage(t *testing.T) {
 }
 
 func uint64Pointer(value uint64) *uint64 {
-	return &value
+	return new(value)
 }
 
 func TestCreateDriverEventReportsResolutionError(t *testing.T) {

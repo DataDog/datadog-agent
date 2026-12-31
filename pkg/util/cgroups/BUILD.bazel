@@ -37,11 +37,9 @@ go_library(
     deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/util/log",
-            "//pkg/util/pointer",
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/util/log",
-            "//pkg/util/pointer",
         ],
         "//conditions:default": [],
     }),
@@ -72,13 +70,11 @@ dd_agent_go_test(
     target_compatible_with = ["@platforms//os:linux"],
     deps = select({
         "@rules_go//go/platform:android": [
-            "//pkg/util/pointer",
             "@com_github_google_go_cmp//cmp",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:linux": [
-            "//pkg/util/pointer",
             "@com_github_google_go_cmp//cmp",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",

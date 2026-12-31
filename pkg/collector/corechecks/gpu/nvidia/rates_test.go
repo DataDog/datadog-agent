@@ -18,12 +18,12 @@ import (
 
 func TestBuildRateKeySortsTags(t *testing.T) {
 	metricA := &Metric{
-		baseSample: baseSample{tags: []string{"b:2", "a:1"}},
-		Name:       "metric.name",
+		tags: []string{"b:2", "a:1"},
+		Name: "metric.name",
 	}
 	metricB := &Metric{
-		baseSample: baseSample{tags: []string{"a:1", "b:2"}},
-		Name:       "metric.name",
+		tags: []string{"a:1", "b:2"},
+		Name: "metric.name",
 	}
 
 	require.Equal(t, buildRateKey(metricA, "gpu-1"), buildRateKey(metricB, "gpu-1"))
@@ -32,17 +32,17 @@ func TestBuildRateKeySortsTags(t *testing.T) {
 
 func TestBuildRateKeySortsAssociatedWorkloads(t *testing.T) {
 	metricA := &Metric{
-		baseSample: baseSample{associatedWorkloads: []workloadmeta.EntityID{
+		associatedWorkloads: []workloadmeta.EntityID{
 			{Kind: workloadmeta.KindContainer, ID: "container-1"},
 			{Kind: workloadmeta.KindProcess, ID: "123"},
-		}},
+		},
 		Name: "metric.name",
 	}
 	metricB := &Metric{
-		baseSample: baseSample{associatedWorkloads: []workloadmeta.EntityID{
+		associatedWorkloads: []workloadmeta.EntityID{
 			{Kind: workloadmeta.KindProcess, ID: "123"},
 			{Kind: workloadmeta.KindContainer, ID: "container-1"},
-		}},
+		},
 		Name: "metric.name",
 	}
 
@@ -57,7 +57,7 @@ func TestRateCalculatorNoRateCalculationLeavesMetricUntouched(t *testing.T) {
 	calculator := NewRateCalculator()
 	now := time.Unix(100, 0)
 	metric := &Metric{
-		baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+		tags:                []string{"gpu_uuid:abc"},
 		Name:                "test.metric",
 		Value:               42,
 		RateCalculationMode: NoRateCalculation,
@@ -78,13 +78,13 @@ func TestRateCalculatorAbsoluteDelta(t *testing.T) {
 	t2 := time.Unix(105, 0)
 
 	first := &Metric{
-		baseSample:          baseSample{tags: key},
+		tags:                key,
 		Name:                "errors.total",
 		Value:               10,
 		RateCalculationMode: AbsoluteDeltaRateCalculation,
 	}
 	second := &Metric{
-		baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+		tags:                []string{"gpu_uuid:abc"},
 		Name:                "errors.total",
 		Value:               16,
 		RateCalculationMode: AbsoluteDeltaRateCalculation,
@@ -105,13 +105,13 @@ func TestRateCalculatorPerSecond(t *testing.T) {
 	t2 := time.Unix(104, 0)
 
 	first := &Metric{
-		baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+		tags:                []string{"gpu_uuid:abc"},
 		Name:                "bytes.transferred",
 		Value:               20,
 		RateCalculationMode: PerSecondRateCalculation,
 	}
 	second := &Metric{
-		baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+		tags:                []string{"gpu_uuid:abc"},
 		Name:                "bytes.transferred",
 		Value:               36,
 		RateCalculationMode: PerSecondRateCalculation,
@@ -133,19 +133,19 @@ func TestRateCalculatorPerSecondNonPositiveTimeDiff(t *testing.T) {
 	t3 := time.Unix(99, 0)
 
 	first := &Metric{
-		baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+		tags:                []string{"gpu_uuid:abc"},
 		Name:                "bytes.transferred",
 		Value:               20,
 		RateCalculationMode: PerSecondRateCalculation,
 	}
 	sameTimestamp := &Metric{
-		baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+		tags:                []string{"gpu_uuid:abc"},
 		Name:                "bytes.transferred",
 		Value:               30,
 		RateCalculationMode: PerSecondRateCalculation,
 	}
 	earlierTimestamp := &Metric{
-		baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+		tags:                []string{"gpu_uuid:abc"},
 		Name:                "bytes.transferred",
 		Value:               40,
 		RateCalculationMode: PerSecondRateCalculation,
@@ -168,26 +168,26 @@ func TestRateCalculatorNegativeDeltaIsClampedToZero(t *testing.T) {
 	t2 := time.Unix(104, 0)
 
 	firstAbsolute := &Metric{
-		baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+		tags:                []string{"gpu_uuid:abc"},
 		Name:                "errors.total",
 		Value:               20,
 		RateCalculationMode: AbsoluteDeltaRateCalculation,
 	}
 	secondAbsolute := &Metric{
-		baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+		tags:                []string{"gpu_uuid:abc"},
 		Name:                "errors.total",
 		Value:               15,
 		RateCalculationMode: AbsoluteDeltaRateCalculation,
 	}
 
 	firstPerSecond := &Metric{
-		baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+		tags:                []string{"gpu_uuid:abc"},
 		Name:                "bytes.transferred",
 		Value:               40,
 		RateCalculationMode: PerSecondRateCalculation,
 	}
 	secondPerSecond := &Metric{
-		baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+		tags:                []string{"gpu_uuid:abc"},
 		Name:                "bytes.transferred",
 		Value:               30,
 		RateCalculationMode: PerSecondRateCalculation,
@@ -209,19 +209,19 @@ func TestRateCalculatorDifferentRateKeysDoNotConflict(t *testing.T) {
 
 	firstBatch := []Sample{
 		&Metric{
-			baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+			tags:                []string{"gpu_uuid:abc"},
 			Name:                "metric.one",
 			Value:               10,
 			RateCalculationMode: AbsoluteDeltaRateCalculation,
 		},
 		&Metric{
-			baseSample:          baseSample{tags: []string{"gpu_uuid:def"}},
+			tags:                []string{"gpu_uuid:def"},
 			Name:                "metric.one",
 			Value:               50,
 			RateCalculationMode: AbsoluteDeltaRateCalculation,
 		},
 		&Metric{
-			baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+			tags:                []string{"gpu_uuid:abc"},
 			Name:                "metric.two",
 			Value:               100,
 			RateCalculationMode: AbsoluteDeltaRateCalculation,
@@ -230,19 +230,19 @@ func TestRateCalculatorDifferentRateKeysDoNotConflict(t *testing.T) {
 
 	secondBatch := []Sample{
 		&Metric{
-			baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+			tags:                []string{"gpu_uuid:abc"},
 			Name:                "metric.one",
 			Value:               15,
 			RateCalculationMode: AbsoluteDeltaRateCalculation,
 		},
 		&Metric{
-			baseSample:          baseSample{tags: []string{"gpu_uuid:def"}},
+			tags:                []string{"gpu_uuid:def"},
 			Name:                "metric.one",
 			Value:               58,
 			RateCalculationMode: AbsoluteDeltaRateCalculation,
 		},
 		&Metric{
-			baseSample:          baseSample{tags: []string{"gpu_uuid:abc"}},
+			tags:                []string{"gpu_uuid:abc"},
 			Name:                "metric.two",
 			Value:               130,
 			RateCalculationMode: AbsoluteDeltaRateCalculation,
@@ -266,13 +266,13 @@ func TestRateCalculatorDifferentGPUUUIDsUseIndependentRateKeys(t *testing.T) {
 	t2 := time.Unix(104, 0)
 
 	gpu1First := &Metric{
-		baseSample:          baseSample{tags: []string{"process:1234"}},
+		tags:                []string{"process:1234"},
 		Name:                "bytes.transferred",
 		Value:               10,
 		RateCalculationMode: AbsoluteDeltaRateCalculation,
 	}
 	gpu2First := &Metric{
-		baseSample:          baseSample{tags: []string{"process:1234"}},
+		tags:                []string{"process:1234"},
 		Name:                "bytes.transferred",
 		Value:               100,
 		RateCalculationMode: AbsoluteDeltaRateCalculation,
@@ -282,13 +282,13 @@ func TestRateCalculatorDifferentGPUUUIDsUseIndependentRateKeys(t *testing.T) {
 	gpu2FirstResult := calculator.ProcessSamples([]Sample{gpu2First}, t1, "gpu-2")
 
 	gpu1Second := &Metric{
-		baseSample:          baseSample{tags: []string{"process:1234"}},
+		tags:                []string{"process:1234"},
 		Name:                "bytes.transferred",
 		Value:               15,
 		RateCalculationMode: AbsoluteDeltaRateCalculation,
 	}
 	gpu2Second := &Metric{
-		baseSample:          baseSample{tags: []string{"process:1234"}},
+		tags:                []string{"process:1234"},
 		Name:                "bytes.transferred",
 		Value:               130,
 		RateCalculationMode: AbsoluteDeltaRateCalculation,
@@ -313,13 +313,13 @@ func TestRateCalculatorDifferentAssociatedWorkloadsUseIndependentRateKeys(t *tes
 	t2 := time.Unix(104, 0)
 
 	process123First := &Metric{
-		baseSample:          baseSample{associatedWorkloads: []workloadmeta.EntityID{{Kind: workloadmeta.KindProcess, ID: "123"}}},
+		associatedWorkloads: []workloadmeta.EntityID{{Kind: workloadmeta.KindProcess, ID: "123"}},
 		Name:                "process.core.usage",
 		Value:               10,
 		RateCalculationMode: AbsoluteDeltaRateCalculation,
 	}
 	process456First := &Metric{
-		baseSample:          baseSample{associatedWorkloads: []workloadmeta.EntityID{{Kind: workloadmeta.KindProcess, ID: "456"}}},
+		associatedWorkloads: []workloadmeta.EntityID{{Kind: workloadmeta.KindProcess, ID: "456"}},
 		Name:                "process.core.usage",
 		Value:               100,
 		RateCalculationMode: AbsoluteDeltaRateCalculation,
@@ -329,13 +329,13 @@ func TestRateCalculatorDifferentAssociatedWorkloadsUseIndependentRateKeys(t *tes
 	require.Empty(t, firstResult)
 
 	process123Second := &Metric{
-		baseSample:          baseSample{associatedWorkloads: []workloadmeta.EntityID{{Kind: workloadmeta.KindProcess, ID: "123"}}},
+		associatedWorkloads: []workloadmeta.EntityID{{Kind: workloadmeta.KindProcess, ID: "123"}},
 		Name:                "process.core.usage",
 		Value:               15,
 		RateCalculationMode: AbsoluteDeltaRateCalculation,
 	}
 	process456Second := &Metric{
-		baseSample:          baseSample{associatedWorkloads: []workloadmeta.EntityID{{Kind: workloadmeta.KindProcess, ID: "456"}}},
+		associatedWorkloads: []workloadmeta.EntityID{{Kind: workloadmeta.KindProcess, ID: "456"}},
 		Name:                "process.core.usage",
 		Value:               130,
 		RateCalculationMode: AbsoluteDeltaRateCalculation,

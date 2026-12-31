@@ -22,17 +22,15 @@ func TestWindowsRemoteConfigSuite(t *testing.T) {
 	t.Parallel()
 
 	e2e.Run(t, &windowsRemoteConfigTestSuite{
-		remoteConfigTestSuite: remoteConfigTestSuite{
-			platform:        remoteConfigPlatformWindows,
-			scheduledConfig: crossPlatformScheduledNetworkPathRCConfig,
-			expectedPaths: []remoteConfigPathExpectation{
-				{
-					hostname:         "api.datadoghq.eu",
-					protocol:         "TCP",
-					port:             443,
-					configSubstrings: []string{"hostname: api.datadoghq.eu", "protocol: TCP", "port: 443", "test_config_id: aaa-bbb-ccc", "test_config_name: E2E network paths"},
-					tags:             []string{"team:netpath", "env:e2e", "service:api"},
-				},
+		platform:        remoteConfigPlatformWindows,
+		scheduledConfig: crossPlatformScheduledNetworkPathRCConfig,
+		expectedPaths: []remoteConfigPathExpectation{
+			{
+				hostname:         "api.datadoghq.eu",
+				protocol:         "TCP",
+				port:             443,
+				configSubstrings: []string{"hostname: api.datadoghq.eu", "protocol: TCP", "port: 443", "test_config_id: aaa-bbb-ccc", "test_config_name: E2E network paths"},
+				tags:             []string{"team:netpath", "env:e2e", "service:api"},
 			},
 		},
 	}, e2e.WithProvisioner(awshost.Provisioner(

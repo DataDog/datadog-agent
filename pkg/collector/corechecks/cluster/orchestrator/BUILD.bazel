@@ -103,6 +103,7 @@ dd_agent_go_test(
         "//pkg/collector/corechecks/cluster/orchestrator/collectors/sources",
         "//pkg/collector/corechecks/cluster/orchestrator/discovery",
         "//pkg/collector/corechecks/cluster/orchestrator/processors",
+        "//pkg/collector/corechecks/cluster/orchestrator/processorstest",
         "//pkg/collector/corechecks/cluster/orchestrator/registry",
         "//pkg/collector/corechecks/cluster/orchestrator/util",
         "//pkg/collector/corechecks/cluster/orchestrator/watcher",

@@ -169,14 +169,12 @@ func (b *SketchBuffer) SketchSeriesBetween(from, to time.Time) metrics.SketchSer
 			continue
 		}
 		series = append(series, &metrics.SketchSeries{
-			DistributionMetadata: metrics.DistributionMetadata{
-				Name:     ctx.name,
-				Tags:     tagset.CompositeTagsFromSlice(append([]string(nil), ctx.tags...)),
-				Host:     ctx.host,
-				Interval: ctx.interval,
-				NoIndex:  ctx.noIndex,
-				Source:   ctx.metricSource,
-			},
+			Name:     ctx.name,
+			Tags:     tagset.CompositeTagsFromSlice(append([]string(nil), ctx.tags...)),
+			Host:     ctx.host,
+			Interval: ctx.interval,
+			NoIndex:  ctx.noIndex,
+			Source:   ctx.metricSource,
 			Points: []metrics.SketchPoint{{
 				Ts:     rec.timestampUnixMicro / 1e6,
 				Sketch: cloneSketchData(rec.sketch),

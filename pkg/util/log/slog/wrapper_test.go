@@ -229,7 +229,7 @@ func TestWrapperErrorLogLevels(t *testing.T) {
 	}
 }
 
-func TestWrapperSetAdditionalStackDepth(t *testing.T) {
+func TestWrapperPerLevelCaller(t *testing.T) {
 	handler := newMockHandler()
 	wrapper := NewWrapper(handler)
 
@@ -238,38 +238,47 @@ func TestWrapperSetAdditionalStackDepth(t *testing.T) {
 		wrapper.Info("test message")
 	}
 
-	// Log without extra stack depth - should capture the anonymous function (func1) as the caller
 	logHelper()
 	require.Equal(t, 1, len(handler.records), handler.records)
-	record1 := handler.lastRecord()
-	frame1, _ := runtime.CallersFrames([]uintptr{record1.PC}).Next()
-	assert.Contains(t, frame1.Function, "TestWrapperSetAdditionalStackDepth.func1")
+	record := handler.lastRecord()
+	frame, _ := runtime.CallersFrames([]uintptr{record.PC}).Next()
+	assert.Contains(t, frame.Function, "TestWrapperPerLevelCaller.func1")
+}
+
+func TestWrapperLog(t *testing.T) {
+	handler := newMockHandler()
+	wrapper := NewWrapper(handler)
+
+	// Helper function that logs a message
+	logHelper := func(extraDepth int) {
+		wrapper.Log(types.InfoLvl, extraDepth, "test message")
+	}
+
+	// extraDepth 0: the helper function calling Log is the reported caller
+	logHelper(0)
+	require.Equal(t, 1, len(handler.records), handler.records)
+	record := handler.lastRecord()
+	assert.Equal(t, "test message", record.Message)
+	frame, _ := runtime.CallersFrames([]uintptr{record.PC}).Next()
+	assert.Contains(t, frame.Function, "TestWrapperLog.func1")
 
 	// Reset records
 	handler.reset()
 
-	// Set additional stack depth to skip one more frame (the helper function)
-	err := wrapper.SetAdditionalStackDepth(1)
-	require.NoError(t, err)
-
-	// Log again with extra stack depth - should now capture TestWrapperSetAdditionalStackDepth as the caller
-	logHelper()
+	// extraDepth 1: skip the helper function, the test is the reported caller
+	logHelper(1)
 	require.Equal(t, 1, len(handler.records), handler.records)
-	record2 := handler.lastRecord()
-	frame2, _ := runtime.CallersFrames([]uintptr{record2.PC}).Next()
-	assert.True(t, strings.HasSuffix(frame2.Function, "TestWrapperSetAdditionalStackDepth"), frame2.Function)
+	record = handler.lastRecord()
+	frame, _ = runtime.CallersFrames([]uintptr{record.PC}).Next()
+	assert.True(t, strings.HasSuffix(frame.Function, "TestWrapperLog"), frame.Function)
 }
 
-func TestWrapperSetContext(t *testing.T) {
+func TestWrapperLogContext(t *testing.T) {
 	handler := newMockHandler()
 	wrapper := NewWrapper(handler)
 
-	// Test setting context
-	context := []interface{}{"key1", "value1", "key2", 42}
-	wrapper.SetContext(context)
+	wrapper.Log(types.TraceLvl, 0, "test message", "key1", "value1", "key2", 42)
 
-	// Test that context is added to log record
-	wrapper.Info("test")
 	record := handler.lastRecord()
 	attrs := getAttrs(record)
 	require.Equal(t, 2, len(attrs))
@@ -278,6 +287,79 @@ func TestWrapperSetContext(t *testing.T) {
 	assert.Equal(t, "key2", attrs[1].Key)
 	assert.Equal(t, int64(42), attrs[1].Value.Int64())
 
+	// values must not be rendered while logging, only if the handler needs them
+	expensiveValue := &trackedStringer{StringFunc: func() string {
+		t.Fatal("String() should not be called when logging")
+		return ""
+	}}
+	handler.reset()
+	wrapper.Log(types.TraceLvl, 0, "test message", "expensive_key", expensiveValue)
+	assert.Equal(t, 1, len(handler.records), handler.records)
+
+	// non-string keys are skipped, an odd number of elements yields no attributes
+	handler.reset()
+	wrapper.Log(types.TraceLvl, 0, "test message", 123, "value1", "key2", "value2")
+	attrs = getAttrs(handler.lastRecord())
+	require.Equal(t, 1, len(attrs))
+	assert.Equal(t, "key2", attrs[0].Key)
+	assert.Equal(t, "value2", attrs[0].Value.String())
+
+	handler.reset()
+	wrapper.Log(types.TraceLvl, 0, "test message", "dangling_key")
+	assert.Empty(t, getAttrs(handler.lastRecord()))
+
+	handler.reset()
+	wrapper.Log(types.TraceLvl, 0, "test message")
+	assert.Empty(t, getAttrs(handler.lastRecord()))
+}
+
+func TestWrapperLogf(t *testing.T) {
+	handler := newMockHandler()
+	wrapper := NewWrapper(handler)
+
+	logHelper := func(extraDepth int) {
+		wrapper.Logf(types.InfoLvl, extraDepth, "test %s", "message")
+	}
+
+	logHelper(0)
+	require.Equal(t, 1, len(handler.records), handler.records)
+	record := handler.lastRecord()
+	assert.Equal(t, "test message", record.Message)
+	frame, _ := runtime.CallersFrames([]uintptr{record.PC}).Next()
+	assert.Contains(t, frame.Function, "TestWrapperLogf.func1")
+
+	handler.reset()
+
+	logHelper(1)
+	require.Equal(t, 1, len(handler.records), handler.records)
+	record = handler.lastRecord()
+	frame, _ = runtime.CallersFrames([]uintptr{record.PC}).Next()
+	assert.True(t, strings.HasSuffix(frame.Function, "TestWrapperLogf"), frame.Function)
+
+	// the message is only rendered when the level is enabled
+	handler.enabled = false
+	handler.reset()
+	stringerCalled := false
+	wrapper.Logf(types.TraceLvl, 0, "%s", &trackedStringer{StringFunc: func() string {
+		stringerCalled = true
+		return "formatted message"
+	}})
+	assert.False(t, stringerCalled, "String() should not be called when the level is disabled")
+	assert.Equal(t, 0, len(handler.records), handler.records)
+}
+
+func TestWrapperLogAfterClose(t *testing.T) {
+	handler := newMockHandler()
+	wrapper := NewWrapper(handler)
+
+	wrapper.Close()
+
+	wrapper.Log(types.TraceLvl, 0, "trace message")
+	wrapper.Log(types.ErrorLvl, 0, "error message")
+	wrapper.Logf(types.TraceLvl, 0, "trace message %s", "formatted")
+	wrapper.Logf(types.ErrorLvl, 0, "error message %s", "formatted")
+
+	assert.Empty(t, handler.records, "handler should not be called after wrapper is closed")
 }
 
 func getAttrs(record slog.Record) []slog.Attr {
@@ -287,48 +369,6 @@ func getAttrs(record slog.Record) []slog.Attr {
 		return true
 	})
 	return attrs
-}
-
-func TestWrapperSetContextNil(t *testing.T) {
-	handler := newMockHandler()
-	wrapper := NewWrapper(handler)
-
-	// Set context first
-	context := []interface{}{"key", "value"}
-	wrapper.SetContext(context)
-
-	// Log and verify context is present
-	wrapper.Info("test with context")
-	attrs1 := getAttrs(handler.lastRecord())
-	require.Equal(t, 1, len(attrs1))
-	assert.Equal(t, "key", attrs1[0].Key)
-	assert.Equal(t, "value", attrs1[0].Value.String())
-
-	// Clear context
-	handler.reset()
-	wrapper.SetContext(nil)
-
-	// Log and verify no context attributes are present
-	wrapper.Info("test without context")
-	record2 := handler.lastRecord()
-	attrs2 := getAttrs(record2)
-	assert.Empty(t, attrs2)
-}
-
-func TestWrapperSetContextSkipsNonStringKeys(t *testing.T) {
-	handler := newMockHandler()
-	wrapper := NewWrapper(handler)
-
-	// Context with non-string keys should be skipped
-	context := []interface{}{123, "value1", "key2", "value2"}
-	wrapper.SetContext(context)
-
-	wrapper.Info("test with context")
-	record := handler.lastRecord()
-	attrs := getAttrs(record)
-	require.Equal(t, 1, len(attrs))
-	assert.Equal(t, "key2", attrs[0].Key)
-	assert.Equal(t, "value2", attrs[0].Value.String())
 }
 
 func TestRenderArgs(t *testing.T) {
@@ -398,7 +438,7 @@ func TestTracefDoesNotBuildMessageWhenDisabled(t *testing.T) {
 	wrapper := NewWrapper(handler)
 
 	// Test that the fmt.Sprintf formatting is not called when level is disabled
-	// We do this by using handleLazy directly with a custom stringer
+	// We do this by using a custom stringer in the format parameters
 	formatCalled := false
 	msg := &trackedStringer{
 		StringFunc: func() string {
@@ -407,7 +447,7 @@ func TestTracefDoesNotBuildMessageWhenDisabled(t *testing.T) {
 		},
 	}
 
-	// Call handleLazy directly with our tracked stringer
+	// Log with our tracked stringer
 	wrapper.Tracef("%s", msg)
 
 	// Verify String() was NOT called because the level was disabled
@@ -441,27 +481,6 @@ type trackedStringer struct {
 
 func (t *trackedStringer) String() string {
 	return t.StringFunc()
-}
-
-func TestContextValuesNotRendered(t *testing.T) {
-	handler := newMockHandler()
-	wrapper := NewWrapper(handler)
-
-	// Create a context value with a tracked stringer to detect if it's evaluated
-	stringerCalled := false
-	expensiveValue := &trackedStringer{
-		StringFunc: func() string {
-			stringerCalled = true
-			return "expensive computation result"
-		},
-	}
-
-	// Set context with the expensive stringer value
-	wrapper.SetContext([]interface{}{"expensive_key", expensiveValue})
-	assert.False(t, stringerCalled, "String() should not be called during SetContext")
-
-	wrapper.Trace("test message")
-	assert.False(t, stringerCalled, "String() should not be called by the wrapper itself")
 }
 
 func TestLoggingToClosedWrapperDoesNotCallHandler(t *testing.T) {

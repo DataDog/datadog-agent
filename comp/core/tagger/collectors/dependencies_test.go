@@ -52,8 +52,8 @@ func TestTrackingStoreRecordsLookupsOnlyWhileTracking(t *testing.T) {
 	s := &trackingStore{Component: newDependencyTestStore(t)}
 	named := newKueuePod("pod-a", "ctr-a", "job")
 	managed := &workloadmeta.KubernetesPod{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "uid-b"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "pod-b", Namespace: "default", Labels: map[string]string{kubernetes.KueueManagedLabelKey: "true"}},
+		Kind: workloadmeta.KindKubernetesPod, ID: "uid-b",
+		Name: "pod-b", Namespace: "default", Labels: map[string]string{kubernetes.KueueManagedLabelKey: "true"},
 	}
 
 	_, _ = s.GetKubernetesKueueWorkloadForPod(named)
@@ -143,8 +143,8 @@ func TestKueueWorkloadClaimMovingRetagsBothPods(t *testing.T) {
 	h := newDependencyTestHarness(t)
 	newManagedPod := func(uid string) *workloadmeta.KubernetesPod {
 		return &workloadmeta.KubernetesPod{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: uid},
-			EntityMeta: workloadmeta.EntityMeta{Name: uid, Namespace: "default", Labels: map[string]string{kubernetes.KueueManagedLabelKey: "true"}},
+			Kind: workloadmeta.KindKubernetesPod, ID: uid,
+			Name: uid, Namespace: "default", Labels: map[string]string{kubernetes.KueueManagedLabelKey: "true"},
 		}
 	}
 	claiming := func(uid string) *workloadmeta.KubernetesKueueWorkload {
@@ -232,16 +232,14 @@ func TestReaderTaggedFromPreRemovalEventIsRetaggedFromIt(t *testing.T) {
 	podID := workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-a"}
 	// The PodGroup annotation only comes from the kubelet.
 	fromKubelet := &workloadmeta.KubernetesPod{
-		EntityID: podID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "pod-a",
-			Namespace:   "default",
-			Annotations: map[string]string{kubernetes.KAIPodGroupAnnotationKey: "pg"},
-		},
+		EntityID:    podID,
+		Name:        "pod-a",
+		Namespace:   "default",
+		Annotations: map[string]string{kubernetes.KAIPodGroupAnnotationKey: "pg"},
 	}
 	fromCluster := &workloadmeta.KubernetesPod{
-		EntityID:   podID,
-		EntityMeta: workloadmeta.EntityMeta{Name: "pod-a", Namespace: "default"},
+		EntityID: podID,
+		Name:     "pod-a", Namespace: "default",
 	}
 	h.store.Notify([]workloadmeta.CollectorEvent{
 		{Type: workloadmeta.EventTypeSet, Source: workloadmeta.SourceNodeOrchestrator, Entity: fromKubelet},
@@ -277,17 +275,15 @@ func TestPodTaggedFromPreRemovalEventIsRetaggedFromItLater(t *testing.T) {
 	podID := workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-a"}
 	// The PodGroup annotation and the owner only come from the kubelet.
 	fromKubelet := &workloadmeta.KubernetesPod{
-		EntityID: podID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "pod-a",
-			Namespace:   "default",
-			Annotations: map[string]string{kubernetes.KAIPodGroupAnnotationKey: "pg"},
-		},
-		Owners: []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.DeploymentKind, Name: "web"}},
+		EntityID:    podID,
+		Name:        "pod-a",
+		Namespace:   "default",
+		Annotations: map[string]string{kubernetes.KAIPodGroupAnnotationKey: "pg"},
+		Owners:      []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.DeploymentKind, Name: "web"}},
 	}
 	fromCluster := &workloadmeta.KubernetesPod{
-		EntityID:   podID,
-		EntityMeta: workloadmeta.EntityMeta{Name: "pod-a", Namespace: "default"},
+		EntityID: podID,
+		Name:     "pod-a", Namespace: "default",
 	}
 	h.store.Notify([]workloadmeta.CollectorEvent{
 		{Type: workloadmeta.EventTypeSet, Source: workloadmeta.SourceNodeOrchestrator, Entity: fromKubelet},
@@ -322,8 +318,8 @@ func TestPodTaggedFromPreRemovalEventIsRetaggedFromItLater(t *testing.T) {
 func TestContainerMissingOnAutoscalerRetagRetagsThePodOnArrival(t *testing.T) {
 	h := newDependencyTestHarness(t)
 	pod := &workloadmeta.KubernetesPod{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-a"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "pod-a", Namespace: "default"},
+		Kind: workloadmeta.KindKubernetesPod, ID: "pod-a",
+		Name: "pod-a", Namespace: "default",
 		Owners:     []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.DeploymentKind, Name: "web"}},
 		Containers: []workloadmeta.OrchestratorContainer{{ID: "ctr-a", Name: "ctr-a"}},
 	}
@@ -353,17 +349,15 @@ func TestContainerArrivalKeepsPreRemovalPodTags(t *testing.T) {
 	podID := workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-a"}
 	// The PodGroup annotation only comes from the kubelet.
 	fromKubelet := &workloadmeta.KubernetesPod{
-		EntityID: podID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "pod-a",
-			Namespace:   "default",
-			Annotations: map[string]string{kubernetes.KAIPodGroupAnnotationKey: "pg"},
-		},
-		Containers: []workloadmeta.OrchestratorContainer{{ID: "ctr-a", Name: "ctr-a"}},
+		EntityID:    podID,
+		Name:        "pod-a",
+		Namespace:   "default",
+		Annotations: map[string]string{kubernetes.KAIPodGroupAnnotationKey: "pg"},
+		Containers:  []workloadmeta.OrchestratorContainer{{ID: "ctr-a", Name: "ctr-a"}},
 	}
 	fromCluster := &workloadmeta.KubernetesPod{
-		EntityID:   podID,
-		EntityMeta: workloadmeta.EntityMeta{Name: "pod-a", Namespace: "default"},
+		EntityID: podID,
+		Name:     "pod-a", Namespace: "default",
 		Containers: []workloadmeta.OrchestratorContainer{{ID: "ctr-a", Name: "ctr-a"}},
 	}
 	h.store.Notify([]workloadmeta.CollectorEvent{
@@ -423,8 +417,8 @@ func TestDependencyRetagKeepsChildrenAfterPartialUnset(t *testing.T) {
 	// The containers and the Workload annotation only come from the kubelet.
 	fromKubelet := newKueuePod("pod-a", "ctr-a", "job-a")
 	fromCluster := &workloadmeta.KubernetesPod{
-		EntityID:   podID,
-		EntityMeta: workloadmeta.EntityMeta{Name: "pod-a", Namespace: "default"},
+		EntityID: podID,
+		Name:     "pod-a", Namespace: "default",
 	}
 	h.add(newContainer("ctr-a"), newKueueWorkload("job-a", "a100"))
 	h.store.Notify([]workloadmeta.CollectorEvent{
@@ -541,29 +535,25 @@ func kueueWorkloadTaggerID(name string) types.EntityID {
 
 func newContainer(id string) *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
+		Kind: workloadmeta.KindContainer, ID: id,
 	}
 }
 
 func newKueuePod(uid, containerID, workloadName string) *workloadmeta.KubernetesPod {
 	return &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: uid},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        uid,
-			Namespace:   "default",
-			Annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: workloadName},
-		},
-		Containers: []workloadmeta.OrchestratorContainer{{ID: containerID, Name: "main"}},
+		Kind: workloadmeta.KindKubernetesPod, ID: uid,
+		Name:        uid,
+		Namespace:   "default",
+		Annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: workloadName},
+		Containers:  []workloadmeta.OrchestratorContainer{{ID: containerID, Name: "main"}},
 	}
 }
 
 func newKueueWorkload(name, flavor string) *workloadmeta.KubernetesKueueWorkload {
 	return &workloadmeta.KubernetesKueueWorkload{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueWorkload,
-			ID:   workloadmeta.GenerateKueueWorkloadEntityID("default", name),
-		},
-		EntityMeta: workloadmeta.EntityMeta{Name: name, Namespace: "default", UID: name + "-uid"},
+		Kind: workloadmeta.KindKubernetesKueueWorkload,
+		ID:   workloadmeta.GenerateKueueWorkloadEntityID("default", name),
+		Name: name, Namespace: "default", UID: name + "-uid",
 		PodSetAssignments: []workloadmeta.KueuePodSetAssignment{
 			{Name: "main", Flavors: map[string]string{"nvidia.com/gpu": flavor}},
 		},
@@ -572,23 +562,19 @@ func newKueueWorkload(name, flavor string) *workloadmeta.KubernetesKueueWorkload
 
 func newKueueResourceFlavor(name, gpuFamily string) *workloadmeta.KubernetesKueueResourceFlavor {
 	return &workloadmeta.KubernetesKueueResourceFlavor{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
-			ID:   workloadmeta.GenerateKueueResourceFlavorEntityID(name),
-		},
-		EntityMeta:         workloadmeta.EntityMeta{Name: name},
+		Kind:               workloadmeta.KindKubernetesKueueResourceFlavor,
+		ID:                 workloadmeta.GenerateKueueResourceFlavorEntityID(name),
+		Name:               name,
 		NodeAffinityLabels: map[string]string{"nvidia.com/gpu.family": gpuFamily},
 	}
 }
 
 func newKAIPodGroup(name, queue string) *workloadmeta.KubernetesKAIPodGroup {
 	return &workloadmeta.KubernetesKAIPodGroup{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKAIPodGroup,
-			ID:   workloadmeta.GenerateKAIPodGroupEntityID("default", name),
-		},
-		EntityMeta: workloadmeta.EntityMeta{Name: name, Namespace: "default"},
-		QueueName:  queue,
+		Kind: workloadmeta.KindKubernetesKAIPodGroup,
+		ID:   workloadmeta.GenerateKAIPodGroupEntityID("default", name),
+		Name: name, Namespace: "default",
+		QueueName: queue,
 	}
 }
 

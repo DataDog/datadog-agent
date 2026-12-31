@@ -47,8 +47,8 @@ func NewInstallParams(msiInstallParams ...InstallAgentOption) []string {
 func (p *InstallAgentParams) ToArgs() []string {
 	var args []string
 	typeOfMSIInstallAgentParams := reflect.TypeOf(*p)
-	for fieldIndex := 0; fieldIndex < typeOfMSIInstallAgentParams.NumField(); fieldIndex++ {
-		field := typeOfMSIInstallAgentParams.Field(fieldIndex)
+	for field := range typeOfMSIInstallAgentParams.Fields() {
+		field := field
 		installerArg := field.Tag.Get("installer_arg")
 		if installerArg != "" {
 			installerArgValue := reflect.ValueOf(*p).FieldByName(field.Name).String()

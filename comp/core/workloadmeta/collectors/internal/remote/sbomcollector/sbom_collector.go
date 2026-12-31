@@ -341,10 +341,8 @@ func workloadmetaEventFromSBOMEventSet(store workloadmeta.Component, event *sbom
 	return workloadmeta.Event{
 		Type: workloadmeta.EventTypeSet,
 		Entity: &workloadmeta.ContainerImageMetadata{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainerImageMetadata,
-				ID:   existingImage.EntityID.ID,
-			},
+			Kind: workloadmeta.KindContainerImageMetadata,
+			ID:   existingImage.EntityID.ID,
 			SBOM: finalCompressedSBOM,
 		},
 	}, nil

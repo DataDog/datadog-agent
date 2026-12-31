@@ -444,111 +444,110 @@ func TestMetricSampleTypeConversion(t *testing.T) {
 }
 
 func TestUpdateTagFilterList(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		require := require.New(t)
+	// The process-wide health catalog can be running outside this test.
+	// Keep its component channels outside synctest bubbles too.
+	require := require.New(t)
 
-		mockConfig := configmock.New(t)
-		mockConfig.SetInTest("metric_tag_filterlist_adp_only", false)
-		opts := demuxTestOptions()
-		deps := createDemultiplexerAgentTestDeps(t)
-		filterList := filterlistimpl.NewFilterList(deps.Log, mockConfig, deps.Telemetry)
-		filterList.SetTagFilterList(map[string]filterlistimpl.MetricTagList{
-			"dist.metric": {
-				Action: "exclude",
-				Tags:   []string{"tag1", "tag2"},
-			}})
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("metric_tag_filterlist_adp_only", false)
+	opts := demuxTestOptions()
+	deps := createDemultiplexerAgentTestDeps(t)
+	filterList := filterlistimpl.NewFilterList(deps.Log, mockConfig, deps.Telemetry)
+	filterList.SetTagFilterList(map[string]filterlistimpl.MetricTagList{
+		"dist.metric": {
+			Action: "exclude",
+			Tags:   []string{"tag1", "tag2"},
+		}})
 
-		demux := InitAndStartAgentDemultiplexer(
-			deps.Log,
-			NewForwarderTest(deps.Log),
-			deps.OrchestratorFwd,
-			opts,
-			deps.EventPlatform,
-			deps.HaAgent,
-			deps.Compressor,
-			deps.Tagger,
-			filterList,
-			"",
-		)
+	demux := InitAndStartAgentDemultiplexer(
+		deps.Log,
+		NewForwarderTest(deps.Log),
+		deps.OrchestratorFwd,
+		opts,
+		deps.EventPlatform,
+		deps.HaAgent,
+		deps.Compressor,
+		deps.Tagger,
+		filterList,
+		"",
+	)
 
-		// Set up a mock serializer so we con examine the metrics sent to it.
-		s := &MockSerializerSketch{}
-		s.On("AreSeriesEnabled").Return(true)
-		s.On("AreSketchesEnabled").Return(true)
-		s.On("SendServiceChecks", mock.Anything).Return(nil)
+	// Set up a mock serializer so we con examine the metrics sent to it.
+	s := &MockSerializerSketch{}
+	s.On("AreSeriesEnabled").Return(true)
+	s.On("AreSketchesEnabled").Return(true)
+	s.On("SendServiceChecks", mock.Anything).Return(nil)
 
-		demux.aggregator.serializer = s
-		demux.sharedSerializer = s
+	demux.aggregator.serializer = s
+	demux.sharedSerializer = s
 
-		testCountBlocked := func(expected []string, ts float64) {
-			demux.AggregateSample(metrics.MetricSample{
-				Name:      "dist.metric",
-				Value:     42,
-				Mtype:     metrics.DistributionType,
-				Timestamp: ts,
-				Tags:      []string{"tag1:one", "tag2:two", "tag3:three", "tag4:four"},
-			})
+	testCountBlocked := func(expected []string, ts float64) {
+		demux.AggregateSample(metrics.MetricSample{
+			Name:      "dist.metric",
+			Value:     42,
+			Mtype:     metrics.DistributionType,
+			Timestamp: ts,
+			Tags:      []string{"tag1:one", "tag2:two", "tag3:three", "tag4:four"},
+		})
 
-			require.Eventually(func() bool {
-				return len(demux.statsd.workers[0].samplesChan) == 0
-			}, time.Second, time.Millisecond)
-			demux.ForceFlushToSerializer(time.Unix(int64(ts+30), 0), true, false)
-
-			metric := slices.IndexFunc(s.sketches, func(serie metrics.Distribution) bool {
-				return serie.GetName() == "dist.metric"
-			})
-
-			require.NotEqualf(-1, metric, "dist.metric not found in %+v", s.sketches)
-			tags := strings.Split(s.sketches[metric].(*metrics.SketchSeries).Tags.Join(","), ",")
-			require.ElementsMatch(expected, tags)
-		}
-
-		// After initial setup, we have filterlist from the configuration file.
-		// It may take a little time as it has to be sent to a separate routine.
 		require.Eventually(func() bool {
-			return len(demux.aggregator.tagFilterListChan) == 0
-		}, time.Second, time.Millisecond, "aggregator should consume the tagfilterList update")
-
-		// Tag 1 and 2 are excluded
-		testCountBlocked([]string{"tag3:three", "tag4:four"}, 32.0)
-
-		// Reset the mock
-		s.sketches = []metrics.Distribution{}
-
-		filterList.SetTagFilterList(map[string]filterlistimpl.MetricTagList{
-			"dist.metric": {
-				Action: "exclude",
-				Tags:   []string{"tag4", "tag5"},
-			}})
-
-		// Ensure the new filter list has been sent.
-		require.Eventually(func() bool {
-			return len(demux.aggregator.tagFilterListChan) == 0
-		}, time.Second, time.Millisecond, "aggregator should consume the tagfilterList update")
-
-		testCountBlocked([]string{"tag1:one", "tag2:two", "tag3:three"}, 62.0)
-
-		demux.Stop()
-
-		// We no longer need to ensure the correct metrics are being blocked after stopping. Just make sure it doesn't deadlock.
-		filterList.SetTagFilterList(map[string]filterlistimpl.MetricTagList{
-			"dist.metric": {
-				Action: "include",
-				Tags:   []string{"thing"},
-			}})
-
-		// Wait until the aggregator has been removed whilst stopping demux.
-		require.Eventually(func() bool {
-			return demux.aggregator == nil
+			return len(demux.statsd.workers[0].samplesChan) == 0
 		}, time.Second, time.Millisecond)
+		demux.ForceFlushToSerializer(time.Unix(int64(ts+30), 0), true, false)
 
-		filterList.SetTagFilterList(map[string]filterlistimpl.MetricTagList{
-			"dist.metric": {
-				Action: "exclude",
-				Tags:   []string{"thang"},
-			}})
+		metric := slices.IndexFunc(s.sketches, func(serie metrics.Distribution) bool {
+			return serie.GetName() == "dist.metric"
+		})
 
-	})
+		require.NotEqualf(-1, metric, "dist.metric not found in %+v", s.sketches)
+		tags := strings.Split(s.sketches[metric].(*metrics.SketchSeries).Tags.Join(","), ",")
+		require.ElementsMatch(expected, tags)
+	}
+
+	// After initial setup, we have filterlist from the configuration file.
+	// It may take a little time as it has to be sent to a separate routine.
+	require.Eventually(func() bool {
+		return len(demux.aggregator.tagFilterListChan) == 0
+	}, time.Second, time.Millisecond, "aggregator should consume the tagfilterList update")
+
+	// Tag 1 and 2 are excluded
+	testCountBlocked([]string{"tag3:three", "tag4:four"}, 32.0)
+
+	// Reset the mock
+	s.sketches = []metrics.Distribution{}
+
+	filterList.SetTagFilterList(map[string]filterlistimpl.MetricTagList{
+		"dist.metric": {
+			Action: "exclude",
+			Tags:   []string{"tag4", "tag5"},
+		}})
+
+	// Ensure the new filter list has been sent.
+	require.Eventually(func() bool {
+		return len(demux.aggregator.tagFilterListChan) == 0
+	}, time.Second, time.Millisecond, "aggregator should consume the tagfilterList update")
+
+	testCountBlocked([]string{"tag1:one", "tag2:two", "tag3:three"}, 62.0)
+
+	demux.Stop()
+
+	// We no longer need to ensure the correct metrics are being blocked after stopping. Just make sure it doesn't deadlock.
+	filterList.SetTagFilterList(map[string]filterlistimpl.MetricTagList{
+		"dist.metric": {
+			Action: "include",
+			Tags:   []string{"thing"},
+		}})
+
+	// Wait until the aggregator has been removed whilst stopping demux.
+	require.Eventually(func() bool {
+		return demux.aggregator == nil
+	}, time.Second, time.Millisecond)
+
+	filterList.SetTagFilterList(map[string]filterlistimpl.MetricTagList{
+		"dist.metric": {
+			Action: "exclude",
+			Tags:   []string{"thang"},
+		}})
 }
 
 // TestUpdateTagFilterListCheckSamplerCacheInvalidation verifies that when the

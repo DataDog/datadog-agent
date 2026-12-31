@@ -13,77 +13,53 @@ import manager "github.com/DataDog/ebpf-manager"
 func getXattrProbes(fentry bool) []*manager.Probe {
 	var xattrProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_vfs_setxattr",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_vfs_setxattr",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_vfs_removexattr",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_vfs_removexattr",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_io_setxattr",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_io_setxattr",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_io_setxattr",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_io_setxattr",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_io_fsetxattr",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_io_fsetxattr",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_io_fsetxattr",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_io_fsetxattr",
 		},
 	}
 
 	xattrProbes = append(xattrProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "setxattr",
 	}, fentry, EntryAndExit)...)
 	xattrProbes = append(xattrProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "fsetxattr",
 	}, fentry, EntryAndExit)...)
 	xattrProbes = append(xattrProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "lsetxattr",
 	}, fentry, EntryAndExit)...)
 	xattrProbes = append(xattrProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "removexattr",
 	}, fentry, EntryAndExit)...)
 	xattrProbes = append(xattrProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "fremovexattr",
 	}, fentry, EntryAndExit)...)
 	xattrProbes = append(xattrProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "lremovexattr",
 	}, fentry, EntryAndExit)...)
 	return xattrProbes

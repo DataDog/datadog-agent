@@ -379,11 +379,9 @@ func initCWSPtracerWrapp(args []string, envs []string, probeAddr string, opts Op
 	ctx := &CWSPtracerCtx{
 		opts:      &opts,
 		probeAddr: probeAddr,
-		Tracer: Tracer{
-			entry: entry,
-			Args:  args,
-			Envs:  envs,
-		},
+		entry:     entry,
+		Args:      args,
+		Envs:      envs,
 	}
 	ctx.opts.mode = ebpfless.WrappedMode
 	if err := ctx.initCtxCommon(); err != nil {
@@ -399,9 +397,7 @@ func initCWSPtracerAttach(pids []int, probeAddr string, opts Opts) (*CWSPtracerC
 	ctx := &CWSPtracerCtx{
 		opts:      &opts,
 		probeAddr: probeAddr,
-		Tracer: Tracer{
-			PIDs: pids,
-		},
+		PIDs:      pids,
 	}
 	ctx.opts.mode = ebpfless.AttachedMode
 	// force to true, can't use seccomp with the attach mode

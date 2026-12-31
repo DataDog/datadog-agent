@@ -151,16 +151,16 @@ func containsAll(list, want []string) bool {
 
 func (e *env) setTopology(name string, levels ...string) {
 	e.wmeta.Set(&workloadmeta.KubernetesKueueTopology{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueTopology, ID: name},
-		EntityMeta: workloadmeta.EntityMeta{Name: name},
-		Levels:     levels,
+		Kind: workloadmeta.KindKubernetesKueueTopology, ID: name,
+		Name:   name,
+		Levels: levels,
 	})
 }
 
 func (e *env) setFlavor(name, topology string, nodeLabels map[string]string, tolerations ...workloadmeta.KubernetesPodToleration) {
 	e.wmeta.Set(&workloadmeta.KubernetesKueueResourceFlavor{
-		EntityID:           workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueResourceFlavor, ID: name},
-		EntityMeta:         workloadmeta.EntityMeta{Name: name},
+		Kind: workloadmeta.KindKubernetesKueueResourceFlavor, ID: name,
+		Name:               name,
 		NodeAffinityLabels: nodeLabels,
 		TopologyName:       topology,
 		Tolerations:        tolerations,
@@ -171,8 +171,8 @@ type nodeOption func(*workloadmeta.KubernetesNode)
 
 func (e *env) setNode(name string, labels map[string]string, gpus int64, options ...nodeOption) {
 	n := &workloadmeta.KubernetesNode{
-		EntityID:       workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesNode, ID: name},
-		EntityMeta:     workloadmeta.EntityMeta{Name: name, Labels: labels},
+		Kind: workloadmeta.KindKubernetesNode, ID: name,
+		Name: name, Labels: labels,
 		Conditions:     []workloadmeta.KubernetesNodeCondition{{Type: "Ready", Status: "True"}},
 		GPUCapacity:    map[string]int64{nvidiaGPU: gpus},
 		GPUAllocatable: map[string]int64{nvidiaGPU: gpus},
@@ -187,10 +187,10 @@ func (e *env) setNode(name string, labels map[string]string, gpus int64, options
 // container.
 func gpuPod(name, node, phase string, gpus int64) *workloadmeta.KubernetesPod {
 	return &workloadmeta.KubernetesPod{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: name},
-		EntityMeta: workloadmeta.EntityMeta{Name: name, Namespace: "default"},
-		NodeName:   node,
-		Phase:      phase,
+		Kind: workloadmeta.KindKubernetesPod, ID: name,
+		Name: name, Namespace: "default",
+		NodeName: node,
+		Phase:    phase,
 		Containers: []workloadmeta.OrchestratorContainer{{
 			Name:      "main",
 			Resources: workloadmeta.ContainerResources{GPURequests: map[string]int64{nvidiaGPU: gpus}},
@@ -313,9 +313,9 @@ const kaiPoolLabel = "kai.scheduler/node-pool"
 
 func (e *env) setKAITopology(name string, levels ...string) {
 	e.wmeta.Set(&workloadmeta.KubernetesKAITopology{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKAITopology, ID: name},
-		EntityMeta: workloadmeta.EntityMeta{Name: name},
-		Levels:     levels,
+		Kind: workloadmeta.KindKubernetesKAITopology, ID: name,
+		Name:   name,
+		Levels: levels,
 	})
 }
 
@@ -492,18 +492,18 @@ func TestPodsAreFilteredByTheCheck(t *testing.T) {
 	e.wmeta.Set(gpuPod("failed", "n1", "Failed", 4))
 	e.wmeta.Set(gpuPod("other-node", "n2", "Running", 4))
 	e.wmeta.Set(&workloadmeta.KubernetesPod{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "cpu"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "cpu"},
+		Kind: workloadmeta.KindKubernetesPod, ID: "cpu",
+		Name:       "cpu",
 		NodeName:   "n1",
 		Phase:      "Running",
 		Containers: []workloadmeta.OrchestratorContainer{{Name: "main"}},
 	})
 	// max(2 + 1 sidecar, init 3 + 1 sidecar started before it) = 4
 	e.wmeta.Set(&workloadmeta.KubernetesPod{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "sidecar"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "sidecar"},
-		NodeName:   "n1",
-		Phase:      "Running",
+		Kind: workloadmeta.KindKubernetesPod, ID: "sidecar",
+		Name:     "sidecar",
+		NodeName: "n1",
+		Phase:    "Running",
 		InitContainers: []workloadmeta.OrchestratorContainer{
 			{Name: "sidecar", RestartPolicy: "Always", Resources: workloadmeta.ContainerResources{GPURequests: map[string]int64{nvidiaGPU: 1}}},
 			{Name: "init", Resources: workloadmeta.ContainerResources{GPURequests: map[string]int64{nvidiaGPU: 3}}},
@@ -701,7 +701,7 @@ func TestEmittedMetricsFollowTheSpec(t *testing.T) {
 		require.Truef(t, found, "%s isn't in cluster_metrics.yaml", name)
 		expected, _, err := gpuspec.ExpectedTagsForMetric(specs.Tags, metricSpec)
 		require.NoError(t, err)
-		for _, tag := range strings.Split(tagList, ",") {
+		for tag := range strings.SplitSeq(tagList, ",") {
 			tagName, value, _ := strings.Cut(tag, ":")
 			tagSpec, found := expected[tagName]
 			if !assert.Truef(t, found, "%s: tag %s isn't declared", name, tagName) {

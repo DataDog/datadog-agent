@@ -17,6 +17,7 @@ import "C"
 
 import (
 	"fmt"
+
 	collectoraggregator "github.com/DataDog/datadog-agent/pkg/collector/aggregator"
 
 	"io"

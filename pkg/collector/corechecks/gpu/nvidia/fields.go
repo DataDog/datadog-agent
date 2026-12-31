@@ -127,7 +127,7 @@ func (c *fieldsCollector) Collect() ([]Sample, error) {
 		}
 
 		samples = append(samples, &Metric{
-			baseSample:          baseSample{priority: c.fieldMetrics[i].priority},
+			priority:            c.fieldMetrics[i].priority,
 			Name:                name,
 			Value:               value,
 			Type:                c.fieldMetrics[i].metricType,

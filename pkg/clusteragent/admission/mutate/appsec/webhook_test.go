@@ -302,10 +302,8 @@ func (m *mockPattern) Namespace() string {
 
 func newTestPod(name, namespace string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-		},
+		Name:      name,
+		Namespace: namespace,
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{

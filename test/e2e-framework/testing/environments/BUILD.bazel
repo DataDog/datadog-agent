@@ -50,7 +50,6 @@ dd_agent_go_test(
     embed = [":environments"],
     tags = ["go_link:enormous"],
     deps = [
-        "//test/e2e-framework/components/datadog/agent",
         "//test/e2e-framework/components/kubernetes",
         "//test/e2e-framework/testing/components",
         "//test/e2e-framework/testing/utils/common",

@@ -10,10 +10,7 @@ package probes
 
 import (
 	manager "github.com/DataDog/ebpf-manager"
-	"github.com/cilium/ebpf"
 	"golang.org/x/sys/unix"
-
-	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
 const (
@@ -23,7 +20,7 @@ const (
 	SyscallUsageTickerFunctionName = "syscall_usage_ticker"
 )
 
-// SyscallUsageFunctionNames returns the programs of the workload profiles v2 syscall sampler
+// SyscallUsageFunctionNames returns the programs of the workload profiles syscall sampler
 func SyscallUsageFunctionNames() []string {
 	return []string{SyscallUsageSysEnterFunctionName, SyscallUsageTickerFunctionName}
 }
@@ -33,22 +30,16 @@ func SyscallUsageFunctionNames() []string {
 func getSyscallMonitorProbes() []*manager.Probe {
 	return []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "sys_enter",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "sys_enter",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: SyscallUsageSysEnterFunctionName,
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: SyscallUsageSysEnterFunctionName,
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: SyscallUsageTickerFunctionName,
-			},
+			UID:               SecurityAgentUID,
+			EBPFFuncName:      SyscallUsageTickerFunctionName,
 			SampleFrequency:   1,
 			PerfEventType:     unix.PERF_TYPE_SOFTWARE,
 			PerfEventConfig:   unix.PERF_COUNT_SW_CPU_CLOCK,
@@ -57,60 +48,14 @@ func getSyscallMonitorProbes() []*manager.Probe {
 	}
 }
 
-// SyscallUsageSelectors returns the probes that send the syscalls sampled for workload profiles v2
+// SyscallUsageSelectors returns the probes that send the syscalls sampled for workload profiles
 func SyscallUsageSelectors() []manager.ProbesSelector {
 	var selectors []manager.ProbesSelector
 	for _, funcName := range SyscallUsageFunctionNames() {
 		selectors = append(selectors, &manager.ProbeSelector{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: funcName,
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: funcName,
 		})
 	}
 	return selectors
-}
-
-func getSyscallTableMap() *manager.Map {
-	m := &manager.Map{
-		Name: "syscall_table",
-	}
-
-	// initialize the content of the map with the syscalls ID of the current architecture
-	type syscallTableKey struct {
-		id  uint64
-		key uint64
-	}
-
-	m.Contents = []ebpf.MapKV{
-		{
-			Key: syscallTableKey{
-				id:  uint64(model.SysExit),
-				key: 1,
-			},
-			Value: uint8(1),
-		},
-		{
-			Key: syscallTableKey{
-				id:  uint64(model.SysExitGroup),
-				key: 1,
-			},
-			Value: uint8(1),
-		},
-		{
-			Key: syscallTableKey{
-				id:  uint64(model.SysExecve),
-				key: 2,
-			},
-			Value: uint8(1),
-		},
-		{
-			Key: syscallTableKey{
-				id:  uint64(model.SysExecveat),
-				key: 2,
-			},
-			Value: uint8(1),
-		},
-	}
-	return m
 }

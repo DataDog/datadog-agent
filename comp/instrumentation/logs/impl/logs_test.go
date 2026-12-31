@@ -8,7 +8,6 @@
 package logsimpl
 
 import (
-	"context"
 	"testing"
 
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha1"
@@ -115,14 +114,14 @@ func TestLogsValidate(t *testing.T) {
 		{
 			name: "valid log with container name",
 			cr: newLogsCR("test", "default", "Deployment", "app", []datadoghq.DatadogInstrumentationLogConfig{
-				{ContainerName: "app", DatadogInstrumentationLogFields: datadoghq.DatadogInstrumentationLogFields{Source: "nginx"}},
+				{ContainerName: "app", Source: "nginx"},
 			}),
 			expectErrCount: 0,
 		},
 		{
 			name: "missing container name",
 			cr: newLogsCR("test", "default", "Deployment", "app", []datadoghq.DatadogInstrumentationLogConfig{
-				{DatadogInstrumentationLogFields: datadoghq.DatadogInstrumentationLogFields{Source: "nginx"}},
+				{Source: "nginx"},
 			}),
 			expectErrCount: 1,
 			expectField:    "spec.config.logs[0].containerName",
@@ -166,16 +165,14 @@ func TestLogsHandle_CreateAndDelete(t *testing.T) {
 			cr := newLogsCR("test", "default", tt.targetKind, tt.targetName, []datadoghq.DatadogInstrumentationLogConfig{
 				{
 					ContainerName: "app",
-					DatadogInstrumentationLogFields: datadoghq.DatadogInstrumentationLogFields{
-						Type:    "tcp",
-						Port:    &port,
-						Service: "web",
-						Source:  "nginx",
-					},
+					Type:          "tcp",
+					Port:          &port,
+					Service:       "web",
+					Source:        "nginx",
 				},
 			})
 
-			status, err := h.Handle(context.Background(), instrumentation.EventCreate, cr)
+			status, err := h.Handle(t.Context(), instrumentation.EventCreate, cr)
 			require.NoError(t, err)
 			assert.Equal(t, metav1.ConditionTrue, status.Status)
 			assert.Equal(t, "Configured", status.Reason)
@@ -192,7 +189,7 @@ func TestLogsHandle_CreateAndDelete(t *testing.T) {
 			require.Len(t, configs[0].CELSelector.Containers, 1)
 			assert.Contains(t, configs[0].CELSelector.Containers[0], `container.pod.rootowner.name == "`+tt.targetName+`"`)
 
-			status, err = h.Handle(context.Background(), instrumentation.EventDelete, cr)
+			status, err = h.Handle(t.Context(), instrumentation.EventDelete, cr)
 			require.NoError(t, err)
 			assert.Equal(t, metav1.ConditionTrue, status.Status)
 			assert.Equal(t, "Deleted", status.Reason)
@@ -205,38 +202,36 @@ func TestLogsHandle_CreateAndDelete(t *testing.T) {
 func TestTranslateWorkloadLogExpandedFields(t *testing.T) {
 	cr := newLogsCR("test", "default", "Deployment", "app", nil)
 	config, err := translateWorkloadLog(cr, datadoghq.DatadogInstrumentationLogConfig{
-		ContainerName: "app",
-		DatadogInstrumentationLogFields: datadoghq.DatadogInstrumentationLogFields{
-			Type:                   "tcp",
-			BindHost:               "127.0.0.1",
-			IdleTimeout:            "30s",
-			MaxConnections:         new(int32(25)),
-			AllowedIPs:             []string{"10.0.0.0/8", "192.168.1.10"},
-			DeniedIPs:              []string{"10.0.0.5"},
-			Format:                 "syslog",
-			AttributeParsing:       new(true),
-			AutoMultiLineDetection: new(false),
-			AutoMultiLineDetectionCustomSamples: &[]datadoghq.DatadogInstrumentationLogAutoMultiLineSample{
-				{Sample: "2026-08-06 error", Label: new("stack_trace")},
-				{Regex: `^\d{4}-\d{2}-\d{2}`},
-			},
-			AutoMultiLine: &datadoghq.DatadogInstrumentationLogAutoMultiLineOptions{
-				EnableJSONDetection:     new(true),
-				EnableDatetimeDetection: new(false),
-				TokenizerMaxInputBytes:  new(int32(2048)),
-				PatternTableMaxSize:     new(int32(50)),
-				EnableJSONAggregation:   new(true),
-				TagAggregatedJSON:       new(false),
-				StackTraceParsers:       &[]string{"go", "java"},
-			},
-			FingerprintConfig: &datadoghq.DatadogInstrumentationLogFingerprintConfig{
-				FingerprintStrategy: "line_checksum",
-				Count:               new(int32(2)),
-				CountToSkip:         new(int32(1)),
-				MaxBytes:            new(int32(4096)),
-			},
-			MaxMessageSizeBytes: new(int32(262144)),
+		ContainerName:          "app",
+		Type:                   "tcp",
+		BindHost:               "127.0.0.1",
+		IdleTimeout:            "30s",
+		MaxConnections:         new(int32(25)),
+		AllowedIPs:             []string{"10.0.0.0/8", "192.168.1.10"},
+		DeniedIPs:              []string{"10.0.0.5"},
+		Format:                 "syslog",
+		AttributeParsing:       new(true),
+		AutoMultiLineDetection: new(false),
+		AutoMultiLineDetectionCustomSamples: &[]datadoghq.DatadogInstrumentationLogAutoMultiLineSample{
+			{Sample: "2026-08-06 error", Label: new("stack_trace")},
+			{Regex: `^\d{4}-\d{2}-\d{2}`},
 		},
+		AutoMultiLine: &datadoghq.DatadogInstrumentationLogAutoMultiLineOptions{
+			EnableJSONDetection:     new(true),
+			EnableDatetimeDetection: new(false),
+			TokenizerMaxInputBytes:  new(int32(2048)),
+			PatternTableMaxSize:     new(int32(50)),
+			EnableJSONAggregation:   new(true),
+			TagAggregatedJSON:       new(false),
+			StackTraceParsers:       &[]string{"go", "java"},
+		},
+		FingerprintConfig: &datadoghq.DatadogInstrumentationLogFingerprintConfig{
+			FingerprintStrategy: "line_checksum",
+			Count:               new(int32(2)),
+			CountToSkip:         new(int32(1)),
+			MaxBytes:            new(int32(4096)),
+		},
+		MaxMessageSizeBytes: new(int32(262144)),
 	})
 	require.NoError(t, err)
 
@@ -261,10 +256,8 @@ func TestTranslateWorkloadLogPreservesEmptyCustomSamples(t *testing.T) {
 	cr := newLogsCR("test", "default", "Deployment", "app", nil)
 
 	config, err := translateWorkloadLog(cr, datadoghq.DatadogInstrumentationLogConfig{
-		ContainerName: "app",
-		DatadogInstrumentationLogFields: datadoghq.DatadogInstrumentationLogFields{
-			AutoMultiLineDetectionCustomSamples: &customSamples,
-		},
+		ContainerName:                       "app",
+		AutoMultiLineDetectionCustomSamples: &customSamples,
 	})
 	require.NoError(t, err)
 	require.JSONEq(t, `[{"auto_multi_line_detection_custom_samples":[]}]`, string(config.LogsConfig))
@@ -275,24 +268,20 @@ func TestLogsHandle_Update(t *testing.T) {
 	cr := newLogsCR("test", "default", "Deployment", "app", []datadoghq.DatadogInstrumentationLogConfig{
 		{
 			ContainerName: "app",
-			DatadogInstrumentationLogFields: datadoghq.DatadogInstrumentationLogFields{
-				Source: "nginx",
-			},
+			Source:        "nginx",
 		},
 	})
 
-	_, err := h.Handle(context.Background(), instrumentation.EventCreate, cr)
+	_, err := h.Handle(t.Context(), instrumentation.EventCreate, cr)
 	require.NoError(t, err)
 	configs, _ := cs.ListConfigs()
 	require.Len(t, configs, 1)
 
 	cr.Spec.Config.Logs = append(cr.Spec.Config.Logs, datadoghq.DatadogInstrumentationLogConfig{
 		ContainerName: "sidecar",
-		DatadogInstrumentationLogFields: datadoghq.DatadogInstrumentationLogFields{
-			Source: "envoy",
-		},
+		Source:        "envoy",
 	})
-	status, err := h.Handle(context.Background(), instrumentation.EventUpdate, cr)
+	status, err := h.Handle(t.Context(), instrumentation.EventUpdate, cr)
 	require.NoError(t, err)
 	assert.Equal(t, metav1.ConditionTrue, status.Status)
 	assert.Contains(t, status.Message, "2 log config(s) configured")
@@ -310,29 +299,25 @@ func TestLogsHandle_MultipleCRs(t *testing.T) {
 	cr1 := newLogsCR("nginx-logs", "ns1", "Deployment", "nginx", []datadoghq.DatadogInstrumentationLogConfig{
 		{
 			ContainerName: "nginx",
-			DatadogInstrumentationLogFields: datadoghq.DatadogInstrumentationLogFields{
-				Source: "nginx",
-			},
+			Source:        "nginx",
 		},
 	})
 	cr2 := newLogsCR("envoy-logs", "ns2", "Deployment", "envoy", []datadoghq.DatadogInstrumentationLogConfig{
 		{
 			ContainerName: "envoy",
-			DatadogInstrumentationLogFields: datadoghq.DatadogInstrumentationLogFields{
-				Source: "envoy",
-			},
+			Source:        "envoy",
 		},
 	})
 
-	_, err := h.Handle(context.Background(), instrumentation.EventCreate, cr1)
+	_, err := h.Handle(t.Context(), instrumentation.EventCreate, cr1)
 	require.NoError(t, err)
-	_, err = h.Handle(context.Background(), instrumentation.EventCreate, cr2)
+	_, err = h.Handle(t.Context(), instrumentation.EventCreate, cr2)
 	require.NoError(t, err)
 
 	configs, _ := cs.ListConfigs()
 	require.Len(t, configs, 2)
 
-	_, err = h.Handle(context.Background(), instrumentation.EventDelete, cr1)
+	_, err = h.Handle(t.Context(), instrumentation.EventDelete, cr1)
 	require.NoError(t, err)
 
 	configs, _ = cs.ListConfigs()
@@ -343,7 +328,7 @@ func TestLogsHandle_MultipleCRs(t *testing.T) {
 
 func TestLogsHandler_NilCR(t *testing.T) {
 	h, _ := newLogsHandler()
-	status, err := h.Handle(context.Background(), instrumentation.EventCreate, nil)
+	status, err := h.Handle(t.Context(), instrumentation.EventCreate, nil)
 	require.NoError(t, err)
 	assert.Equal(t, metav1.ConditionUnknown, status.Status)
 	assert.Equal(t, "MissingResource", status.Reason)
@@ -365,15 +350,13 @@ func TestLogsHandlerSharesCheckStoreWithoutOverwritingChecks(t *testing.T) {
 	cr.Spec.Config.Logs = []datadoghq.DatadogInstrumentationLogConfig{
 		{
 			ContainerName: "app",
-			DatadogInstrumentationLogFields: datadoghq.DatadogInstrumentationLogFields{
-				Source: "redis",
-			},
+			Source:        "redis",
 		},
 	}
 
-	_, err := checksHandler.Handle(context.Background(), instrumentation.EventCreate, cr)
+	_, err := checksHandler.Handle(t.Context(), instrumentation.EventCreate, cr)
 	require.NoError(t, err)
-	_, err = logsHandler.Handle(context.Background(), instrumentation.EventCreate, cr)
+	_, err = logsHandler.Handle(t.Context(), instrumentation.EventCreate, cr)
 	require.NoError(t, err)
 
 	configs, _ := cs.ListConfigs()
@@ -388,7 +371,7 @@ func TestLogsHandlerSharesCheckStoreWithoutOverwritingChecks(t *testing.T) {
 	assert.NotNil(t, byName[logsCheckName].LogsConfig)
 	assert.Len(t, byName["redisdb"].Instances, 1)
 
-	_, err = logsHandler.Handle(context.Background(), instrumentation.EventDelete, cr)
+	_, err = logsHandler.Handle(t.Context(), instrumentation.EventDelete, cr)
 	require.NoError(t, err)
 
 	configs, _ = cs.ListConfigs()

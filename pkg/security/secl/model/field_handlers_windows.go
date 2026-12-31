@@ -20,11 +20,11 @@ func (ev *Event) ResolveFields() {
 	ev.resolveFields(false)
 }
 
-// ResolveFieldsForAD resolves all the fields associate to the event type. Context fields are automatically resolved.
-func (ev *Event) ResolveFieldsForAD() {
+// ResolveFieldsForSecurityProfile resolves all the fields associate to the event type for security profiles. Context fields are automatically resolved.
+func (ev *Event) ResolveFieldsForSecurityProfile() {
 	ev.resolveFields(true)
 }
-func (ev *Event) resolveFields(forADs bool) {
+func (ev *Event) resolveFields(forSecurityProfile bool) {
 	eventType := ev.GetEventType().String()
 	// resolve context fields that are not related to any event type
 	_ = ev.FieldHandlers.ResolveHostname(ev, &ev.BaseEvent)
@@ -38,11 +38,11 @@ func (ev *Event) resolveFields(forADs bool) {
 	_ = ev.FieldHandlers.ResolveFileBasename(ev, &ev.BaseEvent.ProcessContext.Process.FileEvent)
 	_ = ev.FieldHandlers.ResolveFilePath(ev, &ev.BaseEvent.ProcessContext.Process.FileEvent)
 	_ = ev.FieldHandlers.ResolveUser(ev, &ev.BaseEvent.ProcessContext.Process)
-	if !forADs {
+	if !forSecurityProfile {
 		_ = ev.FieldHandlers.ResolveService(ev, &ev.BaseEvent)
 		_ = ev.FieldHandlers.ResolveContainerTags(ev, &ev.BaseEvent.ProcessContext.Process.ContainerContext)
 	}
-	if !forADs && ev.BaseEvent.ProcessContext.HasParent() {
+	if !forSecurityProfile && ev.BaseEvent.ProcessContext.HasParent() {
 		_ = ev.FieldHandlers.ResolveContainerTags(ev, &ev.BaseEvent.ProcessContext.Parent.ContainerContext)
 	}
 	if ev.BaseEvent.ProcessContext.HasParent() {
@@ -81,7 +81,7 @@ func (ev *Event) resolveFields(forADs bool) {
 		_ = ev.FieldHandlers.ResolveFileBasename(ev, &ev.Exec.Process.FileEvent)
 		_ = ev.FieldHandlers.ResolveFilePath(ev, &ev.Exec.Process.FileEvent)
 		_ = ev.FieldHandlers.ResolveUser(ev, ev.Exec.Process)
-		if !forADs {
+		if !forSecurityProfile {
 			_ = ev.FieldHandlers.ResolveContainerTags(ev, &ev.Exec.Process.ContainerContext)
 		}
 	case "exit":
@@ -93,7 +93,7 @@ func (ev *Event) resolveFields(forADs bool) {
 		_ = ev.FieldHandlers.ResolveFileBasename(ev, &ev.Exit.Process.FileEvent)
 		_ = ev.FieldHandlers.ResolveFilePath(ev, &ev.Exit.Process.FileEvent)
 		_ = ev.FieldHandlers.ResolveUser(ev, ev.Exit.Process)
-		if !forADs {
+		if !forSecurityProfile {
 			_ = ev.FieldHandlers.ResolveContainerTags(ev, &ev.Exit.Process.ContainerContext)
 		}
 	case "open_key":

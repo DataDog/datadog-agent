@@ -236,18 +236,6 @@ func compressNode(node *trieNode, prefix string, threshold float64) []MetricPatt
 	return patterns
 }
 
-// stripAggSuffix removes :avg, :count, or :sum from metric names for grouping purposes.
-func stripAggSuffix(name string) string {
-	if idx := strings.LastIndex(name, ":"); idx != -1 {
-		suffix := name[idx+1:]
-		switch suffix {
-		case "avg", "count", "sum":
-			return name[:idx]
-		}
-	}
-	return name
-}
-
 // CompressGroup produces a CompressedGroup from a set of member series and a universe of all series.
 func CompressGroup(correlatorName, groupID, title string, members []seriesCompact, universe []seriesCompact, threshold float64) CompressedGroup {
 	if len(members) == 0 {
@@ -264,12 +252,11 @@ func CompressGroup(correlatorName, groupID, title string, members []seriesCompac
 	// Extract common tags
 	commonTags, _ := extractCommonTags(members)
 
-	// Collect member and universe metric names (stripped of agg suffix)
+	// Collect member and universe metric names.
 	memberNameSet := make(map[string]struct{})
 	var memberSources []string
 	for _, m := range members {
-		stripped := stripAggSuffix(m.Name)
-		memberNameSet[stripped] = struct{}{}
+		memberNameSet[m.Name] = struct{}{}
 		memberSources = append(memberSources, seriesKeyComposite(m.Namespace, m.Name, m.Host, m.Tags))
 	}
 	memberNames := make([]string, 0, len(memberNameSet))
@@ -280,8 +267,7 @@ func CompressGroup(correlatorName, groupID, title string, members []seriesCompac
 
 	universeNameSet := make(map[string]struct{})
 	for _, u := range universe {
-		stripped := stripAggSuffix(u.Name)
-		universeNameSet[stripped] = struct{}{}
+		universeNameSet[u.Name] = struct{}{}
 	}
 	universeNames := make([]string, 0, len(universeNameSet))
 	for name := range universeNameSet {

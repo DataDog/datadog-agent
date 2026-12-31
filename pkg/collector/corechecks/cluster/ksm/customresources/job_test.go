@@ -25,11 +25,9 @@ func TestExtendedJobFactoryConditionStartTimeMetrics(t *testing.T) {
 
 	newJob := func(startTime *metav1.Time, conditions ...batchv1.JobCondition) *batchv1.Job {
 		return &batchv1.Job{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:              "bar-29000001",
-				Namespace:         "foo",
-				CreationTimestamp: metav1.NewTime(created),
-			},
+			Name:              "bar-29000001",
+			Namespace:         "foo",
+			CreationTimestamp: metav1.NewTime(created),
 			Status: batchv1.JobStatus{
 				StartTime:  startTime,
 				Conditions: conditions,

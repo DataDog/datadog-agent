@@ -13,11 +13,22 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/cenkalti/backoff/v7"
+
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	configsync "github.com/DataDog/datadog-agent/comp/core/configsync/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+)
+
+const (
+	// syncOnInitInitialInterval is the first backoff interval between failed config fetches at startup.
+	// The backoff adds ±50% jitter, so the actual first wait is 12.5ms to 37.5ms.
+	syncOnInitInitialInterval = 25 * time.Millisecond
+	// syncOnInitMaxInterval caps the backoff interval before jitter.
+	// With ±50% jitter, an actual wait can be up to 375ms.
+	syncOnInitMaxInterval = 250 * time.Millisecond
 )
 
 // Requires defines the dependencies of the configsync component.
@@ -87,16 +98,12 @@ func NewComponent(deps Requires) (configsync.Component, error) {
 
 	if deps.SyncParams.OnInitSync {
 		deps.Log.Infof("triggering configsync on init (will retry for %s)", deps.SyncParams.OnInitSyncTimeout)
-		deadline := time.Now().Add(deps.SyncParams.OnInitSyncTimeout)
-		for {
-			if err := configSync.updater(); err == nil {
-				break
-			}
-			if time.Now().After(deadline) {
-				cancel()
-				return nil, deps.Log.Errorf("failed to sync config at startup, is the core agent listening on '%s' ?", compURL.String())
-			}
-			time.Sleep(2 * time.Second)
+		syncCtx, syncCancel := context.WithTimeout(ctx, deps.SyncParams.OnInitSyncTimeout)
+		err := syncOnInit(syncCtx, configSync.update)
+		syncCancel()
+		if err != nil {
+			cancel()
+			return nil, deps.Log.Errorf("failed to sync config at startup, is the core agent listening on '%s' ? %v", compURL.String(), err)
 		}
 		deps.Log.Infof("triggering configsync on init succeeded")
 	}
@@ -115,4 +122,23 @@ func NewComponent(deps Requires) (configsync.Component, error) {
 
 	deps.Log.Infof("configsync enabled (agent_ipc '%s' | agent_ipc.config_refresh_interval: %d)", compURL.Host, configRefreshIntervalSec)
 	return configSync, nil
+}
+
+// syncOnInit fetches the config with exponential backoff until it succeeds or ctx is done.
+// The first attempt always runs, even if ctx has already expired, so a zero timeout still
+// makes one fetch, bounded only by the per-request timeout.
+func syncOnInit(ctx context.Context, update func(context.Context) error) error {
+	fetchCtx := ctx
+	if ctx.Err() != nil {
+		fetchCtx = context.WithoutCancel(ctx)
+	}
+	expBackoff := backoff.NewExponentialBackOff()
+	expBackoff.InitialInterval = syncOnInitInitialInterval
+	expBackoff.MaxInterval = syncOnInitMaxInterval
+	_, err := backoff.Retry(ctx, func() (any, error) {
+		err := update(fetchCtx)
+		fetchCtx = ctx
+		return nil, err
+	}, backoff.WithBackOff(expBackoff), backoff.WithMaxElapsedTime(0))
+	return err
 }

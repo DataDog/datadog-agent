@@ -28,8 +28,12 @@ def _foreign_cc_shared_wrapper_impl(ctx):
         ]
         if not filtered_libs:
             fail("No library matching '{}.'' found in `{}`".format(lib_filter, ctx.attr.input.label))
+
+        # cc_shared_library keys dynamic_deps by linker input owner. Separate
+        # filters of the same target (libssl and libcrypto) must not overwrite
+        # each other when a consumer such as libcurl links both.
         selected_input = cc_common.create_linker_input(
-            owner = selected_input.owner,
+            owner = ctx.label,
             libraries = depset(filtered_libs),
         )
 

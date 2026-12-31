@@ -41,9 +41,6 @@ const (
 
 	// MaxSymlinks maximum symlinks captured
 	MaxSymlinks = 2
-
-	// MaxTracedCgroupsCount hard limit for the count of traced cgroups
-	MaxTracedCgroupsCount = 128
 )
 
 const (
@@ -52,11 +49,11 @@ const (
 	// EventFlagsAsync async event
 	EventFlagsAsync = 1 << iota
 
-	// EventFlagsSavedByAD saved by ad
-	EventFlagsSavedByAD
+	// EventFlagsSavedBySecurityProfile saved by security profile
+	EventFlagsSavedBySecurityProfile
 
-	// EventFlagsActivityDumpSample an AD sample
-	EventFlagsActivityDumpSample
+	// 1 << 2 is reserved (was EventFlagsActivityDumpSample)
+	_
 
 	// EventFlagsSecurityProfileInProfile true if the event was found in a profile
 	EventFlagsSecurityProfileInProfile
@@ -69,8 +66,8 @@ const (
 
 	// non kernel flags
 
-	// EventFlagsHasActiveActivityDump true if the event has an active activity dump associated to it
-	EventFlagsHasActiveActivityDump
+	// 1 << 6 is reserved (was EventFlagsHasActiveActivityDump)
+	_
 
 	// EventFlagsFromReplay is true if the event is generated from a replay
 	EventFlagsFromReplay

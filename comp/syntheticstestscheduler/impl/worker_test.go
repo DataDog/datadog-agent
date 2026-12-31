@@ -724,7 +724,7 @@ func TestGenerateRandomStringUInt63(t *testing.T) {
 	})
 
 	t.Run("range check with real randomness", func(t *testing.T) {
-		for i := 0; i < 10; i++ { // run multiple times
+		for range 10 { // run multiple times
 			got, err := generateRandomStringUInt63(rand.Int)
 			require.NoError(t, err)
 

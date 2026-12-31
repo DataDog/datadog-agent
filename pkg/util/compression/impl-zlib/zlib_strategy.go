@@ -56,7 +56,14 @@ func (s *ZlibStrategy) Decompress(src []byte) ([]byte, error) {
 // CompressBound returns the worst case size needed for a destination buffer.
 // Return value will be > `sourceLen`.
 func (s *ZlibStrategy) CompressBound(sourceLen int) int {
-	// The formula is: sourceLen + (sourceLen >> 12) + (sourceLen >> 14) + (sourceLen >> 25) + 18
+	// Inputs of 64 bytes or less are stored, as n+5 bytes is never above Go's 70-byte table guess: 2+5+5 (Flush)+5+4 bytes of overhead.
+	// The final block is 5 bytes on Go 1.26 and 2 on Go 1.27. TODO: use n+18 when otel-used modules (modules.yml) require Go 1.27 (currently they require 1.26).
+	// REF https://github.com/golang/go/blob/go1.27.5/src/compress/flate/huffman_bit_writer.go#L1012-L1018
+	if sourceLen <= 64 {
+		return sourceLen + 21
+	}
+
+	// The formula is: sourceLen + (sourceLen >> 12) + (sourceLen >> 14) + (sourceLen >> 25) + 253
 	//
 	// Bit shifts (approximate stored block overhead for incompressible
 	// data):
@@ -70,19 +77,33 @@ func (s *ZlibStrategy) CompressBound(sourceLen int) int {
 	// 65535 bytes and has a 5-byte header (3 bits type + 5 bits padding +
 	// 16 bits LEN + 16 bits NLEN).
 	//
-	// Constant 18 breakdown:
+	// Constant 253 breakdown:
 	//
 	//   - 2 bytes: zlib header (CMF + FLG)
+	//   - 5 bytes: header of the first stored block
+	//   - 5 bytes: empty stored block written by Flush()
+	//   - 2 bytes: Go's compress/flate empty final block on Close() (10 bits)
 	//   - 4 bytes: Adler-32 checksum trailer
-	//   - 7 bytes: deflate framing overhead
-	//   - 5 bytes: Go's compress/flate empty final block on Close()
+	//   - 235 bytes: largest literal-only Huffman header (17 + 19*3 + 258*7 bits)
 	//
-	// Go's compress/flate writes an empty stored block (01 00 00 ff ff)
-	// when Close() is called, adding 5 bytes that C zlib does not.
+	// Go 1.27 chooses between stored and Huffman for each block. The stored size
+	// is exact (data + 5 bytes). For Huffman, Go does not compute the table size:
+	// it guesses 70 bytes, or the size of the previous table, which can be smaller.
+	// If the real table is larger than the guessed size, Go can choose Huffman
+	// when stored was smaller. The block is then larger than stored by at most
+	// (real table - guessed size), which is less than one full table.
+	// Go guesses only for blocks that encode bytes without repeats. Their table
+	// is at most 235 bytes.
 	//
 	// REF github.com/madler/zlib/blob/75133f8599b7b4509db50e673c66a42c1da1be03/compress.c#L87
-	// REF compress/flate/deflate.go compressor.close() -> writeStoredHeader(0, true)
-	return sourceLen + (sourceLen >> 12) + (sourceLen >> 14) + (sourceLen >> 25) + 18
+	// REF https://www.rfc-editor.org/rfc/rfc1950
+	// REF https://www.rfc-editor.org/rfc/rfc1951#section-3.2.7
+	// REF https://stackoverflow.com/a/25454430
+	// REF https://github.com/golang/go/blob/go1.27.5/src/compress/flate/huffman_bit_writer.go#L529
+	// REF https://github.com/golang/go/blob/go1.27.5/src/compress/flate/deflate.go#L709
+	// REF https://github.com/golang/go/blob/go1.27.5/src/compress/flate/huffman_bit_writer.go#L979
+	// REF https://github.com/golang/go/blob/go1.27.5/src/compress/flate/huffman_bit_writer.go#L1008-L1018
+	return sourceLen + (sourceLen >> 12) + (sourceLen >> 14) + (sourceLen >> 25) + 253
 }
 
 // ContentEncoding returns the content encoding value for zlib

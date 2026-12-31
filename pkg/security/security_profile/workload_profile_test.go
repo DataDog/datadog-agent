@@ -11,6 +11,7 @@ package securityprofile
 // This file holds the functional tests of the workload profiles, driven through the security profile manager.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,8 +33,10 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	metricsPkg "github.com/DataDog/datadog-agent/pkg/security/metrics"
 	pconfig "github.com/DataDog/datadog-agent/pkg/security/probe/config"
+	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	activity_tree "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
@@ -48,17 +51,17 @@ const (
 )
 
 // newWPManager returns a manager tracking every event type of a workload profile, and the anomalies it sends.
-func newWPManager(t testing.TB) (*ManagerV2, *[]*model.Event) {
+func newWPManager(t testing.TB) (*Manager, *[]*model.Event) {
 	t.Helper()
-	m, anomalies := newInsertionTestManagerV2(t)
-	m.config.RuntimeSecurity.SecurityProfileV2EventTypes = []model.EventType{
+	m, anomalies := newInsertionTestManager(t)
+	m.config.RuntimeSecurity.SecurityProfileEventTypes = []model.EventType{
 		model.ExecEventType, model.FileOpenEventType, model.DNSEventType, model.BindEventType, model.ConnectEventType,
 		model.SyscallsEventType, model.CapabilitiesEventType, model.FileMountEventType,
 	}
 	m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout = time.Hour
 	m.config.RuntimeSecurity.AnomalyDetectionEventCooldown = time.Minute
-	m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayTimeBased = true
-	m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayDuration = 0
+	m.config.RuntimeSecurity.SecurityProfileProfileReportingDelayTimeBased = true
+	m.config.RuntimeSecurity.SecurityProfileProfileReportingDelayDuration = 0
 	m.hostname = wpHost
 	if m.evictionRuns == nil {
 		m.evictionRuns = atomic.NewUint64(0)
@@ -108,7 +111,7 @@ func (h *wpDumpHandler) byTag() map[string]wpDump {
 
 // newWPDumpManager returns a manager tracking every event type of a workload profile, that sends its dumps to the
 // returned handler, and the anomalies it sends.
-func newWPDumpManager(t *testing.T) (*ManagerV2, *wpDumpHandler, *[]*model.Event) {
+func newWPDumpManager(t *testing.T) (*Manager, *wpDumpHandler, *[]*model.Event) {
 	t.Helper()
 	m, anomalies := newWPManager(t)
 	handler := &wpDumpHandler{t: t}
@@ -123,7 +126,7 @@ func newWPDumpManager(t *testing.T) (*ManagerV2, *wpDumpHandler, *[]*model.Event
 
 // wpEvent returns an event of the test container running the image tag, at the provided time.
 func wpEvent(eventType model.EventType, imageTag string, at time.Time, extraTags ...string) *model.Event {
-	event := newTestEventV2(eventType, imageTag, "known")
+	event := newTestEvent(eventType, imageTag, "known")
 	event.Timestamp = at
 	event.TimestampRaw = uint64(at.UnixNano())
 	event.ProcessCacheEntry.ContainerContext.Tags = append(event.ProcessCacheEntry.ContainerContext.Tags, extraTags...)
@@ -166,7 +169,7 @@ func wpMount(imageTag string, at time.Time, mountPoint string) *model.Event {
 	return event
 }
 
-func wpInsert(t testing.TB, m *ManagerV2, event *model.Event) *profile.Profile {
+func wpInsert(t testing.TB, m *Manager, event *model.Event) *profile.Profile {
 	t.Helper()
 	p, _, _ := m.insertEventIntoProfile(event)
 	require.NotNil(t, p, "the event should be inserted")
@@ -323,8 +326,7 @@ func TestWorkloadProfile_OneSecurityProfilePerImageName(t *testing.T) {
 	require.Same(t, p1, p2, "the profiles of the tags of an image live in one security profile")
 	assert.Len(t, m.profiles, 1)
 	assert.ElementsMatch(t, []string{wpTag1, wpTag2}, p1.GetVersions(), "one header per image tag")
-	imageName, _ := p1.GetImageNameTag()
-	assert.Equal(t, testImageName, imageName)
+	assert.Equal(t, testImageName, p1.GetWorkloadSelector().Image)
 }
 
 // A workload image that carries no tag is stored under latest.
@@ -430,7 +432,7 @@ func wpEventNodes(t *testing.T, p *profile.Profile, tag string, event *model.Eve
 	t.Helper()
 	p.Lock()
 	defer p.Unlock()
-	_, pn, nodes, err := p.ActivityTree.Insert(event, true, tag, activity_tree.Runtime, nil)
+	_, pn, nodes, err := p.ActivityTree.Insert(event, tag, activity_tree.Runtime, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, nodes)
 	return pn, nodes
@@ -794,7 +796,7 @@ func TestWorkloadProfile_SentMarksTheVersionItCarried(t *testing.T) {
 	//	   ├─ / a       7.2 (first version, sent)
 	//	   └─ / b       7.2 (version created again after the eviction of 7.2: not sent)
 
-	evictAndRecreate := func(t *testing.T, m *ManagerV2, p *profile.Profile, at time.Time) {
+	evictAndRecreate := func(t *testing.T, m *Manager, p *profile.Profile, at time.Time) {
 		t.Helper()
 		_, evicted := p.EnsureVersion(wpTag2, nil, 1)
 		require.Contains(t, evicted, wpTag1, "7.4 evicts 7.2")
@@ -916,11 +918,11 @@ func TestWorkloadProfile_DumpSentAgainAfterAPatternMerge(t *testing.T) {
 	m, handler, _ := newWPDumpManager(t)
 	rs := m.config.RuntimeSecurity
 	patterns := activity_tree.DefaultPathPatternConfig()
-	rs.SecurityProfileV2PathPatternsEnabled = true
-	rs.SecurityProfileV2PathPatternsMaxChildren = patterns.MaxChildren
-	rs.SecurityProfileV2PathPatternsMinGroupSizeOnInsert = patterns.MinGroupSizeOnInsert
-	rs.SecurityProfileV2PathPatternsMinGroupSize = patterns.MinGroupSize
-	rs.SecurityProfileV2PathPatternsMinDateGroupSize = patterns.MinDateGroupSize
+	rs.SecurityProfilePathPatternsEnabled = true
+	rs.SecurityProfilePathPatternsMaxChildren = patterns.MaxChildren
+	rs.SecurityProfilePathPatternsMinGroupSizeOnInsert = patterns.MinGroupSizeOnInsert
+	rs.SecurityProfilePathPatternsMinGroupSize = patterns.MinGroupSize
+	rs.SecurityProfilePathPatternsMinDateGroupSize = patterns.MinDateGroupSize
 
 	now := time.Now()
 	p := wpInsert(t, m, wpOpen(wpTag2, now, "/tmp/sess-aaa/file"))
@@ -1090,7 +1092,7 @@ func TestWorkloadProfile_WaitingPeriodEndsWithTheDumpOfTheTag(t *testing.T) {
 	//	├─ header 7.2  →  dump 7.2 reaches the backend: 7.2 reports anomalies
 	//	└─ header 7.4  →  dump 7.4 rejected: 7.4 is still waiting, then reports anomalies after its dump
 	m, handler, anomalies := newWPDumpManager(t)
-	m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayTimeBased = false
+	m.config.RuntimeSecurity.SecurityProfileProfileReportingDelayTimeBased = false
 	base := time.Now().Add(-time.Hour)
 	wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
 	wpInsert(t, m, wpEvent(model.ExecEventType, wpTag2, base))
@@ -1106,6 +1108,53 @@ func TestWorkloadProfile_WaitingPeriodEndsWithTheDumpOfTheTag(t *testing.T) {
 	m.persistAllProfiles()
 	m.onEventTagsResolved(wpOpen(wpTag2, base.Add(2*time.Second), "/tmp/c"))
 	assert.Len(t, *anomalies, 2, "the dump of %s reached the backend", wpTag2)
+}
+
+// DNS suffix suppression preserves anomaly cooldown re-emission across subdomains and survives eviction
+// of earlier subdomains, while keeping warmup-learned suffixes silent.
+func TestWorkloadProfile_DNSSuffixAnomalyCooldown(t *testing.T) {
+	m, _, anomalies := newWPDumpManager(t)
+	m.config.RuntimeSecurity.SecurityProfileDNSMatchMaxDepth = 3
+	cooldown := m.config.RuntimeSecurity.AnomalyDetectionEventCooldown
+	base := time.Now().Add(-2 * time.Hour)
+
+	// Warmup: learn a.sub.good.com before the profile has been reported.
+	p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
+	wpInsert(t, m, wpDNS(wpTag1, base.Add(time.Second), "a.sub.good.com", 1))
+	p.Metadata.Start = base.Add(-time.Hour)
+	m.persistAllProfiles()
+	require.Empty(t, *anomalies)
+
+	// Post-warmup: another subdomain of the learned suffix stays quiet even after cooldown.
+	m.onEventTagsResolved(wpDNS(wpTag1, base.Add(2*cooldown), "b.sub.good.com", 1))
+	assert.Empty(t, *anomalies, "warmup-learned DNS suffix must not emit anomalies")
+
+	// Post-warmup: first query to a new anomalous suffix emits an anomaly.
+	t0 := base.Add(3 * cooldown)
+	m.onEventTagsResolved(wpDNS(wpTag1, t0, "chunk1.sub.evil.com", 1))
+	require.Len(t, *anomalies, 1, "first subdomain under new suffix emits anomaly")
+
+	// Different subdomain within cooldown is suppressed.
+	m.onEventTagsResolved(wpDNS(wpTag1, t0.Add(cooldown/2), "chunk2.sub.evil.com", 1))
+	assert.Len(t, *anomalies, 1, "different subdomain within cooldown is suppressed")
+
+	// Different subdomain after cooldown re-emits the anomaly.
+	t1 := t0.Add(cooldown + time.Second)
+	m.onEventTagsResolved(wpDNS(wpTag1, t1, "chunk3.sub.evil.com", 1))
+	require.Len(t, *anomalies, 2, "different subdomain after cooldown re-emits anomaly")
+
+	// Another subdomain and the original exact domain within the new cooldown are both suppressed.
+	m.onEventTagsResolved(wpDNS(wpTag1, t1.Add(cooldown/2), "chunk4.sub.evil.com", 1))
+	m.onEventTagsResolved(wpDNS(wpTag1, t1.Add(cooldown/2+time.Second), "chunk1.sub.evil.com", 1))
+	assert.Len(t, *anomalies, 2, "subdomains and exact domain within new cooldown are suppressed")
+
+	// Evict chunk1 and chunk2 (keeping chunk3/chunk4), then send a new subdomain after cooldown:
+	// eviction must not launder the anomalous suffix into a silent baseline.
+	p.Lock()
+	p.ActivityTree.EvictUnusedNodesAt(t1.Add(-time.Second), t1.Add(2*cooldown), nil, "redis")
+	p.Unlock()
+	m.onEventTagsResolved(wpDNS(wpTag1, t1.Add(cooldown+time.Second), "chunk5.sub.evil.com", 1))
+	assert.Len(t, *anomalies, 3, "anomalous suffix still re-emits after cooldown even after initial subdomain eviction")
 }
 
 // last anomaly sent is stored per image tag: an anomaly sent for a tag doesn't start the cooldown of the others.
@@ -1252,7 +1301,7 @@ func TestWorkloadProfile_SentOnceADumpReachedTheBackend(t *testing.T) {
 	//	└─ tree
 	//	   └─ * /usr/bin/proc             (7.2 inserted, then evicted from the versions in the first case)
 
-	withLocal := func(t *testing.T, m *ManagerV2, handler backend.ActivityDumpHandler) *persistenceMetrics {
+	withLocal := func(t *testing.T, m *Manager, handler backend.ActivityDumpHandler) *persistenceMetrics {
 		local, err := storage.NewDirectory(t.TempDir(), 10)
 		require.NoError(t, err)
 		remote, err := storage.NewActivityDumpRemoteStorageForwarder(handler)
@@ -1277,12 +1326,12 @@ func TestWorkloadProfile_SentOnceADumpReachedTheBackend(t *testing.T) {
 		p.EnsureVersion("7.6", nil, 1) // 7.6 is the only version left, no node was seen for it yet
 		m.persistAllProfiles()
 		assert.Empty(t, handler.dumps)
-		assert.False(t, p.HasAlreadyBeenSent(), "persisting the profile locally isn't sending it")
+		assert.False(t, p.HasVersionBeenSent("7.6"), "persisting the profile locally isn't sending it")
 
 		wpInsert(t, m, wpOpen("7.6", time.Now(), "/tmp/b"))
 		m.persistAllProfiles()
 		require.Len(t, handler.dumps, 1)
-		assert.True(t, p.HasAlreadyBeenSent())
+		assert.True(t, p.HasVersionBeenSent("7.6"))
 	})
 
 	t.Run("backend failing", func(t *testing.T) {
@@ -1290,7 +1339,7 @@ func TestWorkloadProfile_SentOnceADumpReachedTheBackend(t *testing.T) {
 		metrics := withLocal(t, m, wpFailingDumpHandler{})
 		p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
 		m.persistAllProfiles()
-		assert.False(t, p.HasAlreadyBeenSent(), "no dump reached the backend")
+		assert.False(t, p.HasVersionBeenSent(wpTag1), "no dump reached the backend")
 		assert.Zero(t, metrics.persistedProfiles.Load())
 	})
 
@@ -1299,7 +1348,7 @@ func TestWorkloadProfile_SentOnceADumpReachedTheBackend(t *testing.T) {
 		metrics := withLocal(t, m, nil)
 		p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
 		m.persistAllProfiles()
-		assert.True(t, p.HasAlreadyBeenSent(), "without any handler, the backend isn't configured")
+		assert.True(t, p.HasVersionBeenSent(wpTag1), "without any handler, the backend isn't configured")
 		assert.Zero(t, metrics.persistedProfiles.Load(), "nothing was forwarded")
 	})
 
@@ -1309,7 +1358,11 @@ func TestWorkloadProfile_SentOnceADumpReachedTheBackend(t *testing.T) {
 		p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
 		p.EnsureVersion("7.6", nil, 1) // 7.6 is the only version left, no node was seen for it yet
 		m.persistAllProfiles()
-		assert.True(t, p.HasAlreadyBeenSent(), "without any handler, the backend isn't configured, even without a dump to send")
+		assert.False(t, p.HasVersionBeenSent("7.6"), "an unseen version isn't marked sent even when the backend isn't configured")
+
+		wpInsert(t, m, wpOpen("7.6", time.Now(), "/tmp/b"))
+		m.persistAllProfiles()
+		assert.True(t, p.HasVersionBeenSent("7.6"), "once seen, local persistence marks the version sent when the backend isn't configured")
 	})
 }
 
@@ -1333,7 +1386,8 @@ func TestWorkloadProfile_DumpSkipsUnseenVersions(t *testing.T) {
 	m.persistAllProfiles()
 	require.Len(t, handler.dumps, 1)
 	assert.Equal(t, wpTag1, handler.dumps[0].imageTag, "7.6 has no node yet")
-	assert.True(t, p.HasAlreadyBeenSent())
+	assert.True(t, p.HasVersionBeenSent(wpTag1))
+	assert.False(t, p.HasVersionBeenSent("7.6"))
 
 	m, handler, _ = newWPDumpManager(t)
 	p = wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
@@ -1341,7 +1395,7 @@ func TestWorkloadProfile_DumpSkipsUnseenVersions(t *testing.T) {
 	require.Equal(t, []string{"7.6"}, p.GetVersions())
 	m.persistAllProfiles()
 	assert.Empty(t, handler.dumps)
-	assert.False(t, p.HasAlreadyBeenSent(), "no dump was sent")
+	assert.False(t, p.HasVersionBeenSent("7.6"), "no dump was sent")
 }
 
 // The dumps of the image tags are encoded from a tree that holds the invariants: a file refreshed alone, as the kernel
@@ -1531,7 +1585,7 @@ func TestWorkloadProfile_DumpDoesNotAlterTheSecurityProfile(t *testing.T) {
 	//	   ├─ / a                 7.2 7.4
 	//	   └─ / b                 7.4
 	//
-	// Two on-demand flushes send the same two dumps, and the tree keeps all its nodes and both versions.
+	// Two periodic dumps send the same two dumps, and the tree keeps all its nodes and both versions.
 
 	m, handler, _ := newWPDumpManager(t)
 	now := time.Now()
@@ -1540,9 +1594,12 @@ func TestWorkloadProfile_DumpDoesNotAlterTheSecurityProfile(t *testing.T) {
 	wpInsert(t, m, wpOpen(wpTag2, now, "/tmp/b"))
 	before := len(profileNodeBases(p))
 
-	// on-demand flushes send every version, edited or not
-	require.NoError(t, m.persistProfileWithOptions(p, false, false))
-	require.NoError(t, m.persistProfileWithOptions(p, false, false))
+	require.NoError(t, m.persistProfile(p))
+	p.Lock()
+	p.RecordVersionEditedLocked(wpTag1)
+	p.RecordVersionEditedLocked(wpTag2)
+	p.Unlock()
+	require.NoError(t, m.persistProfile(p))
 	assert.Equal(t, before, len(profileNodeBases(p)))
 	assert.ElementsMatch(t, []string{wpTag1, wpTag2}, p.GetVersions())
 	require.Len(t, handler.dumps, 4)
@@ -1578,7 +1635,7 @@ func TestWorkloadProfile_HeaderSyscallsOnlyFromSyscallNodes(t *testing.T) {
 	//	      └─ # bind                    adds bind, unless the syscalls event type is not collected
 
 	base := time.Now().Add(-time.Minute)
-	activities := func(t *testing.T, m *ManagerV2) *profile.Profile {
+	activities := func(t *testing.T, m *Manager) *profile.Profile {
 		p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
 		wpInsert(t, m, wpDNS(wpTag1, base.Add(time.Second), "replica.redis.local", 1))
 		wpInsert(t, m, wpBind(wpTag1, base.Add(2*time.Second), "0.0.0.0", 6379))
@@ -1598,7 +1655,7 @@ func TestWorkloadProfile_HeaderSyscallsOnlyFromSyscallNodes(t *testing.T) {
 
 	t.Run("syscalls not collected", func(t *testing.T) {
 		m, _ := newWPManager(t)
-		m.config.RuntimeSecurity.SecurityProfileV2EventTypes = slices.DeleteFunc(slices.Clone(m.config.RuntimeSecurity.SecurityProfileV2EventTypes), func(et model.EventType) bool {
+		m.config.RuntimeSecurity.SecurityProfileEventTypes = slices.DeleteFunc(slices.Clone(m.config.RuntimeSecurity.SecurityProfileEventTypes), func(et model.EventType) bool {
 			return et == model.SyscallsEventType
 		})
 		p := activities(t, m)
@@ -2047,4 +2104,233 @@ func TestWorkloadProfile_DumpsReportCapabilitiesMonitoring(t *testing.T) {
 			assert.Equal(t, monitored, d.dump.GetCapabilitiesMonitoring(), "dump of %s with the host user namespace hooks attached: %t", tag, monitored)
 		}
 	}
+}
+
+// Instance tags (pod_name, container_id, kube_replica_set, ...) live on the running Instances
+// attached to their image tag: they are never stored on VersionContext.Tags or saved to disk,
+// and are computed on demand for dumps and anomaly events from the currently running instances only.
+func TestWorkloadProfile_InstanceTagsLifecycle(t *testing.T) {
+	m, handler, anomalies := newWPDumpManager(t)
+	now := time.Now()
+
+	newContainerEvent := func(cid string, inode uint64, imageTag, openPath string, extraTags ...string) (*model.Event, *cgroupModel.CacheEntry) {
+		cgce := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/docker/" + cid),
+			CGroupPathKey: model.PathKey{Inode: inode, MountID: 1},
+		})
+		require.NotNil(t, cgce)
+		require.Equal(t, containerutils.ContainerID(cid), cgce.GetContainerID())
+		ev := wpOpen(imageTag, now, openPath, extraTags...)
+		ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(cid)
+		ev.ProcessCacheEntry.CGroup = cgce.GetCGroupContext()
+		return ev, cgce
+	}
+
+	cid1 := fmt.Sprintf("%064x", 1)
+	cid2 := fmt.Sprintf("%064x", 2)
+	cid3 := fmt.Sprintf("%064x", 3)
+
+	ev1, cgce1 := newContainerEvent(cid1, 1001, wpTag1, "/tmp/a", "service:redis", "env:prod", "pod_name:pod-1", "container_id:"+cid1, "kube_replica_set:rs-1")
+	ev2, cgce2 := newContainerEvent(cid2, 1002, wpTag1, "/tmp/b", "service:redis", "env:prod", "pod_name:pod-2", "container_id:"+cid2, "kube_replica_set:rs-1")
+	ev3, _ := newContainerEvent(cid3, 1003, wpTag2, "/tmp/c", "service:redis-next", "env:dev", "pod_name:pod-3", "container_id:"+cid3, "kube_replica_set:rs-2")
+
+	p := wpInsert(t, m, ev1)
+	wpInsert(t, m, ev2)
+	wpInsert(t, m, ev3)
+
+	// Persisted VersionContext.Tags must hold only non-instance tags.
+	h1 := wpHeader(t, p, wpTag1)
+	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:" + wpTag1, "service:redis", "env:prod"}, h1.Tags)
+	h2 := wpHeader(t, p, wpTag2)
+	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:" + wpTag2, "service:redis-next", "env:dev"}, h2.Tags)
+
+	// Saved SecurityProfile protobuf on disk must contain no instance tags.
+	diskBuf, err := p.Encode(config.Profile)
+	require.NoError(t, err)
+	var persisted adproto.SecurityProfile
+	require.NoError(t, persisted.UnmarshalVT(diskBuf.Bytes()))
+	assert.ElementsMatch(t, h1.Tags, persisted.ProfileContexts[wpTag1].Tags)
+	assert.ElementsMatch(t, h2.Tags, persisted.ProfileContexts[wpTag2].Tags)
+
+	// Dumps sent to backend include the running instances' tags for each image tag only.
+	m.persistAllProfiles()
+	dumps := handler.byTag()
+	require.Contains(t, dumps, wpTag1)
+	require.Contains(t, dumps, wpTag2)
+
+	expectedTag1 := []string{
+		"image_name:" + testImageName, "image_tag:" + wpTag1, "service:redis", "env:prod",
+		"pod_name:pod-1", "container_id:" + cid1, "kube_replica_set:rs-1",
+		"pod_name:pod-2", "container_id:" + cid2,
+	}
+	expectedTag2 := []string{
+		"image_name:" + testImageName, "image_tag:" + wpTag2, "service:redis-next", "env:dev",
+		"pod_name:pod-3", "container_id:" + cid3, "kube_replica_set:rs-2",
+	}
+	assert.ElementsMatch(t, expectedTag1, dumps[wpTag1].dump.GetTags())
+	assert.ElementsMatch(t, expectedTag2, dumps[wpTag2].dump.GetTags())
+	ddtags1, _ := dumps[wpTag1].header["ddtags"].(string)
+	assert.ElementsMatch(t, expectedTag1, strings.Split(ddtags1, ","))
+	ddtags2, _ := dumps[wpTag2].header["ddtags"].(string)
+	assert.ElementsMatch(t, expectedTag2, strings.Split(ddtags2, ","))
+
+	// GetVersionContextTags includes the running instances' tags for that image tag.
+	tagsBeforeStop1, ok := p.GetVersionContextTags(wpTag1)
+	require.True(t, ok)
+	assert.ElementsMatch(t, expectedTag1, tagsBeforeStop1)
+
+	// Stop cid1: its instance tags must immediately disappear while cid2 stays.
+	m.onCGroupDeleted(cgce1)
+	tagsAfterStop1, ok := p.GetVersionContextTags(wpTag1)
+	require.True(t, ok)
+	expectedAfterStop1 := []string{
+		"image_name:" + testImageName, "image_tag:" + wpTag1, "service:redis", "env:prod",
+		"pod_name:pod-2", "container_id:" + cid2, "kube_replica_set:rs-1",
+	}
+	assert.ElementsMatch(t, expectedAfterStop1, tagsAfterStop1)
+
+	// Emit an anomaly on cid2: its SecurityProfileContext.Tags must NOT contain dead cid1/pod-1.
+	ev2Anomaly, _ := newContainerEvent(cid2, 1002, wpTag1, "/tmp/anomaly-after-stop1", "service:redis", "env:prod", "pod_name:pod-2", "container_id:"+cid2, "kube_replica_set:rs-1")
+	m.onEventTagsResolved(ev2Anomaly)
+	require.NotEmpty(t, *anomalies)
+	lastAnomaly := (*anomalies)[len(*anomalies)-1]
+	assert.ElementsMatch(t, expectedAfterStop1, lastAnomaly.SecurityProfileContext.Tags)
+
+	// Next dump for wpTag1 also reflects only currently running cid2.
+	handler.dumps = nil
+	m.persistAllProfiles()
+	dumps = handler.byTag()
+	require.Contains(t, dumps, wpTag1)
+	assert.ElementsMatch(t, expectedAfterStop1, dumps[wpTag1].dump.GetTags())
+
+	// Stop cid2 as well: no instance tags remain on wpTag1, version tags stay intact.
+	m.onCGroupDeleted(cgce2)
+	tagsAfterStopAll, ok := p.GetVersionContextTags(wpTag1)
+	require.True(t, ok)
+	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:" + wpTag1, "service:redis", "env:prod"}, tagsAfterStopAll)
+}
+
+// Loading a legacy profile from disk that already accumulated instance tags (e.g. from Agent 7.87)
+// strips those dead instance tags so only currently running instances contribute instance tags.
+func TestWorkloadProfile_LoadLegacyProfileFiltersInstanceTags(t *testing.T) {
+	m, handler, _ := newWPDumpManager(t)
+	now := time.Now()
+
+	p := wpInsert(t, m, wpOpen(wpTag1, now, "/tmp/a", "service:redis", "env:prod"))
+	buf, err := p.Encode(config.Profile)
+	require.NoError(t, err)
+
+	// Inject legacy bloated instance tags into the saved protobuf on disk.
+	var persisted adproto.SecurityProfile
+	require.NoError(t, persisted.UnmarshalVT(buf.Bytes()))
+	for i := range 50 {
+		persisted.ProfileContexts[wpTag1].Tags = append(
+			persisted.ProfileContexts[wpTag1].Tags,
+			fmt.Sprintf("pod_name:dead-pod-%d", i),
+			fmt.Sprintf("container_id:%064x", 100+i),
+			fmt.Sprintf("kube_replica_set:dead-rs-%d", i),
+		)
+	}
+	raw, err := persisted.MarshalVT()
+	require.NoError(t, err)
+
+	// Persist the legacy polluted bytes to local storage and drop the in-memory profile to force a reload.
+	p.Metadata.Name = "legacy-polluted-profile"
+	require.NoError(t, m.localStorage.Persist(config.StorageRequest{Format: config.Profile}, p, bytes.NewBuffer(raw)))
+	delete(m.profiles, testSelector)
+
+	// A new container starts on wpTag1 and triggers reload from disk.
+	liveCID := fmt.Sprintf("%064x", 42)
+	liveCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + liveCID),
+		CGroupPathKey: model.PathKey{Inode: 2001, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(liveCID), liveCG.GetContainerID())
+	liveEv := wpOpen(wpTag1, now.Add(time.Minute), "/tmp/b", "service:redis", "env:prod", "pod_name:live-pod", "container_id:"+liveCID)
+	liveEv.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(liveCID)
+	liveEv.ProcessCacheEntry.CGroup = liveCG.GetCGroupContext()
+
+	reloaded := wpInsert(t, m, liveEv)
+	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:" + wpTag1, "service:redis", "env:prod"}, wpHeader(t, reloaded, wpTag1).Tags)
+
+	m.persistAllProfiles()
+	dumps := handler.byTag()
+	require.Contains(t, dumps, wpTag1)
+	assert.ElementsMatch(t, []string{
+		"image_name:" + testImageName, "image_tag:" + wpTag1, "service:redis", "env:prod",
+		"pod_name:live-pod", "container_id:" + liveCID,
+	}, dumps[wpTag1].dump.GetTags())
+}
+
+// An instance first seen without an image_tag falls back to "latest", then upgrades to its
+// resolved image_tag once a subsequent event supplies it, while a genuine image_tag:latest stays pinned.
+func TestWorkloadProfile_FallbackLatestInstanceUpgradesToResolvedImageTag(t *testing.T) {
+	m, handler, anomalies := newWPDumpManager(t)
+	now := time.Now()
+
+	fallbackCID := fmt.Sprintf("%064x", 70)
+	fallbackCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + fallbackCID),
+		CGroupPathKey: model.PathKey{Inode: 7001, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(fallbackCID), fallbackCG.GetContainerID())
+
+	// First event has image_name and instance tags, but no image_tag yet -> falls back to "latest".
+	evNoTag := wpOpen("", now, "/tmp/no-tag", "pod_name:upgraded-pod", "container_id:"+fallbackCID)
+	evNoTag.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(fallbackCID)
+	evNoTag.ProcessCacheEntry.CGroup = fallbackCG.GetCGroupContext()
+	evNoTag.ProcessCacheEntry.ContainerContext.Tags = []string{
+		"image_name:" + testImageName,
+		"pod_name:upgraded-pod",
+		"container_id:" + fallbackCID,
+	}
+
+	p := wpInsert(t, m, evNoTag)
+	latestTags, ok := p.GetVersionContextTags("latest")
+	require.True(t, ok)
+	assert.Contains(t, latestTags, "pod_name:upgraded-pod")
+	assert.Contains(t, latestTags, "container_id:"+fallbackCID)
+
+	// Genuine "latest" container stays attached to "latest".
+	realLatestCID := fmt.Sprintf("%064x", 71)
+	realLatestCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + realLatestCID),
+		CGroupPathKey: model.PathKey{Inode: 7002, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(realLatestCID), realLatestCG.GetContainerID())
+	evRealLatest := wpOpen("latest", now.Add(time.Second), "/tmp/real-latest", "pod_name:real-latest-pod", "container_id:"+realLatestCID)
+	evRealLatest.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(realLatestCID)
+	evRealLatest.ProcessCacheEntry.CGroup = realLatestCG.GetCGroupContext()
+	wpInsert(t, m, evRealLatest)
+
+	// Subsequent event for fallbackCID resolves image_tag to wpTag1 -> instance upgrades from fallback to wpTag1.
+	evResolved := wpOpen(wpTag1, now.Add(2*time.Second), "/tmp/resolved", "pod_name:upgraded-pod", "container_id:"+fallbackCID)
+	evResolved.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(fallbackCID)
+	evResolved.ProcessCacheEntry.CGroup = fallbackCG.GetCGroupContext()
+	m.onEventTagsResolved(evResolved)
+
+	v1Tags, ok := p.GetVersionContextTags(wpTag1)
+	require.True(t, ok)
+	assert.Contains(t, v1Tags, "pod_name:upgraded-pod")
+	assert.Contains(t, v1Tags, "container_id:"+fallbackCID)
+	assert.NotContains(t, v1Tags, "pod_name:real-latest-pod")
+
+	latestTags, ok = p.GetVersionContextTags("latest")
+	require.True(t, ok)
+	assert.NotContains(t, latestTags, "pod_name:upgraded-pod")
+	assert.Contains(t, latestTags, "pod_name:real-latest-pod")
+
+	// Anomaly emitted on evResolved carries the upgraded instance's tags.
+	require.NotEmpty(t, *anomalies)
+	lastAnomaly := (*anomalies)[len(*anomalies)-1]
+	assert.Contains(t, lastAnomaly.SecurityProfileContext.Tags, "pod_name:upgraded-pod")
+
+	// Dumps carry each instance's tags on its resolved image tag only.
+	m.persistAllProfiles()
+	dumps := handler.byTag()
+	require.Contains(t, dumps, wpTag1)
+	require.Contains(t, dumps, "latest")
+	assert.Contains(t, dumps[wpTag1].dump.GetTags(), "pod_name:upgraded-pod")
+	assert.NotContains(t, dumps["latest"].dump.GetTags(), "pod_name:upgraded-pod")
+	assert.Contains(t, dumps["latest"].dump.GetTags(), "pod_name:real-latest-pod")
 }

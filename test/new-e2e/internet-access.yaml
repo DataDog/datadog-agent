@@ -205,10 +205,6 @@ entries:
   status: debt
   reason: Pulls public Kubernetes component or workload images, including the Operator/CSI subcharts; mirror the images internally before removing this exception.
 - file: test/new-e2e/tests/process/k8s_test.go
-  function: K8sSuite.TestProcessCheckWithNPM
-  status: debt
-  reason: Pulls public Kubernetes component or workload images, including the Operator/CSI subcharts; mirror the images internally before removing this exception.
-- file: test/new-e2e/tests/process/k8s_test.go
   function: K8sSuite.TestProcessDiscoveryCheck
   status: debt
   reason: Pulls public Kubernetes component or workload images, including the Operator/CSI subcharts; mirror the images internally before removing this exception.
@@ -567,7 +563,7 @@ entries:
 - file: test/new-e2e/tests/installer/unix/all_packages_test.go
   function: TestPackages
   status: debt
-  reason: Runs apt upgrade curl and apt/dnf/yum/pip installs for ansible, and the public install script.
+  reason: Runs apt upgrade curl and apt/dnf/yum/pip installs for ansible, the public install script, and installs the datadog.dd Ansible collection from the E2E artifact bucket, with a checksum-pinned GitHub fallback when a new version is not uploaded yet.
 - file: test/new-e2e/tests/installer/unix/package_agent_fapolicyd_test.go
   function: TestPackageAgentFapolicyd
   status: debt

@@ -29,6 +29,11 @@ type stopServiceCallback interface {
 	beforeStopService(serviceName string)
 }
 
+// to support race condition testing of doStartService
+type startServiceCallback interface {
+	beforeStartService(serviceName string)
+}
+
 type serviceStateMatcher func(svc.State) bool
 
 // OpenSCManager connects to SCM
@@ -90,10 +95,10 @@ func StartService(serviceName string, serviceArgs ...string) error {
 		return err
 	}
 	defer closeManagerService(manager, service)
-	return doStartService(service, serviceArgs...)
+	return doStartService(service, nil, serviceArgs...)
 }
 
-func doStartService(service *mgr.Service, serviceArgs ...string) error {
+func doStartService(service *mgr.Service, callback startServiceCallback, serviceArgs ...string) error {
 	status, err := service.Query()
 	if err != nil {
 		return fmt.Errorf("could not query service `%s` to start it. %w", service.Name, err)
@@ -119,7 +124,17 @@ func doStartService(service *mgr.Service, serviceArgs ...string) error {
 		}
 	}
 
+	if callback != nil {
+		callback.beforeStartService(service.Name)
+	}
+
 	if err := service.Start(serviceArgs...); err != nil {
+		// Another caller can start the service between the Query above and this Start, for
+		// example Restart-Service restarting the dependents it stopped. The service is then
+		// running or start pending, which is the same outcome as the early return above.
+		if errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+			return nil
+		}
 		return fmt.Errorf("could not start service %s, preceding state %d: %w", service.Name, status.State, err)
 	}
 	return nil
@@ -409,7 +424,7 @@ func RestartServiceWithTimeout(serviceName string, perServiceTimeout time.Durati
 	defer closeManagerService(manager, service)
 
 	if err = doStopServiceWithDependencies(manager, service, svc.AnyActivity, nil, perServiceTimeout); err == nil {
-		err = doStartService(service)
+		err = doStartService(service, nil)
 	}
 	return err
 }

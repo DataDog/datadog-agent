@@ -101,7 +101,7 @@ func TestConfigureDelegatedAuthAllowsAsyncStartupOnlyForPrimaryKey(t *testing.T)
 		return nil
 	}}
 
-	require.NoError(t, configureDelegatedAuth(context.Background(), config, comp))
+	require.NoError(t, configureDelegatedAuth(t.Context(), config, comp))
 	require.Contains(t, paramsByKey, "api_key")
 	require.Contains(t, paramsByKey, "logs_config.api_key")
 	assert.True(t, paramsByKey["api_key"].AllowAsyncStartup)
@@ -177,7 +177,7 @@ logs_config:
       api_key: DELA[list-org, aws]
 `)
 				config.SetInTest("delegated_auth.startup_timeout_secs", timeout)
-				parent, cancelParent := context.WithCancel(context.Background())
+				parent, cancelParent := context.WithCancel(t.Context())
 				defer cancelParent()
 				var contexts []context.Context
 				comp := &delegatedauthmock.Mock{AddInstanceFunc: func(ctx context.Context, _ delegatedauth.InstanceParams) error {
@@ -1992,7 +1992,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows procmgr disabled resets true to false",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(false),
+			processManagerEnabled: new(false),
 			initialValue:          true,
 			wantValue:             false,
 			wantSource:            pkgconfigmodel.SourceAgentRuntime,
@@ -2000,7 +2000,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows procmgr disabled locks false via SourceAgentRuntime",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(false),
+			processManagerEnabled: new(false),
 			initialValue:          false,
 			wantValue:             false,
 			wantSource:            pkgconfigmodel.SourceAgentRuntime,
@@ -2008,7 +2008,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows procmgr disabled bypass: force-enable=true preserves true",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(false),
+			processManagerEnabled: new(false),
 			forceEnable:           "true",
 			initialValue:          true,
 			wantValue:             true,
@@ -2024,7 +2024,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows clears runtime lock when procmgr enabled after fleet merge",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(true),
+			processManagerEnabled: new(true),
 			initialValue:          true,
 			wantValue:             true,
 			wantSource:            pkgconfigmodel.SourceFleetPolicies,
@@ -2184,7 +2184,7 @@ func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
 			name:       "explicit true is kept when ADP is not installed",
 			goos:       "linux",
 			installed:  false,
-			explicit:   boolPtr(true),
+			explicit:   new(true),
 			wantValue:  true,
 			wantSource: pkgconfigmodel.SourceFile,
 		},
@@ -2192,7 +2192,7 @@ func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
 			name:       "explicit false is kept when ADP is installed",
 			goos:       "linux",
 			installed:  true,
-			explicit:   boolPtr(false),
+			explicit:   new(false),
 			wantValue:  false,
 			wantSource: pkgconfigmodel.SourceFile,
 		},
@@ -2232,29 +2232,50 @@ func TestDataPlaneEnabledDefaultsOn(t *testing.T) {
 	assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
 }
 
-// Containers keep data_plane.enabled off by default: whether ADP runs next to the core Agent
-// depends on the container's launcher.
-func TestDataPlaneEnabledDefaultsOffInContainers(t *testing.T) {
-	t.Setenv("DOCKER_DD_AGENT", "true")
-	noEnv := func(string) string { return "" }
-	installed := func() bool { return true }
-
-	for _, goos := range []string{"linux", "windows"} {
-		t.Run(goos+" default is off", func(t *testing.T) {
-			cfg := newTestConfWithoutOverrides(t)
-			sanitizeDataPlaneConfig(cfg, goos, noEnv, installed)
-			assert.False(t, cfg.GetBool("data_plane.enabled"))
-			assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
-		})
+// In a container, ADP runs next to the core Agent only when the entrypoint starts it, which the
+// entrypoint signals with DOCKER_DD_DATA_PLANE_SUPERVISED. ENTRYPOINT=agent or a custom
+// `agent run` command runs only the core Agent, so the default must turn off there.
+func TestSanitizeDataPlaneConfigInContainers(t *testing.T) {
+	tests := []struct {
+		name       string
+		goos       string
+		supervised bool
+		installed  bool
+		explicit   *bool // value set from file, nil leaves the default
+		wantValue  bool
+	}{
+		{name: "linux default stays on when the entrypoint starts ADP", goos: "linux", supervised: true, installed: true, wantValue: true},
+		{name: "linux default turns off when only the core Agent runs", goos: "linux", installed: true, wantValue: false},
+		{name: "linux default turns off when the image does not ship ADP", goos: "linux", supervised: true, wantValue: false},
+		// No Windows entrypoint sets the marker yet.
+		{name: "windows default turns off without the marker", goos: "windows", installed: true, wantValue: false},
+		// Helm and the Operator run ADP in its own container and set this explicitly.
+		{name: "explicit true is kept without the marker", goos: "linux", explicit: new(true), wantValue: true},
+		{name: "explicit false is kept with the marker", goos: "linux", supervised: true, installed: true, explicit: new(false), wantValue: false},
 	}
 
-	t.Run("explicit true is kept", func(t *testing.T) {
-		// Helm and the Operator run ADP in its own container and set this explicitly.
-		cfg := newTestConfWithoutOverrides(t)
-		cfg.Set("data_plane.enabled", true, pkgconfigmodel.SourceFile)
-		sanitizeDataPlaneConfig(cfg, "linux", noEnv, installed)
-		assert.True(t, cfg.GetBool("data_plane.enabled"))
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newTestConfWithoutOverrides(t)
+			cfg.Set("process_manager.enabled", true, pkgconfigmodel.SourceFile)
+			if tt.explicit != nil {
+				cfg.Set("data_plane.enabled", *tt.explicit, pkgconfigmodel.SourceFile)
+			}
+			env := map[string]string{"DOCKER_DD_AGENT": "true"}
+			if tt.supervised {
+				env["DOCKER_DD_DATA_PLANE_SUPERVISED"] = "true"
+			}
+
+			sanitizeDataPlaneConfig(cfg, tt.goos, func(k string) string { return env[k] }, func() bool { return tt.installed })
+
+			assert.Equal(t, tt.wantValue, cfg.GetBool("data_plane.enabled"))
+			wantSource := pkgconfigmodel.SourceDefault
+			if tt.explicit != nil {
+				wantSource = pkgconfigmodel.SourceFile
+			}
+			assert.Equal(t, wantSource, cfg.GetSource("data_plane.enabled"))
+		})
+	}
 }
 
 func TestIsRunnableFile(t *testing.T) {
@@ -2336,10 +2357,6 @@ func TestApplyKubernetesContainerDefaults(t *testing.T) {
 		assert.False(t, config.GetBool("apm_config.apm_non_local_traffic"))
 		assert.False(t, config.GetBool("jmx_use_container_support"))
 	})
-}
-
-func boolPtr(b bool) *bool {
-	return &b
 }
 
 // gpu.kai_scheduler.enabled moved to gpu.schedulers.kai.gpu_sharing.enabled; the former name must keep working.

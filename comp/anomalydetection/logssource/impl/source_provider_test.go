@@ -33,10 +33,10 @@ func newTestSourceProvider() (*sourceProvider, *sources.LogSources) {
 
 func runningContainer(id, image string) *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-		Image:    workloadmeta.ContainerImage{ShortName: image},
-		Runtime:  workloadmeta.ContainerRuntimeContainerd,
-		State:    workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: id,
+		Image:   workloadmeta.ContainerImage{ShortName: image},
+		Runtime: workloadmeta.ContainerRuntimeContainerd,
+		State:   workloadmeta.ContainerState{Running: true},
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesPod,
 			ID:   "test-pod-uid",
@@ -46,10 +46,10 @@ func runningContainer(id, image string) *workloadmeta.Container {
 
 func runningDockerContainer(id, image string) *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-		Image:    workloadmeta.ContainerImage{ShortName: image},
-		Runtime:  workloadmeta.ContainerRuntimeDocker,
-		State:    workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: id,
+		Image:   workloadmeta.ContainerImage{ShortName: image},
+		Runtime: workloadmeta.ContainerRuntimeDocker,
+		State:   workloadmeta.ContainerState{Running: true},
 	}
 }
 
@@ -124,10 +124,8 @@ func TestIsAgentContainer_PodSidecar(t *testing.T) {
 
 	// Agent's own DaemonSet pod (no special pod labels required): sibling sidecar is excluded.
 	agentPod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "pod-123",
-		},
+		Kind: workloadmeta.KindKubernetesPod,
+		ID:   "pod-123",
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "DaemonSet", Name: "custom-dd-ds"},
 		},
@@ -145,14 +143,14 @@ func TestIsAgentContainer_PodSidecar(t *testing.T) {
 	store.Set(agentPod)
 
 	cSelf := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "agent-id"},
-		Image:    workloadmeta.ContainerImage{ShortName: "custom-build"},
-		Owner:    &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-123"},
+		Kind: workloadmeta.KindContainer, ID: "agent-id",
+		Image: workloadmeta.ContainerImage{ShortName: "custom-build"},
+		Owner: &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-123"},
 	}
 	cSidecar := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "sidecar-id"},
-		Image:    workloadmeta.ContainerImage{ShortName: "unknown-sidecar"},
-		Owner:    &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-123"},
+		Kind: workloadmeta.KindContainer, ID: "sidecar-id",
+		Image: workloadmeta.ContainerImage{ShortName: "unknown-sidecar"},
+		Owner: &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-123"},
 	}
 	store.Set(cSelf)
 	store.Set(cSidecar)
@@ -163,10 +161,8 @@ func TestIsAgentContainer_PodSidecar(t *testing.T) {
 	// Non-DaemonSet pod where Agent itself runs as an injected sidecar (e.g. EKS Fargate):
 	// the app container must still be preserved.
 	fargatePod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "pod-fargate",
-		},
+		Kind: workloadmeta.KindKubernetesPod,
+		ID:   "pod-fargate",
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "ReplicaSet", Name: "checkout-abc"},
 		},
@@ -177,9 +173,9 @@ func TestIsAgentContainer_PodSidecar(t *testing.T) {
 	}
 	store.Set(fargatePod)
 	cFargateApp := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "fargate-app-id"},
-		Image:    workloadmeta.ContainerImage{ShortName: "checkout"},
-		Owner:    &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-fargate"},
+		Kind: workloadmeta.KindContainer, ID: "fargate-app-id",
+		Image: workloadmeta.ContainerImage{ShortName: "checkout"},
+		Owner: &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-fargate"},
 	}
 	store.Set(cFargateApp)
 
@@ -190,10 +186,8 @@ func TestIsAgentContainer_PodSidecar(t *testing.T) {
 
 	// Unrelated DaemonSet pod on the same node: never excluded.
 	otherDSPod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "pod-other-ds",
-		},
+		Kind: workloadmeta.KindKubernetesPod,
+		ID:   "pod-other-ds",
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{Kind: "DaemonSet", Name: "node-helper"},
 		},
@@ -204,9 +198,9 @@ func TestIsAgentContainer_PodSidecar(t *testing.T) {
 	}
 	store.Set(otherDSPod)
 	cHelper := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "helper-id"},
-		Image:    workloadmeta.ContainerImage{ShortName: "node-helper"},
-		Owner:    &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-other-ds"},
+		Kind: workloadmeta.KindContainer, ID: "helper-id",
+		Image: workloadmeta.ContainerImage{ShortName: "node-helper"},
+		Owner: &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-other-ds"},
 	}
 	assert.False(t, sp.isAgentContainer(cHelper), "container in another DaemonSet pod must not be excluded")
 }
@@ -239,12 +233,10 @@ func TestHandleSet_SkipsAgentImage(t *testing.T) {
 
 func TestHandleSet_SkipsLogsExcludeAnnotation(t *testing.T) {
 	wmeta := &podAnnotationWmeta{pod: &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid"},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "gensim-orchestrator-abc",
-			Annotations: map[string]string{
-				"ad.datadoghq.com/orchestrator.logs_exclude": "true",
-			},
+		Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid",
+		Name: "gensim-orchestrator-abc",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/orchestrator.logs_exclude": "true",
 		},
 	}}
 	logsFilter := &stubFilterBundle{excluded: true}
@@ -369,7 +361,7 @@ func newWMetaMock(t *testing.T) workloadmetamock.Mock {
 	return fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 }
@@ -379,7 +371,7 @@ func TestSourceProvider_GoRoutineExitsCleanly(t *testing.T) {
 	ls := sources.NewLogSources()
 	sp := newSourceProvider(&stubWmeta{}, ls, nil, nil)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	sp.run(ctx)
 	cancel()
 	sp.wait()

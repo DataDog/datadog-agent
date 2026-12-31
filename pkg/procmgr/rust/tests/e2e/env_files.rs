@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-use crate::helpers::TestEnv;
+use crate::helpers::{ProcessExpect, TestEnv};
 use dd_procmgrd::test_helpers;
 
 #[cfg(unix)]
@@ -30,7 +30,7 @@ fn test_cli_environment_file_loading() {
         )
         .start();
 
-    env.daemon().wait_for_log_default("[env-test] exited with");
+    env.assert_process_state_within("env-test", ProcessExpect::Exited);
 
     let json = env.cli_list_json().stdout_json();
     assert_eq!(json[0]["state"], "Exited");
@@ -63,8 +63,7 @@ fn test_cli_env_overrides_environment_file() {
         )
         .start();
 
-    env.daemon()
-        .wait_for_log_default("[override-test] exited with");
+    env.assert_process_state_within("override-test", ProcessExpect::Exited);
 
     let json = env.cli_list_json().stdout_json();
     assert_eq!(json[0]["state"], "Exited");
@@ -93,8 +92,7 @@ fn test_cli_child_inherits_same_user_env_except_supervisor_vars() {
         )
         .start();
 
-    env.daemon()
-        .wait_for_log_default("[same-user-env] exited with");
+    env.assert_process_state_within("same-user-env", ProcessExpect::Exited);
 
     let json = env.cli_list_json().stdout_json();
     assert_eq!(json[0]["state"], "Exited");
@@ -115,9 +113,8 @@ fn test_cli_optional_environment_file_skipped_when_missing() {
         )
         .start();
 
-    env.daemon()
-        .wait_for_log_default("optional environment file not found, skipping");
-    env.daemon().wait_for_log_default("[opt-env] exited with");
+    env.assert_daemon_log_line_contains(&["optional environment file not found, skipping"]);
+    env.assert_process_state_within("opt-env", ProcessExpect::Exited);
 
     let json = env.cli_list_json().stdout_json();
     assert_eq!(json[0]["state"], "Exited");

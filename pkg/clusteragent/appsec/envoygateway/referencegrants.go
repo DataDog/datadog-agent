@@ -25,7 +25,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/utils/ptr"
 )
 
 // legacyReferenceGrantName is the single ReferenceGrant older versions shared between all Gateway
@@ -61,16 +60,12 @@ func (g *grantManager) AddNamespaceToGrant(ctx context.Context, namespace string
 	}
 
 	grant := gwapiv1beta1.ReferenceGrant{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "gateway.networking.k8s.io/v1beta1",
-			Kind:       "ReferenceGrant",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        referenceGrantName(namespace),
-			Namespace:   g.namespace,
-			Labels:      g.commonLabels,
-			Annotations: g.commonAnnotations,
-		},
+		APIVersion:  "gateway.networking.k8s.io/v1beta1",
+		Kind:        "ReferenceGrant",
+		Name:        referenceGrantName(namespace),
+		Namespace:   g.namespace,
+		Labels:      g.commonLabels,
+		Annotations: g.commonAnnotations,
 		Spec: gwapiv1beta1.ReferenceGrantSpec{
 			From: []gwapiv1beta1.ReferenceGrantFrom{
 				{
@@ -81,7 +76,7 @@ func (g *grantManager) AddNamespaceToGrant(ctx context.Context, namespace string
 			To: []gwapiv1beta1.ReferenceGrantTo{
 				{
 					Kind: "Service",
-					Name: ptr.To(gwapiv1beta1.ObjectName(g.serviceName)),
+					Name: new(gwapiv1beta1.ObjectName(g.serviceName)),
 				},
 			},
 		},

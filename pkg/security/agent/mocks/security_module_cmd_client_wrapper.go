@@ -259,130 +259,6 @@ func (_c *SecurityModuleCmdClientWrapper_DumpProcessCache_Call) RunAndReturn(run
 	return _c
 }
 
-// GenerateActivityDump provides a mock function for the type SecurityModuleCmdClientWrapper
-func (_mock *SecurityModuleCmdClientWrapper) GenerateActivityDump(request *api.ActivityDumpParams) (*api.ActivityDumpMessage, error) {
-	ret := _mock.Called(request)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GenerateActivityDump")
-	}
-
-	var r0 *api.ActivityDumpMessage
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(*api.ActivityDumpParams) (*api.ActivityDumpMessage, error)); ok {
-		return returnFunc(request)
-	}
-	if returnFunc, ok := ret.Get(0).(func(*api.ActivityDumpParams) *api.ActivityDumpMessage); ok {
-		r0 = returnFunc(request)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*api.ActivityDumpMessage)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(*api.ActivityDumpParams) error); ok {
-		r1 = returnFunc(request)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// SecurityModuleCmdClientWrapper_GenerateActivityDump_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GenerateActivityDump'
-type SecurityModuleCmdClientWrapper_GenerateActivityDump_Call struct {
-	*mock.Call
-}
-
-// GenerateActivityDump is a helper method to define mock.On call
-//   - request *api.ActivityDumpParams
-func (_e *SecurityModuleCmdClientWrapper_Expecter) GenerateActivityDump(request any) *SecurityModuleCmdClientWrapper_GenerateActivityDump_Call {
-	return &SecurityModuleCmdClientWrapper_GenerateActivityDump_Call{Call: _e.mock.On("GenerateActivityDump", request)}
-}
-
-func (_c *SecurityModuleCmdClientWrapper_GenerateActivityDump_Call) Run(run func(request *api.ActivityDumpParams)) *SecurityModuleCmdClientWrapper_GenerateActivityDump_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 *api.ActivityDumpParams
-		if args[0] != nil {
-			arg0 = args[0].(*api.ActivityDumpParams)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *SecurityModuleCmdClientWrapper_GenerateActivityDump_Call) Return(activityDumpMessage *api.ActivityDumpMessage, err error) *SecurityModuleCmdClientWrapper_GenerateActivityDump_Call {
-	_c.Call.Return(activityDumpMessage, err)
-	return _c
-}
-
-func (_c *SecurityModuleCmdClientWrapper_GenerateActivityDump_Call) RunAndReturn(run func(request *api.ActivityDumpParams) (*api.ActivityDumpMessage, error)) *SecurityModuleCmdClientWrapper_GenerateActivityDump_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// GenerateEncoding provides a mock function for the type SecurityModuleCmdClientWrapper
-func (_mock *SecurityModuleCmdClientWrapper) GenerateEncoding(request *api.TranscodingRequestParams) (*api.TranscodingRequestMessage, error) {
-	ret := _mock.Called(request)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GenerateEncoding")
-	}
-
-	var r0 *api.TranscodingRequestMessage
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(*api.TranscodingRequestParams) (*api.TranscodingRequestMessage, error)); ok {
-		return returnFunc(request)
-	}
-	if returnFunc, ok := ret.Get(0).(func(*api.TranscodingRequestParams) *api.TranscodingRequestMessage); ok {
-		r0 = returnFunc(request)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*api.TranscodingRequestMessage)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(*api.TranscodingRequestParams) error); ok {
-		r1 = returnFunc(request)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// SecurityModuleCmdClientWrapper_GenerateEncoding_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GenerateEncoding'
-type SecurityModuleCmdClientWrapper_GenerateEncoding_Call struct {
-	*mock.Call
-}
-
-// GenerateEncoding is a helper method to define mock.On call
-//   - request *api.TranscodingRequestParams
-func (_e *SecurityModuleCmdClientWrapper_Expecter) GenerateEncoding(request any) *SecurityModuleCmdClientWrapper_GenerateEncoding_Call {
-	return &SecurityModuleCmdClientWrapper_GenerateEncoding_Call{Call: _e.mock.On("GenerateEncoding", request)}
-}
-
-func (_c *SecurityModuleCmdClientWrapper_GenerateEncoding_Call) Run(run func(request *api.TranscodingRequestParams)) *SecurityModuleCmdClientWrapper_GenerateEncoding_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 *api.TranscodingRequestParams
-		if args[0] != nil {
-			arg0 = args[0].(*api.TranscodingRequestParams)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *SecurityModuleCmdClientWrapper_GenerateEncoding_Call) Return(transcodingRequestMessage *api.TranscodingRequestMessage, err error) *SecurityModuleCmdClientWrapper_GenerateEncoding_Call {
-	_c.Call.Return(transcodingRequestMessage, err)
-	return _c
-}
-
-func (_c *SecurityModuleCmdClientWrapper_GenerateEncoding_Call) RunAndReturn(run func(request *api.TranscodingRequestParams) (*api.TranscodingRequestMessage, error)) *SecurityModuleCmdClientWrapper_GenerateEncoding_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // GetConfig provides a mock function for the type SecurityModuleCmdClientWrapper
 func (_mock *SecurityModuleCmdClientWrapper) GetConfig() (*api.SecurityConfigMessage, error) {
 	ret := _mock.Called()
@@ -610,64 +486,9 @@ func (_c *SecurityModuleCmdClientWrapper_GetStatus_Call) RunAndReturn(run func()
 	return _c
 }
 
-// ListActivityDumps provides a mock function for the type SecurityModuleCmdClientWrapper
-func (_mock *SecurityModuleCmdClientWrapper) ListActivityDumps() (*api.ActivityDumpListMessage, error) {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListActivityDumps")
-	}
-
-	var r0 *api.ActivityDumpListMessage
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (*api.ActivityDumpListMessage, error)); ok {
-		return returnFunc()
-	}
-	if returnFunc, ok := ret.Get(0).(func() *api.ActivityDumpListMessage); ok {
-		r0 = returnFunc()
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*api.ActivityDumpListMessage)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// SecurityModuleCmdClientWrapper_ListActivityDumps_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListActivityDumps'
-type SecurityModuleCmdClientWrapper_ListActivityDumps_Call struct {
-	*mock.Call
-}
-
-// ListActivityDumps is a helper method to define mock.On call
-func (_e *SecurityModuleCmdClientWrapper_Expecter) ListActivityDumps() *SecurityModuleCmdClientWrapper_ListActivityDumps_Call {
-	return &SecurityModuleCmdClientWrapper_ListActivityDumps_Call{Call: _e.mock.On("ListActivityDumps")}
-}
-
-func (_c *SecurityModuleCmdClientWrapper_ListActivityDumps_Call) Run(run func()) *SecurityModuleCmdClientWrapper_ListActivityDumps_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *SecurityModuleCmdClientWrapper_ListActivityDumps_Call) Return(activityDumpListMessage *api.ActivityDumpListMessage, err error) *SecurityModuleCmdClientWrapper_ListActivityDumps_Call {
-	_c.Call.Return(activityDumpListMessage, err)
-	return _c
-}
-
-func (_c *SecurityModuleCmdClientWrapper_ListActivityDumps_Call) RunAndReturn(run func() (*api.ActivityDumpListMessage, error)) *SecurityModuleCmdClientWrapper_ListActivityDumps_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // ListSecurityProfiles provides a mock function for the type SecurityModuleCmdClientWrapper
-func (_mock *SecurityModuleCmdClientWrapper) ListSecurityProfiles(includeCache bool) (*api.SecurityProfileListMessage, error) {
-	ret := _mock.Called(includeCache)
+func (_mock *SecurityModuleCmdClientWrapper) ListSecurityProfiles() (*api.SecurityProfileListMessage, error) {
+	ret := _mock.Called()
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListSecurityProfiles")
@@ -675,18 +496,18 @@ func (_mock *SecurityModuleCmdClientWrapper) ListSecurityProfiles(includeCache b
 
 	var r0 *api.SecurityProfileListMessage
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(bool) (*api.SecurityProfileListMessage, error)); ok {
-		return returnFunc(includeCache)
+	if returnFunc, ok := ret.Get(0).(func() (*api.SecurityProfileListMessage, error)); ok {
+		return returnFunc()
 	}
-	if returnFunc, ok := ret.Get(0).(func(bool) *api.SecurityProfileListMessage); ok {
-		r0 = returnFunc(includeCache)
+	if returnFunc, ok := ret.Get(0).(func() *api.SecurityProfileListMessage); ok {
+		r0 = returnFunc()
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*api.SecurityProfileListMessage)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(bool) error); ok {
-		r1 = returnFunc(includeCache)
+	if returnFunc, ok := ret.Get(1).(func() error); ok {
+		r1 = returnFunc()
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -699,20 +520,13 @@ type SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call struct {
 }
 
 // ListSecurityProfiles is a helper method to define mock.On call
-//   - includeCache bool
-func (_e *SecurityModuleCmdClientWrapper_Expecter) ListSecurityProfiles(includeCache any) *SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call {
-	return &SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call{Call: _e.mock.On("ListSecurityProfiles", includeCache)}
+func (_e *SecurityModuleCmdClientWrapper_Expecter) ListSecurityProfiles() *SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call {
+	return &SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call{Call: _e.mock.On("ListSecurityProfiles")}
 }
 
-func (_c *SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call) Run(run func(includeCache bool)) *SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call {
+func (_c *SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call) Run(run func()) *SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 bool
-		if args[0] != nil {
-			arg0 = args[0].(bool)
-		}
-		run(
-			arg0,
-		)
+		run()
 	})
 	return _c
 }
@@ -722,7 +536,7 @@ func (_c *SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call) Return(secur
 	return _c
 }
 
-func (_c *SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call) RunAndReturn(run func(includeCache bool) (*api.SecurityProfileListMessage, error)) *SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call {
+func (_c *SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call) RunAndReturn(run func() (*api.SecurityProfileListMessage, error)) *SecurityModuleCmdClientWrapper_ListSecurityProfiles_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -901,80 +715,6 @@ func (_c *SecurityModuleCmdClientWrapper_SaveSecurityProfile_Call) Return(securi
 }
 
 func (_c *SecurityModuleCmdClientWrapper_SaveSecurityProfile_Call) RunAndReturn(run func(name string, tag string) (*api.SecurityProfileSaveMessage, error)) *SecurityModuleCmdClientWrapper_SaveSecurityProfile_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// StopActivityDump provides a mock function for the type SecurityModuleCmdClientWrapper
-func (_mock *SecurityModuleCmdClientWrapper) StopActivityDump(name string, container string, cgroup string) (*api.ActivityDumpStopMessage, error) {
-	ret := _mock.Called(name, container, cgroup)
-
-	if len(ret) == 0 {
-		panic("no return value specified for StopActivityDump")
-	}
-
-	var r0 *api.ActivityDumpStopMessage
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, string, string) (*api.ActivityDumpStopMessage, error)); ok {
-		return returnFunc(name, container, cgroup)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string, string, string) *api.ActivityDumpStopMessage); ok {
-		r0 = returnFunc(name, container, cgroup)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*api.ActivityDumpStopMessage)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(string, string, string) error); ok {
-		r1 = returnFunc(name, container, cgroup)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// SecurityModuleCmdClientWrapper_StopActivityDump_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StopActivityDump'
-type SecurityModuleCmdClientWrapper_StopActivityDump_Call struct {
-	*mock.Call
-}
-
-// StopActivityDump is a helper method to define mock.On call
-//   - name string
-//   - container string
-//   - cgroup string
-func (_e *SecurityModuleCmdClientWrapper_Expecter) StopActivityDump(name any, container any, cgroup any) *SecurityModuleCmdClientWrapper_StopActivityDump_Call {
-	return &SecurityModuleCmdClientWrapper_StopActivityDump_Call{Call: _e.mock.On("StopActivityDump", name, container, cgroup)}
-}
-
-func (_c *SecurityModuleCmdClientWrapper_StopActivityDump_Call) Run(run func(name string, container string, cgroup string)) *SecurityModuleCmdClientWrapper_StopActivityDump_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *SecurityModuleCmdClientWrapper_StopActivityDump_Call) Return(activityDumpStopMessage *api.ActivityDumpStopMessage, err error) *SecurityModuleCmdClientWrapper_StopActivityDump_Call {
-	_c.Call.Return(activityDumpStopMessage, err)
-	return _c
-}
-
-func (_c *SecurityModuleCmdClientWrapper_StopActivityDump_Call) RunAndReturn(run func(name string, container string, cgroup string) (*api.ActivityDumpStopMessage, error)) *SecurityModuleCmdClientWrapper_StopActivityDump_Call {
 	_c.Call.Return(run)
 	return _c
 }

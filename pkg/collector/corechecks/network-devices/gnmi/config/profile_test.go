@@ -422,8 +422,8 @@ func fillNonZero(t *testing.T, v any) any {
 func fillNonZeroValue(v reflect.Value, counter *int) {
 	switch v.Kind() {
 	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			fillNonZeroValue(v.Field(i), counter)
+		for _, field := range v.Fields() {
+			fillNonZeroValue(field, counter)
 		}
 	case reflect.String:
 		*counter++
@@ -637,8 +637,7 @@ func profileSelectorFields() []string {
 	fields := []string{"metrics[0].path"}
 	var walk func(reflect.Type, string)
 	walk = func(typ reflect.Type, prefix string) {
-		for i := 0; i < typ.NumField(); i++ {
-			field := typ.Field(i)
+		for field := range typ.Fields() {
 			name := prefix + "." + field.Tag.Get("yaml")
 			switch field.Type.Kind() {
 			case reflect.Struct:
@@ -648,8 +647,8 @@ func profileSelectorFields() []string {
 			}
 		}
 	}
-	walk(reflect.TypeOf(MetadataConfig{}), "metadata")
-	walk(reflect.TypeOf(TopologyConfig{}), "topology")
+	walk(reflect.TypeFor[MetadataConfig](), "metadata")
+	walk(reflect.TypeFor[TopologyConfig](), "topology")
 	return fields
 }
 
@@ -658,7 +657,7 @@ func profileSelectorValue(raw *rawProfileDefinition, field string) reflect.Value
 		return reflect.ValueOf(&raw.Metrics[0].Path).Elem()
 	}
 	value := reflect.ValueOf(raw).Elem()
-	for _, name := range strings.Split(field, ".") {
+	for name := range strings.SplitSeq(field, ".") {
 		typ := value.Type()
 		for i := 0; i < typ.NumField(); i++ {
 			if typ.Field(i).Tag.Get("yaml") == name {

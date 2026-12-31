@@ -12,5 +12,6 @@ go_library(
 dd_agent_go_test(
     name = "impl-zlib_test",
     srcs = ["zlib_strategy_test.go"],
+    data = glob(["testdata/**"]),
     embed = [":impl-zlib"],
 )

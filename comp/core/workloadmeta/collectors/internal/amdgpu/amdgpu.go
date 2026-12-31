@@ -13,6 +13,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -138,7 +139,7 @@ func (c *collector) Pull(_ context.Context) error {
 		events = append(events, workloadmeta.CollectorEvent{
 			Source: workloadmeta.SourceAMDGPU,
 			Type:   workloadmeta.EventTypeUnset,
-			Entity: &workloadmeta.GPU{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindGPU, ID: uuid}},
+			Entity: &workloadmeta.GPU{Kind: workloadmeta.KindGPU, ID: uuid},
 		})
 	}
 	c.seenUUIDs = currentUUIDs
@@ -156,13 +157,9 @@ func (c *collector) Pull(_ context.Context) error {
 func gpuEntity(dev *amd.Device, pids []int) *workloadmeta.GPU {
 	slices.Sort(pids)
 	return &workloadmeta.GPU{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindGPU,
-			ID:   dev.UUID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: dev.Name,
-		},
+		Kind:          workloadmeta.KindGPU,
+		ID:            dev.UUID,
+		Name:          dev.Name,
 		Vendor:        amd.Vendor,
 		Device:        dev.Name,
 		GPUType:       gpuutil.ExtractGPUType(dev.Name),
@@ -205,16 +202,14 @@ func (c *collector) processEvents(pidToGPUs map[int][]string, complete bool) []w
 			Source: workloadmeta.SourceAMDGPU,
 			Type:   workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: strconv.Itoa(pid)},
-				Pid:      int32(pid),
-				GPUs:     gpus,
+				Kind: workloadmeta.KindProcess, ID: strconv.Itoa(pid),
+				Pid:  int32(pid),
+				GPUs: gpus,
 			},
 		})
 	}
 	if !complete {
-		for pid, uuids := range pidToGPUs {
-			c.seenPIDsToGPUs[pid] = uuids
-		}
+		maps.Copy(c.seenPIDsToGPUs, pidToGPUs)
 		return events
 	}
 	for pid := range c.seenPIDsToGPUs {
@@ -225,7 +220,7 @@ func (c *collector) processEvents(pidToGPUs map[int][]string, complete bool) []w
 			Source: workloadmeta.SourceAMDGPU,
 			Type:   workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: strconv.Itoa(pid)},
+				Kind: workloadmeta.KindProcess, ID: strconv.Itoa(pid),
 			},
 		})
 	}

@@ -31,7 +31,7 @@ label findings with the relevant risk class: `false negative`, `false positive`,
 
 ## Policy and detection semantics
 
-- Review changes to rules, filters, discarders, suppression, activity dumps, and
+- Review changes to rules, filters, discarders, suppression, and
   security profiles for unintended changes in detection coverage.
 - Pay particular attention to bypasses caused by filtering too early, over-broad
   discarder rules, or mismatched field semantics.

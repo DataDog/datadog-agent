@@ -113,7 +113,7 @@ fn test_cli_start_by_uuid() {
         .assert_success()
         .assert_field("State", "Running");
 
-    env.daemon().wait_for_log_default("[sleeper] spawned");
+    env.assert_process_running("sleeper");
 
     let pid = env.cli_describe("sleeper").pid_from_field("PID");
     assert!(pid_is_alive(pid), "PID {pid} should be alive");
@@ -125,7 +125,7 @@ fn test_cli_start_already_running() {
         .with_config("sleeper", test_helpers::sleep_config_yaml())
         .start();
 
-    env.daemon().wait_for_log_default("[sleeper] spawned");
+    env.assert_process_running("sleeper");
 
     env.cli_start("sleeper")
         .assert_failure()
@@ -168,7 +168,7 @@ fn test_cli_stop_by_uuid() {
         .with_config("sleeper", test_helpers::sleep_config_yaml())
         .start();
 
-    env.daemon().wait_for_log_default("[sleeper] spawned");
+    env.assert_process_running("sleeper");
 
     let list_json = env.cli_list_json().stdout_json();
     let uuid = list_json[0]["uuid"]
@@ -187,10 +187,9 @@ fn test_cli_stop_already_stopped() {
         .with_config("sleeper", test_helpers::sleep_config_yaml())
         .start();
 
-    env.daemon().wait_for_log_default("[sleeper] spawned");
+    env.assert_process_running("sleeper");
 
     env.cli_stop("sleeper").assert_success();
-    env.daemon().wait_for_log_default("[sleeper] stopped");
 
     env.cli_stop("sleeper")
         .assert_failure()
@@ -212,7 +211,7 @@ fn test_cli_stop_json() {
         .with_config("sleeper", test_helpers::sleep_config_yaml())
         .start();
 
-    env.daemon().wait_for_log_default("[sleeper] spawned");
+    env.assert_process_running("sleeper");
 
     let out = env.cli_stop_json("sleeper");
     out.assert_success();
@@ -231,24 +230,26 @@ fn test_cli_stop_start_then_kill_restarts_on_failure() {
         )
         .start();
 
-    env.daemon().wait_for_log_default("[sleeper] spawned");
+    env.assert_process_running("sleeper");
+    let first_pid = env.cli_describe("sleeper").pid_from_field("PID");
 
     env.cli_stop("sleeper").assert_success();
-    env.cli_start("sleeper").assert_success();
     assert!(
-        env.daemon()
-            .wait_for_log_count("[sleeper] spawned", 2, Duration::from_secs(10)),
-        "start after stop should spawn a new child"
+        wait_for_pid_gone(first_pid, Duration::from_secs(5)),
+        "PID {first_pid} should be gone after stop"
     );
+
+    // The first child is gone, so Running here means that start spawned a new one.
+    env.cli_start("sleeper").assert_success();
+    env.assert_process_running("sleeper");
 
     let pid = env.cli_describe("sleeper").pid_from_field("PID");
     kill_pid_force(pid);
 
-    assert!(
-        env.daemon()
-            .wait_for_log_count("[sleeper] spawned", 3, Duration::from_secs(10)),
-        "on-failure should auto-restart after stop -> start -> external kill"
-    );
+    // on-failure should auto-restart after stop -> start -> external kill. The count goes up
+    // when the restart is scheduled, so also wait for the new child.
+    env.assert_restart_count_at_least("sleeper", 1);
+    env.assert_process_running("sleeper");
 
     let json = env.cli_list_json().stdout_json();
     assert_eq!(json[0]["state"], "Running");

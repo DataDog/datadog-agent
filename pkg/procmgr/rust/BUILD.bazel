@@ -79,16 +79,17 @@ rust_binary(
     srcs = ["src/bins/dd-procmgrd.rs"],
     edition = "2024",
     link_deps = select({
-        "@platforms//os:windows": ["//pkg/procmgr/rust/windows_resources:rsrcd"],
+        "@platforms//os:windows": [
+            "//pkg/procmgr/rust/windows_resources:rsrcd",
+            # The MSI registers this binary as its own event message file.
+            "//pkg/util/winutil/messagestrings:messagetable",
+        ],
         "//conditions:default": [],
     }),
     rustc_flags = ["--cfg=bazel"],
     visibility = ["//visibility:public"],
     deps = [
         ":dd-procmgrd-lib",
-        "@crates//:anyhow",
-        "@crates//:log",
-        "@crates//:tokio",
     ],
 )
 
@@ -178,11 +179,13 @@ rust_test(
         "//pkg/fleet/installer/packages/embedded:tmpl/gen/darwin-pm/processes.d/datadog-agent-sysprobe.yaml",
         "//pkg/fleet/installer/packages/user/windows:user.go",
         "//Dockerfiles/agent:Dockerfile",
+        "//Dockerfiles/agent-ddot:Dockerfile",
         "//Dockerfiles/agent:entrypoint.sh",
         "//Dockerfiles/agent:entrypoint.d/_default",
         "//Dockerfiles/agent:entrypoint.d/privateactionrunner",
         "//Dockerfiles/agent:entrypoint.d/procmgr-all-in-one",
         "//Dockerfiles/agent:entrypoint.d/s6-all-in-one",
+        "//Dockerfiles/agent/processes.d:aio/.procmgr-default",
         "//Dockerfiles/agent/processes.d:aio/datadog-agent-data-plane.yaml",
         "//Dockerfiles/agent/processes.d:aio/datadog-agent-otel.yaml",
         "//Dockerfiles/agent/processes.d:aio/datadog-agent-par.yaml",

@@ -56,7 +56,7 @@ run_actions=$tmp_runner
   lint_gopls_plugin='dda inv -- -e claude.set-buildtags --check' \
   lint_python='dda inv -- -e linter.python --show-versions' \
   lint_rust_licenses='dda inv -- -e lint-rust-licenses' \
-  lint_shell='shellcheck --severity=info -e SC2059 -e SC2028 --shell=bash ./cmd/**/*.sh ./omnibus/package-scripts/*/*' \
+  lint_shell='shellcheck --severity=info -e SC2059 -e SC2028 --shell=bash ./cmd/**/*.sh ./omnibus/package-scripts/*/* ./packages/iot/package-scripts/*/*' \
   lint_shell_version='shellcheck --version' \
   lint_update_go='dda inv -- -e linter.update-go' \
   validate_modules='dda inv -- -e modules.validate' \
