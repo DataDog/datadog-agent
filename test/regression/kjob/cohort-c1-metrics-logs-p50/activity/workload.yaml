@@ -1,0 +1,85 @@
+# Cohort C1 median Node: 8 workload containers in 5 Pods, and about 3.4 log lines per second in total.
+# With kube-proxy and kindnet, the Node runs 10 non-Datadog containers, as the cohort.
+# The containers use the Node Agent image as a plain shell image, because it is already on the Node.
+# Web service with a proxy sidecar. app: 0.8 JSON lines/s. proxy: 0.1 access lines/s.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: checkout
+  template:
+    metadata:
+      labels:
+        app: checkout
+        tags.datadoghq.com/env: smp
+        tags.datadoghq.com/service: checkout
+        tags.datadoghq.com/version: "1.0.0"
+      annotations:
+        ad.datadoghq.com/app.logs: '[{"source":"go","service":"checkout"}]'
+        ad.datadoghq.com/proxy.logs: '[{"source":"nginx","service":"checkout-proxy"}]'
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: "{{overrides.node_agent_image}}"
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash", "-c"]
+          args:
+            - "i=0; while true; do i=$((i+1)); printf '{\"timestamp\":\"%s\",\"level\":\"%s\",\"logger\":\"checkout.orders\",\"message\":\"processed order\",\"order_id\":%d,\"customer_id\":\"c-%05d\",\"http.method\":\"POST\",\"http.url\":\"/api/v1/orders\",\"http.status_code\":200,\"duration_ms\":%d}\\n' \"$(date -u +%FT%T.%3NZ)\" \"$([ $((i % 20)) -eq 0 ] && echo warn || echo info)\" \"$i\" \"$((RANDOM % 99999))\" \"$((RANDOM % 500))\"; sleep 1.25; done"
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+        - name: proxy
+          image: "{{overrides.node_agent_image}}"
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash", "-c"]
+          args:
+            - "while true; do printf '10.244.0.%d - - [%s] \"GET /healthz HTTP/1.1\" 200 %d \"-\" \"kube-probe/1.33\" %d\\n' \"$((RANDOM % 250))\" \"$(date -u '+%d/%b/%Y:%H:%M:%S +0000')\" \"$((RANDOM % 900 + 100))\" \"$((RANDOM % 50))\"; sleep 10; done"
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+---
+# Background worker. 0.35 plain-text lines/s.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+        tags.datadoghq.com/env: smp
+        tags.datadoghq.com/service: worker
+        tags.datadoghq.com/version: "1.0.0"
+      annotations:
+        ad.datadoghq.com/worker.logs: '[{"source":"python","service":"worker"}]'
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: worker
+          image: "{{overrides.node_agent_image}}"
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash", "-c"]
+          args:
+            - "i=0; while true; do i=$((i+1)); printf '%s INFO [worker-%d] job=%d queue=default attempt=1 status=done elapsed=%dms rows=%d\\n' \"$(date -u +%FT%T.%3NZ)\" \"$((RANDOM % 8))\" \"$i\" \"$((RANDOM % 3000))\" \"$((RANDOM % 10000))\"; sleep 2.85; done"
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi

@@ -38,6 +38,8 @@ With `smp-run-k8s-experiments-with-build`, know these effects:
 | `operator-helm-with-load` | The same as `operator-helm-idle` | 1,000 simulated Pods. The Cluster Agent collects Kubernetes tags for all Pods. |
 | `cluster-agent-idle` | The Cluster Agent alone, from a minimal manifest | None |
 | `cluster-agent-with-load` | The same as `cluster-agent-idle` | 1,000 simulated Pods. The Cluster Agent collects Kubernetes tags for all Pods. |
+| `cohort-c1-metrics-logs-p50` | The same as `operator-helm-idle`, with logs from all containers and Orchestrator Explorer on | The median Node of customer cohort C1 (Metrics + Logs): 8 real workload containers, 3.4 log lines per second |
+| `cohort-c1-metrics-logs-p90` | The same as `cohort-c1-metrics-logs-p50` | The 90th percentile Node of cohort C1: 29 real workload containers, 28 log lines per second |
 
 The README of each case gives the details.
 
