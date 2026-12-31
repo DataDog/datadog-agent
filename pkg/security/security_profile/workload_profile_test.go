@@ -11,6 +11,7 @@ package securityprofile
 // This file holds the functional tests of the workload profiles, driven through the security profile manager.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,8 +33,10 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	metricsPkg "github.com/DataDog/datadog-agent/pkg/security/metrics"
 	pconfig "github.com/DataDog/datadog-agent/pkg/security/probe/config"
+	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	activity_tree "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
@@ -2047,4 +2050,233 @@ func TestWorkloadProfile_DumpsReportCapabilitiesMonitoring(t *testing.T) {
 			assert.Equal(t, monitored, d.dump.GetCapabilitiesMonitoring(), "dump of %s with the host user namespace hooks attached: %t", tag, monitored)
 		}
 	}
+}
+
+// Instance tags (pod_name, container_id, kube_replica_set, ...) live on the running Instances
+// attached to their image tag: they are never stored on VersionContext.Tags or saved to disk,
+// and are computed on demand for dumps and anomaly events from the currently running instances only.
+func TestWorkloadProfile_InstanceTagsLifecycle(t *testing.T) {
+	m, handler, anomalies := newWPDumpManager(t)
+	now := time.Now()
+
+	newContainerEvent := func(cid string, inode uint64, imageTag, openPath string, extraTags ...string) (*model.Event, *cgroupModel.CacheEntry) {
+		cgce := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+			CGroupID:      containerutils.CGroupID("/docker/" + cid),
+			CGroupPathKey: model.PathKey{Inode: inode, MountID: 1},
+		})
+		require.NotNil(t, cgce)
+		require.Equal(t, containerutils.ContainerID(cid), cgce.GetContainerID())
+		ev := wpOpen(imageTag, now, openPath, extraTags...)
+		ev.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(cid)
+		ev.ProcessCacheEntry.CGroup = cgce.GetCGroupContext()
+		return ev, cgce
+	}
+
+	cid1 := fmt.Sprintf("%064x", 1)
+	cid2 := fmt.Sprintf("%064x", 2)
+	cid3 := fmt.Sprintf("%064x", 3)
+
+	ev1, cgce1 := newContainerEvent(cid1, 1001, wpTag1, "/tmp/a", "service:redis", "env:prod", "pod_name:pod-1", "container_id:"+cid1, "kube_replica_set:rs-1")
+	ev2, cgce2 := newContainerEvent(cid2, 1002, wpTag1, "/tmp/b", "service:redis", "env:prod", "pod_name:pod-2", "container_id:"+cid2, "kube_replica_set:rs-1")
+	ev3, _ := newContainerEvent(cid3, 1003, wpTag2, "/tmp/c", "service:redis-next", "env:dev", "pod_name:pod-3", "container_id:"+cid3, "kube_replica_set:rs-2")
+
+	p := wpInsert(t, m, ev1)
+	wpInsert(t, m, ev2)
+	wpInsert(t, m, ev3)
+
+	// Persisted VersionContext.Tags must hold only non-instance tags.
+	h1 := wpHeader(t, p, wpTag1)
+	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:" + wpTag1, "service:redis", "env:prod"}, h1.Tags)
+	h2 := wpHeader(t, p, wpTag2)
+	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:" + wpTag2, "service:redis-next", "env:dev"}, h2.Tags)
+
+	// Saved SecurityProfile protobuf on disk must contain no instance tags.
+	diskBuf, err := p.Encode(config.Profile)
+	require.NoError(t, err)
+	var persisted adproto.SecurityProfile
+	require.NoError(t, persisted.UnmarshalVT(diskBuf.Bytes()))
+	assert.ElementsMatch(t, h1.Tags, persisted.ProfileContexts[wpTag1].Tags)
+	assert.ElementsMatch(t, h2.Tags, persisted.ProfileContexts[wpTag2].Tags)
+
+	// Dumps sent to backend include the running instances' tags for each image tag only.
+	m.persistAllProfiles()
+	dumps := handler.byTag()
+	require.Contains(t, dumps, wpTag1)
+	require.Contains(t, dumps, wpTag2)
+
+	expectedTag1 := []string{
+		"image_name:" + testImageName, "image_tag:" + wpTag1, "service:redis", "env:prod",
+		"pod_name:pod-1", "container_id:" + cid1, "kube_replica_set:rs-1",
+		"pod_name:pod-2", "container_id:" + cid2,
+	}
+	expectedTag2 := []string{
+		"image_name:" + testImageName, "image_tag:" + wpTag2, "service:redis-next", "env:dev",
+		"pod_name:pod-3", "container_id:" + cid3, "kube_replica_set:rs-2",
+	}
+	assert.ElementsMatch(t, expectedTag1, dumps[wpTag1].dump.GetTags())
+	assert.ElementsMatch(t, expectedTag2, dumps[wpTag2].dump.GetTags())
+	ddtags1, _ := dumps[wpTag1].header["ddtags"].(string)
+	assert.ElementsMatch(t, expectedTag1, strings.Split(ddtags1, ","))
+	ddtags2, _ := dumps[wpTag2].header["ddtags"].(string)
+	assert.ElementsMatch(t, expectedTag2, strings.Split(ddtags2, ","))
+
+	// FillProfileContextFromWorkloadID and anomaly events include the running instances' tags for that image tag.
+	var filledCtx model.SecurityProfileContext
+	m.FillProfileContextFromWorkloadID(containerutils.ContainerID(cid1), &filledCtx, wpTag1)
+	assert.ElementsMatch(t, expectedTag1, filledCtx.Tags)
+
+	// Stop cid1: its instance tags must immediately disappear while cid2 stays.
+	m.onCGroupDeleted(cgce1)
+	tagsAfterStop1, ok := p.GetVersionContextTags(wpTag1)
+	require.True(t, ok)
+	expectedAfterStop1 := []string{
+		"image_name:" + testImageName, "image_tag:" + wpTag1, "service:redis", "env:prod",
+		"pod_name:pod-2", "container_id:" + cid2, "kube_replica_set:rs-1",
+	}
+	assert.ElementsMatch(t, expectedAfterStop1, tagsAfterStop1)
+
+	// Emit an anomaly on cid2: its SecurityProfileContext.Tags must NOT contain dead cid1/pod-1.
+	ev2Anomaly, _ := newContainerEvent(cid2, 1002, wpTag1, "/tmp/anomaly-after-stop1", "service:redis", "env:prod", "pod_name:pod-2", "container_id:"+cid2, "kube_replica_set:rs-1")
+	m.onEventTagsResolved(ev2Anomaly)
+	require.NotEmpty(t, *anomalies)
+	lastAnomaly := (*anomalies)[len(*anomalies)-1]
+	assert.ElementsMatch(t, expectedAfterStop1, lastAnomaly.SecurityProfileContext.Tags)
+
+	// Next dump for wpTag1 also reflects only currently running cid2.
+	handler.dumps = nil
+	m.persistAllProfiles()
+	dumps = handler.byTag()
+	require.Contains(t, dumps, wpTag1)
+	assert.ElementsMatch(t, expectedAfterStop1, dumps[wpTag1].dump.GetTags())
+
+	// Stop cid2 as well: no instance tags remain on wpTag1, version tags stay intact.
+	m.onCGroupDeleted(cgce2)
+	tagsAfterStopAll, ok := p.GetVersionContextTags(wpTag1)
+	require.True(t, ok)
+	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:" + wpTag1, "service:redis", "env:prod"}, tagsAfterStopAll)
+}
+
+// Loading a legacy profile from disk that already accumulated instance tags (e.g. from Agent 7.87)
+// strips those dead instance tags so only currently running instances contribute instance tags.
+func TestWorkloadProfile_LoadLegacyProfileFiltersInstanceTags(t *testing.T) {
+	m, handler, _ := newWPDumpManager(t)
+	now := time.Now()
+
+	p := wpInsert(t, m, wpOpen(wpTag1, now, "/tmp/a", "service:redis", "env:prod"))
+	buf, err := p.Encode(config.Profile)
+	require.NoError(t, err)
+
+	// Inject legacy bloated instance tags into the saved protobuf on disk.
+	var persisted adproto.SecurityProfile
+	require.NoError(t, persisted.UnmarshalVT(buf.Bytes()))
+	for i := range 50 {
+		persisted.ProfileContexts[wpTag1].Tags = append(
+			persisted.ProfileContexts[wpTag1].Tags,
+			fmt.Sprintf("pod_name:dead-pod-%d", i),
+			fmt.Sprintf("container_id:%064x", 100+i),
+			fmt.Sprintf("kube_replica_set:dead-rs-%d", i),
+		)
+	}
+	raw, err := persisted.MarshalVT()
+	require.NoError(t, err)
+
+	// Persist the legacy polluted bytes to local storage and drop the in-memory profile to force a reload.
+	p.Metadata.Name = "legacy-polluted-profile"
+	require.NoError(t, m.localStorage.Persist(config.StorageRequest{Format: config.Profile}, p, bytes.NewBuffer(raw)))
+	delete(m.profiles, testSelector)
+
+	// A new container starts on wpTag1 and triggers reload from disk.
+	liveCID := fmt.Sprintf("%064x", 42)
+	liveCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + liveCID),
+		CGroupPathKey: model.PathKey{Inode: 2001, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(liveCID), liveCG.GetContainerID())
+	liveEv := wpOpen(wpTag1, now.Add(time.Minute), "/tmp/b", "service:redis", "env:prod", "pod_name:live-pod", "container_id:"+liveCID)
+	liveEv.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(liveCID)
+	liveEv.ProcessCacheEntry.CGroup = liveCG.GetCGroupContext()
+
+	reloaded := wpInsert(t, m, liveEv)
+	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:" + wpTag1, "service:redis", "env:prod"}, wpHeader(t, reloaded, wpTag1).Tags)
+
+	m.persistAllProfiles()
+	dumps := handler.byTag()
+	require.Contains(t, dumps, wpTag1)
+	assert.ElementsMatch(t, []string{
+		"image_name:" + testImageName, "image_tag:" + wpTag1, "service:redis", "env:prod",
+		"pod_name:live-pod", "container_id:" + liveCID,
+	}, dumps[wpTag1].dump.GetTags())
+}
+
+// An instance first seen without an image_tag falls back to "latest", then upgrades to its
+// resolved image_tag once a subsequent event supplies it, while a genuine image_tag:latest stays pinned.
+func TestWorkloadProfile_FallbackLatestInstanceUpgradesToResolvedImageTag(t *testing.T) {
+	m, handler, anomalies := newWPDumpManager(t)
+	now := time.Now()
+
+	fallbackCID := fmt.Sprintf("%064x", 70)
+	fallbackCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + fallbackCID),
+		CGroupPathKey: model.PathKey{Inode: 7001, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(fallbackCID), fallbackCG.GetContainerID())
+
+	// First event has image_name and instance tags, but no image_tag yet -> falls back to "latest".
+	evNoTag := wpOpen("", now, "/tmp/no-tag", "pod_name:upgraded-pod", "container_id:"+fallbackCID)
+	evNoTag.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(fallbackCID)
+	evNoTag.ProcessCacheEntry.CGroup = fallbackCG.GetCGroupContext()
+	evNoTag.ProcessCacheEntry.ContainerContext.Tags = []string{
+		"image_name:" + testImageName,
+		"pod_name:upgraded-pod",
+		"container_id:" + fallbackCID,
+	}
+
+	p := wpInsert(t, m, evNoTag)
+	latestTags, ok := p.GetVersionContextTags("latest")
+	require.True(t, ok)
+	assert.Contains(t, latestTags, "pod_name:upgraded-pod")
+	assert.Contains(t, latestTags, "container_id:"+fallbackCID)
+
+	// Genuine "latest" container stays attached to "latest".
+	realLatestCID := fmt.Sprintf("%064x", 71)
+	realLatestCG := m.resolvers.CGroupResolver.Add(model.CGroupContext{
+		CGroupID:      containerutils.CGroupID("/docker/" + realLatestCID),
+		CGroupPathKey: model.PathKey{Inode: 7002, MountID: 1},
+	})
+	require.Equal(t, containerutils.ContainerID(realLatestCID), realLatestCG.GetContainerID())
+	evRealLatest := wpOpen("latest", now.Add(time.Second), "/tmp/real-latest", "pod_name:real-latest-pod", "container_id:"+realLatestCID)
+	evRealLatest.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(realLatestCID)
+	evRealLatest.ProcessCacheEntry.CGroup = realLatestCG.GetCGroupContext()
+	wpInsert(t, m, evRealLatest)
+
+	// Subsequent event for fallbackCID resolves image_tag to wpTag1 -> instance upgrades from fallback to wpTag1.
+	evResolved := wpOpen(wpTag1, now.Add(2*time.Second), "/tmp/resolved", "pod_name:upgraded-pod", "container_id:"+fallbackCID)
+	evResolved.ProcessCacheEntry.ContainerContext.ContainerID = containerutils.ContainerID(fallbackCID)
+	evResolved.ProcessCacheEntry.CGroup = fallbackCG.GetCGroupContext()
+	m.onEventTagsResolved(evResolved)
+
+	v1Tags, ok := p.GetVersionContextTags(wpTag1)
+	require.True(t, ok)
+	assert.Contains(t, v1Tags, "pod_name:upgraded-pod")
+	assert.Contains(t, v1Tags, "container_id:"+fallbackCID)
+	assert.NotContains(t, v1Tags, "pod_name:real-latest-pod")
+
+	latestTags, ok = p.GetVersionContextTags("latest")
+	require.True(t, ok)
+	assert.NotContains(t, latestTags, "pod_name:upgraded-pod")
+	assert.Contains(t, latestTags, "pod_name:real-latest-pod")
+
+	// Anomaly emitted on evResolved carries the upgraded instance's tags.
+	require.NotEmpty(t, *anomalies)
+	lastAnomaly := (*anomalies)[len(*anomalies)-1]
+	assert.Contains(t, lastAnomaly.SecurityProfileContext.Tags, "pod_name:upgraded-pod")
+
+	// Dumps carry each instance's tags on its resolved image tag only.
+	m.persistAllProfiles()
+	dumps := handler.byTag()
+	require.Contains(t, dumps, wpTag1)
+	require.Contains(t, dumps, "latest")
+	assert.Contains(t, dumps[wpTag1].dump.GetTags(), "pod_name:upgraded-pod")
+	assert.NotContains(t, dumps["latest"].dump.GetTags(), "pod_name:upgraded-pod")
+	assert.Contains(t, dumps["latest"].dump.GetTags(), "pod_name:real-latest-pod")
 }

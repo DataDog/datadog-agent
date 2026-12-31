@@ -15,5 +15,6 @@ go_library(
 dd_agent_go_test(
     name = "impl-gzip_test",
     srcs = ["gzip_strategy_test.go"],
+    data = glob(["testdata/**"]),
     embed = [":impl-gzip"],
 )

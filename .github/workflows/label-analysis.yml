@@ -65,21 +65,21 @@ jobs:
           PR_ID: ${{ github.event.pull_request.number }}
         run: dda inv -- -e linter.releasenote
 
-  fetch-labels:
+  team-label-check:
     if: github.triggering_actor != 'dd-devflow[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       pull-requests: read
-    outputs:
-      LABELS: ${{ steps.pr-labels.outputs.LABELS }}
     steps:
+      # Fetch in each check job: failed-job reruns reuse successful prerequisite outputs.
       - name: Get PR labels
+        id: pr-labels
+        shell: bash
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        id: pr-labels
         run: |
-          # An API error must fail here: empty labels make the checks below fail misleadingly.
+          # An API error must fail here: empty labels make the check below fail misleadingly.
           set -o pipefail
           labels="$(curl --retry 4 -fsSL \
             -H "Accept: application/vnd.github+json" \
@@ -89,22 +89,6 @@ jobs:
           echo "Fetched labels for PR $PR_NUMBER: $labels"
           echo "LABELS=$labels" >> "$GITHUB_OUTPUT"
 
-  # The checks below gate merging (skip-qa-check is required), and GitHub accepts a
-  # skipped required check: they run, and fail, when fetch-labels fails.
-  team-label-check:
-    needs: fetch-labels
-    if: ${{ !cancelled() && github.triggering_actor != 'dd-devflow[bot]' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Check the labels were fetched
-        env:
-          FETCH_RESULT: ${{ needs.fetch-labels.result }}
-        run: |
-          if [[ "$FETCH_RESULT" != success ]]; then
-            echo "Could not read the PR labels (fetch-labels: $FETCH_RESULT)"
-            exit 1
-          fi
       - name: Check team assignment
         run: |
           for label in $LABELS; do
@@ -120,24 +104,32 @@ jobs:
           echo "PR ${{ github.event.pull_request.number }} requires at least one non-triage team assignment label (label starting by 'team/')"
           exit 1
         env:
-          LABELS: ${{ needs.fetch-labels.outputs.LABELS }}
+          LABELS: ${{ steps.pr-labels.outputs.LABELS }}
 
   skip-qa-check:
-    needs: fetch-labels
-    if: ${{ !cancelled() && github.triggering_actor != 'dd-devflow[bot]' }}
+    if: github.triggering_actor != 'dd-devflow[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
+      pull-requests: read
     steps:
-      - name: Check the labels were fetched
+      # Keep this fetch in the check job so failed-job reruns see current labels.
+      - name: Get PR labels
+        id: pr-labels
+        shell: bash
         env:
-          FETCH_RESULT: ${{ needs.fetch-labels.result }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if [[ "$FETCH_RESULT" != success ]]; then
-            echo "Could not read the PR labels (fetch-labels: $FETCH_RESULT)"
-            exit 1
-          fi
+          # An API error must fail here: empty labels make the check below fail misleadingly.
+          set -o pipefail
+          labels="$(curl --retry 4 -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/${{ github.repository }}/pulls/$PR_NUMBER" \
+            | jq -r '[.labels[].name] | join(" ")')"
+          echo "Fetched labels for PR $PR_NUMBER: $labels"
+          echo "LABELS=$labels" >> "$GITHUB_OUTPUT"
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -153,7 +145,7 @@ jobs:
           features: legacy-tasks
       - name: Check qa/[done|no-code-change] labels are not set together
         env:
-          LABELS: ${{ needs.fetch-labels.outputs.LABELS }}
+          LABELS: ${{ steps.pr-labels.outputs.LABELS }}
         run: |
           dda inv -- -e github.check-qa-labels --labels "${LABELS[@]}"
 

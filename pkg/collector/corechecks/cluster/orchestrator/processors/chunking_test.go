@@ -182,26 +182,27 @@ func TestChunkOrchestratorMetadataBySizeAndWeight(t *testing.T) {
 			orchestratorYaml: []interface{}{
 				&model.Manifest{
 					Uid:     "1",
-					Content: make([]byte, 500),
+					Content: make([]byte, 494),
 				},
 				&model.Manifest{
 					Uid:     "2",
-					Content: make([]byte, 300),
+					Content: make([]byte, 294),
 				},
 				&model.Manifest{
 					Uid:     "3",
-					Content: make([]byte, 200),
+					Content: make([]byte, 194),
 				},
 				&model.Manifest{
 					Uid:     "4",
-					Content: make([]byte, 500),
+					Content: make([]byte, 494),
 				},
 				&model.Manifest{
 					Uid:     "5",
-					Content: make([]byte, 500),
+					Content: make([]byte, 494),
 				},
 			},
-			// UID 1,2,3 get into one slice as their wight is equal to 1000. Same reason for UID 4 and 5
+			// The UID and the protobuf framing add 6 bytes to each manifest, so UID 1,2,3 weigh exactly 1000 and get into
+			// one slice. Same reason for UID 4 and 5
 			expectedChunks: [][]interface{}{
 				{Item{UID: "1"}, Item{UID: "2"}, Item{UID: "3"}},
 				{Item{UID: "4"}, Item{UID: "5"}},
