@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -109,6 +110,7 @@ type Options struct {
 	DomainResolvers                map[string]pkgresolver.DomainResolver
 	ConnectionResetInterval        time.Duration
 	Secrets                        secrets.Component
+	PersistStopStats               bool              // save stop telemetry to run_path and report it at the next start
 	transport                      http.RoundTripper // for testing
 	concurrency                    concurrencyPolicy
 }
@@ -277,6 +279,13 @@ type DefaultForwarder struct {
 	agentName                       string
 	queueDurationCapacity           *retry.QueueDurationCapacity
 	retryQueueDurationCapacityMutex sync.Mutex
+
+	stopDrops     *stopDropCounter // nil unless stop stats are persisted
+	stopStatsPath string
+	// loadedStopStats are the stats of the previous Stop, loaded at loadedAt.
+	loadedStopStats *stopStats
+	loadedAt        time.Time
+	now             func() time.Time
 }
 
 // NewDefaultForwarder returns a new DefaultForwarder.
@@ -304,6 +313,10 @@ func NewDefaultForwarder(config config.Component, log log.Component, options *Op
 		},
 		agentName:      agentName,
 		localForwarder: nil,
+		now:            time.Now,
+	}
+	if options.PersistStopStats {
+		f.loadStopStats()
 	}
 	var optionalRemovalPolicy *retry.FileRemovalPolicy
 	storageMaxSize := config.GetInt64("forwarder_storage_max_size_in_bytes")
@@ -380,6 +393,7 @@ func NewDefaultForwarder(config config.Component, log log.Component, options *Op
 				options.ConnectionResetInterval,
 				pointCountTelemetry,
 				options.transport)
+			fwd.stopDrops = f.stopDrops
 			f.domainForwarders[domain] = fwd
 			// Register all alternate domains for each forwarder
 			for _, v := range resolver.GetAlternateDomains() {
@@ -460,6 +474,13 @@ func (f *DefaultForwarder) Stop() {
 
 	f.internalState.Store(Stopped)
 
+	start := time.Now()
+	timedOut := false
+	timeoutPending := 0
+	if f.stopDrops != nil {
+		f.stopDrops.start()
+	}
+
 	purgeTimeout := f.config.GetDuration("forwarder_stop_timeout") * time.Second
 	if purgeTimeout > 0 {
 		var wg sync.WaitGroup
@@ -481,8 +502,10 @@ func (f *DefaultForwarder) Stop() {
 		select {
 		case <-donePurging:
 		case <-time.After(purgeTimeout):
-			// On timeout, transactions still queued for purge are dropped.
+			// On timeout, transactions still queued for purge may be dropped.
 			f.log.Warnf("Timeout emptying new transactions before stopping the forwarder %v", purgeTimeout)
+			timedOut = true
+			timeoutPending = f.stopDrops.sealOnTimeout(f.domainForwarders)
 		}
 	} else {
 		for _, df := range f.domainForwarders {
@@ -494,6 +517,41 @@ func (f *DefaultForwarder) Stop() {
 
 	f.healthChecker = nil
 	f.domainForwarders = map[string]*domainForwarder{}
+	if f.stopDrops != nil {
+		s := stopStats{
+			DurationSeconds: time.Since(start).Seconds(),
+			TimedOut:        timedOut,
+			TimeoutPending:  timeoutPending,
+			Dropped:         f.stopDrops.seal(),
+		}
+		if f.loadedStopStats != nil && f.now().Sub(f.loadedAt) < stopStatsCarryWindow {
+			s = s.merge(*f.loadedStopStats)
+		}
+		if err := writeStopStats(f.stopStatsPath, s); err != nil {
+			f.log.Warnf("Could not save forwarder stop telemetry: %v", err)
+		}
+	}
+}
+
+// loadStopStats reports the stats saved by the previous Stop, if any, and
+// enables counting and saving them at the next Stop.
+func (f *DefaultForwarder) loadStopStats() {
+	runPath := f.config.GetString("run_path")
+	if runPath == "" {
+		return
+	}
+	f.stopStatsPath = filepath.Join(runPath, stopStatsFileName)
+	f.stopDrops = newStopDropCounter()
+	s, ok, err := readStopStats(f.stopStatsPath)
+	if err != nil {
+		f.log.Warnf("Ignoring forwarder stop telemetry from the previous run: %v", err)
+		return
+	}
+	if ok {
+		s.report()
+		f.loadedStopStats = &s
+		f.loadedAt = f.now()
+	}
 }
 
 // State returns the internal state of the forwarder (Started or Stopped)
