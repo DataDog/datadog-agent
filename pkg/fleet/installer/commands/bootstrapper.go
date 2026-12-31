@@ -6,10 +6,10 @@
 package commands
 
 import (
-	"net/url"
 	"os"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/bootstrap"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
 	"github.com/spf13/cobra"
 )
 
@@ -64,33 +64,22 @@ func newBootstrapperCmd(operation string) (*bootstrapperCmd, error) {
 	cmd.span.SetTag("env_var.DD_APPSEC_ENABLED", os.Getenv(envAppSecEnabled))
 	cmd.span.SetTag("env_var.DD_IAST_ENABLED", os.Getenv(envIASTEnabled))
 	cmd.span.SetTag("env_var.DD_APM_INSTRUMENTATION_ENABLED", os.Getenv(envAPMInstrumentationEnabled))
-	cmd.span.SetTag("env_var.DD_REPO_URL", os.Getenv(envRepoURL))
-	cmd.span.SetTag("env_var.REPO_URL", os.Getenv(envRepoURLDeprecated))
+	cmd.span.SetTag("env_var.DD_REPO_URL", telemetry.RedactURL(os.Getenv(envRepoURL)))
+	cmd.span.SetTag("env_var.REPO_URL", telemetry.RedactURL(os.Getenv(envRepoURLDeprecated)))
 	cmd.span.SetTag("env_var.DD_RPM_REPO_GPGCHECK", os.Getenv(envRPMRepoGPGCheck))
 	cmd.span.SetTag("env_var.DD_AGENT_MAJOR_VERSION", os.Getenv(envAgentMajorVersion))
 	cmd.span.SetTag("env_var.DD_AGENT_MINOR_VERSION", os.Getenv(envAgentMinorVersion))
 	cmd.span.SetTag("env_var.DD_AGENT_DIST_CHANNEL", os.Getenv(envAgentDistChannel))
 	cmd.span.SetTag("env_var.DD_REMOTE_UPDATES", os.Getenv(envRemoteUpdates))
-	cmd.span.SetTag("env_var.HTTP_PROXY", redactURL(os.Getenv(envHTTPProxy)))
-	cmd.span.SetTag("env_var.http_proxy", redactURL(os.Getenv(envhttpProxy)))
-	cmd.span.SetTag("env_var.HTTPS_PROXY", redactURL(os.Getenv(envHTTPSProxy)))
-	cmd.span.SetTag("env_var.https_proxy", redactURL(os.Getenv(envhttpsProxy)))
+	cmd.span.SetTag("env_var.HTTP_PROXY", telemetry.RedactURL(os.Getenv(envHTTPProxy)))
+	cmd.span.SetTag("env_var.http_proxy", telemetry.RedactURL(os.Getenv(envhttpProxy)))
+	cmd.span.SetTag("env_var.HTTPS_PROXY", telemetry.RedactURL(os.Getenv(envHTTPSProxy)))
+	cmd.span.SetTag("env_var.https_proxy", telemetry.RedactURL(os.Getenv(envhttpsProxy)))
 	cmd.span.SetTag("env_var.NO_PROXY", os.Getenv(envNoProxy))
 	cmd.span.SetTag("env_var.no_proxy", os.Getenv(envnoProxy))
 	return &bootstrapperCmd{
 		cmd: cmd,
 	}, nil
-}
-
-func redactURL(u string) string {
-	if u == "" {
-		return ""
-	}
-	url, err := url.Parse(u)
-	if err != nil {
-		return "invalid"
-	}
-	return url.Redacted()
 }
 
 func bootstrapCommand() *cobra.Command {
