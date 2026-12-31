@@ -1328,18 +1328,20 @@ func TestReadOnlyRootFilesystemMountsSupervisorVolumes(t *testing.T) {
 	for _, tt := range []struct {
 		volumeName string
 		mountPath  string
+		subPath    string
 		medium     corev1.StorageMedium
 	}{
-		{agentProcmgrStagingVolumeName, "/var/run/datadog-procmgr-staging", corev1.StorageMediumMemory},
-		{agentS6VolumeName, "/var/run/s6", corev1.StorageMediumDefault},
+		{agentProcmgrStagingVolumeName, "/var/run/datadog-procmgr-staging", "", corev1.StorageMediumMemory},
+		{agentTmpVolumeName, "/var/run/s6", "s6", corev1.StorageMediumDefault},
 	} {
-		t.Run(tt.volumeName, func(t *testing.T) {
+		t.Run(tt.mountPath, func(t *testing.T) {
 			require.Contains(t, volumes, tt.volumeName)
 			require.NotNil(t, volumes[tt.volumeName].EmptyDir)
 			assert.Equal(t, tt.medium, volumes[tt.volumeName].EmptyDir.Medium)
 
 			require.Contains(t, mounts, tt.mountPath)
 			assert.Equal(t, tt.volumeName, mounts[tt.mountPath].Name)
+			assert.Equal(t, tt.subPath, mounts[tt.mountPath].SubPath)
 			assert.False(t, mounts[tt.mountPath].ReadOnly, "%s must be writable", tt.mountPath)
 		})
 	}

@@ -33,7 +33,6 @@ const (
 	agentTmpVolumeName            = "agent-tmp"
 	agentLogsVolumeName           = "agent-log"
 	agentProcmgrStagingVolumeName = "agent-procmgr-staging"
-	agentS6VolumeName             = "agent-s6"
 	clusterCACertVolumeName       = "agent-ca-cert"
 )
 
@@ -69,11 +68,6 @@ var readOnlyRootFilesystemVolumes = []corev1.Volume{
 			Medium: corev1.StorageMediumMemory,
 		},
 	},
-	{
-		// s6-all-in-one (ENTRYPOINT=s6-all-in-one) writes its service state here.
-		Name:     agentS6VolumeName,
-		EmptyDir: &corev1.EmptyDirVolumeSource{},
-	},
 }
 
 var kubernetesAPILoggingVolumes = []corev1.Volume{
@@ -105,8 +99,11 @@ var readOnlyRootFilesystemVolumeMounts = []corev1.VolumeMount{
 		MountPath: "/var/run/datadog-procmgr-staging",
 	},
 	{
-		Name:      agentS6VolumeName,
+		// s6-all-in-one (ENTRYPOINT=s6-all-in-one) writes its service state here. The kubelet creates
+		// the subPath directory with the volume root's mode, so non-root users can write to it.
+		Name:      agentTmpVolumeName,
 		MountPath: "/var/run/s6",
+		SubPath:   "s6",
 	},
 }
 

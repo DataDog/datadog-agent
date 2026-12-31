@@ -256,8 +256,9 @@ image, not Docker's `--entrypoint`. Do not override the container entrypoint or 
 
 With `readOnlyRootFilesystem: true` on a runtime that does not make image `VOLUME` paths writable
 (such as CRI-O with `image_volumes=mkdir` or `ignore`), s6 also needs a writable `emptyDir` at
-`/var/run/s6`. The Cluster Agent sidecar injector always adds one. Other pods on such runtimes must
-mount one themselves.
+`/var/run/s6`. The Cluster Agent sidecar injector mounts the `s6` subdirectory of the sidecar's
+`/tmp` volume there, so custom scripts must not delete `/tmp/s6`. Other pods on such runtimes must
+mount an `emptyDir` themselves.
 
 Images older than the release that added `s6-all-in-one` exit 1 with
 `"s6-all-in-one" is not a valid ENTRYPOINT.` when the variable is set. Remove it before

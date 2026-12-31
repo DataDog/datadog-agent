@@ -9,12 +9,13 @@
 fixes:
   - |
     When the Agent sidecar profile sets ``readOnlyRootFilesystem: true``, the
-    Cluster Agent admission webhook now mounts two writable ``emptyDir``
-    volumes in the sidecar: a memory-backed one at
+    Cluster Agent admission webhook now adds two writable mounts to the
+    sidecar: a memory-backed ``emptyDir`` volume at
     ``/var/run/datadog-procmgr-staging`` for the default ``dd-procmgrd``
-    supervisor, and a disk-backed one at ``/var/run/s6`` for
-    ``ENTRYPOINT=s6-all-in-one``. Without them, read-only sidecars can exit at
-    startup on runtimes that do not honor the image ``VOLUME`` declarations,
-    such as CRI-O with ``image_volumes=mkdir`` or ``ignore``. Upgrade the
-    Cluster Agent before or alongside the Agent image. Only pods created after
-    the Cluster Agent upgrade get these volumes, so recreate existing pods.
+    supervisor, and a subdirectory of the existing ``/tmp`` volume at
+    ``/var/run/s6`` for ``ENTRYPOINT=s6-all-in-one``. Without them, read-only
+    sidecars can exit at startup on runtimes that do not honor the image
+    ``VOLUME`` declarations, such as CRI-O with ``image_volumes=mkdir`` or
+    ``ignore``. Upgrade the Cluster Agent before or alongside the Agent image.
+    Only pods created after the Cluster Agent upgrade get these mounts, so
+    recreate existing pods.
