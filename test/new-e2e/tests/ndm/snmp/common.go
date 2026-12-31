@@ -6,10 +6,15 @@
 package snmp
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
 )
 
@@ -19,7 +24,11 @@ func setupDevice(r *require.Assertions, vm *components.RemoteHost) {
 
 	vm.CopyFile("compose-vm/snmpCompose.yaml", "/tmp/snmpCompose.yaml")
 
-	_, err = vm.Execute("docker-compose -f /tmp/snmpCompose.yaml up -d")
+	envPrefix := ""
+	if reg, _ := runner.GetProfile().ParamStore().GetWithDefault(parameters.ImagePullRegistry, ""); reg != "" {
+		envPrefix = fmt.Sprintf("DD_REGISTRY=%s/dockerhub ", strings.SplitN(reg, ",", 2)[0])
+	}
+	_, err = vm.Execute(envPrefix + "docker-compose -f /tmp/snmpCompose.yaml up -d")
 	r.NoError(err)
 }
 
