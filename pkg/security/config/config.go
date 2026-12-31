@@ -1226,6 +1226,10 @@ func (c *RuntimeSecurityConfig) sanitize() error {
 		}
 	}
 
+	if c.SecurityProfileDNSMatchMaxDepth < 0 {
+		return fmt.Errorf("invalid value for runtime_security_config.security_profile.dns_match_max_depth: %d, must not be negative", c.SecurityProfileDNSMatchMaxDepth)
+	}
+
 	if c.SecurityProfileMaxSyscallsEventsPerSecond < 0 {
 		return fmt.Errorf("invalid value for runtime_security_config.security_profile.max_syscalls_events_per_second: %d, must not be negative", c.SecurityProfileMaxSyscallsEventsPerSecond)
 	}

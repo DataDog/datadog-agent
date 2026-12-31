@@ -41,6 +41,7 @@ message GetConfigParams {}
 message SecurityConfigMessage {
     bool RuntimeEnabled = 1;
     bool FIMEnabled = 2;
+    reserved 3;
 }
 
 message FilterReport{
@@ -227,10 +228,12 @@ message ActivityTreeStatsMessage {
 message ProfileContextMessage {
     uint64 first_seen = 1;
     uint64 last_seen = 2;
+    reserved 3;
     repeated string tags = 4;
 }
 
 message SecurityProfileMessage {
+    reserved 1, 2, 4, 6, 8, 9, 11, 13;
     WorkloadSelectorMessage Selector = 3;
     repeated string EventTypes = 5;
     repeated InstanceMessage Instances = 7;
@@ -239,7 +242,9 @@ message SecurityProfileMessage {
     map<string, ProfileContextMessage> profile_contexts = 14;
 }
 
-message SecurityProfileListParams {}
+message SecurityProfileListParams {
+    reserved 1;
+}
 
 message SecurityProfileListMessage {
     repeated SecurityProfileMessage Profiles = 1;

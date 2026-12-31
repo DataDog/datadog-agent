@@ -9,10 +9,8 @@
 package storage
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
@@ -33,35 +31,6 @@ func NewActivityDumpRemoteStorageForwarder(handler backend.ActivityDumpHandler) 
 	return &ActivityDumpRemoteStorageForwarder{
 		activityDumpHandler: handler,
 	}, nil
-}
-
-// Persist saves the provided buffer to the persistent storage
-func (storage *ActivityDumpRemoteStorageForwarder) Persist(request config.StorageRequest, p *profile.Profile, raw *bytes.Buffer) error {
-	selector := p.GetWorkloadSelector()
-	if selector == nil {
-		return ErrUnresolvedWorkloadSelector
-	}
-	tags := strings.Join(p.GetDumpTags(), ",")
-
-	p.Lock()
-	// set activity dump size for current encoding
-	p.Metadata.Size = uint64(raw.Len())
-	p.Header.DDTags = tags
-	p.PopulateHeaderDNSNamesLocked()
-	// marshal event metadata
-	headerData, err := json.Marshal(p.Header)
-	p.Unlock()
-	if err != nil {
-		return errors.New("couldn't marshall event metadata")
-	}
-
-	if storage.activityDumpHandler == nil {
-		return nil
-	}
-
-	err = storage.activityDumpHandler.HandleActivityDump(selector.Image, selector.Tag, headerData, raw.Bytes())
-	seclog.Infof("[%s] file for activity dump [%s] was forwarded to the activity dump handler", request.Format, selector)
-	return err
 }
 
 // HasHandler reports whether the forwarder has an activity dump handler to forward the dumps to

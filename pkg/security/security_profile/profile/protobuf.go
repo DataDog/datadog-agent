@@ -362,32 +362,42 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 		}
 	}
 
+	versionTagKey := "image_tag"
 	imageTag := utils.GetTagValue("image_tag", ad.Tags)
 	if imageTag == "" && p.Metadata.ContainerID == "" && p.Metadata.CGroupContext.CGroupID != "" {
+		versionTagKey = "version"
 		imageTag = utils.GetTagValue("version", ad.Tags)
 	}
-	multipleImageTags := false
+	versionTagPrefix := versionTagKey + ":"
+	var adVersionTags []string
 	for _, tag := range ad.Tags {
-		if v, ok := strings.CutPrefix(tag, "image_tag:"); ok && v != "" && v != imageTag {
-			multipleImageTags = true
-			break
+		if v, ok := strings.CutPrefix(tag, versionTagPrefix); ok && v != "" && !slices.Contains(adVersionTags, v) {
+			adVersionTags = append(adVersionTags, v)
 		}
 	}
-	isMultiVersion := len(p.versionContexts) > 1 || multipleImageTags
+	versionTagSet := make(map[string]struct{}, len(p.versionContexts)+len(adVersionTags))
+	for tag := range p.versionContexts {
+		versionTagSet[tag] = struct{}{}
+	}
+	for _, tag := range adVersionTags {
+		versionTagSet[tag] = struct{}{}
+	}
+	isMultiVersion := len(versionTagSet) > 1
 	if isMultiVersion {
 		// Multi-version SecDumps already have per-version timestamps and syscalls reconstructed
-		// from the tree above; attach shared non-image_tag tags plus each version's own image_tag.
+		// from the tree above; attach shared non-version tags plus each version's own tag,
+		// including versions listed in ad.Tags that have no nodes in the tree.
 		if len(ad.Tags) > 0 {
 			sharedTags := make([]string, 0, len(ad.Tags))
 			for _, tag := range ad.Tags {
-				if !strings.HasPrefix(tag, "image_tag:") {
+				if !strings.HasPrefix(tag, versionTagPrefix) {
 					sharedTags = append(sharedTags, tag)
 				}
 			}
-			for tag := range p.versionContexts {
+			for tag := range versionTagSet {
 				versionTags := make([]string, 0, len(sharedTags)+1)
 				versionTags = append(versionTags, sharedTags...)
-				versionTags = append(versionTags, "image_tag:"+tag)
+				versionTags = append(versionTags, versionTagPrefix+tag)
 				p.ensureVersionLocked(tag, versionTags)
 			}
 		}
@@ -422,7 +432,11 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 				p.selector = selector
 			}
 		} else if p.Metadata.CGroupContext.CGroupID != "" {
-			if selector, err := cgroupModel.NewWorkloadSelector(utils.GetTagValue("service", ad.Tags), utils.GetTagValue("version", ad.Tags)); err == nil {
+			cgroupTag := selectorTag
+			if cgroupTag == "" {
+				cgroupTag = utils.GetTagValue("version", ad.Tags)
+			}
+			if selector, err := cgroupModel.NewWorkloadSelector(utils.GetTagValue("service", ad.Tags), cgroupTag); err == nil {
 				p.selector = selector
 			}
 		}

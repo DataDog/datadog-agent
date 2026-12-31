@@ -127,6 +127,7 @@ func TestEventSamplingSanitize(t *testing.T) {
 		{"critical connect threshold", func(c *RuntimeSecurityConfig) { c.EventSamplingConnectThreshold = samplingPressureCritical }},
 		{"negative bind threshold", func(c *RuntimeSecurityConfig) { c.EventSamplingBindThreshold = -1 }},
 		{"critical bind threshold", func(c *RuntimeSecurityConfig) { c.EventSamplingBindThreshold = samplingPressureCritical }},
+		{"negative dns match max depth", func(c *RuntimeSecurityConfig) { c.SecurityProfileDNSMatchMaxDepth = -1 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := valid

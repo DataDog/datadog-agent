@@ -150,7 +150,8 @@ type ProcessNode struct {
 	Capabilities []*CapabilityNode
 	Children     []*ProcessNode
 
-	filesIndex *childIndex
+	filesIndex     *childIndex
+	dnsSuffixIndex *dnsSuffixIndex
 }
 
 // size approximates the in-memory heap footprint of this process node, excluding the
@@ -426,37 +427,43 @@ func (pn *ProcessNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.
 	return true, leafNodeBase
 }
 
-// hasMatchingDNSSuffix reports whether pn already contains a DNS request of dnsType whose
-// domain shares the same trailing dnsMatchMaxDepth labels as dnsName: first across any image
-// tag in the profile, and second for imageTagID specifically.
-// When dnsMatchMaxDepth <= 0, suffix matching is disabled and both results are false.
-func (pn *ProcessNode) hasMatchingDNSSuffix(dnsName string, dnsMatchMaxDepth int, dnsType uint16, imageTagID uint64) (inProfile bool, forImageTag bool) {
+// ensureDNSSuffixIndex returns the lazily-built per-ProcessNode suffix index for dnsMatchMaxDepth,
+// or nil when suffix matching is disabled (dnsMatchMaxDepth <= 0).
+func (pn *ProcessNode) ensureDNSSuffixIndex(dnsMatchMaxDepth int) *dnsSuffixIndex {
 	if dnsMatchMaxDepth <= 0 {
-		return false, false
+		pn.dnsSuffixIndex = nil
+		return nil
 	}
-	toSearch := dnsFilterSubdomains(dnsName, dnsMatchMaxDepth)
+	if pn.dnsSuffixIndex != nil && pn.dnsSuffixIndex.depth == dnsMatchMaxDepth {
+		return pn.dnsSuffixIndex
+	}
+	idx := &dnsSuffixIndex{
+		depth:   dnsMatchMaxDepth,
+		entries: make(map[dnsSuffixKey][]dnsSuffixTagRep),
+	}
 	for name, dnsNode := range pn.DNSNames {
-		if dnsFilterSubdomains(name, dnsMatchMaxDepth) != toSearch {
-			continue
-		}
+		suffix := dnsFilterSubdomains(name, dnsMatchMaxDepth)
 		for _, req := range dnsNode.Requests {
-			if req.Question.Type == dnsType {
-				inProfile = true
-				if imageTagID != 0 && req.HasImageTag(imageTagID) {
-					return true, true
-				}
-			}
+			idx.indexRequest(suffix, req)
 		}
 	}
-	return inProfile, false
+	pn.dnsSuffixIndex = idx
+	return idx
 }
 
 // InsertDNSEvent inserts a DNS event in a process node. The full domain name is always stored in
 // pn.DNSNames; when dnsMatchMaxDepth > 0 and a domain with the same trailing dnsMatchMaxDepth
 // labels and question type already exists in pn.DNSNames, InsertDNSEvent returns false to suppress
 // the anomaly (while still tracking per-image-tag novelty in stats when imageTagID hasn't seen that
-// suffix yet). The NodeBase is the DNS request node the question matched or created.
+// suffix yet and propagating any anomalous suffix's lastAnomalySent for cooldown re-emission).
+// The NodeBase is the DNS request node the question matched or created.
 func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats, dnsMatchMaxDepth int) (bool, *NodeBase) {
+	idx := pn.ensureDNSSuffixIndex(dnsMatchMaxDepth)
+	var suffix string
+	if idx != nil {
+		suffix = dnsFilterSubdomains(evt.DNS.Question.Name, dnsMatchMaxDepth)
+	}
+
 	dnsNode, ok := pn.DNSNames[evt.DNS.Question.Name]
 	if ok {
 		dnsNode.MatchedRules = model.AppendMatchedRule(dnsNode.MatchedRules, evt.Rules)
@@ -466,40 +473,65 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 			if req.Question.Type == evt.DNS.Question.Type {
 				// the request is the node of the event: it counts as added when it gets the tag
 				var suffixForTag bool
-				if imageTagID != 0 && !req.HasImageTag(imageTagID) {
-					_, suffixForTag = pn.hasMatchingDNSSuffix(evt.DNS.Question.Name, dnsMatchMaxDepth, evt.DNS.Question.Type, imageTagID)
+				var rep *DNSRequestNode
+				if idx != nil && imageTagID != 0 {
+					_, suffixForTag, rep = idx.lookup(suffix, evt.DNS.Question.Type, imageTagID)
 				}
+				var added bool
 				if evt.DNS.Response == nil {
-					delta, added := req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+					var delta int64
+					delta, added = req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
 					stats.SizeBytes += delta
-					if added {
-						stats.markTagAdded()
-						if !suffixForTag {
-							stats.recordImageTagAdded(&req.NodeBase, true)
-						}
-					}
-					return false, &req.NodeBase
+				} else {
+					// enrich the known question with the answers of this response. This deliberately still reports
+					// "nothing new": see DNSNode.mergeDNSResponse.
+					sizeBefore := dnsNode.size()
+					_, added = req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+					dnsNode.mergeDNSResponse(i, evt.DNS.Response)
+					stats.SizeBytes += dnsNode.size() - sizeBefore
 				}
-				// enrich the known question with the answers of this response. This deliberately still reports
-				// "nothing new": see DNSNode.mergeDNSResponse.
-				sizeBefore := dnsNode.size()
-				if _, added := req.AppendImageTagID(imageTagID, evt.ResolveEventTime()); added {
+				if added {
 					stats.markTagAdded()
 					if !suffixForTag {
 						stats.recordImageTagAdded(&req.NodeBase, true)
 					}
+					if idx != nil {
+						replaceRep := !suffixForTag || propagateSuffixAnomaly(req, rep, imageTagID)
+						idx.record(suffix, req, imageTagID, replaceRep)
+					}
+				} else if idx != nil && imageTagID != 0 {
+					if rep == nil {
+						idx.record(suffix, req, imageTagID, true)
+					} else if rep != req {
+						reqSent, reqOK := req.GetLastAnomalySentForImageTag(imageTagID)
+						repSent, repOK := rep.GetLastAnomalySentForImageTag(imageTagID)
+						if reqOK && repOK {
+							if repSent.After(reqSent) {
+								req.RecordAnomalySentForImageTag(imageTagID, repSent)
+							}
+							idx.record(suffix, req, imageTagID, true)
+						} else if !reqOK && repOK {
+							idx.record(suffix, req, imageTagID, true)
+						}
+					}
 				}
-				dnsNode.mergeDNSResponse(i, evt.DNS.Response)
-				stats.SizeBytes += dnsNode.size() - sizeBefore
 				return false, &req.NodeBase
 			}
 		}
 
-		suffixInProfile, suffixForTag := pn.hasMatchingDNSSuffix(evt.DNS.Question.Name, dnsMatchMaxDepth, evt.DNS.Question.Type, imageTagID)
+		var suffixInProfile, suffixForTag bool
+		var rep *DNSRequestNode
+		if idx != nil {
+			suffixInProfile, suffixForTag, rep = idx.lookup(suffix, evt.DNS.Question.Type, imageTagID)
+		}
 		req := newDNSRequestEntry(&evt.DNS, imageTagID, evt.ResolveEventTime())
 		sizeBefore := dnsNode.size()
 		dnsNode.Requests = append(dnsNode.Requests, req)
 		stats.SizeBytes += dnsNode.size() - sizeBefore
+		if idx != nil {
+			replaceRep := !suffixForTag || propagateSuffixAnomaly(req, rep, imageTagID)
+			idx.record(suffix, req, imageTagID, replaceRep)
+		}
 		if suffixInProfile {
 			stats.markTagAdded()
 			if !suffixForTag && imageTagID != 0 {
@@ -510,7 +542,11 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 		return true, &req.NodeBase
 	}
 
-	suffixInProfile, suffixForTag := pn.hasMatchingDNSSuffix(evt.DNS.Question.Name, dnsMatchMaxDepth, evt.DNS.Question.Type, imageTagID)
+	var suffixInProfile, suffixForTag bool
+	var rep *DNSRequestNode
+	if idx != nil {
+		suffixInProfile, suffixForTag, rep = idx.lookup(suffix, evt.DNS.Question.Type, imageTagID)
+	}
 	dnsNode = NewDNSNode(&evt.DNS, evt, evt.Rules, generationType, imageTagID)
 	if pn.DNSNames == nil {
 		pn.DNSNames = make(map[string]*DNSNode)
@@ -518,14 +554,19 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 	pn.DNSNames[evt.DNS.Question.Name] = dnsNode
 	stats.DNSNodes++
 	stats.SizeBytes += dnsNode.size()
+	req := dnsNode.Requests[0]
+	if idx != nil {
+		replaceRep := !suffixForTag || propagateSuffixAnomaly(req, rep, imageTagID)
+		idx.record(suffix, req, imageTagID, replaceRep)
+	}
 	if suffixInProfile {
 		stats.markTagAdded()
 		if !suffixForTag && imageTagID != 0 {
-			stats.recordImageTagAdded(&dnsNode.Requests[0].NodeBase, true)
+			stats.recordImageTagAdded(&req.NodeBase, true)
 		}
-		return false, &dnsNode.Requests[0].NodeBase
+		return false, &req.NodeBase
 	}
-	return true, &dnsNode.Requests[0].NodeBase
+	return true, &req.NodeBase
 }
 
 // InsertIMDSEvent inserts an IMDS event in a process node
@@ -752,8 +793,11 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64) (bool, int, int64) {
 
 	// Evict image tag from dns nodes
 	for question, dns := range pn.DNSNames {
-		shouldRemoveNode, dnsRemoved := dns.evictImageTag(imageTagID)
+		shouldRemoveNode, modified, dnsRemoved := dns.evictImageTag(imageTagID)
 		removed += dnsRemoved
+		if modified {
+			pn.dnsSuffixIndex = nil
+		}
 		if shouldRemoveNode {
 			removed += dns.size()
 			delete(pn.DNSNames, question)
@@ -905,8 +949,11 @@ func (pn *ProcessNode) evictBefore(before time.Time) (bool, int, int64) {
 		}
 	}
 	for name, dnsNode := range pn.DNSNames {
-		remove, bytes := dnsNode.evictBefore(before)
+		remove, modified, bytes := dnsNode.evictBefore(before)
 		removed += bytes
+		if modified {
+			pn.dnsSuffixIndex = nil
+		}
 		if remove {
 			removed += dnsNode.size()
 			delete(pn.DNSNames, name)

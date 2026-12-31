@@ -212,6 +212,9 @@ func (p *Profile) resetActivityTreeLocked() {
 	if p.treeOpts.differentiateArgs {
 		p.ActivityTree.DifferentiateArgs()
 	}
+	if p.treeOpts.pathPatterns.Enabled {
+		p.ActivityTree.Stats.SetPathPatternConfig(p.treeOpts.pathPatterns)
+	}
 }
 
 // VersionRef designates one version of the profile: its image tag, and the version context it had when the reference
@@ -347,14 +350,7 @@ func New(opts ...Opts) *Profile {
 		opt(p)
 	}
 
-	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer)
-	p.ActivityTree.DNSMatchMaxDepth = p.treeOpts.dnsMatchMaxDepth
-	if p.treeOpts.differentiateArgs {
-		p.ActivityTree.DifferentiateArgs()
-	}
-	if p.treeOpts.pathPatterns.Enabled {
-		p.ActivityTree.Stats.SetPathPatternConfig(p.treeOpts.pathPatterns)
-	}
+	p.resetActivityTreeLocked()
 
 	if p.selector.Tag != "" && p.selector.Tag != "*" {
 		p.versionContexts[p.selector.Tag] = &VersionContext{}

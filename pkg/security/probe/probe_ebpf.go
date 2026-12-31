@@ -1378,7 +1378,9 @@ func (p *EBPFProbe) DispatchEvent(event *model.Event, notifyConsumers bool) {
 		}
 	}
 
-	p.profileManager.ProcessEvent(event)
+	if p.profileManager != nil {
+		p.profileManager.ProcessEvent(event)
+	}
 
 	p.monitors.ProcessEvent(event, p.probe.scrubber)
 }
@@ -2377,7 +2379,7 @@ func (p *EBPFProbe) handleEarlyReturnEvents(event *model.Event, offset int, data
 	switch eventType {
 	case model.SampleRefreshEventType:
 		var ev model.SampleRefreshEvent
-		if _, err := ev.UnmarshalBinary(data[offset:]); err == nil {
+		if _, err := ev.UnmarshalBinary(data[offset:]); err == nil && p.profileManager != nil {
 			p.profileManager.HandleSampleRefresh(ev.Cookie)
 		}
 		return false

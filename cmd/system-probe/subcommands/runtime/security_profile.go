@@ -232,10 +232,9 @@ func saveSecurityProfileCommands(globalParams *command.GlobalParams) []*cobra.Co
 	securityProfileSaveCmd.Flags().StringVar(
 		&cliParams.imageTag,
 		"tag",
-		"",
-		"image tag of the workload selector used to lookup the profile",
+		"*",
+		"optional image tag (all versions of the profile are saved)",
 	)
-	_ = securityProfileSaveCmd.MarkFlagRequired("tag")
 
 	return []*cobra.Command{securityProfileSaveCmd}
 }
@@ -407,14 +406,18 @@ func generateEncodingFromSecurityProfile(_ log.Component, _ config.Component, _ 
 					return fmt.Errorf("couldn't instantiate remote storage: %w", err)
 				}
 			}
-			data, err := p.Encode(storageRequest.Format)
+			dumps, err := p.EncodeImageTagDumps(storageRequest.Format, false)
 			if err != nil {
 				return fmt.Errorf("couldn't encode security profile: %w", err)
 			}
-			if err := remoteStorage.Persist(storageRequest, p, data); err != nil {
-				return fmt.Errorf("couldn't persist profile from %s to remote storage: %w", args.file, err)
+			for _, dump := range dumps {
+				if err := remoteStorage.PersistImageTag(storageRequest, p, dump); err != nil {
+					return fmt.Errorf("couldn't persist profile from %s (image tag %s) to remote storage: %w", args.file, dump.ImageTag, err)
+				}
 			}
-			persisted = append(persisted, storageRequest)
+			if len(dumps) > 0 {
+				persisted = append(persisted, storageRequest)
+			}
 		}
 	}
 
@@ -484,8 +487,12 @@ func writeEncodedProfileFile(req secconfig.StorageRequest, name string, data *by
 }
 
 func printStorageRequest(prefix string, req secconfig.StorageRequest, name string) {
-	fmt.Printf("%s- file: %s\n", prefix, req.GetOutputPath(name))
-	fmt.Printf("%s  format: %s\n", prefix, req.Format.String())
+	if req.Type == secconfig.LocalStorage {
+		fmt.Printf("%s- file: %s\n", prefix, req.GetOutputPath(name))
+		fmt.Printf("%s  format: %s\n", prefix, req.Format.String())
+	} else {
+		fmt.Printf("%s- format: %s\n", prefix, req.Format.String())
+	}
 	fmt.Printf("%s  storage type: %s\n", prefix, req.Type.String())
 	fmt.Printf("%s  compression: %v\n", prefix, req.Compression)
 }

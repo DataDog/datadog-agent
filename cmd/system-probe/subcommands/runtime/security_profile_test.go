@@ -48,6 +48,11 @@ func TestSaveSecurityProfileCommand(t *testing.T) {
 		[]string{"runtime", "security-profile", "save", "--name", "name", "--tag", "tag"},
 		saveSecurityProfile,
 		func() {})
+	fxutil.TestOneShotSubcommand(t,
+		Commands(&command.GlobalParams{}),
+		[]string{"runtime", "security-profile", "save", "--name", "name"},
+		saveSecurityProfile,
+		func() {})
 }
 
 func TestGenerateEncodingFromSecurityProfileCommand(t *testing.T) {

@@ -110,6 +110,51 @@ func TestAdjustSecurityDeprecatedAliases(t *testing.T) {
 
 		assert.False(t, cfg.GetBool(secNS("security_profile.enabled")))
 	})
+
+	t.Run("activity_dump.enabled maps to security_profile.enabled with proper precedence", func(t *testing.T) {
+		t.Run("yaml false disables security_profile.enabled", func(t *testing.T) {
+			cfg := mock.NewSystemProbe(t)
+			cfg.Set(secNS("enabled"), true, model.SourceFile)
+			cfg.Set(secNS("activity_dump.enabled"), false, model.SourceFile)
+
+			adjustSecurity(cfg)
+
+			assert.False(t, cfg.GetBool(secNS("security_profile.enabled")))
+		})
+
+		t.Run("env var false disables security_profile.enabled", func(t *testing.T) {
+			t.Setenv("DD_RUNTIME_SECURITY_CONFIG_ACTIVITY_DUMP_ENABLED", "false")
+			cfg := mock.NewSystemProbe(t)
+			cfg.Set(secNS("enabled"), true, model.SourceFile)
+
+			adjustSecurity(cfg)
+
+			assert.False(t, cfg.GetBool(secNS("security_profile.enabled")))
+		})
+
+		t.Run("security_profile.v2.enabled wins over activity_dump.enabled", func(t *testing.T) {
+			cfg := mock.NewSystemProbe(t)
+			cfg.Set(secNS("enabled"), true, model.SourceFile)
+			cfg.Set(secNS("activity_dump.enabled"), false, model.SourceFile)
+			cfg.Set(secNS("security_profile.v2.enabled"), true, model.SourceFile)
+
+			adjustSecurity(cfg)
+
+			assert.True(t, cfg.GetBool(secNS("security_profile.enabled")))
+		})
+
+		t.Run("security_profile.enabled wins over deprecated aliases", func(t *testing.T) {
+			cfg := mock.NewSystemProbe(t)
+			cfg.Set(secNS("enabled"), true, model.SourceFile)
+			cfg.Set(secNS("activity_dump.enabled"), false, model.SourceFile)
+			cfg.Set(secNS("security_profile.v2.enabled"), false, model.SourceFile)
+			cfg.Set(secNS("security_profile.enabled"), true, model.SourceFile)
+
+			adjustSecurity(cfg)
+
+			assert.True(t, cfg.GetBool(secNS("security_profile.enabled")))
+		})
+	})
 }
 
 func TestAdjustSecurityDisablesSecurityProfileWithoutCWS(t *testing.T) {

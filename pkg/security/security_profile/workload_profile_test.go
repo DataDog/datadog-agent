@@ -1110,6 +1110,53 @@ func TestWorkloadProfile_WaitingPeriodEndsWithTheDumpOfTheTag(t *testing.T) {
 	assert.Len(t, *anomalies, 2, "the dump of %s reached the backend", wpTag2)
 }
 
+// DNS suffix suppression preserves anomaly cooldown re-emission across subdomains and survives eviction
+// of earlier subdomains, while keeping warmup-learned suffixes silent.
+func TestWorkloadProfile_DNSSuffixAnomalyCooldown(t *testing.T) {
+	m, _, anomalies := newWPDumpManager(t)
+	m.config.RuntimeSecurity.SecurityProfileDNSMatchMaxDepth = 3
+	cooldown := m.config.RuntimeSecurity.AnomalyDetectionEventCooldown
+	base := time.Now().Add(-2 * time.Hour)
+
+	// Warmup: learn a.sub.good.com before the profile has been reported.
+	p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
+	wpInsert(t, m, wpDNS(wpTag1, base.Add(time.Second), "a.sub.good.com", 1))
+	p.Metadata.Start = base.Add(-time.Hour)
+	m.persistAllProfiles()
+	require.Empty(t, *anomalies)
+
+	// Post-warmup: another subdomain of the learned suffix stays quiet even after cooldown.
+	m.onEventTagsResolved(wpDNS(wpTag1, base.Add(2*cooldown), "b.sub.good.com", 1))
+	assert.Empty(t, *anomalies, "warmup-learned DNS suffix must not emit anomalies")
+
+	// Post-warmup: first query to a new anomalous suffix emits an anomaly.
+	t0 := base.Add(3 * cooldown)
+	m.onEventTagsResolved(wpDNS(wpTag1, t0, "chunk1.sub.evil.com", 1))
+	require.Len(t, *anomalies, 1, "first subdomain under new suffix emits anomaly")
+
+	// Different subdomain within cooldown is suppressed.
+	m.onEventTagsResolved(wpDNS(wpTag1, t0.Add(cooldown/2), "chunk2.sub.evil.com", 1))
+	assert.Len(t, *anomalies, 1, "different subdomain within cooldown is suppressed")
+
+	// Different subdomain after cooldown re-emits the anomaly.
+	t1 := t0.Add(cooldown + time.Second)
+	m.onEventTagsResolved(wpDNS(wpTag1, t1, "chunk3.sub.evil.com", 1))
+	require.Len(t, *anomalies, 2, "different subdomain after cooldown re-emits anomaly")
+
+	// Another subdomain and the original exact domain within the new cooldown are both suppressed.
+	m.onEventTagsResolved(wpDNS(wpTag1, t1.Add(cooldown/2), "chunk4.sub.evil.com", 1))
+	m.onEventTagsResolved(wpDNS(wpTag1, t1.Add(cooldown/2+time.Second), "chunk1.sub.evil.com", 1))
+	assert.Len(t, *anomalies, 2, "subdomains and exact domain within new cooldown are suppressed")
+
+	// Evict chunk1 and chunk2 (keeping chunk3/chunk4), then send a new subdomain after cooldown:
+	// eviction must not launder the anomalous suffix into a silent baseline.
+	p.Lock()
+	p.ActivityTree.EvictUnusedNodesAt(t1.Add(-time.Second), t1.Add(2*cooldown), nil, "redis")
+	p.Unlock()
+	m.onEventTagsResolved(wpDNS(wpTag1, t1.Add(cooldown+time.Second), "chunk5.sub.evil.com", 1))
+	assert.Len(t, *anomalies, 3, "anomalous suffix still re-emits after cooldown even after initial subdomain eviction")
+}
+
 // last anomaly sent is stored per image tag: an anomaly sent for a tag doesn't start the cooldown of the others.
 func TestWorkloadProfile_AnomalyCooldownPerTag(t *testing.T) {
 	// Times are after base:

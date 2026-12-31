@@ -2637,12 +2637,12 @@ const file_pkg_security_proto_api_api_proto_rawDesc = "" +
 	"\x05error\x18\x01 \x01(\tR\x05error\x12\"\n" +
 	"\fDumpFilename\x18\x02 \x01(\tR\fDumpFilename\x12$\n" +
 	"\rGraphFilename\x18\x03 \x01(\tR\rGraphFilename\"\x11\n" +
-	"\x0fGetConfigParams\"_\n" +
+	"\x0fGetConfigParams\"e\n" +
 	"\x15SecurityConfigMessage\x12&\n" +
 	"\x0eRuntimeEnabled\x18\x01 \x01(\bR\x0eRuntimeEnabled\x12\x1e\n" +
 	"\n" +
 	"FIMEnabled\x18\x02 \x01(\bR\n" +
-	"FIMEnabled\"A\n" +
+	"FIMEnabledJ\x04\b\x03\x10\x04\"A\n" +
 	"\fFilterReport\x121\n" +
 	"\tApprovers\x18\x01 \x03(\v2\x13.api.ApproverReportR\tApprovers\"C\n" +
 	"\x14RuleSetReportMessage\x12+\n" +
@@ -2768,12 +2768,12 @@ const file_pkg_security_proto_api_api_proto_rawDesc = "" +
 	"\x0eIMDSNodesCount\x18\x06 \x01(\x03R\x0eIMDSNodesCount\x12,\n" +
 	"\x11SyscallNodesCount\x18\a \x01(\x03R\x11SyscallNodesCount\x12&\n" +
 	"\x0eFlowNodesCount\x18\b \x01(\x03R\x0eFlowNodesCount\x122\n" +
-	"\x14CapabilityNodesCount\x18\t \x01(\x03R\x14CapabilityNodesCount\"g\n" +
+	"\x14CapabilityNodesCount\x18\t \x01(\x03R\x14CapabilityNodesCount\"m\n" +
 	"\x15ProfileContextMessage\x12\x1d\n" +
 	"\n" +
 	"first_seen\x18\x01 \x01(\x04R\tfirstSeen\x12\x1b\n" +
 	"\tlast_seen\x18\x02 \x01(\x04R\blastSeen\x12\x12\n" +
-	"\x04tags\x18\x04 \x03(\tR\x04tags\"\xca\x03\n" +
+	"\x04tags\x18\x04 \x03(\tR\x04tagsJ\x04\b\x03\x10\x04\"\xfa\x03\n" +
 	"\x16SecurityProfileMessage\x128\n" +
 	"\bSelector\x18\x03 \x01(\v2\x1c.api.WorkloadSelectorMessageR\bSelector\x12\x1e\n" +
 	"\n" +
@@ -2786,8 +2786,9 @@ const file_pkg_security_proto_api_api_proto_rawDesc = "" +
 	"\x10profile_contexts\x18\x0e \x03(\v20.api.SecurityProfileMessage.ProfileContextsEntryR\x0fprofileContexts\x1a^\n" +
 	"\x14ProfileContextsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x120\n" +
-	"\x05value\x18\x02 \x01(\v2\x1a.api.ProfileContextMessageR\x05value:\x028\x01\"\x1b\n" +
-	"\x19SecurityProfileListParams\"k\n" +
+	"\x05value\x18\x02 \x01(\v2\x1a.api.ProfileContextMessageR\x05value:\x028\x01J\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
+	"J\x04\b\v\x10\fJ\x04\b\r\x10\x0e\"!\n" +
+	"\x19SecurityProfileListParamsJ\x04\b\x01\x10\x02\"k\n" +
 	"\x1aSecurityProfileListMessage\x127\n" +
 	"\bProfiles\x18\x01 \x03(\v2\x1b.api.SecurityProfileMessageR\bProfiles\x12\x14\n" +
 	"\x05Error\x18\x02 \x01(\tR\x05Error\"U\n" +

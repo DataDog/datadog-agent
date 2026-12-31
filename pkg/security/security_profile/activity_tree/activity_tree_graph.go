@@ -118,10 +118,10 @@ func (at *ActivityTree) prepareProcessNode(p *ProcessNode, data *utils.Graph) ut
 		IsTable: true,
 	}
 	switch p.GenerationType {
-	case Runtime, Unknown:
-		pan.FillColor = processRuntimeColor
 	case Snapshot:
 		pan.FillColor = processSnapshotColor
+	default:
+		pan.FillColor = processRuntimeColor
 	}
 	data.Nodes[panGraphID] = pan
 
@@ -482,10 +482,10 @@ func (at *ActivityTree) prepareFileNode(f *FileNode, data *utils.SubGraph, proce
 		IsTable: true,
 	}
 	switch f.GenerationType {
-	case Runtime, Unknown:
-		fn.FillColor = fileRuntimeColor
 	case Snapshot:
 		fn.FillColor = fileSnapshotColor
+	default:
+		fn.FillColor = fileRuntimeColor
 	}
 	data.Nodes[mergedID] = fn
 	return mergedID

@@ -1611,3 +1611,28 @@ func TestEvictUnusedNodesCountsOnlyTheEvictedEntries(t *testing.T) {
 	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image")
 	assert.Equal(t, map[string]int{"v1": 2}, evicted, "/tmp and /tmp/old, both under v1")
 }
+
+func TestPrepareGraphDataLegacyGenerationType(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
+	pn := &ProcessNode{
+		NodeBase:       NewNodeBase(),
+		GenerationType: NodeGenerationType(3), // legacy PROFILE_DRIFT
+		Process: ProcessInfo{
+			FileEvent: model.FileEvent{PathnameStr: "/usr/bin/app"},
+		},
+		Files: map[string]*FileNode{
+			"etc": {
+				NodeBase:       NewNodeBase(),
+				Name:           "etc",
+				GenerationType: NodeGenerationType(4), // legacy WORKLOAD_WARMUP
+			},
+		},
+	}
+	tree.ProcessNodes = []*ProcessNode{pn}
+
+	graph := tree.PrepareGraphData("legacy-test", "image:v1")
+	require.NotEmpty(t, graph.Nodes)
+	for _, node := range graph.Nodes {
+		assert.NotEmpty(t, node.FillColor, "node %s should have a non-empty fill color", node.ID)
+	}
+}

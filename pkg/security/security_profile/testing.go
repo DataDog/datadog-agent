@@ -53,18 +53,27 @@ func (m *Manager) PersistAllProfiles() {
 
 // EvictUnusedNodes runs one node eviction cycle, as the eviction ticker does
 func (m *Manager) EvictUnusedNodes() {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled || m.resolvers == nil {
+		return
+	}
 	m.evictUnusedNodes()
 }
 
 // EvictUnusedNodesBefore runs one node eviction cycle that evicts the image tags last seen before the given time, as
 // the eviction ticker does once the node eviction timeout has passed since then
 func (m *Manager) EvictUnusedNodesBefore(before time.Time) {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled || m.resolvers == nil {
+		return
+	}
 	m.evictUnusedNodesBefore(before)
 }
 
 // ProfilingStartupDelayRemaining returns how long the manager keeps ignoring events because of the profiling
 // startup delay, or a negative duration once the delay is over
 func (m *Manager) ProfilingStartupDelayRemaining() time.Duration {
+	if !m.config.RuntimeSecurity.SecurityProfileEnabled || m.resolvers == nil {
+		return 0
+	}
 	now := m.resolvers.TimeResolver.ComputeMonotonicTimestamp(time.Now())
 	return m.config.RuntimeSecurity.SecurityProfileProfilingStartupDelay - time.Duration(now-m.startTimeMono)
 }

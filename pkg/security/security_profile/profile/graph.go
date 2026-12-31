@@ -70,7 +70,7 @@ func (p *Profile) EncodeDOT() (*bytes.Buffer, error) {
 	graph := p.ToGraph()
 	raw, err := graph.EncodeDOT(SecurityProfileGraphTemplate)
 	if err != nil {
-		return nil, fmt.Errorf("couldn't encode %s in %s: %w", p.getSelectorStr(), config.Dot, err)
+		return nil, fmt.Errorf("couldn't encode %s in %s: %w", p.GetSelectorStr(), config.Dot, err)
 	}
 	return raw, nil
 }

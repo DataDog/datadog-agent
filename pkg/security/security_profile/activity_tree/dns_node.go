@@ -177,6 +177,111 @@ func NewDNSNode(event *model.DNSEvent, evt *model.Event, rules []*model.MatchedR
 	return node
 }
 
+// dnsSuffixKey indexes DNS requests within a ProcessNode by their trailing suffix and question type.
+type dnsSuffixKey struct {
+	suffix string
+	qtype  uint16
+}
+
+// dnsSuffixTagRep pairs an imageTagID with its representative DNSRequestNode for a (suffix, qtype)
+// key. When any matching request for an image tag was learned without emitting an anomaly
+// (lastAnomalySent == 0), that request is kept as representative so future subdomains sharing the
+// suffix remain silent baseline. Otherwise, the representative tracks the most recent anomalous
+// request for that image tag so cooldown re-emission continues to fire across distinct subdomains
+// and survives eviction of earlier subdomains.
+type dnsSuffixTagRep struct {
+	tagID uint64
+	rep   *DNSRequestNode
+}
+
+// dnsSuffixIndex stores a small per-(suffix, qtype) slice of tag representatives (typically 1-5
+// entries, bounded by max_image_tags) to avoid per-suffix nested map allocations.
+type dnsSuffixIndex struct {
+	depth   int
+	entries map[dnsSuffixKey][]dnsSuffixTagRep
+}
+
+func (idx *dnsSuffixIndex) indexRequest(suffix string, req *DNSRequestNode) {
+	key := dnsSuffixKey{suffix: suffix, qtype: req.Question.Type}
+	reps, exists := idx.entries[key]
+	if !exists {
+		idx.entries[key] = nil
+	}
+	for _, se := range req.seen {
+		found := false
+		for i := range reps {
+			if reps[i].tagID != se.id {
+				continue
+			}
+			found = true
+			curSent, curOK := reps[i].rep.GetLastAnomalySentForImageTag(se.id)
+			if !curOK {
+				// Baseline (never anomalous) takes precedence over anomalous entries.
+				break
+			}
+			reqSent, reqOK := req.GetLastAnomalySentForImageTag(se.id)
+			if !reqOK || reqSent.After(curSent) {
+				reps[i].rep = req
+			}
+			break
+		}
+		if !found {
+			reps = append(slices.Clip(reps), dnsSuffixTagRep{tagID: se.id, rep: req})
+		}
+	}
+	idx.entries[key] = reps
+}
+
+func (idx *dnsSuffixIndex) lookup(suffix string, qtype uint16, imageTagID uint64) (inProfile bool, forImageTag bool, rep *DNSRequestNode) {
+	reps, ok := idx.entries[dnsSuffixKey{suffix: suffix, qtype: qtype}]
+	if !ok {
+		return false, false, nil
+	}
+	if imageTagID == 0 {
+		return true, false, nil
+	}
+	for _, r := range reps {
+		if r.tagID == imageTagID {
+			return true, true, r.rep
+		}
+	}
+	return true, false, nil
+}
+
+func (idx *dnsSuffixIndex) record(suffix string, req *DNSRequestNode, imageTagID uint64, replaceRep bool) {
+	key := dnsSuffixKey{suffix: suffix, qtype: req.Question.Type}
+	reps, exists := idx.entries[key]
+	if imageTagID == 0 {
+		if !exists {
+			idx.entries[key] = nil
+		}
+		return
+	}
+	for i := range reps {
+		if reps[i].tagID == imageTagID {
+			if replaceRep {
+				reps[i].rep = req
+			}
+			return
+		}
+	}
+	idx.entries[key] = append(slices.Clip(reps), dnsSuffixTagRep{tagID: imageTagID, rep: req})
+}
+
+// propagateSuffixAnomaly copies a non-zero lastAnomalySent timestamp from the suffix representative
+// onto req so cooldown re-emission tracks the suffix rather than resetting to learned baseline.
+// It returns true when req should become the new suffix representative.
+func propagateSuffixAnomaly(req, rep *DNSRequestNode, imageTagID uint64) bool {
+	if rep == nil || imageTagID == 0 {
+		return false
+	}
+	if repSent, ok := rep.GetLastAnomalySentForImageTag(imageTagID); ok {
+		req.RecordAnomalySentForImageTag(imageTagID, repSent)
+		return true
+	}
+	return false
+}
+
 // dnsFilterSubdomains returns the last maxDepth dot-separated labels of name,
 // or name unchanged when maxDepth <= 0 or name has at most maxDepth labels.
 func dnsFilterSubdomains(name string, maxDepth int) string {
@@ -197,23 +302,35 @@ func dnsFilterSubdomains(name string, maxDepth int) string {
 
 // evictBefore runs the eviction tick on the requests of the DNS node: each one loses the image tags whose last seen
 // is before the given timestamp, and is removed once it has none left. Returns whether the DNS node has to be
-// removed, because it holds no request anymore, and the bytes freed by the requests it removed: when the node has to
-// be removed, the caller adds the size it has left.
-func (dn *DNSNode) evictBefore(before time.Time) (bool, int64) {
+// removed, because it holds no request anymore, whether any request or image tag was removed, and the bytes freed by
+// the requests it removed: when the node has to be removed, the caller adds the size it has left.
+func (dn *DNSNode) evictBefore(before time.Time) (bool, bool, int64) {
 	sizeBefore := dn.size()
+	modified := false
 	dn.Requests = slices.DeleteFunc(dn.Requests, func(req *DNSRequestNode) bool {
-		return req.evictLeafBefore(before)
+		if req.EvictBeforeTimestamp(before) > 0 {
+			modified = true
+		}
+		if req.SeenIsEmpty() {
+			modified = true
+			return true
+		}
+		return false
 	})
-	return len(dn.Requests) == 0, sizeBefore - dn.size()
+	return len(dn.Requests) == 0, modified, sizeBefore - dn.size()
 }
 
 // evictImageTag removes the image tag from the requests of the DNS node. Returns whether the DNS node has to be
-// removed, because it holds no request anymore, and the bytes freed by the requests it removed: when the node has to
-// be removed, the caller adds the size it has left.
-func (dn *DNSNode) evictImageTag(imageTagID uint64) (bool, int64) {
+// removed, because it holds no request anymore, whether any request held the tag, and the bytes freed by the requests
+// it removed: when the node has to be removed, the caller adds the size it has left.
+func (dn *DNSNode) evictImageTag(imageTagID uint64) (bool, bool, int64) {
 	sizeBefore := dn.size()
+	modified := false
 	dn.Requests = slices.DeleteFunc(dn.Requests, func(req *DNSRequestNode) bool {
+		if req.HasImageTag(imageTagID) {
+			modified = true
+		}
 		return req.EvictImageTag(imageTagID)
 	})
-	return len(dn.Requests) == 0, sizeBefore - dn.size()
+	return len(dn.Requests) == 0, modified, sizeBefore - dn.size()
 }

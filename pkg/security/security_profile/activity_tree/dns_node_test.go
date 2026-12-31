@@ -507,4 +507,80 @@ func TestInsertDNSEvent_DNSMatchMaxDepth(t *testing.T) {
 		assert.True(t, inserted)
 		assert.True(t, tree.NewForImageTag())
 	})
+
+	t.Run("propagates lastAnomalySent across subdomains and survives eviction", func(t *testing.T) {
+		tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
+		tree.DNSMatchMaxDepth = 3
+		t0 := now.Add(-2 * time.Hour)
+		t1 := now.Add(-time.Hour)
+
+		// First anomalous subdomain at t0.
+		inserted, pn, nodes, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "chunk1.sub.evil.com", 1, t0), "v1", Runtime, nil)
+		require.NoError(t, err)
+		require.True(t, inserted)
+		require.Len(t, nodes, 1)
+		tagID := tree.GetImageTagID("v1")
+		nodes[0].RecordAnomalySentForImageTag(tagID, t0)
+
+		// Second subdomain at t1 inherits t0 as lastAnomalySent.
+		inserted, _, nodes2, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "chunk2.sub.evil.com", 1, t1), "v1", Runtime, nil)
+		require.NoError(t, err)
+		assert.False(t, inserted)
+		require.Len(t, nodes2, 1)
+		gotSent, ok := nodes2[0].GetLastAnomalySentForImageTag(tagID)
+		require.True(t, ok)
+		assert.Equal(t, t0.UnixNano(), gotSent.UnixNano())
+
+		// Evict chunk1 (lastSeen t0) while keeping chunk2 (lastSeen t1).
+		tree.EvictUnusedNodesAt(t0.Add(time.Minute), now, nil, "test-image")
+		assert.NotContains(t, pn.DNSNames, "chunk1.sub.evil.com")
+		assert.Contains(t, pn.DNSNames, "chunk2.sub.evil.com")
+
+		// A third subdomain after eviction still inherits t0 (not silently laundered into baseline).
+		inserted, _, nodes3, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "chunk3.sub.evil.com", 1, now), "v1", Runtime, nil)
+		require.NoError(t, err)
+		assert.False(t, inserted)
+		require.Len(t, nodes3, 1)
+		gotSent, ok = nodes3[0].GetLastAnomalySentForImageTag(tagID)
+		require.True(t, ok)
+		assert.Equal(t, t0.UnixNano(), gotSent.UnixNano())
+	})
+
+	t.Run("warmup-learned suffix stays silent baseline across subdomains", func(t *testing.T) {
+		tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
+		tree.DNSMatchMaxDepth = 3
+
+		// Learned without recording an anomaly.
+		inserted, _, nodes, err := tree.Insert(dnsEvent("a.sub.good.com", 1), "v1", Runtime, nil)
+		require.NoError(t, err)
+		require.True(t, inserted)
+		tagID := tree.GetImageTagID("v1")
+		_, ok := nodes[0].GetLastAnomalySentForImageTag(tagID)
+		assert.False(t, ok)
+
+		// Subsequent subdomain also has no lastAnomalySent.
+		inserted, _, nodes2, err := tree.Insert(dnsEvent("b.sub.good.com", 1), "v1", Runtime, nil)
+		require.NoError(t, err)
+		assert.False(t, inserted)
+		_, ok = nodes2[0].GetLastAnomalySentForImageTag(tagID)
+		assert.False(t, ok)
+	})
+
+	t.Run("scales cleanly across many subdomains under one suffix", func(t *testing.T) {
+		tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
+		tree.DNSMatchMaxDepth = 3
+
+		for i := range 1000 {
+			qname := fmt.Sprintf("sub-%d.shared.example.com", i)
+			inserted, _, _, err := tree.Insert(dnsEvent(qname, 1), "v1", Runtime, nil)
+			require.NoError(t, err)
+			if i == 0 {
+				assert.True(t, inserted)
+			} else {
+				assert.False(t, inserted)
+			}
+		}
+		require.Len(t, tree.ProcessNodes, 1)
+		assert.Len(t, tree.ProcessNodes[0].DNSNames, 1000)
+	})
 }

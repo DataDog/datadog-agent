@@ -27,10 +27,7 @@ func (m *Manager) ListSecurityProfiles(_ *api.SecurityProfileListParams) (*api.S
 
 	var out api.SecurityProfileListMessage
 
-	m.profilesLock.Lock()
-	defer m.profilesLock.Unlock()
-
-	for _, p := range m.profiles {
+	for _, p := range m.snapshotProfiles() {
 		msg := p.ToSecurityProfileMessage()
 		out.Profiles = append(out.Profiles, msg)
 	}
@@ -63,6 +60,10 @@ func (m *Manager) SaveSecurityProfile(params *api.SecurityProfileSaveParams) (*a
 		}, nil
 	}
 
+	p.Lock()
+	profileName := p.Metadata.Name
+	p.Unlock()
+
 	// encode profile
 	raw, err := p.EncodeSecurityProfileProtobuf()
 	if err != nil {
@@ -71,18 +72,27 @@ func (m *Manager) SaveSecurityProfile(params *api.SecurityProfileSaveParams) (*a
 		}, nil
 	}
 
-	// write profile to encoded profile to disk
-	f, err := os.CreateTemp("/tmp", p.Metadata.Name+"-*.profile")
+	// write encoded profile to disk
+	f, err := os.CreateTemp("/tmp", profileName+"-*.profile")
 	if err != nil {
-		return nil, fmt.Errorf("couldn't create temporary file: %w", err)
+		err = fmt.Errorf("couldn't create temporary file: %w", err)
+		return &api.SecurityProfileSaveMessage{Error: err.Error()}, err
 	}
-	defer f.Close()
+	fileName := f.Name()
 
 	if _, err = f.Write(raw.Bytes()); err != nil {
-		return nil, fmt.Errorf("couldn't write to temporary file: %w", err)
+		_ = f.Close()
+		_ = os.Remove(fileName)
+		err = fmt.Errorf("couldn't write to temporary file: %w", err)
+		return &api.SecurityProfileSaveMessage{Error: err.Error()}, err
+	}
+	if err = f.Close(); err != nil {
+		_ = os.Remove(fileName)
+		err = fmt.Errorf("couldn't close temporary file: %w", err)
+		return &api.SecurityProfileSaveMessage{Error: err.Error()}, err
 	}
 
 	return &api.SecurityProfileSaveMessage{
-		File: f.Name(),
+		File: fileName,
 	}, nil
 }

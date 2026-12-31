@@ -23,6 +23,7 @@ func adjustSecurity(cfg model.Config) {
 	deprecateString(cfg, secNS("activity_dump.local_storage.output_directory"), secNS("security_profile.local_storage.output_directory"))
 
 	deprecateBool(cfg, secNS("security_profile.v2.enabled"), secNS("security_profile.enabled"))
+	deprecateBool(cfg, secNS("activity_dump.enabled"), secNS("security_profile.enabled"))
 	deprecateGeneric(cfg, secNS("security_profile.v2.event_types"), secNS("security_profile.event_types"))
 	deprecateGeneric(cfg, secNS("security_profile.v2.excluded_images"), secNS("security_profile.excluded_images"))
 	deprecateInt(cfg, secNS("security_profile.v2.max_dump_size"), secNS("security_profile.max_dump_size"))
