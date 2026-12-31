@@ -62,9 +62,6 @@ type Resource struct {
 	IgnoreDeletions bool
 	// IgnoreManifestBuffer sends the manifests of each run directly instead of batching them with other collectors.
 	IgnoreManifestBuffer bool
-	// MaxMessageBytes, when set, is the message size budget of the resource, instead of
-	// orchestrator_explorer.max_message_bytes.
-	MaxMessageBytes *int
 	// ManifestOnly marks a resource that has a processor but no structured metadata payload.
 	ManifestOnly bool
 	// MaxCount, when set, is the maximum number of resources that a run lists. A run that lists more sends nothing.
@@ -80,8 +77,14 @@ type Watch struct {
 	// GVR, when set, is the API resource that the collector watches instead of its own, like the nodes for the cluster.
 	// Discovery supports the collector when the API server serves that resource.
 	GVR *schema.GroupVersionResource
-	// Informer returns the informer that stores the resources. Nil uses the typed informer factory for a resource with
-	// a processor, and the dynamic informer factory for an unstructured resource.
+	// MetadataOnly, LabelSelector and FieldSelector describe the dynamic informer of the resource, which the check uses
+	// with the dedicated manifest pipeline. MetadataOnly watches only the metadata, for resources whose content is
+	// sensitive.
+	MetadataOnly  bool
+	LabelSelector string
+	FieldSelector string
+	// Informer returns the informer without the dedicated manifest pipeline. Nil uses the typed informer factory for a
+	// resource with a processor, and the dynamic informer factory for an unstructured resource.
 	Informer InformerFunc
 	// EventSource, when set, replaces the informer for a resource that is not stored: the collector lists nothing, and
 	// the collector bundle handles the events that the source reports.
@@ -130,6 +133,8 @@ func (r Resource) LegacyProcessing(d Dependencies, version string) Processing {
 // NewInformer returns the informer that watches a version of the resource.
 func (r Resource) NewInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
 	switch {
+	case f.Shared != nil:
+		return r.sharedInformer(f.Shared, gvr), nil
 	case r.Watch.Informer != nil:
 		return r.Watch.Informer(f, gvr)
 	case r.NewProcessor == nil:

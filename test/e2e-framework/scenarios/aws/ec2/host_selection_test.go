@@ -65,7 +65,7 @@ func TestApplyHostSelection(t *testing.T) {
 			name:      "suite AMI ignores the selection",
 			code:      []VMOption{WithAMI("ami-suite", os.AmazonLinux2, os.AMD64Arch)},
 			selection: hostSelection{descriptor: "debian:12", arch: os.ARM64Arch, archSource: "ddinfra:osArch"},
-			wantOS:    ptr(os.AmazonLinux2.WithArch(os.AMD64Arch)),
+			wantOS:    new(os.AmazonLinux2.WithArch(os.AMD64Arch)),
 			wantAMI:   "ami-suite",
 			wantLog:   "ignored: the suite sets AMI ami-suite",
 		},
@@ -81,21 +81,21 @@ func TestApplyHostSelection(t *testing.T) {
 			name:      "explicit osArch changes the architecture of a suite's Linux OS",
 			code:      []VMOption{WithOS(os.Debian12)},
 			selection: arm("ddinfra:osArch"),
-			wantOS:    ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantOS:    new(os.Debian12.WithArch(os.ARM64Arch)),
 			wantLog:   "host OS: debian:12:arm64 (OS from the suite, architecture from ddinfra:osArch)",
 		},
 		{
 			name:      "explicit osArch applies to a suite's OS, the descriptor doesn't",
 			code:      []VMOption{WithOS(os.Debian12)},
 			selection: hostSelection{descriptor: "ubuntu:24-04", arch: os.ARM64Arch, archSource: "ddinfra:osArch", explicitArch: true},
-			wantOS:    ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantOS:    new(os.Debian12.WithArch(os.ARM64Arch)),
 			wantLog:   "ignoring ddinfra:osDescriptor=ubuntu:24-04: the suite sets host OS debian:12:x86_64",
 		},
 		{
 			name:         "explicit osArch maps a suite's instance type",
 			code:         []VMOption{WithOS(os.Debian12), WithInstanceType("t3.xlarge")},
 			selection:    arm("ddinfra:osArch"),
-			wantOS:       ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantOS:       new(os.Debian12.WithArch(os.ARM64Arch)),
 			wantInstance: "t4g.xlarge",
 			wantLog:      "t3.xlarge replaced by t4g.xlarge",
 		},
@@ -109,7 +109,7 @@ func TestApplyHostSelection(t *testing.T) {
 			name:      "suite architecture ignores the local package's",
 			code:      []VMOption{WithOSArch(os.DebianDefault, os.ARM64Arch)},
 			selection: hostSelection{arch: os.AMD64Arch, archSource: "local package x_amd64.deb"},
-			wantOS:    ptr(os.DebianDefault.WithArch(os.ARM64Arch)),
+			wantOS:    new(os.DebianDefault.WithArch(os.ARM64Arch)),
 		},
 		{
 			name:         "suite OS keeps its instance type",
@@ -134,7 +134,7 @@ func TestApplyHostSelection(t *testing.T) {
 		{
 			name:      "descriptor picks the OS",
 			selection: hostSelection{descriptor: "debian:12:arm64"},
-			wantOS:    ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantOS:    new(os.Debian12.WithArch(os.ARM64Arch)),
 			wantLog:   "host OS: debian:12:arm64 (OS from ddinfra:osDescriptor)",
 		},
 		{
@@ -151,7 +151,7 @@ func TestApplyHostSelection(t *testing.T) {
 		{
 			name:      "arch from the local package combines with the descriptor",
 			selection: hostSelection{descriptor: "debian:12", arch: os.ARM64Arch, archSource: "local package x_arm64.deb"},
-			wantOS:    ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantOS:    new(os.Debian12.WithArch(os.ARM64Arch)),
 			wantLog:   "host OS: debian:12:arm64 (OS from ddinfra:osDescriptor, architecture from local package x_arm64.deb)",
 		},
 		{
@@ -203,7 +203,7 @@ func TestApplyHostSelection(t *testing.T) {
 			name:         "arch maps an explicit x86 instance type",
 			code:         []VMOption{WithInstanceType("t3.xlarge")},
 			selection:    hostSelection{descriptor: "debian:12", arch: os.ARM64Arch, archSource: "ddinfra:osArch"},
-			wantOS:       ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantOS:       new(os.Debian12.WithArch(os.ARM64Arch)),
 			wantInstance: "t4g.xlarge",
 			wantLog:      "t3.xlarge replaced by t4g.xlarge",
 		},
@@ -211,14 +211,14 @@ func TestApplyHostSelection(t *testing.T) {
 			name:         "descriptor naming arm64 maps an explicit x86 instance type",
 			code:         []VMOption{WithInstanceType("t3.xlarge")},
 			selection:    hostSelection{descriptor: "debian:12:arm64"},
-			wantOS:       ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantOS:       new(os.Debian12.WithArch(os.ARM64Arch)),
 			wantInstance: "t4g.xlarge",
 		},
 		{
 			name:         "image ID naming arm64 maps an explicit x86 instance type",
 			code:         []VMOption{WithInstanceType("t3.medium")},
 			selection:    hostSelection{descriptor: "debian:12:arm64", imageID: "ami-123"},
-			wantOS:       ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantOS:       new(os.Debian12.WithArch(os.ARM64Arch)),
 			wantAMI:      "ami-123",
 			wantInstance: "t4g.medium",
 		},
@@ -404,5 +404,3 @@ func TestParseArch(t *testing.T) {
 	_, err = parseArch("")
 	assert.Error(t, err)
 }
-
-func ptr[T any](v T) *T { return &v }

@@ -12,14 +12,14 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"unsafe"
+
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
 	"golang.org/x/sys/unix"
-	"os"
-	"path/filepath"
-	"runtime"
-	"strconv"
-	"unsafe"
 )
 
 // Flags needed by statmount
@@ -384,27 +384,22 @@ func getAllFromList(procfs string, lst []int, cb func(*model.Mount)) error {
 		}
 	}()
 
-	done := make(chan error, 1)
+	if len(lst) == 0 {
+		return nil
+	}
 
-	go func() {
-		runtime.LockOSThread()
-
+	return utils.RunOnDisposableOSThread(func() error {
 		if err := unix.Unshare(unix.CLONE_FS); err != nil {
-			done <- fmt.Errorf("unshare error: %w", err)
-			return
+			return fmt.Errorf("unshare error: %w", err)
 		}
 
 		for _, fd := range lst {
-			err := getFdListmount(procfs, fd, cb)
-			if err != nil {
-				done <- err
-				return
+			if err := getFdListmount(procfs, fd, cb); err != nil {
+				return err
 			}
 		}
-		done <- nil
-	}()
-	err := <-done
-	return err
+		return nil
+	})
 }
 
 // GetAll Retrieves all the mountpoints from all the mount namespaces present in the procfs path and call

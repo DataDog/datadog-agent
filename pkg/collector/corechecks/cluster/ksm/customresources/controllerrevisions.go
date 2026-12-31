@@ -86,10 +86,8 @@ func (f *controllerRevisionRolloutFactory) MetricFamilyGenerators() []generator.
 
 func (f *controllerRevisionRolloutFactory) ExpectedType() interface{} {
 	return &appsv1.ControllerRevision{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "ControllerRevision",
-			APIVersion: appsv1.SchemeGroupVersion.String(),
-		},
+		Kind:       "ControllerRevision",
+		APIVersion: appsv1.SchemeGroupVersion.String(),
 	}
 }
 

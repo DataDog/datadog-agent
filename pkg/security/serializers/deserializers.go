@@ -26,23 +26,19 @@ func getPointerValue[T uint32 | uint64 | bool](p *T) T {
 
 func newFileEvent(fs *FileSerializer) model.FileEvent {
 	file := model.FileEvent{
-		PathnameStr: fs.Path,
-		BasenameStr: fs.Name,
-		Filesystem:  fs.Filesystem,
-		FileFields: model.FileFields{
-			UID:          uint32(fs.UID),
-			User:         fs.User,
-			GID:          uint32(fs.GID),
-			Group:        fs.Group,
-			InUpperLayer: getPointerValue(fs.InUpperLayer),
-			Mode:         uint16(getPointerValue(fs.Mode)),
-			MTime:        uint64(fs.Mtime.GetInnerTime().UnixMicro()),
-			CTime:        uint64(fs.Ctime.GetInnerTime().UnixMicro()),
-			PathKey: model.PathKey{
-				Inode:   getPointerValue(fs.Inode),
-				MountID: getPointerValue(fs.MountID),
-			},
-		},
+		PathnameStr:           fs.Path,
+		BasenameStr:           fs.Name,
+		Filesystem:            fs.Filesystem,
+		UID:                   uint32(fs.UID),
+		User:                  fs.User,
+		GID:                   uint32(fs.GID),
+		Group:                 fs.Group,
+		InUpperLayer:          getPointerValue(fs.InUpperLayer),
+		Mode:                  uint16(getPointerValue(fs.Mode)),
+		MTime:                 uint64(fs.Mtime.GetInnerTime().UnixMicro()),
+		CTime:                 uint64(fs.Ctime.GetInnerTime().UnixMicro()),
+		Inode:                 getPointerValue(fs.Inode),
+		MountID:               getPointerValue(fs.MountID),
 		PkgName:               fs.PackageName,
 		PkgVersion:            fs.PackageVersion,
 		IsPathnameStrResolved: true,
@@ -64,12 +60,10 @@ func newProcess(ps *ProcessSerializer) model.Process {
 		EnvsTruncated: ps.EnvsTruncated,
 		IsThread:      ps.IsThread,
 		IsExecExec:    ps.IsExecExec,
-		PIDContext: model.PIDContext{
-			Pid:       ps.Pid,
-			Tid:       ps.Tid,
-			IsKworker: ps.IsKworker,
-			PPid:      getPointerValue(ps.PPid),
-		},
+		Pid:           ps.Pid,
+		Tid:           ps.Tid,
+		IsKworker:     ps.IsKworker,
+		PPid:          getPointerValue(ps.PPid),
 	}
 	if ps.ForkTime != nil {
 		p.ForkTime = ps.ForkTime.GetInnerTime()
@@ -104,14 +98,12 @@ func UnmarshalEvent(raw []byte) (*model.Event, error) {
 	parent := newProcess(rawEvent.ProcessContextSerializer.Parent)
 	process := newProcess(rawEvent.ProcessContextSerializer.ProcessSerializer)
 	event := model.Event{
-		BaseEvent: model.BaseEvent{
-			Type:          uint32(model.ExecEventType),
-			FieldHandlers: &model.FakeFieldHandlers{},
-			ProcessContext: &model.ProcessContext{
-				Process:  process,
-				Parent:   &parent,
-				Ancestor: nil,
-			},
+		Type:          uint32(model.ExecEventType),
+		FieldHandlers: &model.FakeFieldHandlers{},
+		ProcessContext: &model.ProcessContext{
+			Process:  process,
+			Parent:   &parent,
+			Ancestor: nil,
 		},
 	}
 	event.BaseEvent.ProcessCacheEntry = &model.ProcessCacheEntry{
@@ -124,10 +116,8 @@ func UnmarshalEvent(raw []byte) (*model.Event, error) {
 	for _, ancestor := range rawEvent.ProcessContextSerializer.Ancestors {
 		currentPocess := newProcess(ancestor)
 		prevProcessContext.Ancestor = &model.ProcessCacheEntry{
-			ProcessContext: model.ProcessContext{
-				Parent:  prevProcess,
-				Process: currentPocess,
-			},
+			Parent:  prevProcess,
+			Process: currentPocess,
 		}
 		prevProcessContext = &prevProcessContext.Ancestor.ProcessContext
 		prevProcess = &currentPocess

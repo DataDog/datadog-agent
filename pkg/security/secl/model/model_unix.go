@@ -32,22 +32,18 @@ const (
 // NewEvent returns a new Event
 func (m *Model) NewEvent() eval.Event {
 	return &Event{
-		BaseEvent: BaseEvent{
-			Os: runtime.GOOS,
-		},
+		Os: runtime.GOOS,
 	}
 }
 
 // NewFakeEvent returns a new event using the default field handlers
 func NewFakeEvent() *Event {
 	return &Event{
-		BaseEvent: BaseEvent{
-			FieldHandlers: &FakeFieldHandlers{
-				PCEs: make(map[uint32]*ProcessCacheEntry),
-			},
-			ProcessContext: &ProcessContext{},
-			Os:             runtime.GOOS,
+		FieldHandlers: &FakeFieldHandlers{
+			PCEs: make(map[uint32]*ProcessCacheEntry),
 		},
+		ProcessContext: &ProcessContext{},
+		Os:             runtime.GOOS,
 	}
 }
 
@@ -80,7 +76,7 @@ func (fh *FakeFieldHandlers) ResolveProcessCacheEntryFromPID(pid uint32) *Proces
 // gengetter: GetEventService
 type Event struct {
 	BaseEvent
-	Signature string `field:"event.signature,handler:ResolveSignature,weight:500,opts:skip_ad"` // SECLDoc[event.signature] Definition:`Signature of the process pid and its cgroup with agent secret key`
+	Signature string `field:"event.signature,handler:ResolveSignature,weight:500,opts:skip_security_profile"` // SECLDoc[event.signature] Definition:`Signature of the process pid and its cgroup with agent secret key`
 
 	// globals
 	Async bool `field:"event.async,handler:ResolveAsync"` // SECLDoc[event.async] Definition:`True if the syscall was asynchronous`
@@ -154,7 +150,6 @@ type Event struct {
 	InvalidateDentry InvalidateDentryEvent `field:"-"`
 	ArgsEnvs         ArgsEnvsEvent         `field:"-"`
 	MountReleased    MountReleasedEvent    `field:"-"`
-	CgroupTracing    CgroupTracingEvent    `field:"-"`
 	NetDevice        NetDeviceEvent        `field:"-"`
 	VethPair         VethPairEvent         `field:"-"`
 	UnshareMountNS   UnshareMountNSEvent   `field:"-"`
@@ -163,7 +158,7 @@ type Event struct {
 
 // NewEventZeroer returns a function that can be used to zero an Event
 func NewEventZeroer() func(*Event) {
-	var eventZero = Event{BaseEvent: BaseEvent{Os: runtime.GOOS}}
+	var eventZero = Event{Os: runtime.GOOS}
 
 	return func(e *Event) {
 		e.Signature = eventZero.Signature
@@ -291,13 +286,13 @@ type SyscallEvent struct {
 type SyscallContext struct {
 	ID uint32 `field:"-"`
 
-	StrArg1 string `field:"syscall.str1,handler:ResolveSyscallCtxArgsStr1,weight:900,opts:getters_only|skip_ad"`
-	StrArg2 string `field:"syscall.str2,handler:ResolveSyscallCtxArgsStr2,weight:900,opts:getters_only|skip_ad"`
-	StrArg3 string `field:"syscall.str3,handler:ResolveSyscallCtxArgsStr3,weight:900,opts:getters_only|skip_ad"`
+	StrArg1 string `field:"syscall.str1,handler:ResolveSyscallCtxArgsStr1,weight:900,opts:getters_only|skip_security_profile"`
+	StrArg2 string `field:"syscall.str2,handler:ResolveSyscallCtxArgsStr2,weight:900,opts:getters_only|skip_security_profile"`
+	StrArg3 string `field:"syscall.str3,handler:ResolveSyscallCtxArgsStr3,weight:900,opts:getters_only|skip_security_profile"`
 
-	IntArg1 int64 `field:"syscall.int1,handler:ResolveSyscallCtxArgsInt1,weight:900,opts:getters_only|skip_ad"`
-	IntArg2 int64 `field:"syscall.int2,handler:ResolveSyscallCtxArgsInt2,weight:900,opts:getters_only|skip_ad"`
-	IntArg3 int64 `field:"syscall.int3,handler:ResolveSyscallCtxArgsInt3,weight:900,opts:getters_only|skip_ad"`
+	IntArg1 int64 `field:"syscall.int1,handler:ResolveSyscallCtxArgsInt1,weight:900,opts:getters_only|skip_security_profile"`
+	IntArg2 int64 `field:"syscall.int2,handler:ResolveSyscallCtxArgsInt2,weight:900,opts:getters_only|skip_security_profile"`
+	IntArg3 int64 `field:"syscall.int3,handler:ResolveSyscallCtxArgsInt3,weight:900,opts:getters_only|skip_security_profile"`
 
 	Resolved bool `field:"-"`
 }
@@ -436,6 +431,10 @@ type Process struct {
 	// or because the process exited. Unlike ExitTime, it is intentionally not
 	// exposed as a SECL field and must not be used as proof of a final process exit.
 	StopExecutionTime time.Time `field:"-"`
+	// ProcfsReadTime records when /proc/<pid>/exe was observed for entries
+	// populated from procfs (distinct from ExecTime, which holds process
+	// creation/fork time from /proc).
+	ProcfsReadTime time.Time `field:"-"`
 
 	ForkFlags uint64 `field:"-"`
 
@@ -471,7 +470,7 @@ type Process struct {
 
 	// defined to generate accessors, ArgsTruncated and EnvsTruncated are used during by unmarshaller
 	Argv0         string   `field:"argv0,handler:ResolveProcessArgv0,weight:100"`                                                                                                                                                                            // SECLDoc[argv0] Definition:`First argument of the process`
-	Args          string   `field:"args,handler:ResolveProcessArgs,weight:500,opts:skip_ad"`                                                                                                                                                                 // SECLDoc[args] Definition:`Arguments of the process (as a string, excluding argv0)` Example:`exec.args == "-sV -p 22,53,110,143,4564 198.116.0-255.1-127"` Description:`Matches any process with these exact arguments.` Example:`exec.args =~ "* -F * http*"` Description:`Matches any process that has the "-F" argument anywhere before an argument starting with "http".`
+	Args          string   `field:"args,handler:ResolveProcessArgs,weight:500,opts:skip_security_profile"`                                                                                                                                                   // SECLDoc[args] Definition:`Arguments of the process (as a string, excluding argv0)` Example:`exec.args == "-sV -p 22,53,110,143,4564 198.116.0-255.1-127"` Description:`Matches any process with these exact arguments.` Example:`exec.args =~ "* -F * http*"` Description:`Matches any process that has the "-F" argument anywhere before an argument starting with "http".`
 	Argv          []string `field:"argv,handler:ResolveProcessArgv,weight:500; cmdargv,handler:ResolveProcessCmdArgv,opts:getters_only; args_flags,handler:ResolveProcessArgsFlags,opts:helper; args_options,handler:ResolveProcessArgsOptions,opts:helper"` // SECLDoc[argv] Definition:`Arguments of the process (as an array, excluding argv0)` Example:`exec.argv in ["127.0.0.1"]` Description:`Matches any process that has this IP address as one of its arguments.` SECLDoc[args_flags] Definition:`Flags in the process arguments` Example:`exec.args_flags in ["s"] && exec.args_flags in ["V"]` Description:`Matches any process with both "-s" and "-V" flags in its arguments. Also matches "-sV".` SECLDoc[args_options] Definition:`Argument of the process as options` Example:`exec.args_options in ["p=0-1024"]` Description:`Matches any process that has either "-p 0-1024" or "--p=0-1024" in its arguments.`
 	ArgsTruncated bool     `field:"args_truncated,handler:ResolveProcessArgsTruncated"`                                                                                                                                                                      // SECLDoc[args_truncated] Definition:`Indicator of arguments truncation`
 	Envs          []string `field:"envs,handler:ResolveProcessEnvs,weight:100"`                                                                                                                                                                              // SECLDoc[envs] Definition:`Environment variable names of the process`
@@ -488,10 +487,11 @@ type Process struct {
 	SymlinkBasenameStr string              `field:"-"`
 
 	// IsThread is the negation of IsExec and should be manipulated directly
-	IsThread        bool `field:"is_thread,handler:ResolveProcessIsThread"` // SECLDoc[is_thread] Definition:`Indicates whether the process is considered a thread (that is, a child process that hasn't executed another program)`
-	IsExec          bool `field:"is_exec"`                                  // SECLDoc[is_exec] Definition:`Indicates whether the process entry is from a new binary execution`
-	IsExecExec      bool `field:"-"`                                        // Indicates whether the process is an exec following another exec
-	IsParentMissing bool `field:"-"`                                        // Indicates the direct parent is missing
+	IsThread                bool `field:"is_thread,handler:ResolveProcessIsThread"` // SECLDoc[is_thread] Definition:`Indicates whether the process is considered a thread (that is, a child process that hasn't executed another program)`
+	IsExec                  bool `field:"is_exec"`                                  // SECLDoc[is_exec] Definition:`Indicates whether the process entry is from a new binary execution`
+	IsExecExec              bool `field:"-"`                                        // Indicates whether the process is an exec following another exec
+	IsParentMissing         bool `field:"-"`                                        // Indicates the direct parent is missing
+	IsProcfsInodeMismatched bool `field:"-"`                                        // Indicates a procfs fallback entry whose executable image disagreed with the event inode
 
 	Source uint64 `field:"-"`
 
@@ -579,7 +579,7 @@ type FileEvent struct {
 	PkgSrcRelease string `field:"package.source_release,handler:ResolvePackageSourceRelease"` // SECLDoc[package.source_release] Definition:`[Experimental] Release of the source package of the package that provided this file`
 
 	HashState HashState `field:"-"`
-	Hashes    []string  `field:"hashes,handler:ResolveHashesFromEvent,opts:skip_ad,weight:999"` // SECLDoc[hashes] Definition:`[Experimental] List of cryptographic hashes computed for this file`
+	Hashes    []string  `field:"hashes,handler:ResolveHashesFromEvent,opts:skip_security_profile,weight:999"` // SECLDoc[hashes] Definition:`[Experimental] List of cryptographic hashes computed for this file`
 
 	// used to mark as already resolved, can be used in case of empty path
 	IsPathnameStrResolved bool `field:"-"`
@@ -888,31 +888,11 @@ type SpliceEvent struct {
 	PipeExitFlag  uint32    `field:"pipe_exit_flag"`  // SECLDoc[pipe_exit_flag] Definition:`Exit flag of the "fd_out" pipe passed to the splice syscall` Constants:`Pipe buffer flags`
 }
 
-// CgroupTracingEvent is used to signal that a new cgroup should be traced by the activity dump manager
-type CgroupTracingEvent struct {
-	ContainerContext ContainerContext
-	CGroupContext    CGroupContext
-	Config           ActivityDumpLoadConfig
-	Pid              uint32
-	ConfigCookie     uint64
-}
-
 // CgroupWriteEvent is used to signal that a new cgroup was created
 type CgroupWriteEvent struct {
 	File   FileEvent `field:"file"` // File pointing to the cgroup
 	Pid    uint32    `field:"pid"`  // SECLDoc[pid] Definition:`PID of the process added to the cgroup`
 	Retval int32     `field:"-"`
-}
-
-// ActivityDumpLoadConfig represents the load configuration of an activity dump
-type ActivityDumpLoadConfig struct {
-	TracedEventTypes     []EventType
-	Timeout              time.Duration
-	WaitListTimestampRaw uint64
-	StartTimestampRaw    uint64
-	EndTimestampRaw      uint64
-	Rate                 uint16 // max number of events per sec
-	Paused               uint32
 }
 
 // NetworkDeviceContext represents the network device context of a network event
@@ -936,10 +916,10 @@ type BindEvent struct {
 type ConnectEvent struct {
 	SyscallEvent
 
-	Addr         IPPortContext `field:"addr"`                                                                          // Connection address
-	Hostnames    []string      `field:"addr.hostname,handler:ResolveConnectHostnames,opts:skip_ad|root_domain|length"` // SECLDoc[addr.hostname] Definition:`Address hostname (if available)`
-	AddrFamily   uint16        `field:"addr.family"`                                                                   // SECLDoc[addr.family] Definition:`Address family`
-	Protocol     uint16        `field:"protocol"`                                                                      // SECLDoc[protocol] Definition:`Socket Protocol`
+	Addr         IPPortContext `field:"addr"`                                                                                        // Connection address
+	Hostnames    []string      `field:"addr.hostname,handler:ResolveConnectHostnames,opts:skip_security_profile|root_domain|length"` // SECLDoc[addr.hostname] Definition:`Address hostname (if available)`
+	AddrFamily   uint16        `field:"addr.family"`                                                                                 // SECLDoc[addr.family] Definition:`Address family`
+	Protocol     uint16        `field:"protocol"`                                                                                    // SECLDoc[protocol] Definition:`Socket Protocol`
 	SampleCookie uint64        `field:"-"`
 }
 
@@ -958,9 +938,9 @@ type OTelProcessCtxEvent struct {
 type AcceptEvent struct {
 	SyscallEvent
 
-	Addr       IPPortContext `field:"addr"`                                                                         // Connection address
-	Hostnames  []string      `field:"addr.hostname,handler:ResolveAcceptHostnames,opts:skip_ad|root_domain|length"` // SECLDoc[addr.hostname] Definition:`Address hostname (if available)`
-	AddrFamily uint16        `field:"addr.family"`                                                                  // SECLDoc[addr.family] Definition:`Address family`
+	Addr       IPPortContext `field:"addr"`                                                                                       // Connection address
+	Hostnames  []string      `field:"addr.hostname,handler:ResolveAcceptHostnames,opts:skip_security_profile|root_domain|length"` // SECLDoc[addr.hostname] Definition:`Address hostname (if available)`
+	AddrFamily uint16        `field:"addr.family"`                                                                                // SECLDoc[addr.family] Definition:`Address family`
 }
 
 // NetDevice represents a network device

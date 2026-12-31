@@ -269,13 +269,11 @@ func writeIdentitySecret(ctx context.Context, client kubernetes.Interface, ns, s
 	}
 
 	newSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: ns,
-			Name:      secretName,
-			Labels:    labels,
-		},
-		Type: corev1.SecretTypeOpaque,
-		Data: data,
+		Namespace: ns,
+		Name:      secretName,
+		Labels:    labels,
+		Type:      corev1.SecretTypeOpaque,
+		Data:      data,
 	}
 
 	// Bound the apiserver calls so a stalled admission webhook, missing RBAC, or

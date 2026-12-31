@@ -397,9 +397,9 @@ func (s *agentServiceDisabledProcessAgentSuite) TestProcessAgentNotRunningUnderP
 // procmgrDescribeField pulls a single "Label: value" field out of dd-procmgr describe output.
 func procmgrDescribeField(output, label string) string {
 	prefix := label + ":"
-	for _, line := range strings.Split(output, "\n") {
-		if idx := strings.Index(line, prefix); idx >= 0 {
-			return strings.TrimSpace(line[idx+len(prefix):])
+	for line := range strings.SplitSeq(output, "\n") {
+		if _, value, ok := strings.Cut(line, prefix); ok {
+			return strings.TrimSpace(value)
 		}
 	}
 	return ""
@@ -625,7 +625,7 @@ func (s *baseStartStopSuite) TestAgentStopsAllServices() {
 	// check event log for N sets of start and stop messages from each service
 	for _, serviceName := range s.runningUserServices() {
 		providerName := serviceName
-		// skip services that don't register an Application event log provider
+		// skip services that don't write start and stop messages to the Application event log
 		if providerName == "Datadog Installer" || providerName == "dd-procmgr-service" {
 			continue
 		}
@@ -694,7 +694,8 @@ func (s *baseStartStopSuite) SetupSuite() {
 		_, err = host.Execute(cmd)
 		s.Require().NoError(err, "should increase SCM ServicesPipeTimeout for driver verifier")
 
-		windowsCommon.RebootAndWait(host, backoff.NewConstantBackOff(10*time.Second))
+		err = windowsCommon.RebootAndWait(host, backoff.NewConstantBackOff(10*time.Second))
+		s.Require().NoError(err, "host should come back after the reboot that enables driver verifier")
 	}
 
 	// Enable crash dumps
@@ -1111,7 +1112,7 @@ func (s *baseStartStopSuite) getAgentEventLogErrorsAndWarnings() ([]windowsCommo
 	providerNames := s.getInstalledUserServices()
 	// remove services that do not register an Application event log provider
 	providerNames = slices.DeleteFunc(providerNames, func(s string) bool {
-		return s == "Datadog Installer" || s == "dd-procmgr-service"
+		return s == "Datadog Installer"
 	})
 	providerNamesFilter := fmt.Sprintf(`"%s"`, strings.Join(providerNames, `","`))
 	filter := fmt.Sprintf(`@{ LogName='Application'; ProviderName=%s; Level=1,2,3 }`, providerNamesFilter)

@@ -12,8 +12,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 )
 
 func TestGetReleasedImageTags(t *testing.T) {
@@ -37,28 +35,70 @@ func TestCatalogPreviousMinorVersions(t *testing.T) {
 		"7.83.0-1", "v7.85.0-1", "7.90.0-1", "8.86.0-1",
 		"7.86.3-rc.1-1", "7.86.3-devel.git.123-1",
 	} {
-		catalog.packages = append(catalog.packages, catalogEntry{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: version}, branch: BranchStable})
+		catalog.packages = append(catalog.packages, catalogEntry{Package: "datadog-agent", Version: version, branch: BranchStable})
 	}
 	catalog.packages = append(catalog.packages,
-		catalogEntry{PackageEntry: daemon.PackageEntry{Package: "other-package", Version: "7.86.4-1"}, branch: BranchStable},
-		catalogEntry{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "7.86.5-1"}, branch: BranchTesting},
+		catalogEntry{Package: "other-package", Version: "7.86.4-1", branch: BranchStable},
+		catalogEntry{Package: "datadog-agent", Version: "7.86.5-1", branch: BranchTesting},
 	)
-	for _, tc := range []struct {
-		name     string
-		offset   int
-		versions []string
+	for _, current := range []struct {
+		name    string
+		version string
 	}{
-		{"N-1", 1, []string{"7.86.2-2", "7.86.2-1", "7.86.1-01", "7.86.0-1"}},
-		{"N-2", 2, []string{"v7.85.0-1"}},
-		{"N-3", 3, []string{"7.84.0-1"}},
-		{"N-4", 4, []string{"7.83.0-1"}},
+		{"main", "7.87.0-devel.git.1099.0920558.pipeline.155663328-1"},
+		{"release branch before final tag", "7.87.0-rc.5.git.3.abc1234.pipeline.163000000-1"},
+		{"release branch after final tag", "7.87.0.git.46.bead97f.pipeline.164304073-1"},
+		{"release branch after patch tag", "v7.87.1.git.3.a1631b3e.pipeline.163938682-1"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			versions, err := catalog.PreviousMinorVersions(BranchStable, "datadog-agent", "7.87.0-devel.git.1099.0920558.pipeline.155663328-1", tc.offset)
-			require.NoError(t, err)
-			require.Equal(t, tc.versions, versions)
-		})
+		for _, tc := range []struct {
+			name     string
+			offset   int
+			versions []string
+		}{
+			{"N-1", 1, []string{"7.86.2-2", "7.86.2-1", "7.86.1-01", "7.86.0-1"}},
+			{"N-2", 2, []string{"v7.85.0-1"}},
+			{"N-3", 3, []string{"7.84.0-1"}},
+			{"N-4", 4, []string{"7.83.0-1"}},
+		} {
+			t.Run(current.name+"/"+tc.name, func(t *testing.T) {
+				versions, err := catalog.PreviousMinorVersions(BranchStable, "datadog-agent", current.version, tc.offset)
+				require.NoError(t, err)
+				require.Equal(t, tc.versions, versions)
+			})
+		}
 	}
+}
+
+func TestValidPackageVersion(t *testing.T) {
+	for _, version := range []string{
+		"7.86.2-1",
+		"v7.86.2-1",
+		"7.87.0-rc.5-1",
+		"7.87.0-devel.git.1099.0920558.pipeline.155663328-1",
+		"7.87.0-rc.5.git.3.abc1234.pipeline.163000000-1",
+		"7.87.0.git.46.bead97f.pipeline.164304073-1",
+		"v7.87.1.git.3.a1631b3e.pipeline.163938682-1",
+	} {
+		require.True(t, validPackageVersion(version), version)
+	}
+	for _, version := range []string{
+		"",
+		"latest",
+		"unknown",
+		"7.87.0.foo",
+		"7.87.0.git",
+		"7.87.0.git.",
+		"7.87.git.46.bead97f-1",
+	} {
+		require.False(t, validPackageVersion(version), version)
+	}
+}
+
+func TestParsePackageVersionPostTagPipeline(t *testing.T) {
+	pipeline, err := parsePackageVersion("7.87.0.git.46.bead97f.pipeline.164304073-1")
+	require.NoError(t, err)
+	require.Equal(t, []int{7, 87, 0}, pipeline.Segments())
+	require.Equal(t, "git.46.bead97f.pipeline.164304073-1", pipeline.Prerelease())
 }
 
 func TestCatalogPreviousMinorVersionsUnavailable(t *testing.T) {
@@ -70,8 +110,8 @@ func TestCatalogPreviousMinorVersionsUnavailable(t *testing.T) {
 		{
 			name: "missing minor does not substitute an older release",
 			packages: []catalogEntry{
-				{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "7.86.0-1"}, branch: BranchStable},
-				{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "7.84.0-1"}, branch: BranchStable},
+				{Package: "datadog-agent", Version: "7.86.0-1", branch: BranchStable},
+				{Package: "datadog-agent", Version: "7.84.0-1", branch: BranchStable},
 			},
 			unavailable: true,
 		},
@@ -79,15 +119,15 @@ func TestCatalogPreviousMinorVersionsUnavailable(t *testing.T) {
 		{
 			name: "malformed catalog",
 			packages: []catalogEntry{
-				{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "7.84.0-1"}, branch: BranchStable},
-				{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "unknown"}, branch: BranchStable},
+				{Package: "datadog-agent", Version: "7.84.0-1", branch: BranchStable},
+				{Package: "datadog-agent", Version: "unknown", branch: BranchStable},
 			},
 		},
 		{
 			name: "no stable releases",
 			packages: []catalogEntry{
-				{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "7.85.0-rc.1-1"}, branch: BranchStable},
-				{PackageEntry: daemon.PackageEntry{Package: "datadog-agent", Version: "7.85.0-1"}, branch: BranchTesting},
+				{Package: "datadog-agent", Version: "7.85.0-rc.1-1", branch: BranchStable},
+				{Package: "datadog-agent", Version: "7.85.0-1", branch: BranchTesting},
 			},
 		},
 	} {

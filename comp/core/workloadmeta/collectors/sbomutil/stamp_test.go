@@ -16,7 +16,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const serial = "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79"
@@ -26,10 +25,10 @@ const serial = "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79"
 func stampBOM(t *testing.T) (*cyclonedx_v1_4.Bom, *usage.Index) {
 	t.Helper()
 	comp := func(ref string, props ...*cyclonedx_v1_4.Property) *cyclonedx_v1_4.Component {
-		return &cyclonedx_v1_4.Component{BomRef: pointer.Ptr(ref), Name: ref, Properties: props}
+		return &cyclonedx_v1_4.Component{BomRef: new(ref), Name: ref, Properties: props}
 	}
 	bom := &cyclonedx_v1_4.Bom{
-		SerialNumber: pointer.Ptr(serial),
+		SerialNumber: new(serial),
 		Metadata:     &cyclonedx_v1_4.Metadata{Properties: []*cyclonedx_v1_4.Property{property("aquasecurity:trivy:SchemaVersion", "2")}},
 		Components: []*cyclonedx_v1_4.Component{
 			comp("bash", property("aquasecurity:trivy:SrcName", "bash")),

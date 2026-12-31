@@ -15,6 +15,10 @@ _GO_TAGS = str(Label("@rules_go//go/config:tags"))
 def _fixture_transition_impl(_settings, attr):
     # Fixtures are optimized, unstripped, pure-Go applications even when the
     # inspecting Agent/test is built with debugging or race instrumentation.
+    # Snapshot tests (e.g. pkg/dyninst/irgen) compare against what these
+    # binaries contain, so they must not change with pipeline-wide flags either:
+    # --config=e2e-coverage would instrument them (its instrumentation_filter
+    # covers //pkg/...) and --config=release would embed VCS stamps in them.
     return {
         _SDK_NAME: attr.sdk_name,
         _GO_DEBUG: False,
@@ -22,6 +26,8 @@ def _fixture_transition_impl(_settings, attr):
         _GO_PURE: True,
         _GO_RACE: False,
         _GO_TAGS: ["test", "bpf"],
+        "//command_line_option:collect_code_coverage": False,
+        "//command_line_option:stamp": False,
         "//command_line_option:strip": "never",
     }
 
@@ -35,6 +41,8 @@ _fixture_transition = transition(
         _GO_PURE,
         _GO_RACE,
         _GO_TAGS,
+        "//command_line_option:collect_code_coverage",
+        "//command_line_option:stamp",
         "//command_line_option:strip",
     ],
 )

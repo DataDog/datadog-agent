@@ -166,17 +166,14 @@ func (c *Check) newSchemaCollectionRun() (*Check, error) {
 		schemas.CollectViews = &collectViews
 	}
 	return &Check{
-		config: &config.CheckConfig{InstanceConfig: config.InstanceConfig{
+		config: &config.CheckConfig{
 			Schemas:       schemas,
 			AgentSQLTrace: c.config.AgentSQLTrace,
-			ConnectionConfig: config.ConnectionConfig{
-				QueryTimeout: c.config.QueryTimeout,
-				Server:       c.config.Server,
-				Port:         c.config.Port,
-				ServiceName:  c.config.ServiceName,
-				TnsAlias:     c.config.TnsAlias,
-			},
-		}},
+			QueryTimeout:  c.config.QueryTimeout,
+			Server:        c.config.Server,
+			Port:          c.config.Port,
+			ServiceName:   c.config.ServiceName,
+			TnsAlias:      c.config.TnsAlias},
 		tags:                   slices.Clone(c.tags),
 		driver:                 c.driver,
 		cdbName:                c.cdbName,

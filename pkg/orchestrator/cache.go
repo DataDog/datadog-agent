@@ -71,14 +71,14 @@ func SkipKubernetesResource(uid types.UID, resourceVersion string, nodeType pkgo
 
 	if !hit {
 		KubernetesResourceCache.Set(cacheKey, resourceVersion, 0)
-		incCacheMiss(nodeType)
+		IncCacheMiss(nodeType)
 		return false
 	} else if value != resourceVersion {
-		incCacheMiss(nodeType)
+		IncCacheMiss(nodeType)
 		KubernetesResourceCache.Set(cacheKey, resourceVersion, 0)
 		return false
 	}
-	incCacheHit(nodeType)
+	IncCacheHit(nodeType)
 	return true
 }
 
@@ -98,7 +98,8 @@ func manifestKey(resource string, uid types.UID) string {
 	return resource + "/" + string(uid)
 }
 
-func incCacheHit(nodeType pkgorchestratormodel.NodeType) {
+// IncCacheHit counts a cache hit of a resource, which the ECS check also counts for its own cache.
+func IncCacheHit(nodeType pkgorchestratormodel.NodeType) {
 	if nodeType.String() == "" {
 		log.Errorf("Unknown NodeType %v will not update cache hits", nodeType)
 		return
@@ -108,7 +109,8 @@ func incCacheHit(nodeType pkgorchestratormodel.NodeType) {
 	tlmCacheHits.Inc(nodeType.TelemetryTags()...)
 }
 
-func incCacheMiss(nodeType pkgorchestratormodel.NodeType) {
+// IncCacheMiss counts a cache miss of a resource, which the ECS check also counts for its own cache.
+func IncCacheMiss(nodeType pkgorchestratormodel.NodeType) {
 	if nodeType.String() == "" {
 		log.Errorf("Unknown NodeType %v will not update cache misses", nodeType)
 		return

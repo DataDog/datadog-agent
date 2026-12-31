@@ -192,9 +192,9 @@ func (failingDeviceCache) AllPhysicalDevices() ([]ddnvml.Device, error) {
 
 func newDRAContainer(id string) *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-		Runtime:  workloadmeta.ContainerRuntimeContainerd,
-		State:    workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: id,
+		Runtime: workloadmeta.ContainerRuntimeContainerd,
+		State:   workloadmeta.ContainerState{Running: true},
 		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{{
 			Name:       string(gpuutil.GpuNvidiaDRA),
 			CdiDevices: []string{"k8s.gpu.nvidia.com/claim=" + id + "-gpu-0"},
@@ -218,9 +218,9 @@ func TestGetGPUToContainersMapSyncsDRACDIHealthIssue(t *testing.T) {
 	agentContainer := newDRAContainer("agent")
 	wmetaMock.Set(agentContainer)
 	wmetaMock.Set(&workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: strconv.Itoa(os.Getpid())},
-		Pid:      int32(os.Getpid()),
-		Owner:    &agentContainer.EntityID,
+		Kind: workloadmeta.KindProcess, ID: strconv.Itoa(os.Getpid()),
+		Pid:   int32(os.Getpid()),
+		Owner: &agentContainer.EntityID,
 	})
 
 	// The Agent's own container does not count as a DRA claim.

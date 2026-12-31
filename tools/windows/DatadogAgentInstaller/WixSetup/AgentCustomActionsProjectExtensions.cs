@@ -14,7 +14,7 @@ namespace WixSetup
         /// <param name="project">The project to add the custom actions to.</param>
         /// <param name="agentCustomActions">The instance of the Agent custom action to inject.</param>
         /// <returns>The project, for chaining.</returns>
-        public static Project SetCustomActions(this Project project, object agentCustomActions)
+        public static Project SetCustomActions(this Project project, AgentCustomActions agentCustomActions)
         {
             project.Actions = project.Actions.Combine(
                 agentCustomActions.GetType()

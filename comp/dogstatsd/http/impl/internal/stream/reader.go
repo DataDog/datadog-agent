@@ -614,11 +614,18 @@ func (r *Reader) SketchBins() (keys, cnts Region) {
 // with ErrMalformed and leaves k and n unchanged. Counts are truncated to 32
 // bits, like protobuf decodes uint32.
 func (r *Reader) SketchCols(k []int32, n []uint32) ([]int32, []uint32, error) {
-	kd := decoder{b: r.cols[ColSketchBinKeys][r.keys.off:][:r.keys.len]}
-	nd := decoder{b: r.cols[ColSketchBinCnts][r.cnts.off:][:r.cnts.len]}
+	return r.SketchColsAt(r.keys, r.cnts, int(r.numBins), k, n)
+}
+
+// SketchColsAt appends numBins bin keys and bin counts to k and n, like
+// SketchCols, from the regions SketchBins returned for any sketch point of the
+// message.
+func (r *Reader) SketchColsAt(keys, cnts Region, numBins int, k []int32, n []uint32) ([]int32, []uint32, error) {
+	kd := decoder{b: r.cols[ColSketchBinKeys][keys.off:][:keys.len]}
+	nd := decoder{b: r.cols[ColSketchBinCnts][cnts.off:][:cnts.len]}
 	lk, ln := len(k), len(n)
 	key := int64(0)
-	for range r.numBins {
+	for range numBins {
 		// an in-range key plus a delta that overflows int64 wraps to near
 		// math.MinInt64 or math.MaxInt64, far outside the range
 		key += kd.varint()

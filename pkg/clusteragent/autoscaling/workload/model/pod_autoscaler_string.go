@@ -15,7 +15,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
@@ -404,10 +403,8 @@ func (p *PodAutoscalerInternal) UnmarshalJSON(data []byte) error {
 	if temp.Spec != nil {
 		if p.upstreamCR == nil {
 			p.upstreamCR = &v1alpha2.DatadogPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: p.namespace,
-					Name:      p.name,
-				},
+				Namespace: p.namespace,
+				Name:      p.name,
 			}
 		}
 		p.upstreamCR.Spec = *temp.Spec

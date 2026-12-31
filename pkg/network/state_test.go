@@ -111,7 +111,7 @@ func BenchmarkConnectionsGet(b *testing.B) {
 }
 
 func TestRemoveConnections(t *testing.T) {
-	conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	conn := ConnectionStats{
 		Pid:    123,
 		Type:   UDP,
 		Family: AFINET,
@@ -119,7 +119,6 @@ func TestRemoveConnections(t *testing.T) {
 		Dest:   util.AddressFromString("127.0.0.1"),
 		SPort:  31890,
 		DPort:  80,
-	},
 		Monotonic: StatCounters{
 			SentBytes:   12345,
 			RecvBytes:   6789,
@@ -151,7 +150,7 @@ func TestRemoveConnections(t *testing.T) {
 }
 
 func TestRetrieveClosedConnection(t *testing.T) {
-	conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	conn := ConnectionStats{
 		Pid:    123,
 		Type:   TCP,
 		Family: AFINET,
@@ -159,7 +158,6 @@ func TestRetrieveClosedConnection(t *testing.T) {
 		Dest:   util.AddressFromString("127.0.0.1"),
 		SPort:  31890,
 		DPort:  80,
-	},
 		Monotonic: StatCounters{
 			SentBytes:   12345,
 			RecvBytes:   6789,
@@ -206,7 +204,7 @@ func TestRetrieveClosedConnection(t *testing.T) {
 }
 
 func TestDropActiveConnections(t *testing.T) {
-	conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	conn := ConnectionStats{
 		Pid:    123,
 		Type:   TCP,
 		Family: AFINET,
@@ -214,7 +212,6 @@ func TestDropActiveConnections(t *testing.T) {
 		Dest:   util.AddressFromString("127.0.0.1"),
 		SPort:  31890,
 		DPort:  80,
-	},
 		Monotonic: StatCounters{
 			SentBytes:   12345,
 			RecvBytes:   6789,
@@ -250,7 +247,7 @@ func TestDropActiveConnections(t *testing.T) {
 }
 
 func TestDropEmptyConnections(t *testing.T) {
-	conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	conn := ConnectionStats{
 		Pid:    123,
 		Type:   TCP,
 		Family: AFINET,
@@ -258,7 +255,6 @@ func TestDropEmptyConnections(t *testing.T) {
 		Dest:   util.AddressFromString("127.0.0.1"),
 		SPort:  31890,
 		DPort:  80,
-	},
 		Monotonic: StatCounters{
 			SentBytes:   12345,
 			RecvBytes:   6789,
@@ -571,7 +567,7 @@ func TestTelemetryDiffing(t *testing.T) {
 func TestNoPriorRegistrationActiveConnections(t *testing.T) {
 	clientID := "1"
 	state := newDefaultState()
-	conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	conn := ConnectionStats{
 		Pid:    123,
 		Type:   TCP,
 		Family: AFINET,
@@ -579,7 +575,6 @@ func TestNoPriorRegistrationActiveConnections(t *testing.T) {
 		Dest:   util.AddressFromString("127.0.0.1"),
 		SPort:  9000,
 		DPort:  1234,
-	},
 		Monotonic: StatCounters{
 			SentBytes: 1,
 		},
@@ -629,15 +624,14 @@ func TestLastStats(t *testing.T) {
 		Retransmits: 2,
 	}
 
-	conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
-		Pid:    123,
-		Type:   TCP,
-		Family: AFINET,
-		Source: util.AddressFromString("127.0.0.1"),
-		Dest:   util.AddressFromString("127.0.0.1"),
-		SPort:  31890,
-		DPort:  80,
-	},
+	conn := ConnectionStats{
+		Pid:       123,
+		Type:      TCP,
+		Family:    AFINET,
+		Source:    util.AddressFromString("127.0.0.1"),
+		Dest:      util.AddressFromString("127.0.0.1"),
+		SPort:     31890,
+		DPort:     80,
 		Monotonic: m,
 	}
 
@@ -718,15 +712,14 @@ func TestLastStatsForClosedConnection(t *testing.T) {
 		Retransmits: 1,
 	}
 
-	conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
-		Pid:    123,
-		Type:   TCP,
-		Family: AFINET,
-		Source: util.AddressFromString("127.0.0.1"),
-		Dest:   util.AddressFromString("127.0.0.1"),
-		SPort:  31890,
-		DPort:  80,
-	},
+	conn := ConnectionStats{
+		Pid:       123,
+		Type:      TCP,
+		Family:    AFINET,
+		Source:    util.AddressFromString("127.0.0.1"),
+		Dest:      util.AddressFromString("127.0.0.1"),
+		SPort:     31890,
+		DPort:     80,
 		Monotonic: m,
 	}
 
@@ -771,8 +764,8 @@ func TestRaceConditions(_ *testing.T) {
 	// Generate random conns
 	genConns := func(n uint32) []ConnectionStats {
 		conns := make([]ConnectionStats, 0, n)
-		for i := uint32(0); i < n; i++ {
-			conns = append(conns, ConnectionStats{ConnectionTuple: ConnectionTuple{
+		for i := range n {
+			conns = append(conns, ConnectionStats{
 				Pid:    1 + i,
 				Type:   TCP,
 				Family: AFINET,
@@ -780,7 +773,6 @@ func TestRaceConditions(_ *testing.T) {
 				Dest:   util.AddressFromString("127.0.0.1"),
 				SPort:  uint16(rand.Int()),
 				DPort:  uint16(rand.Int()),
-			},
 				Monotonic: StatCounters{
 					SentBytes:   uint64(rand.Int()),
 					RecvBytes:   uint64(rand.Int()),
@@ -823,13 +815,12 @@ func TestSameKeyEdgeCases(t *testing.T) {
 	// Each horizontal bar represents a connection lifespan (from start to end with the number of sent bytes written on top of the line)
 
 	client := "c"
-	conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
-		Pid:    123,
-		Type:   TCP,
-		Family: AFINET,
-		Source: util.AddressFromString("127.0.0.1"),
-		Dest:   util.AddressFromString("127.0.0.1"),
-	},
+	conn := ConnectionStats{
+		Pid:       123,
+		Type:      TCP,
+		Family:    AFINET,
+		Source:    util.AddressFromString("127.0.0.1"),
+		Dest:      util.AddressFromString("127.0.0.1"),
 		Monotonic: StatCounters{SentBytes: 3},
 		Cookie:    1,
 	}
@@ -934,15 +925,14 @@ func TestSameKeyEdgeCases(t *testing.T) {
 		conns := state.GetDelta(client, latestEpochTime(), nil, nil, nil).Conns
 		assert.Len(t, conns, 0)
 
-		conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
-			Pid:    123,
-			Type:   TCP,
-			Family: AFINET,
-			Source: util.AddressFromString("127.0.0.1"),
-			Dest:   util.AddressFromString("127.0.0.1"),
-			SPort:  9000,
-			DPort:  1234,
-		},
+		conn := ConnectionStats{
+			Pid:       123,
+			Type:      TCP,
+			Family:    AFINET,
+			Source:    util.AddressFromString("127.0.0.1"),
+			Dest:      util.AddressFromString("127.0.0.1"),
+			SPort:     9000,
+			DPort:     1234,
 			Monotonic: StatCounters{SentBytes: 1},
 			Cookie:    1,
 		}
@@ -1456,13 +1446,12 @@ func TestSameKeyEdgeCases(t *testing.T) {
 }
 
 func TestStatsResetOnUnderflow(t *testing.T) {
-	conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
-		Pid:    123,
-		Type:   TCP,
-		Family: AFINET,
-		Source: util.AddressFromString("127.0.0.1"),
-		Dest:   util.AddressFromString("127.0.0.1"),
-	},
+	conn := ConnectionStats{
+		Pid:       123,
+		Type:      TCP,
+		Family:    AFINET,
+		Source:    util.AddressFromString("127.0.0.1"),
+		Dest:      util.AddressFromString("127.0.0.1"),
 		Monotonic: StatCounters{SentBytes: 3},
 		IntraHost: true,
 	}
@@ -1490,13 +1479,12 @@ func TestStatsResetOnUnderflow(t *testing.T) {
 }
 
 func TestDoubleCloseOnTwoClients(t *testing.T) {
-	conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
-		Pid:    123,
-		Type:   TCP,
-		Family: AFINET,
-		Source: util.AddressFromString("127.0.0.1"),
-		Dest:   util.AddressFromString("127.0.0.1"),
-	},
+	conn := ConnectionStats{
+		Pid:       123,
+		Type:      TCP,
+		Family:    AFINET,
+		Source:    util.AddressFromString("127.0.0.1"),
+		Dest:      util.AddressFromString("127.0.0.1"),
 		Monotonic: StatCounters{SentBytes: 3},
 		Last:      StatCounters{SentBytes: 3},
 		IntraHost: true,
@@ -1529,13 +1517,12 @@ func TestDoubleCloseOnTwoClients(t *testing.T) {
 
 func TestUnorderedCloseEvent(t *testing.T) {
 	stateTelemetry.statsUnderflows.Delete()
-	conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
-		Pid:    123,
-		Type:   TCP,
-		Family: AFINET,
-		Source: util.AddressFromString("127.0.0.1"),
-		Dest:   util.AddressFromString("127.0.0.1"),
-	},
+	conn := ConnectionStats{
+		Pid:       123,
+		Type:      TCP,
+		Family:    AFINET,
+		Source:    util.AddressFromString("127.0.0.1"),
+		Dest:      util.AddressFromString("127.0.0.1"),
 		Monotonic: StatCounters{SentBytes: 3},
 	}
 
@@ -1582,13 +1569,12 @@ func TestUnorderedCloseEvent(t *testing.T) {
 }
 
 func TestAggregateClosedConnectionsTimestamp(t *testing.T) {
-	conn := ConnectionStats{ConnectionTuple: ConnectionTuple{
-		Pid:    123,
-		Type:   TCP,
-		Family: AFINET,
-		Source: util.AddressFromString("127.0.0.1"),
-		Dest:   util.AddressFromString("127.0.0.1"),
-	},
+	conn := ConnectionStats{
+		Pid:       123,
+		Type:      TCP,
+		Family:    AFINET,
+		Source:    util.AddressFromString("127.0.0.1"),
+		Dest:      util.AddressFromString("127.0.0.1"),
 		Monotonic: StatCounters{SentBytes: 3},
 	}
 
@@ -1613,15 +1599,14 @@ func TestAggregateClosedConnectionsTimestamp(t *testing.T) {
 }
 
 func TestDNSStatsWithMultipleClients(t *testing.T) {
-	c := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	c := ConnectionStats{
 		Pid:    123,
 		Type:   TCP,
 		Family: AFINET,
 		Source: util.AddressFromString("127.0.0.1"),
 		Dest:   util.AddressFromString("127.0.0.1"),
 		SPort:  1000,
-		DPort:  53,
-	}}
+		DPort:  53}
 
 	dKey := dns.Key{ClientIP: c.Source, ClientPort: c.SPort, ServerIP: c.Dest, Protocol: getIPProtocol(c.Type)}
 
@@ -1982,7 +1967,7 @@ func TestIntraHostFixDirection(t *testing.T) {
 func TestClosedMergingWithAddressCollision(t *testing.T) {
 	const client = "foo"
 
-	c1 := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	c1 := ConnectionStats{
 		Pid:    123,
 		Type:   TCP,
 		Family: AFINET,
@@ -1990,7 +1975,6 @@ func TestClosedMergingWithAddressCollision(t *testing.T) {
 		Dest:   util.AddressFromString("127.0.0.1"),
 		SPort:  1000,
 		DPort:  8080,
-	},
 		Monotonic: StatCounters{
 			SentBytes: 100,
 		},
@@ -2002,7 +1986,7 @@ func TestClosedMergingWithAddressCollision(t *testing.T) {
 			ReplDstPort: 456,
 		},
 	}
-	c2 := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	c2 := ConnectionStats{
 		Pid:    123,
 		Type:   TCP,
 		Family: AFINET,
@@ -2010,7 +1994,6 @@ func TestClosedMergingWithAddressCollision(t *testing.T) {
 		Dest:   util.AddressFromString("127.0.0.1"),
 		SPort:  1000,
 		DPort:  8080,
-	},
 		Monotonic: StatCounters{
 			SentBytes: 150,
 		},
@@ -2038,7 +2021,7 @@ func TestClosedMergingWithAddressCollision(t *testing.T) {
 		state.StoreClosedConnection(&c1)
 		state.StoreClosedConnection(&c2)
 
-		active := ConnectionStats{ConnectionTuple: ConnectionTuple{
+		active := ConnectionStats{
 			Pid:    123,
 			Type:   TCP,
 			Family: AFINET,
@@ -2046,7 +2029,6 @@ func TestClosedMergingWithAddressCollision(t *testing.T) {
 			Dest:   util.AddressFromString("127.0.0.1"),
 			SPort:  1000,
 			DPort:  8080,
-		},
 			Monotonic: StatCounters{
 				SentBytes: 150,
 			},
@@ -2112,7 +2094,7 @@ func TestClosedMergingWithAddressCollision(t *testing.T) {
 
 func TestConnectionRollup(t *testing.T) {
 	conns := []ConnectionStats{
-		{ConnectionTuple: ConnectionTuple{
+		{
 			Source:    util.AddressFromString("172.29.141.26"),
 			SPort:     50010,
 			Family:    AFINET,
@@ -2122,7 +2104,6 @@ func TestConnectionRollup(t *testing.T) {
 			DPort:     53,
 			Type:      UDP,
 			Direction: OUTGOING,
-		},
 			// should be rolled up with next connection
 			IntraHost: false,
 			IPTranslation: &IPTranslation{
@@ -2146,7 +2127,7 @@ func TestConnectionRollup(t *testing.T) {
 			Duration: time.Second,
 			IsClosed: true,
 		},
-		{ConnectionTuple: ConnectionTuple{
+		{
 			Source:    util.AddressFromString("172.29.141.26"),
 			SPort:     49155,
 			Family:    AFINET,
@@ -2156,7 +2137,6 @@ func TestConnectionRollup(t *testing.T) {
 			DPort:     53,
 			Type:      UDP,
 			Direction: OUTGOING,
-		},
 			// should be rolled up with previous connection
 			IntraHost: false,
 			IPTranslation: &IPTranslation{
@@ -2180,7 +2160,7 @@ func TestConnectionRollup(t *testing.T) {
 			Duration: time.Second,
 			IsClosed: true,
 		},
-		{ConnectionTuple: ConnectionTuple{
+		{
 			Family:    AFINET,
 			Source:    util.AddressFromString("172.29.141.26"),
 			SPort:     52907,
@@ -2190,7 +2170,6 @@ func TestConnectionRollup(t *testing.T) {
 			DPort:     53,
 			Type:      UDP,
 			Direction: OUTGOING,
-		},
 			// should be rolled up with next connection
 			IntraHost: false,
 			IPTranslation: &IPTranslation{
@@ -2214,7 +2193,7 @@ func TestConnectionRollup(t *testing.T) {
 			Duration: time.Second,
 			IsClosed: true,
 		},
-		{ConnectionTuple: ConnectionTuple{
+		{
 			Family:    AFINET,
 			Source:    util.AddressFromString("172.29.141.26"),
 			SPort:     52904,
@@ -2224,7 +2203,6 @@ func TestConnectionRollup(t *testing.T) {
 			DPort:     53,
 			Type:      UDP,
 			Direction: OUTGOING,
-		},
 			// should be rolled up with previous connection
 			IntraHost: false,
 			IPTranslation: &IPTranslation{
@@ -2248,7 +2226,7 @@ func TestConnectionRollup(t *testing.T) {
 			Duration: time.Second,
 			IsClosed: true,
 		},
-		{ConnectionTuple: ConnectionTuple{
+		{
 			Family:    AFINET,
 			Source:    util.AddressFromString("172.29.141.26"),
 			SPort:     37240,
@@ -2258,7 +2236,6 @@ func TestConnectionRollup(t *testing.T) {
 			DPort:     53,
 			Type:      UDP,
 			Direction: OUTGOING,
-		},
 			// this should not be rolled up as the duration is > 2 mins
 			IntraHost: false,
 			IPTranslation: &IPTranslation{
@@ -2282,17 +2259,16 @@ func TestConnectionRollup(t *testing.T) {
 			Duration: 3 * time.Minute,
 			IsClosed: true,
 		},
-		{ConnectionTuple: ConnectionTuple{
-			Pid:       5652,
-			Source:    util.AddressFromString("172.29.160.125"),
-			SPort:     8443,
-			Dest:      util.AddressFromString("172.29.166.243"),
-			DPort:     38633,
-			Family:    AFINET,
-			Type:      TCP,
-			NetNS:     4026531992,
-			Direction: INCOMING,
-		},
+		{
+			Pid:              5652,
+			Source:           util.AddressFromString("172.29.160.125"),
+			SPort:            8443,
+			Dest:             util.AddressFromString("172.29.166.243"),
+			DPort:            38633,
+			Family:           AFINET,
+			Type:             TCP,
+			NetNS:            4026531992,
+			Direction:        INCOMING,
 			ContainerID:      struct{ Source, Dest *intern.Value }{Source: intern.GetByString("403ca32ba9b1c3955ba79a84039c9de34d81c83aa3a27ece70b19b3df84c9460")},
 			SPortIsEphemeral: EphemeralFalse,
 			Monotonic: StatCounters{
@@ -2310,17 +2286,16 @@ func TestConnectionRollup(t *testing.T) {
 			Duration:  time.Second,
 			IsClosed:  true,
 		},
-		{ConnectionTuple: ConnectionTuple{
-			Pid:       5652,
-			Source:    util.AddressFromString("172.29.160.125"),
-			SPort:     8443,
-			Dest:      util.AddressFromString("172.29.154.189"),
-			DPort:     60509,
-			Family:    AFINET,
-			Type:      TCP,
-			NetNS:     4026531992,
-			Direction: INCOMING,
-		},
+		{
+			Pid:              5652,
+			Source:           util.AddressFromString("172.29.160.125"),
+			SPort:            8443,
+			Dest:             util.AddressFromString("172.29.154.189"),
+			DPort:            60509,
+			Family:           AFINET,
+			Type:             TCP,
+			NetNS:            4026531992,
+			Direction:        INCOMING,
 			ContainerID:      struct{ Source, Dest *intern.Value }{Source: intern.GetByString("403ca32ba9b1c3955ba79a84039c9de34d81c83aa3a27ece70b19b3df84c9460")},
 			SPortIsEphemeral: EphemeralFalse,
 			Monotonic: StatCounters{
@@ -2338,17 +2313,16 @@ func TestConnectionRollup(t *testing.T) {
 			Duration:  time.Second,
 			IsClosed:  true,
 		},
-		{ConnectionTuple: ConnectionTuple{
-			Pid:       5652,
-			Source:    util.AddressFromString("172.29.160.125"),
-			SPort:     8443,
-			Dest:      util.AddressFromString("172.29.166.243"),
-			DPort:     34715,
-			Family:    AFINET,
-			Type:      TCP,
-			NetNS:     4026531992,
-			Direction: INCOMING,
-		},
+		{
+			Pid:              5652,
+			Source:           util.AddressFromString("172.29.160.125"),
+			SPort:            8443,
+			Dest:             util.AddressFromString("172.29.166.243"),
+			DPort:            34715,
+			Family:           AFINET,
+			Type:             TCP,
+			NetNS:            4026531992,
+			Direction:        INCOMING,
 			ContainerID:      struct{ Source, Dest *intern.Value }{Source: intern.GetByString("403ca32ba9b1c3955ba79a84039c9de34d81c83aa3a27ece70b19b3df84c9460")},
 			SPortIsEphemeral: EphemeralFalse,
 			Monotonic: StatCounters{
@@ -2487,15 +2461,13 @@ func TestConnectionRollupTLSTags(t *testing.T) {
 
 	conn := func(sport uint16, cookie StatCookie, tags tls.Tags) ConnectionStats {
 		return ConnectionStats{
-			ConnectionTuple: ConnectionTuple{
-				Source:    util.AddressFromString("10.0.0.1"),
-				SPort:     sport,
-				Dest:      util.AddressFromString("10.0.0.2"),
-				DPort:     443,
-				Family:    AFINET,
-				Type:      TCP,
-				Direction: OUTGOING,
-			},
+			Source:           util.AddressFromString("10.0.0.1"),
+			SPort:            sport,
+			Dest:             util.AddressFromString("10.0.0.2"),
+			DPort:            443,
+			Family:           AFINET,
+			Type:             TCP,
+			Direction:        OUTGOING,
 			SPortIsEphemeral: EphemeralTrue,
 			Monotonic:        StatCounters{SentBytes: 100, RecvBytes: 200},
 			TLSTags:          tags,
@@ -2544,15 +2516,13 @@ func TestConnectionRollupCertInfo(t *testing.T) {
 
 	conn := func(sport uint16, cookie StatCookie, cert, peerCert unique.Handle[CertInfo]) ConnectionStats {
 		return ConnectionStats{
-			ConnectionTuple: ConnectionTuple{
-				Source:    util.AddressFromString("10.0.0.1"),
-				SPort:     sport,
-				Dest:      util.AddressFromString("10.0.0.2"),
-				DPort:     443,
-				Family:    AFINET,
-				Type:      TCP,
-				Direction: OUTGOING,
-			},
+			Source:           util.AddressFromString("10.0.0.1"),
+			SPort:            sport,
+			Dest:             util.AddressFromString("10.0.0.2"),
+			DPort:            443,
+			Family:           AFINET,
+			Type:             TCP,
+			Direction:        OUTGOING,
 			SPortIsEphemeral: EphemeralTrue,
 			Monotonic:        StatCounters{SentBytes: 100, RecvBytes: 200},
 			CertInfo:         cert,
@@ -2608,15 +2578,13 @@ func TestConnectionRollupPreexistingTLS(t *testing.T) {
 
 	conn := func(sport uint16, cookie StatCookie, established uint16, encryption protocols.ProtocolType, tags tls.Tags) ConnectionStats {
 		return ConnectionStats{
-			ConnectionTuple: ConnectionTuple{
-				Source:    util.AddressFromString("10.0.0.1"),
-				SPort:     sport,
-				Dest:      util.AddressFromString("10.0.0.2"),
-				DPort:     443,
-				Family:    AFINET,
-				Type:      TCP,
-				Direction: OUTGOING,
-			},
+			Source:           util.AddressFromString("10.0.0.1"),
+			SPort:            sport,
+			Dest:             util.AddressFromString("10.0.0.2"),
+			DPort:            443,
+			Family:           AFINET,
+			Type:             TCP,
+			Direction:        OUTGOING,
 			SPortIsEphemeral: EphemeralTrue,
 			Monotonic:        StatCounters{SentBytes: 100, TCPEstablished: established},
 			ProtocolStack:    protocols.Stack{Encryption: encryption},
@@ -2695,7 +2663,7 @@ func TestConnectionRollupPreexistingTLS(t *testing.T) {
 func TestFilterConnections(t *testing.T) {
 	t.Run("filter", func(t *testing.T) {
 		var conns []ConnectionStats
-		for i := 0; i < 100; i++ {
+		for i := range 100 {
 			conns = append(conns, ConnectionStats{Monotonic: StatCounters{SentBytes: uint64(i)}})
 		}
 
@@ -2719,7 +2687,7 @@ func TestFilterConnections(t *testing.T) {
 
 	t.Run("stable pointer", func(t *testing.T) {
 		var conns []ConnectionStats
-		for i := 0; i < 100; i++ {
+		for i := range 100 {
 			conns = append(conns, ConnectionStats{Monotonic: StatCounters{SentBytes: uint64(i)}})
 		}
 
@@ -2746,7 +2714,7 @@ func TestFilterConnections(t *testing.T) {
 
 func TestDNSPIDCollision(t *testing.T) {
 	conns := []ConnectionStats{
-		{ConnectionTuple: ConnectionTuple{
+		{
 			Source:    util.AddressFromString("10.1.1.1"),
 			Dest:      util.AddressFromString("8.8.8.8"),
 			Pid:       1,
@@ -2755,13 +2723,12 @@ func TestDNSPIDCollision(t *testing.T) {
 			Type:      UDP,
 			Family:    AFINET,
 			Direction: LOCAL,
-		},
-			Cookie: 1,
+			Cookie:    1,
 			Monotonic: StatCounters{
 				RecvBytes: 2,
 			},
 		},
-		{ConnectionTuple: ConnectionTuple{
+		{
 			Source:    util.AddressFromString("10.1.1.1"),
 			Dest:      util.AddressFromString("8.8.8.8"),
 			Pid:       2,
@@ -2770,8 +2737,7 @@ func TestDNSPIDCollision(t *testing.T) {
 			Type:      UDP,
 			Family:    AFINET,
 			Direction: LOCAL,
-		},
-			Cookie: 2,
+			Cookie:    2,
 			Monotonic: StatCounters{
 				RecvBytes: 2,
 			},
@@ -2810,8 +2776,8 @@ func TestDNSPIDCollision(t *testing.T) {
 
 func generateRandConnections(n int) []ConnectionStats {
 	cs := make([]ConnectionStats, 0, n)
-	for i := 0; i < n; i++ {
-		cs = append(cs, ConnectionStats{ConnectionTuple: ConnectionTuple{
+	for range n {
+		cs = append(cs, ConnectionStats{
 			Pid:    123,
 			Type:   TCP,
 			Family: AFINET,
@@ -2819,7 +2785,6 @@ func generateRandConnections(n int) []ConnectionStats {
 			Dest:   util.AddressFromString("127.0.0.1"),
 			SPort:  uint16(rand.Intn(math.MaxUint16)),
 			DPort:  uint16(rand.Intn(math.MaxUint16)),
-		},
 			Monotonic: StatCounters{
 				RecvBytes:   rand.Uint64(),
 				SentBytes:   rand.Uint64(),
@@ -2864,15 +2829,13 @@ func TestResetEmptyStartInvariant(t *testing.T) {
 
 	// Create a non-empty connection
 	nonEmptyConn := ConnectionStats{
-		ConnectionTuple: ConnectionTuple{
-			Pid:    123,
-			Type:   TCP,
-			Family: AFINET,
-			Source: util.AddressFromString("127.0.0.1"),
-			Dest:   util.AddressFromString("127.0.0.1"),
-			SPort:  31890,
-			DPort:  80,
-		},
+		Pid:    123,
+		Type:   TCP,
+		Family: AFINET,
+		Source: util.AddressFromString("127.0.0.1"),
+		Dest:   util.AddressFromString("127.0.0.1"),
+		SPort:  31890,
+		DPort:  80,
 		Monotonic: StatCounters{
 			SentBytes:   100,
 			RecvBytes:   50,
@@ -2913,15 +2876,13 @@ func TestResetEmptyStartInvariant(t *testing.T) {
 
 	// Then store a non-empty connection - this should also go to index 0, moving empty to index 1
 	newNonEmptyConn := ConnectionStats{
-		ConnectionTuple: ConnectionTuple{
-			Pid:    124,
-			Type:   TCP,
-			Family: AFINET,
-			Source: util.AddressFromString("127.0.0.1"),
-			Dest:   util.AddressFromString("127.0.0.1"),
-			SPort:  31891,
-			DPort:  80,
-		},
+		Pid:    124,
+		Type:   TCP,
+		Family: AFINET,
+		Source: util.AddressFromString("127.0.0.1"),
+		Dest:   util.AddressFromString("127.0.0.1"),
+		SPort:  31891,
+		DPort:  80,
 		Monotonic: StatCounters{
 			SentBytes: 200,
 		},
@@ -2941,15 +2902,13 @@ func TestResetEmptyStartInvariant(t *testing.T) {
 
 	// Additional verification: store another non-empty connection and verify it doesn't break the invariant
 	anotherNonEmptyConn := ConnectionStats{
-		ConnectionTuple: ConnectionTuple{
-			Pid:    125,
-			Type:   TCP,
-			Family: AFINET,
-			Source: util.AddressFromString("127.0.0.1"),
-			Dest:   util.AddressFromString("127.0.0.1"),
-			SPort:  31892,
-			DPort:  80,
-		},
+		Pid:    125,
+		Type:   TCP,
+		Family: AFINET,
+		Source: util.AddressFromString("127.0.0.1"),
+		Dest:   util.AddressFromString("127.0.0.1"),
+		SPort:  31892,
+		DPort:  80,
 		Monotonic: StatCounters{
 			SentBytes: 300,
 		},

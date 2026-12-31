@@ -65,13 +65,6 @@ github_team = "agent-delivery"
 github_labels = ["team/agent-delivery"]
 exclude_members = ["FlorentClarret"]
 
-[teams."Agent Build"]
-jira_project = "ABLD"
-jira_issue_type = "Task"
-jira_statuses = ["To Do", "In Progress", "Done"]
-github_team = "agent-build"
-github_labels = ["team/agent-build"]
-
 [teams."Action Platform"]
 jira_project = "ACTP"
 jira_issue_type = "Task"

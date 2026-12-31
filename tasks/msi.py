@@ -58,14 +58,6 @@ DATADOG_AGENT_MSI_ALLOW_LIST = [
     "ProgramMenuDatadog",
 ]
 
-DATADOG_INSTALLER_MSI_ALLOW_LIST = [
-    "APPLICATIONDATADIRECTORY",
-    "DatadogInstallerData",
-    "locks",
-    "packages",
-    "temp",
-]
-
 
 def _get_vs_build_command(cmd, vstudio_root=None):
     if not os.getenv("VCINSTALLDIR"):
@@ -446,43 +438,6 @@ def build(
         with timed("Building optional MSI"):
             _build_msi(ctx, env, build_outdir, msi_name, DATADOG_AGENT_MSI_ALLOW_LIST)
             shutil.copy2(os.path.join(build_outdir, msi_name + '.msi'), OUTPUT_PATH)
-
-
-@task
-def build_installer(ctx, vstudio_root=None, arch="x64", debug=False):
-    """
-    Build the MSI installer for the agent
-    """
-    env = {}
-    env['OMNIBUS_TARGET'] = 'installer'
-    env['PACKAGE_VERSION'] = get_version(ctx, include_git=True, url_safe=True, include_pipeline_id=True)
-    env['NUGET_PACKAGES_DIR'] = f'{NUGET_PACKAGES_DIR}'
-    env['AGENT_INSTALLER_OUTPUT_DIR'] = f'{BUILD_OUTPUT_DIR}'
-    configuration = _msbuild_configuration(debug=debug)
-    build_outdir = build_out_dir(arch, configuration)
-
-    # Build the builder executable (WixSetup.exe)
-    _build(
-        ctx,
-        env,
-        configuration=configuration,
-        vstudio_root=vstudio_root,
-    )
-
-    # sign build output that will be included in the installer MSI
-    sign_file(ctx, os.path.join(build_outdir, 'CustomActions.dll'))
-    sign_file(ctx, os.path.join(build_outdir, 'InstallerCustomActions.dll'))
-
-    # Run WixSetup.exe to generate the WXS and other input files
-    with timed("Building WXS"):
-        _build_wxs(ctx, env, build_outdir, 'InstallerCustomActions.CA.dll')
-
-    with timed("Building MSI"):
-        msi_name = f"datadog-installer-{env['PACKAGE_VERSION']}-1-x86_64"
-        _build_msi(ctx, env, build_outdir, msi_name, DATADOG_INSTALLER_MSI_ALLOW_LIST)
-
-        # And copy it to the final output path as a build artifact
-        shutil.copy2(os.path.join(build_outdir, msi_name + '.msi'), OUTPUT_PATH)
 
 
 @task

@@ -7,7 +7,6 @@ package inventoryagentimpl
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -268,7 +267,7 @@ func TestInitData(t *testing.T) {
 		"remote_configuration.enabled":                         true,
 		"runtime_security_config.enabled":                      true,
 		"event_monitoring_config.network.enabled":              true,
-		"runtime_security_config.activity_dump.enabled":        true,
+		"runtime_security_config.security_profile.enabled":     true,
 		"runtime_security_config.remote_configuration.enabled": true,
 		"network_config.enabled":                               true,
 		"traceroute.enabled":                                   true,
@@ -761,7 +760,7 @@ func TestFetchSystemProbeAgent(t *testing.T) {
 		return `
 runtime_security_config:
   enabled: true
-  activity_dump:
+  security_profile:
     enabled: true
   remote_configuration:
     enabled: true
@@ -1349,9 +1348,9 @@ func TestSubmittedPayloadFullConfiguration(t *testing.T) {
 	}{
 		{name: "default", wantFull: true},
 		{name: "setting disabled", yaml: "inventories_full_configuration_enabled: false\n", wantFull: false},
-		{name: "remote flag drop", dropFlag: pointer(true), wantFull: false},
-		{name: "remote flag drop, setting enabled in file", yaml: "inventories_full_configuration_enabled: true\n", dropFlag: pointer(true), wantFull: true},
-		{name: "remote flag keep, setting disabled in file", yaml: "inventories_full_configuration_enabled: false\n", dropFlag: pointer(false), wantFull: false},
+		{name: "remote flag drop", dropFlag: new(true), wantFull: false},
+		{name: "remote flag drop, setting enabled in file", yaml: "inventories_full_configuration_enabled: true\n", dropFlag: new(true), wantFull: true},
+		{name: "remote flag keep, setting disabled in file", yaml: "inventories_full_configuration_enabled: false\n", dropFlag: new(false), wantFull: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1371,7 +1370,7 @@ func TestSubmittedPayloadFullConfiguration(t *testing.T) {
 				require.NoError(t, p.Subscriber.Handlers()[0].OnChange(pkgremoteflags.FlagValue(*tt.dropFlag)))
 			}
 
-			p.Comp.(*inventoryagent).Collect(context.Background())
+			p.Comp.(*inventoryagent).Collect(t.Context())
 			require.NotNil(t, sent, "no payload submitted")
 
 			raw, err := sent.MarshalJSON()
@@ -1390,5 +1389,3 @@ func TestSubmittedPayloadFullConfiguration(t *testing.T) {
 		})
 	}
 }
-
-func pointer[T any](v T) *T { return &v }

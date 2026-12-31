@@ -13,119 +13,81 @@ import manager "github.com/DataDog/ebpf-manager"
 func getMountProbes(fentry bool) []*manager.Probe {
 	var mountProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_attach_recursive_mnt",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_attach_recursive_mnt",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_propagate_mnt",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_propagate_mnt",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_sb_umount",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_sb_umount",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_clone_mnt",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_clone_mnt",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_clone_mnt",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_clone_mnt",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook___attach_mnt",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook___attach_mnt",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_attach_mnt",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_attach_mnt",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_make_visible",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_make_visible",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_cleanup_mnt",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_cleanup_mnt",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_mnt_change_mountpoint",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_mnt_change_mountpoint",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_mnt_set_mountpoint",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_mnt_set_mountpoint",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_alloc_vfsmnt",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_alloc_vfsmnt",
 		},
 	}
 
 	mountProbes = append(mountProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "mount",
 	}, fentry, EntryAndExit, true)...)
 	mountProbes = append(mountProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "umount",
 	}, fentry, Exit)...)
 	mountProbes = append(mountProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "unshare",
 	}, fentry, EntryAndExit)...)
 	mountProbes = append(mountProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "fsmount",
 	}, fentry, EntryAndExit)...)
 	mountProbes = append(mountProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "open_tree",
 	}, fentry, EntryAndExit)...)
 	mountProbes = append(mountProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "move_mount",
 	}, fentry, EntryAndExit)...)
 	mountProbes = append(mountProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "pivot_root",
 	}, fentry, EntryAndExit)...)
 	return mountProbes

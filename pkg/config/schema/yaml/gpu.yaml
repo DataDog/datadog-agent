@@ -260,27 +260,6 @@ properties:
             description: |-
               Where key is read from: a pod `label`, a pod `annotation`, or an `env`
               (environment variable of the process using the GPU).
-  kai_scheduler:
-    node_type: section
-    type: object
-    visibility: public
-    description: |-
-      Support for workloads scheduled by KAI Scheduler, which lets several pods
-      share one GPU. A pod asking for a fraction of a GPU does not request
-      `nvidia.com/gpu`, so the GPU it uses cannot be identified from the pod's
-      own resource requests; the assignment is read from the reservation pod KAI
-      creates for the shared GPU.
-    properties:
-      enabled:
-        node_type: setting
-        type: boolean
-        default: false
-        visibility: public
-        description: |-
-          Set to true to report which GPU each KAI Scheduler fractional workload
-          is using, the fraction of it assigned to the workload and the memory
-          of that fraction (`gpu.device.sharing_fraction`,
-          `gpu.device.sharing_memory`, `gpu_sharing_mode:kai-fraction`).
   nvlink:
     node_type: section
     type: object
@@ -423,6 +402,36 @@ properties:
     visibility: public
     description: Settings for Kubernetes GPU batch schedulers (Kueue, KAI Scheduler).
     properties:
+      kai:
+        node_type: section
+        type: object
+        visibility: public
+        description: |-
+          Support for workloads scheduled by KAI Scheduler.
+        properties:
+          gpu_sharing:
+            node_type: section
+            type: object
+            visibility: public
+            description: |-
+              KAI Scheduler lets several pods share one GPU. A pod asking for a
+              fraction of a GPU does not request `nvidia.com/gpu`, so the GPU it uses
+              cannot be identified from the pod's own resource requests; the
+              assignment is read from the reservation pod KAI creates for the shared
+              GPU.
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                visibility: public
+                renamed_from:
+                  gpu.kai_scheduler.enabled: "7.88.0"
+                description: |-
+                  Set to true to report which GPU each KAI Scheduler fractional workload
+                  is using, the fraction of it assigned to the workload and the memory
+                  of that fraction (`gpu.device.sharing_fraction`,
+                  `gpu.device.sharing_memory`, `gpu_sharing_mode:kai-fraction`).
       topology:
         node_type: section
         type: object

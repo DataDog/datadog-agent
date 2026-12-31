@@ -14,6 +14,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/modfile"
@@ -73,8 +74,8 @@ func removeExtraLines(lines []string, consecutiveLineNumber int) []string {
 			indexList = append(indexList, idx)
 		}
 	}
-	for k := len(indexList) - 1; k >= 0; k-- {
-		lines = deleteElement(lines, indexList[k])
+	for _, i := range slices.Backward(indexList) {
+		lines = deleteElement(lines, i)
 	}
 	return lines
 }

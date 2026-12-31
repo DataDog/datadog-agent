@@ -193,7 +193,7 @@ func (fs *FakeSession) getNexts(oids []string, count int) ([]gosnmp.SnmpPDU, err
 		if err == nil {
 			index = fs.nextIndex(nums)
 		}
-		for offset := 0; offset < count; offset++ {
+		for offset := range count {
 			var v gosnmp.SnmpPDU
 			if index+offset >= len(knownOIDs) {
 				// out of bounds

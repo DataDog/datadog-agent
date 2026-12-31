@@ -121,11 +121,11 @@ func (s ContainerSource) String() string {
 // ContainerContext holds the container context of an event
 type ContainerContext struct {
 	*Releasable
-	ContainerID     containerutils.ContainerID `field:"id,opts:gen_getters"`                                        // SECLDoc[id] Definition:`ID of the container`
-	PodUID          string                     `field:"pod_uid,opts:gen_getters"`                                   // SECLDoc[pod_uid] Definition:`Kubernetes pod UID`
-	ECSTaskID       string                     `field:"ecs_task_id,opts:gen_getters"`                               // SECLDoc[ecs_task_id] Definition:`ECS task ID`
-	CreatedAt       uint64                     `field:"created_at,opts:gen_getters"`                                // SECLDoc[created_at] Definition:`Timestamp of the creation of the container``
-	Tags            []string                   `field:"tags,handler:ResolveContainerTags,opts:skip_ad,weight:9999"` // SECLDoc[tags] Definition:`Tags of the container`
+	ContainerID     containerutils.ContainerID `field:"id,opts:gen_getters"`                                                      // SECLDoc[id] Definition:`ID of the container`
+	PodUID          string                     `field:"pod_uid,opts:gen_getters"`                                                 // SECLDoc[pod_uid] Definition:`Kubernetes pod UID`
+	ECSTaskID       string                     `field:"ecs_task_id,opts:gen_getters"`                                             // SECLDoc[ecs_task_id] Definition:`ECS task ID`
+	CreatedAt       uint64                     `field:"created_at,opts:gen_getters"`                                              // SECLDoc[created_at] Definition:`Timestamp of the creation of the container``
+	Tags            []string                   `field:"tags,handler:ResolveContainerTags,opts:skip_security_profile,weight:9999"` // SECLDoc[tags] Definition:`Tags of the container`
 	ContainerSource ContainerSource            `field:"-"`
 }
 
@@ -164,9 +164,9 @@ type SecurityProfileContext struct {
 
 // IPPortContext is used to hold an IP and Port
 type IPPortContext struct {
-	IPNet            net.IPNet `field:"ip"`                                               // SECLDoc[ip] Definition:`IP address`
-	Port             uint16    `field:"port"`                                             // SECLDoc[port] Definition:`Port number`
-	IsPublic         bool      `field:"is_public,handler:ResolveIsIPPublic,opts:skip_ad"` // SECLDoc[is_public] Definition:`Whether the IP address belongs to a public network`
+	IPNet            net.IPNet `field:"ip"`                                                             // SECLDoc[ip] Definition:`IP address`
+	Port             uint16    `field:"port"`                                                           // SECLDoc[port] Definition:`Port number`
+	IsPublic         bool      `field:"is_public,handler:ResolveIsIPPublic,opts:skip_security_profile"` // SECLDoc[is_public] Definition:`Whether the IP address belongs to a public network`
 	IsPublicResolved bool      `field:"-"`
 }
 
@@ -241,14 +241,14 @@ type RuleContext struct {
 
 // FileMetadata represents file metadata
 type FileMetadata struct {
-	Size               int64 `field:"size,handler:ResolveFileMetadataSize,opts:skip_ad,weight:999"`                               // SECLDoc[size] Definition:`[Experimental] Size of the file`
-	Type               int   `field:"type,handler:ResolveFileMetadataType,opts:skip_ad,weight:999"`                               // SECLDoc[type] Definition:`[Experimental] Type of the file` Constants:`FileType`
-	IsExecutable       bool  `field:"is_executable,handler:ResolveFileMetadataIsExecutable,opts:skip_ad,weight:999"`              // SECLDoc[is_executable] Definition:`[Experimental] Tells if the file is executable or not`
-	Architecture       int   `field:"architecture,handler:ResolveFileMetadataArchitecture,opts:skip_ad,weight:999"`               // SECLDoc[architecture] Definition:`[Experimental] Architecture of the file (only for executable files)` Constants:`Architecture`
-	ABI                int   `field:"abi,handler:ResolveFileMetadataABI,opts:skip_ad,weight:999"`                                 // SECLDoc[abi] Definition:`[Experimental] ABI of the file (only for executable files)` Constants:`ABI`
-	IsUPXPacked        bool  `field:"is_upx_packed,handler:ResolveFileMetadataIsUPXPacked,opts:skip_ad,weight:999"`               // SECLDoc[is_upx_packed] Definition:`[Experimental] Tells if the binary has been packed using UPX`
-	Compression        int   `field:"compression,handler:ResolveFileMetadataCompression,opts:skip_ad,weight:999"`                 // SECLDoc[compression] Definition:`[Experimental] Compression type of the file (only for compressed files)` Constants:`CompressionType`
-	IsGarbleObfuscated bool  `field:"is_garble_obfuscated,handler:ResolveFileMetadataIsGarbleObfuscated,opts:skip_ad,weight:999"` // SECLDoc[is_garble_obfuscated] Definition:`[Experimental] Tells if the binary has been obfuscated using garble`
+	Size               int64 `field:"size,handler:ResolveFileMetadataSize,opts:skip_security_profile,weight:999"`                               // SECLDoc[size] Definition:`[Experimental] Size of the file`
+	Type               int   `field:"type,handler:ResolveFileMetadataType,opts:skip_security_profile,weight:999"`                               // SECLDoc[type] Definition:`[Experimental] Type of the file` Constants:`FileType`
+	IsExecutable       bool  `field:"is_executable,handler:ResolveFileMetadataIsExecutable,opts:skip_security_profile,weight:999"`              // SECLDoc[is_executable] Definition:`[Experimental] Tells if the file is executable or not`
+	Architecture       int   `field:"architecture,handler:ResolveFileMetadataArchitecture,opts:skip_security_profile,weight:999"`               // SECLDoc[architecture] Definition:`[Experimental] Architecture of the file (only for executable files)` Constants:`Architecture`
+	ABI                int   `field:"abi,handler:ResolveFileMetadataABI,opts:skip_security_profile,weight:999"`                                 // SECLDoc[abi] Definition:`[Experimental] ABI of the file (only for executable files)` Constants:`ABI`
+	IsUPXPacked        bool  `field:"is_upx_packed,handler:ResolveFileMetadataIsUPXPacked,opts:skip_security_profile,weight:999"`               // SECLDoc[is_upx_packed] Definition:`[Experimental] Tells if the binary has been packed using UPX`
+	Compression        int   `field:"compression,handler:ResolveFileMetadataCompression,opts:skip_security_profile,weight:999"`                 // SECLDoc[compression] Definition:`[Experimental] Compression type of the file (only for compressed files)` Constants:`CompressionType`
+	IsGarbleObfuscated bool  `field:"is_garble_obfuscated,handler:ResolveFileMetadataIsGarbleObfuscated,opts:skip_security_profile,weight:999"` // SECLDoc[is_garble_obfuscated] Definition:`[Experimental] Tells if the binary has been obfuscated using garble`
 	Linkage            int   `field:"-"`
 	Resolved           bool  `field:"-"`
 }
@@ -263,12 +263,12 @@ type BaseEvent struct {
 	Rules         []*MatchedRule `field:"-"`
 	RuleContext   RuleContext    `field:"-"`
 	ActionReports []ActionReport `field:"-"`
-	Os            string         `field:"event.os"`                                                      // SECLDoc[event.os] Definition:`Operating system of the event`
-	Origin        string         `field:"event.origin"`                                                  // SECLDoc[event.origin] Definition:`Origin of the event`
-	Service       string         `field:"event.service,handler:ResolveService,opts:skip_ad|gen_getters"` // SECLDoc[event.service] Definition:`Service associated with the event`
-	Hostname      string         `field:"event.hostname,handler:ResolveHostname"`                        // SECLDoc[event.hostname] Definition:`Hostname associated with the event`
-	RuleTags      []string       `field:"event.rule.tags"`                                               // SECLDoc[event.rule.tags] Definition:`Tags associated with the rule that's used to evaluate the event`
-	Source        string         `field:"event.source,handler:ResolveSource"`                            // SECLDoc[event.source] Definition:`[Experimental] Source of the event. Can be either 'runtime' or 'snapshot'.`
+	Os            string         `field:"event.os"`                                                                    // SECLDoc[event.os] Definition:`Operating system of the event`
+	Origin        string         `field:"event.origin"`                                                                // SECLDoc[event.origin] Definition:`Origin of the event`
+	Service       string         `field:"event.service,handler:ResolveService,opts:skip_security_profile|gen_getters"` // SECLDoc[event.service] Definition:`Service associated with the event`
+	Hostname      string         `field:"event.hostname,handler:ResolveHostname"`                                      // SECLDoc[event.hostname] Definition:`Hostname associated with the event`
+	RuleTags      []string       `field:"event.rule.tags"`                                                             // SECLDoc[event.rule.tags] Definition:`Tags associated with the rule that's used to evaluate the event`
+	Source        string         `field:"event.source,handler:ResolveSource"`                                          // SECLDoc[event.source] Definition:`[Experimental] Source of the event. Can be either 'runtime' or 'snapshot'.`
 
 	// context shared with all event types
 	ProcessContext         *ProcessContext        `field:"process"`
@@ -324,24 +324,14 @@ func (e *Event) Init() {
 	e.initProcessEventTypes()
 }
 
-// IsSavedByActivityDumps return whether saved by AD
-func (e *Event) IsSavedByActivityDumps() bool {
-	return e.Flags&EventFlagsSavedByAD > 0
-}
-
-// IsActivityDumpSample return whether AD sample
-func (e *Event) IsActivityDumpSample() bool {
-	return e.Flags&EventFlagsActivityDumpSample > 0
+// IsSavedBySecurityProfile returns whether saved by security profile
+func (e *Event) IsSavedBySecurityProfile() bool {
+	return e.Flags&EventFlagsSavedBySecurityProfile > 0
 }
 
 // IsInProfile return true if the event was found in the profile
 func (e *Event) IsInProfile() bool {
 	return e.Flags&EventFlagsSecurityProfileInProfile > 0
-}
-
-// HasActiveActivityDump returns true if the event has an active activity dump associated to it
-func (e *Event) HasActiveActivityDump() bool {
-	return e.Flags&EventFlagsHasActiveActivityDump > 0
 }
 
 // IsAnomalyDetectionEvent returns true if the current event is an anomaly detection event (kernel or user space)
@@ -365,18 +355,6 @@ func (e *Event) IsEventInternal() bool {
 // AddToFlags adds a flag to the event
 func (e *Event) AddToFlags(flag uint32) {
 	e.Flags |= flag
-}
-
-// ResetAnomalyDetectionEvent removes the anomaly detection event flag
-func (e *Event) ResetAnomalyDetectionEvent() {
-	if e.IsAnomalyDetectionEvent() {
-		e.RemoveFromFlags(EventFlagsAnomalyDetectionEvent)
-	}
-}
-
-// RemoveFromFlags remove a flag to the event
-func (e *Event) RemoveFromFlags(flag uint32) {
-	e.Flags ^= flag
 }
 
 // GetType returns the event type
@@ -650,23 +628,25 @@ func (it *ProcessAncestorsIterator) Next(_ *eval.Context) *ProcessCacheEntry {
 
 // At returns the element at the given position
 func (it *ProcessAncestorsIterator) At(ctx *eval.Context, regID eval.RegisterID, pos int) *ProcessCacheEntry {
-	if entry := ctx.RegisterCache[regID]; entry != nil && entry.Pos == pos {
-		return entry.Value.(*ProcessCacheEntry)
+	i, ancestor := 0, ctx.Event.(*Event).ProcessContext.Ancestor
+
+	// resume from the cached position, if any, to keep a full iteration linear
+	entry := ctx.RegisterCache[regID]
+	if entry != nil && entry.Pos <= pos {
+		if cached, ok := entry.Value.(*ProcessCacheEntry); ok && cached != nil {
+			i, ancestor = entry.Pos, cached
+		}
 	}
 
-	var i int
-
-	ancestor := ctx.Event.(*Event).ProcessContext.Ancestor
-	for ancestor != nil {
+	for ; ancestor != nil; ancestor, i = ancestor.Ancestor, i+1 {
 		if i == pos {
-			ctx.RegisterCache[regID] = &eval.RegisterCacheEntry{
-				Pos:   pos,
-				Value: ancestor,
+			if entry == nil {
+				entry = &eval.RegisterCacheEntry{}
+				ctx.RegisterCache[regID] = entry
 			}
+			entry.Pos, entry.Value = pos, ancestor
 			return ancestor
 		}
-		ancestor = ancestor.Ancestor
-		i++
 	}
 
 	return nil

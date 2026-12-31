@@ -99,7 +99,7 @@ func getCPUTuneXML(vmcpus, hostCPUSet, cpuCount int) (string, int) {
 		return "", 0
 	}
 
-	for i := 0; i < vmcpus; i++ {
+	for i := range vmcpus {
 		vcpuMap = append(vcpuMap, fmt.Sprintf("<vcpupin vcpu='%d' cpuset='%d'/>", i, hostCPUSet))
 		hostCPUSet++
 		if hostCPUSet >= cpuCount {

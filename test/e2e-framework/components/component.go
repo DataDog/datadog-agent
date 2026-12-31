@@ -113,7 +113,7 @@ func (c *Component) registerOutputs(ctx *pulumi.Context, self pulumi.ComponentRe
 			}
 
 			// if field is a component, let's export its outputs
-			if field.Type.Implements(reflect.TypeOf((*component)(nil)).Elem()) {
+			if field.Type.Implements(reflect.TypeFor[component]()) {
 				if reflect.ValueOf(fieldValue).IsNil() {
 					fmt.Printf("component field %s is nil, skipping it\n", field.Name)
 					continue
@@ -175,5 +175,5 @@ func NewComponent[C component](e config.Env, name string, builder func(comp C) e
 // isExportable checks if a field is exportable
 // a field is exportable if it is a pulumi.Input or a component
 func isExportable(fieldType reflect.Type) bool { //nolint:unused, used through the `component` interface
-	return fieldType.Implements(reflect.TypeOf((*pulumi.Input)(nil)).Elem()) || fieldType.Implements(reflect.TypeOf((*component)(nil)).Elem())
+	return fieldType.Implements(reflect.TypeFor[pulumi.Input]()) || fieldType.Implements(reflect.TypeFor[component]())
 }

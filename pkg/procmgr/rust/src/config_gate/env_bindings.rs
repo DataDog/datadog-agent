@@ -186,7 +186,8 @@ fn agent_service_env_var(name: &str) -> Option<String> {
 }
 
 /// Gate and procmgr-logging inputs that [`ENV_BINDINGS`] does not cover: generated names,
-/// the fleet policy directory, the ECS Fargate probe, `DD_CONF_DIR`, and the log settings.
+/// the fleet policy directory, the ECS Fargate probe, the container marker, `DD_CONF_DIR`, and
+/// the log settings.
 #[cfg(any(test, feature = "test-helpers"))]
 const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_DISCOVERY_ENABLED",
@@ -215,6 +216,10 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_INSTALL_DIR",
     "ECS_FARGATE",
     "AWS_EXECUTION_ENV",
+    // Marks a containerized Agent.
+    "DOCKER_DD_AGENT",
+    // Set by the container entrypoints that start Agent Data Plane.
+    "DOCKER_DD_DATA_PLANE_SUPERVISED",
 ];
 
 /// Environment variables that influence gate or logging resolution, for harnesses that
@@ -316,6 +321,8 @@ mod tests {
             "DD_INSTALL_DIR",
             "ECS_FARGATE",
             "AWS_EXECUTION_ENV",
+            "DOCKER_DD_AGENT",
+            "DOCKER_DD_DATA_PLANE_SUPERVISED",
         ] {
             assert!(
                 names.iter().any(|name| name == var),

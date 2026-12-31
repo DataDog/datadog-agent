@@ -238,12 +238,10 @@ func initAgentDemultiplexer(log log.Component,
 		aggregator: agg,
 
 		// Output
-		dataOutputs: dataOutputs{
-			forwarders: forwarders{},
+		forwarders: forwarders{},
 
-			sharedSerializer: sharedSerializer,
-			noAggSerializers: noAggSerializers,
-		},
+		sharedSerializer: sharedSerializer,
+		noAggSerializers: noAggSerializers,
 
 		hostTagProvider: hosttags.NewHostTagProvider(),
 		senders:         newSenders(agg),
@@ -251,13 +249,11 @@ func initAgentDemultiplexer(log log.Component,
 		filterList: filterList,
 
 		// statsd time samplers
-		statsd: statsd{
-			pipelinesCount:     statsdPipelinesCount,
-			workers:            statsdWorkers,
-			metricSamplePool:   metricSamplePool,
-			noAggStreamWorkers: noAggWorkers,
-			noAggSamplesChan:   noAggSamplesChan,
-		},
+		pipelinesCount:     statsdPipelinesCount,
+		workers:            statsdWorkers,
+		metricSamplePool:   metricSamplePool,
+		noAggStreamWorkers: noAggWorkers,
+		noAggSamplesChan:   noAggSamplesChan,
 	}
 
 	return demux
@@ -564,13 +560,11 @@ func (d *AgentDemultiplexer) flushToSerializer(flush trigger) {
 			for _, worker := range d.statsd.workers {
 				// order the flush to the time sampler, and wait, in a different routine
 				t := flushTrigger{
-					trigger: trigger{
-						time:          start,
-						blockChan:     make(chan struct{}),
-						forceFlushAll: forceFlushAll,
-					},
-					sketchesSink: sketchesSink,
-					seriesSink:   seriesSink,
+					time:          start,
+					blockChan:     make(chan struct{}),
+					forceFlushAll: forceFlushAll,
+					sketchesSink:  sketchesSink,
+					seriesSink:    seriesSink,
 				}
 
 				worker.flushChan <- t
@@ -588,15 +582,13 @@ func (d *AgentDemultiplexer) flushToSerializer(flush trigger) {
 
 			if d.aggregator != nil {
 				t := flushTrigger{
-					trigger: trigger{
-						time:              start,
-						blockChan:         make(chan struct{}),
-						waitForSerializer: waitForSerializer,
-						forceFlushAll:     forceFlushAll,
-						final:             flush.final,
-					},
-					sketchesSink: sketchesSink,
-					seriesSink:   seriesSink,
+					time:              start,
+					blockChan:         make(chan struct{}),
+					waitForSerializer: waitForSerializer,
+					forceFlushAll:     forceFlushAll,
+					final:             flush.final,
+					sketchesSink:      sketchesSink,
+					seriesSink:        seriesSink,
 				}
 
 				d.aggregator.flushChan <- t

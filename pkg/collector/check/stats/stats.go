@@ -219,18 +219,16 @@ type StatsCheck interface {
 // NewStats returns a new check stats instance
 func NewStats(c StatsCheck) *Stats {
 	cs := &Stats{
-		stats: stats{
-			CheckID:                  c.ID(),
-			CheckName:                c.String(),
-			CheckLoader:              c.Loader(),
-			CheckVersion:             c.Version(),
-			CheckConfigSource:        c.ConfigSource(),
-			Interval:                 c.Interval(),
-			Telemetry:                utils.IsCheckTelemetryEnabled(c.String(), pkgconfigsetup.Datadog()),
-			EventPlatformEvents:      make(map[string]int64),
-			TotalEventPlatformEvents: make(map[string]int64),
-			HASupported:              c.IsHASupported(),
-		},
+		CheckID:                  c.ID(),
+		CheckName:                c.String(),
+		CheckLoader:              c.Loader(),
+		CheckVersion:             c.Version(),
+		CheckConfigSource:        c.ConfigSource(),
+		Interval:                 c.Interval(),
+		Telemetry:                utils.IsCheckTelemetryEnabled(c.String(), pkgconfigsetup.Datadog()),
+		EventPlatformEvents:      make(map[string]int64),
+		TotalEventPlatformEvents: make(map[string]int64),
+		HASupported:              c.IsHASupported(),
 	}
 
 	// We are interested in a check's run state values even when they are 0 so we

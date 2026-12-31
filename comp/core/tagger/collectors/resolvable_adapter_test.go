@@ -16,15 +16,11 @@ import (
 
 func TestWorkloadmetaResolvable_PodOnly(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "pod-uid-123",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "test-pod",
-			Namespace: "default",
-		},
-		IP: "10.244.0.15",
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "pod-uid-123",
+		Name:      "test-pod",
+		Namespace: "default",
+		IP:        "10.244.0.15",
 	}
 
 	adapter := newResolvableAdapter(pod, nil)
@@ -79,13 +75,9 @@ func TestWorkloadmetaResolvable_PodOnly(t *testing.T) {
 
 func TestWorkloadmetaResolvable_ContainerOnly(t *testing.T) {
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "container-123",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx",
-		},
+		Kind:    workloadmeta.KindContainer,
+		ID:      "container-123",
+		Name:    "nginx",
 		Runtime: workloadmeta.ContainerRuntimeDocker,
 		NetworkIPs: map[string]string{
 			"bridge": "172.17.0.5",
@@ -143,25 +135,17 @@ func TestWorkloadmetaResolvable_ContainerOnly(t *testing.T) {
 
 func TestWorkloadmetaResolvable_ContainerWithPod(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "pod-uid-456",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "my-pod",
-			Namespace: "production",
-		},
-		IP: "10.244.0.20",
+		Kind:      workloadmeta.KindKubernetesPod,
+		ID:        "pod-uid-456",
+		Name:      "my-pod",
+		Namespace: "production",
+		IP:        "10.244.0.20",
 	}
 
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "container-456",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "app",
-		},
+		Kind:    workloadmeta.KindContainer,
+		ID:      "container-456",
+		Name:    "app",
 		Runtime: workloadmeta.ContainerRuntimeDocker,
 		NetworkIPs: map[string]string{
 			"bridge": "172.17.0.10",

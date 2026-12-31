@@ -6,7 +6,6 @@
 package privatebundles
 
 import (
-	"context"
 	"net/http"
 	"testing"
 
@@ -46,7 +45,7 @@ func TestRegistryConnectionUsesRunnerID(t *testing.T) {
 	require.NotNil(t, bundle)
 	action := bundle.GetAction("testConnection")
 	require.NotNil(t, action)
-	output, err := action.Run(context.Background(), nil, nil)
+	output, err := action.Run(t.Context(), nil, nil)
 	require.NoError(t, err)
 	result, ok := output.(*remoteaction.TestConnectionOutputs)
 	require.True(t, ok)

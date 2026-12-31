@@ -26,29 +26,23 @@ func TestEventConsumerWrapperCopy(t *testing.T) {
 	t.Run("test exec process attributes", func(t *testing.T) {
 		now := time.Now()
 		ev := &model.Event{
-			BaseEvent: model.BaseEvent{
-				Type: uint32(model.ExecEventType),
-				ProcessContext: &model.ProcessContext{
-					Process: model.Process{
-						ContainerContext: model.ContainerContext{
-							ContainerID: "cid_exec",
-						},
-						CGroup: model.CGroupContext{
-							CGroupID: "cid_exec",
-						},
-						PIDContext: model.PIDContext{
-							Pid: 2233,
-						},
-						ExecTime: now,
-						Envp: []string{
-							"DD_ENV=env",
-							"DD_SERVICE=service",
-							"DD_VERSION=version",
-						},
-					},
+			Type: uint32(model.ExecEventType),
+			ProcessContext: &model.ProcessContext{
+				ContainerContext: model.ContainerContext{
+					ContainerID: "cid_exec",
 				},
-				FieldHandlers: &model.FakeFieldHandlers{},
+				CGroup: model.CGroupContext{
+					CGroupID: "cid_exec",
+				},
+				Pid:      2233,
+				ExecTime: now,
+				Envp: []string{
+					"DD_ENV=env",
+					"DD_SERVICE=service",
+					"DD_VERSION=version",
+				},
 			},
+			FieldHandlers: &model.FakeFieldHandlers{},
 		}
 		evHandler := &eventConsumerWrapper{}
 		_p := evHandler.Copy(ev)
@@ -68,29 +62,23 @@ func TestEventConsumerWrapperCopy(t *testing.T) {
 	t.Run("test fork process attributes", func(t *testing.T) {
 		now := time.Now()
 		ev := &model.Event{
-			BaseEvent: model.BaseEvent{
-				Type: uint32(model.ForkEventType),
-				ProcessContext: &model.ProcessContext{
-					Process: model.Process{
-						ContainerContext: model.ContainerContext{
-							ContainerID: "cid_fork",
-						},
-						CGroup: model.CGroupContext{
-							CGroupID: "cid_fork",
-						},
-						PIDContext: model.PIDContext{
-							Pid: 2244,
-						},
-						ForkTime: now,
-						Envp: []string{
-							"DD_ENV=env",
-							"DD_SERVICE=service",
-							"DD_VERSION=version",
-						},
-					},
+			Type: uint32(model.ForkEventType),
+			ProcessContext: &model.ProcessContext{
+				ContainerContext: model.ContainerContext{
+					ContainerID: "cid_fork",
 				},
-				FieldHandlers: &model.FakeFieldHandlers{},
+				CGroup: model.CGroupContext{
+					CGroupID: "cid_fork",
+				},
+				Pid:      2244,
+				ForkTime: now,
+				Envp: []string{
+					"DD_ENV=env",
+					"DD_SERVICE=service",
+					"DD_VERSION=version",
+				},
 			},
+			FieldHandlers: &model.FakeFieldHandlers{},
 		}
 		evHandler := &eventConsumerWrapper{}
 		_p := evHandler.Copy(ev)
@@ -119,30 +107,24 @@ func TestEventConsumerWrapperCopy(t *testing.T) {
 		now := time.Now()
 		forkTime := now.Add(-5 * time.Second)
 		ev := &model.Event{
-			BaseEvent: model.BaseEvent{
-				Type: uint32(model.TracerMemfdSealEventType),
-				ProcessContext: &model.ProcessContext{
-					Process: model.Process{
-						ContainerContext: model.ContainerContext{
-							ContainerID: "cid_tracer_memfd",
-						},
-						CGroup: model.CGroupContext{
-							CGroupID: "cid_tracer_memfd",
-						},
-						PIDContext: model.PIDContext{
-							Pid: 1234,
-						},
-						ExecTime: now,
-						ForkTime: forkTime,
-						Envp: []string{
-							"DD_ENV=env",
-							"DD_SERVICE=service",
-							"DD_VERSION=version",
-						},
-					},
+			Type: uint32(model.TracerMemfdSealEventType),
+			ProcessContext: &model.ProcessContext{
+				ContainerContext: model.ContainerContext{
+					ContainerID: "cid_tracer_memfd",
 				},
-				FieldHandlers: &model.FakeFieldHandlers{},
+				CGroup: model.CGroupContext{
+					CGroupID: "cid_tracer_memfd",
+				},
+				Pid:      1234,
+				ExecTime: now,
+				ForkTime: forkTime,
+				Envp: []string{
+					"DD_ENV=env",
+					"DD_SERVICE=service",
+					"DD_VERSION=version",
+				},
 			},
+			FieldHandlers: &model.FakeFieldHandlers{},
 			TracerMemfdSeal: model.TracerMemfdSealEvent{
 				Fd: 5,
 			},
@@ -167,19 +149,13 @@ func TestEventConsumerWrapperCopy(t *testing.T) {
 		now := time.Now()
 		execTime := now.Add(5 * time.Second)
 		ev := &model.Event{
-			BaseEvent: model.BaseEvent{
-				Type: uint32(model.TracerMemfdSealEventType),
-				ProcessContext: &model.ProcessContext{
-					Process: model.Process{
-						PIDContext: model.PIDContext{
-							Pid: 1234,
-						},
-						ForkTime: now,
-						ExecTime: execTime,
-					},
-				},
-				FieldHandlers: &model.FakeFieldHandlers{},
+			Type: uint32(model.TracerMemfdSealEventType),
+			ProcessContext: &model.ProcessContext{
+				Pid:      1234,
+				ForkTime: now,
+				ExecTime: execTime,
 			},
+			FieldHandlers: &model.FakeFieldHandlers{},
 			TracerMemfdSeal: model.TracerMemfdSealEvent{
 				Fd: 5,
 			},
@@ -195,19 +171,13 @@ func TestEventConsumerWrapperCopy(t *testing.T) {
 		now := time.Now()
 		forkTime := now.Add(5 * time.Second)
 		ev := &model.Event{
-			BaseEvent: model.BaseEvent{
-				Type: uint32(model.TracerMemfdSealEventType),
-				ProcessContext: &model.ProcessContext{
-					Process: model.Process{
-						PIDContext: model.PIDContext{
-							Pid: 1234,
-						},
-						ExecTime: now,
-						ForkTime: forkTime,
-					},
-				},
-				FieldHandlers: &model.FakeFieldHandlers{},
+			Type: uint32(model.TracerMemfdSealEventType),
+			ProcessContext: &model.ProcessContext{
+				Pid:      1234,
+				ExecTime: now,
+				ForkTime: forkTime,
 			},
+			FieldHandlers: &model.FakeFieldHandlers{},
 			TracerMemfdSeal: model.TracerMemfdSealEvent{
 				Fd: 5,
 			},
@@ -244,34 +214,28 @@ func TestEventHandleTracerTags(t *testing.T) {
 
 		now := time.Now()
 		ev := &model.Event{
-			BaseEvent: model.BaseEvent{
-				Type: uint32(model.ExecEventType),
-				ProcessContext: &model.ProcessContext{
-					Process: model.Process{
-						ContainerContext: model.ContainerContext{
-							ContainerID: "test-container",
-						},
-						PIDContext: model.PIDContext{
-							Pid: 1234,
-						},
-						ExecTime: now,
-						Envp: []string{
-							"DD_SERVICE=service-from-envp",
-							"DD_ENV=env-from-envp",
-							"DD_VERSION=version-from-envp",
-						},
-						Tracer: model.Tracer{
-							Metadata: tracermetadata.TracerMetadata{
-								ServiceName:    "my-service",
-								ServiceEnv:     "my-env",
-								ServiceVersion: "my-version",
-								ProcessTags:    "entrypoint.name:my-entrypoint",
-							},
-						},
+			Type: uint32(model.ExecEventType),
+			ProcessContext: &model.ProcessContext{
+				ContainerContext: model.ContainerContext{
+					ContainerID: "test-container",
+				},
+				Pid:      1234,
+				ExecTime: now,
+				Envp: []string{
+					"DD_SERVICE=service-from-envp",
+					"DD_ENV=env-from-envp",
+					"DD_VERSION=version-from-envp",
+				},
+				Tracer: model.Tracer{
+					Metadata: tracermetadata.TracerMetadata{
+						ServiceName:    "my-service",
+						ServiceEnv:     "my-env",
+						ServiceVersion: "my-version",
+						ProcessTags:    "entrypoint.name:my-entrypoint",
 					},
 				},
-				FieldHandlers: &model.FakeFieldHandlers{},
 			},
+			FieldHandlers: &model.FakeFieldHandlers{},
 		}
 
 		p := evHandler.Copy(ev).(*Process)
@@ -293,31 +257,25 @@ func TestEventHandleTracerTags(t *testing.T) {
 
 		now := time.Now()
 		ev := &model.Event{
-			BaseEvent: model.BaseEvent{
-				Type: uint32(model.ExecEventType),
-				ProcessContext: &model.ProcessContext{
-					Process: model.Process{
-						PIDContext: model.PIDContext{
-							Pid: 1234,
-						},
-						ExecTime: now,
-						Envp: []string{
-							"DD_SERVICE=my-service",
-							"DD_ENV=my-env",
-							"DD_VERSION=my-version",
-						},
-						Tracer: model.Tracer{
-							Metadata: tracermetadata.TracerMetadata{
-								ServiceName:    "my-service",
-								ServiceEnv:     "my-env",
-								ServiceVersion: "my-version",
-								ProcessTags:    "entrypoint.name:my-entrypoint",
-							},
-						},
+			Type: uint32(model.ExecEventType),
+			ProcessContext: &model.ProcessContext{
+				Pid:      1234,
+				ExecTime: now,
+				Envp: []string{
+					"DD_SERVICE=my-service",
+					"DD_ENV=my-env",
+					"DD_VERSION=my-version",
+				},
+				Tracer: model.Tracer{
+					Metadata: tracermetadata.TracerMetadata{
+						ServiceName:    "my-service",
+						ServiceEnv:     "my-env",
+						ServiceVersion: "my-version",
+						ProcessTags:    "entrypoint.name:my-entrypoint",
 					},
 				},
-				FieldHandlers: &model.FakeFieldHandlers{},
 			},
+			FieldHandlers: &model.FakeFieldHandlers{},
 		}
 
 		p := evHandler.Copy(ev).(*Process)
@@ -338,19 +296,13 @@ func TestEventHandleTracerTags(t *testing.T) {
 
 		now := time.Now()
 		ev := &model.Event{
-			BaseEvent: model.BaseEvent{
-				Type: uint32(model.ExecEventType),
-				ProcessContext: &model.ProcessContext{
-					Process: model.Process{
-						PIDContext: model.PIDContext{
-							Pid: 5678,
-						},
-						ExecTime: now,
-					},
-				},
-				ProcessCacheEntry: &model.ProcessCacheEntry{},
-				FieldHandlers:     &model.FakeFieldHandlers{},
+			Type: uint32(model.ExecEventType),
+			ProcessContext: &model.ProcessContext{
+				Pid:      5678,
+				ExecTime: now,
 			},
+			ProcessCacheEntry: &model.ProcessCacheEntry{},
+			FieldHandlers:     &model.FakeFieldHandlers{},
 		}
 
 		p := evHandler.Copy(ev).(*Process)

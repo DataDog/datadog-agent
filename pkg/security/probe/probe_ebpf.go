@@ -495,9 +495,9 @@ func (p *EBPFProbe) sanityChecks() error {
 		p.config.Probe.CapabilitiesMonitoringEnabled = false
 	}
 
-	if p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) && !p.kernelVersion.HasBPFForEachMapElemHelper() {
-		seclog.Warnf("The syscalls event type of workload profiles requires a kernel with support for the bpf_for_each_map_elem helper, removing it from runtime_security_config.security_profile.v2.event_types")
-		p.config.RuntimeSecurity.SecurityProfileV2EventTypes = slices.DeleteFunc(slices.Clone(p.config.RuntimeSecurity.SecurityProfileV2EventTypes), func(eventType model.EventType) bool {
+	if p.config.RuntimeSecurity.SecurityProfileEnabledFor(model.SyscallsEventType) && !p.kernelVersion.HasBPFForEachMapElemHelper() {
+		seclog.Warnf("The syscalls event type of workload profiles requires a kernel with support for the bpf_for_each_map_elem helper, removing it from runtime_security_config.security_profile.event_types")
+		p.config.RuntimeSecurity.SecurityProfileEventTypes = slices.DeleteFunc(slices.Clone(p.config.RuntimeSecurity.SecurityProfileEventTypes), func(eventType model.EventType) bool {
 			return eventType == model.SyscallsEventType
 		})
 	}
@@ -593,6 +593,18 @@ func (p *EBPFProbe) VerifyEnvironment() *multierror.Error {
 	return err
 }
 
+// areHostUserNSCapabilitiesHooksRunning reports whether all the hooks collecting the capabilities checked against the
+// initial user namespace are attached
+func (p *EBPFProbe) areHostUserNSCapabilitiesHooksRunning() bool {
+	for _, funcName := range probes.HostUserNSCapabilitiesHooks {
+		probe, ok := p.Manager.Get().GetProbe(manager.ProbeIdentificationPair{UID: probes.SecurityAgentUID, EBPFFuncName: funcName})
+		if !ok || !probe.IsRunning() {
+			return false
+		}
+	}
+	return true
+}
+
 func (p *EBPFProbe) initEBPFManager() error {
 	loader := ebpf.NewProbeLoader(p.config.Probe, p.useSyscallWrapper, p.useRingBuffers, p.useFentry, p.useSyscallTaskStorage)
 	defer loader.Close()
@@ -622,11 +634,13 @@ func (p *EBPFProbe) initEBPFManager() error {
 
 	p.applyDefaultFilterPolicies()
 
-	needRawSyscalls := p.isNeededForActivityDump(model.SyscallsEventType.String())
-
-	if err := p.updateProbes(defaultEventTypes, needRawSyscalls); err != nil {
+	if err := p.updateProbes(defaultEventTypes, false); err != nil {
 		return err
 	}
+
+	// these hooks are best-effort, so the kernel symbols being there doesn't mean they were attached. Checked once
+	// updateProbes retried the selected probes that failed to attach at start.
+	p.config.Probe.CapabilitiesMonitoringHostUserNSEnabled = p.config.Probe.CapabilitiesMonitoringEnabled && p.areHostUserNSCapabilitiesHooksRunning()
 
 	return nil
 
@@ -701,16 +715,9 @@ func (p *EBPFProbe) Init() error {
 		return err
 	}
 
-	if p.config.RuntimeSecurity.SecurityProfileV2Enabled {
-		p.profileManager, err = securityprofile.NewManagerV2(p.config, p.statsdClient, p.Manager.Get(), p.Resolvers, p.kernelVersion, p.activityDumpHandler, p.sendAnomalyDetection, p.triggerNopEvent, p.hostname, p.probe.startTime, p.opts.FilterStore)
-		if err != nil {
-			return err
-		}
-	} else {
-		p.profileManager, err = securityprofile.NewManager(p.config, p.statsdClient, p.Manager.Get(), p.Resolvers, p.kernelVersion, p.NewEvent, p.activityDumpHandler, p.hostname, p.opts.FilterStore)
-		if err != nil {
-			return err
-		}
+	p.profileManager, err = securityprofile.NewManager(p.config, p.statsdClient, p.Manager.Get(), p.Resolvers, p.kernelVersion, p.activityDumpHandler, p.sendAnomalyDetection, p.triggerNopEvent, p.hostname, p.probe.startTime, p.opts.FilterStore)
+	if err != nil {
+		return err
 	}
 
 	p.eventStream.SetMonitor(p.monitors.eventStreamMonitor)
@@ -722,7 +729,7 @@ func (p *EBPFProbe) Init() error {
 
 	p.processKiller.Start(p.ctx, &p.wg)
 
-	if p.config.RuntimeSecurity.ActivityDumpEnabled || p.config.RuntimeSecurity.SecurityProfileEnabled || p.config.RuntimeSecurity.SecurityProfileV2Enabled {
+	if p.config.RuntimeSecurity.SecurityProfileEnabled {
 		p.wg.Go(func() {
 			if p.profileManager != nil {
 				p.profileManager.Start(p.ctx)
@@ -1271,15 +1278,13 @@ func procfsScript(entry *model.ProcessCacheEntry) string {
 
 // creditScript records the run of script by entry, a process read from procfs,
 // with the usage recorder. The path comes from the arguments of the process,
-// resolved through its root, so it goes to the recorder alone rather than to
-// the rule engine and its discarders, which take the paths the kernel
-// resolves.
+// so it goes to the recorder alone, which resolves it through the root of the
+// process, rather than to the rule engine and its discarders, which take the
+// paths the kernel resolves.
 func (p *EBPFProbe) creditScript(entry *model.ProcessCacheEntry, script string) {
-	if p.Resolvers.UsageRecorder == nil {
-		return
+	if p.Resolvers.UsageRecorder != nil {
+		p.Resolvers.UsageRecorder.RecordScript(&entry.ProcessContext, script)
 	}
-	file := procfs.StatScript(entry.Pid, script)
-	p.Resolvers.UsageRecorder.RecordRun(&entry.ProcessContext, &file)
 }
 
 // newSyntheticUnknownLoaderEntry returns a transient PCE used as the anchor for
@@ -1335,16 +1340,6 @@ func (p *EBPFProbe) AddActivityDumpHandler(handler backend.ActivityDumpHandler) 
 func (p *EBPFProbe) DispatchEvent(event *model.Event, notifyConsumers bool) {
 	p.probe.logTraceEvent(event.GetEventType(), event)
 
-	// filter out event if already present on a profile
-	if !p.config.RuntimeSecurity.SecurityProfileV2Enabled {
-		p.profileManager.LookupEventInProfiles(event)
-
-		// mark the events that have an associated activity dump
-		if p.profileManager.HasActiveActivityDump(event) {
-			event.AddToFlags(model.EventFlagsHasActiveActivityDump)
-		}
-	}
-
 	// send event to wildcard handlers, like the CWS rule engine, first
 	p.probe.sendEventToHandlers(event)
 
@@ -1364,9 +1359,8 @@ func (p *EBPFProbe) DispatchEvent(event *model.Event, notifyConsumers bool) {
 		} else if event.GetEventType() == model.FileOpenEventType && readsFile(&event.Open) &&
 			(!event.ProcessContext.Process.ContainerContext.IsNull() || p.config.RuntimeSecurity.SBOMUsageHostEnabled) {
 			// Resolve the path on a copy of the file, which keeps the error of a
-			// path the recorder fails to resolve off the event: the v1 profiles
-			// skip an event carrying an error, and the probe monitor reports it
-			// as an abnormal path.
+			// path the recorder fails to resolve off the event: the probe monitor
+			// reports it as an abnormal path.
 			file := event.Open.File
 			if !file.IsPathnameStrResolved && len(file.PathnameStr) == 0 {
 				if path, _, _, _, err := p.Resolvers.PathResolver.ResolveFullFilePath(&file.FileFields, &event.PIDContext); err == nil {
@@ -1384,37 +1378,7 @@ func (p *EBPFProbe) DispatchEvent(event *model.Event, notifyConsumers bool) {
 		}
 	}
 
-	// handle anomaly detections
-	if !p.config.RuntimeSecurity.SecurityProfileV2Enabled {
-		if event.IsAnomalyDetectionEvent() {
-			var workloadID containerutils.WorkloadID
-			var imageTag string
-
-			if !event.ProcessContext.Process.ContainerContext.IsNull() {
-				workloadID = event.ProcessContext.Process.ContainerContext.ContainerID
-				imageTag = utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags)
-			} else if event.ProcessContext.Process.CGroup.IsResolved() {
-				workloadID = event.ProcessContext.Process.CGroup.CGroupID
-				tags, err := p.Resolvers.TagsResolver.ResolveWithErr(workloadID)
-				if err != nil {
-					seclog.Errorf("failed to resolve tags for cgroup %s: %v", workloadID, err)
-					return
-				}
-				imageTag = utils.GetTagValue("version", tags)
-			}
-
-			if workloadID != nil {
-				p.profileManager.FillProfileContextFromWorkloadID(workloadID, &event.SecurityProfileContext, imageTag)
-			}
-
-			if p.config.RuntimeSecurity.AnomalyDetectionEnabled {
-				p.sendAnomalyDetection(event)
-			}
-		} else if event.Error == nil {
-			// Process event after evaluation because some monitors need the DentryResolver to have been called first.
-			p.profileManager.ProcessEvent(event)
-		}
-	} else {
+	if p.profileManager != nil {
 		p.profileManager.ProcessEvent(event)
 	}
 
@@ -1538,15 +1502,6 @@ func (p *EBPFProbe) unmarshalProcessCacheEntry(ev *model.Event, data []byte) (in
 	entry.Source = model.ProcessCacheEntryFromEvent
 
 	return n, nil
-}
-
-func (p *EBPFProbe) onEventLost(_ string, perEvent map[string]uint64) {
-	// snapshot traced cgroups if a CgroupTracing event was lost
-	if p.probe.IsActivityDumpEnabled() && perEvent[model.CgroupTracingEventType.String()] > 0 {
-		if p.profileManager != nil {
-			p.profileManager.SyncTracedCgroups()
-		}
-	}
 }
 
 func (p *EBPFProbe) triggerNopEvent() error {
@@ -2191,7 +2146,7 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 
 				// a rule needing the response sends it here instead of the short path
 				if needsDNSResponseCorrelation(event) {
-					p.correlateDNSResponseForActivityDump(p.dnsLayer, ips, cnames)
+					p.correlateDNSResponseForSecurityProfile(p.dnsLayer, ips, cnames)
 				}
 			}
 		}
@@ -2424,7 +2379,7 @@ func (p *EBPFProbe) handleEarlyReturnEvents(event *model.Event, offset int, data
 	switch eventType {
 	case model.SampleRefreshEventType:
 		var ev model.SampleRefreshEvent
-		if _, err := ev.UnmarshalBinary(data[offset:]); err == nil {
+		if _, err := ev.UnmarshalBinary(data[offset:]); err == nil && p.profileManager != nil {
 			p.profileManager.HandleSampleRefresh(ev.Cookie)
 		}
 		return false
@@ -2460,32 +2415,6 @@ func (p *EBPFProbe) handleEarlyReturnEvents(event *model.Event, offset int, data
 		}
 		p.Resolvers.ProcessResolver.UpdateArgsEnvs(&event.ArgsEnvs)
 		return false
-	case model.CgroupTracingEventType:
-		if !p.config.RuntimeSecurity.ActivityDumpEnabled {
-			seclog.Errorf("shouldn't receive Cgroup event if activity dumps are disabled")
-			return false
-		}
-		if !p.regularUnmarshalEvent(&event.CgroupTracing, eventType, offset, dataLen, data) {
-			return false
-		}
-
-		cacheEntry := p.Resolvers.CGroupResolver.GetCacheEntryByInode(event.CgroupTracing.CGroupContext.CGroupPathKey.Inode)
-		if cacheEntry == nil {
-			seclog.Debugf("failed to resolve cgroup: %+v", event.CgroupTracing.CGroupContext.CGroupPathKey)
-			return false
-		}
-
-		pathKey := event.CgroupTracing.CGroupContext.CGroupPathKey
-		event.CgroupTracing.CGroupContext = cacheEntry.GetCGroupContext()
-		if pathKey.Inode != 0 {
-			event.CgroupTracing.CGroupContext.CGroupPathKey = pathKey
-		}
-		event.CgroupTracing.ContainerContext = cacheEntry.GetContainerContext()
-
-		if p.profileManager != nil {
-			p.profileManager.HandleCGroupTracingEvent(&event.CgroupTracing)
-		}
-		return false
 	case model.UnshareMountNsEventType:
 		if _, err = event.UnshareMountNS.UnmarshalBinary(data[offset:]); err != nil {
 			seclog.Errorf("failed to decode unshare mnt ns event: %s (offset %d, len %d)", err, offset, dataLen)
@@ -2501,7 +2430,7 @@ func (p *EBPFProbe) handleEarlyReturnEvents(event *model.Event, offset int, data
 			decodeErr := p.dnsLayer.DecodeFromBytes(data[offset:], gopacket.NilDecodeFeedback)
 			if decodeErr == nil {
 				ips, cnames := p.addToDNSResolver(p.dnsLayer)
-				p.correlateDNSResponseForActivityDump(p.dnsLayer, ips, cnames)
+				p.correlateDNSResponseForSecurityProfile(p.dnsLayer, ips, cnames)
 				return false
 			}
 
@@ -2750,33 +2679,9 @@ func (p *EBPFProbe) setApprovers(eventType eval.EventType, approvers rules.Appro
 	return nil
 }
 
-func (p *EBPFProbe) isNeededForActivityDump(eventType eval.EventType) bool {
-	if p.config.RuntimeSecurity.ActivityDumpEnabled {
-		for _, e := range p.config.RuntimeSecurity.ActivityDumpTracedEventTypes {
-			if e.String() == eventType {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// isSyscallMonitorEnabled reports whether activity dumps or syscall drift detection consume raw syscalls
-func (p *EBPFProbe) isSyscallMonitorEnabled() bool {
-	return (p.config.RuntimeSecurity.ActivityDumpEnabled && slices.Contains(p.config.RuntimeSecurity.ActivityDumpTracedEventTypes, model.SyscallsEventType)) ||
-		(p.config.RuntimeSecurity.AnomalyDetectionEnabled && slices.Contains(p.config.RuntimeSecurity.AnomalyDetectionEventTypes, model.SyscallsEventType))
-}
-
 func (p *EBPFProbe) isNeededForSecurityProfile(eventType eval.EventType) bool {
 	if p.config.RuntimeSecurity.SecurityProfileEnabled {
-		for _, e := range p.config.RuntimeSecurity.AnomalyDetectionEventTypes {
-			if e.String() == eventType {
-				return true
-			}
-		}
-	}
-	if p.config.RuntimeSecurity.SecurityProfileV2Enabled {
-		for _, e := range p.config.RuntimeSecurity.SecurityProfileV2EventTypes {
+		for _, e := range p.config.RuntimeSecurity.SecurityProfileEventTypes {
 			if e.String() == eventType {
 				return true
 			}
@@ -2849,15 +2754,18 @@ func (p *EBPFProbe) updateProbes(ruleSetEventTypes []eval.EventType, needRawSysc
 	}
 
 	// extract probe to activate per the event types
-	for eventType, selectors := range probes.GetSelectorsPerEventType(p.useFentry, p.kernelVersion.HaveIOURing()) {
+	selectorsPerEventType := probes.GetSelectorsPerEventType(p.useFentry, p.kernelVersion.HaveIOURing())
+	// The CWS file, mount and credential hooks are only needed when path resolution is enabled (CWS or
+	// SBOM usage). Taking them out first leaves only event types (and "*") for requestedEventTypes.
+	activatedProbes = append(activatedProbes, probes.TakePathResolutionSelectors(selectorsPerEventType, p.probe.Opts.PathResolutionEnabled, p.config.Probe.EnableAllProbes)...)
+	for eventType, selectors := range selectorsPerEventType {
 		if (eventType == "*" || slices.Contains(requestedEventTypes, eventType) ||
-			p.isNeededForActivityDump(eventType) ||
 			p.isNeededForSecurityProfile(eventType) ||
 			p.isNeededForEventSampling(eventType) ||
 			p.config.Probe.EnableAllProbes) && p.validEventTypeForConfig(eventType) {
 			activatedProbes = append(activatedProbes, selectors...)
 
-			// to ensure the `enabled_events` map is correctly set with events that are enabled because of ADs
+			// to ensure the `enabled_events` map is correctly set with events enabled for security profiles or event sampling
 			if !slices.Contains(requestedEventTypes, eventType) {
 				requestedEventTypes = append(requestedEventTypes, eventType)
 			}
@@ -2868,7 +2776,7 @@ func (p *EBPFProbe) updateProbes(ruleSetEventTypes []eval.EventType, needRawSysc
 	// we need to use raw_syscall tracepoints for exits, as syscall are not trace when running an ia32 userspace
 	// process
 	if probes.ShouldUseSyscallExitTracepoints() {
-		activatedProbes = append(activatedProbes, &manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{UID: probes.SecurityAgentUID, EBPFFuncName: "sys_exit"}})
+		activatedProbes = append(activatedProbes, &manager.ProbeSelector{UID: probes.SecurityAgentUID, EBPFFuncName: "sys_exit"})
 	}
 
 	// on-demand probes
@@ -2878,10 +2786,10 @@ func (p *EBPFProbe) updateProbes(ruleSetEventTypes []eval.EventType, needRawSysc
 	}
 
 	// Attach raw_syscalls tracepoints once when any consumer needs them.
-	if needRawSyscalls || p.isSyscallMonitorEnabled() {
+	if needRawSyscalls {
 		activatedProbes = append(activatedProbes, probes.SyscallMonitorSelectors()...)
 	}
-	if p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
+	if p.config.RuntimeSecurity.SecurityProfileEnabledFor(model.SyscallsEventType) {
 		activatedProbes = append(activatedProbes, probes.SyscallUsageSelectors()...)
 	}
 
@@ -3253,8 +3161,7 @@ func (p *EBPFProbe) ApplyRuleSet(rs *rules.RuleSet) (*kfilters.FilterReport, boo
 
 	eventTypes := rs.GetEventTypes()
 
-	// activity dump & security profiles
-	needRawSyscalls := p.isNeededForActivityDump(model.SyscallsEventType.String())
+	var needRawSyscalls bool
 
 	// kill action
 	if p.config.RuntimeSecurity.EnforcementEnabled && isKillActionPresent(rs) {
@@ -3416,8 +3323,6 @@ func (p *EBPFProbe) initManagerOptionsTailCalls() {
 
 // initManagerOptionsConstants initiatilizes the eBPF manager constants
 func (p *EBPFProbe) initManagerOptionsConstants() {
-	areCGroupADsEnabled := p.config.RuntimeSecurity.ActivityDumpTracedCgroupsCount > 0
-
 	// Add global constant editors
 	p.managerOptions.ConstantEditors = append(p.managerOptions.ConstantEditors, constantfetch.CreateConstantEditors(p.constantOffsets)...)
 	p.managerOptions.ConstantEditors = append(p.managerOptions.ConstantEditors, DiscarderConstants...)
@@ -3492,16 +3397,8 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 			Value: getCheckHelperCallInputType(p.kernelVersion),
 		},
 		manager.ConstantEditor{
-			Name:  "cgroup_activity_dumps_enabled",
-			Value: utils.BoolTouint64(p.config.RuntimeSecurity.ActivityDumpEnabled && areCGroupADsEnabled),
-		},
-		manager.ConstantEditor{
 			Name:  "net_struct_type",
 			Value: getNetStructType(p.kernelVersion),
-		},
-		manager.ConstantEditor{
-			Name:  "syscall_monitor_event_period",
-			Value: uint64(p.config.RuntimeSecurity.ActivityDumpSyscallMonitorPeriod.Nanoseconds()),
 		},
 		manager.ConstantEditor{
 			Name:  "network_monitor_period",
@@ -3526,14 +3423,6 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 		manager.ConstantEditor{
 			Name:  "send_signal",
 			Value: utils.BoolTouint64(p.kernelVersion.SupportBPFSendSignal()),
-		},
-		manager.ConstantEditor{
-			Name:  "anomaly_syscalls",
-			Value: utils.BoolTouint64(slices.Contains(p.config.RuntimeSecurity.AnomalyDetectionEventTypes, model.SyscallsEventType)),
-		},
-		manager.ConstantEditor{
-			Name:  "syscall_monitor_enabled",
-			Value: utils.BoolTouint64(p.isSyscallMonitorEnabled()),
 		},
 		manager.ConstantEditor{
 			Name:  "raw_syscall_kill_enabled",
@@ -3604,6 +3493,10 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 			Value: utils.BoolTouint64(p.config.RuntimeSecurity.EventSamplingEnabledFor(model.FileOpenEventType)),
 		},
 		manager.ConstantEditor{
+			Name:  "sbom_open_usage_mask",
+			Value: uint64(p.config.RuntimeSecurity.SBOMOpenUsageMask()),
+		},
+		manager.ConstantEditor{
 			Name:  "event_sampling_open_rate",
 			Value: uint64(p.config.RuntimeSecurity.EventSamplingOpenRate),
 		},
@@ -3637,23 +3530,23 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 		},
 		manager.ConstantEditor{
 			Name:  "sample_refresh_period_ns",
-			Value: utils.BoolTouint64(p.config.RuntimeSecurity.SecurityProfileV2Enabled) * uint64(p.config.RuntimeSecurity.SecurityProfileSampleRefreshPeriod.Nanoseconds()),
+			Value: utils.BoolTouint64(p.config.RuntimeSecurity.SecurityProfileEnabled) * uint64(p.config.RuntimeSecurity.SecurityProfileSampleRefreshPeriod.Nanoseconds()),
 		},
 		manager.ConstantEditor{
 			Name:  "syscall_usage_max_events_per_tick",
-			Value: uint64(p.config.RuntimeSecurity.SecurityProfileV2MaxSyscallsEventsPerSecond),
+			Value: uint64(p.config.RuntimeSecurity.SecurityProfileMaxSyscallsEventsPerSecond),
 		},
 		manager.ConstantEditor{
 			Name:  "sample_entry_ttl_ns",
-			Value: utils.BoolTouint64(p.config.RuntimeSecurity.SecurityProfileV2Enabled) * uint64(p.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout.Nanoseconds()),
+			Value: utils.BoolTouint64(p.config.RuntimeSecurity.SecurityProfileEnabled) * uint64(p.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout.Nanoseconds()),
 		},
 		manager.ConstantEditor{
 			Name:  "dynamic_sampling_enabled",
 			Value: utils.BoolTouint64(p.config.RuntimeSecurity.EventSamplingDynamicEnabled),
 		},
 		manager.ConstantEditor{
-			Name:  "security_profile_v2_enabled",
-			Value: utils.BoolTouint64(p.config.RuntimeSecurity.SecurityProfileV2Enabled),
+			Name:  "security_profile_enabled",
+			Value: utils.BoolTouint64(p.config.RuntimeSecurity.SecurityProfileEnabled),
 		},
 		manager.ConstantEditor{
 			Name: "ring_buffer_size",
@@ -3743,24 +3636,21 @@ func (p *EBPFProbe) IsSkLookupPidResolutionSupported() bool {
 // initManagerOptionsMaps initializes the eBPF manager map spec editors and map reader startup
 func (p *EBPFProbe) initManagerOptionsMapSpecEditors() {
 	opts := probes.MapSpecEditorOpts{
-		TracedCgroupSize:              p.config.RuntimeSecurity.ActivityDumpTracedCgroupsCount,
 		UseRingBuffers:                p.useRingBuffers,
 		UseMmapableMaps:               p.useMmapableMaps,
 		UseSyscallTaskStorage:         p.useSyscallTaskStorage,
 		RingBufferSize:                uint32(p.config.Probe.EventStreamBufferSize),
 		PathResolutionEnabled:         p.probe.Opts.PathResolutionEnabled,
-		SecurityProfileMaxCount:       p.config.RuntimeSecurity.SecurityProfileMaxCount,
 		NetworkFlowMonitorEnabled:     p.config.Probe.NetworkFlowMonitorEnabled,
 		NetworkSkStorageEnabled:       p.isSKStorageSupported(),
 		NetworkSkLookupPidEnabled:     p.config.Probe.NetworkSkLookupPidResolutionEnabled,
 		SpanTrackMaxCount:             1,
 		CapabilitiesMonitoringEnabled: p.config.Probe.CapabilitiesMonitoringEnabled,
 		CgroupSocketEnabled:           p.kernelVersion.HasBpfGetSocketCookieForCgroupSocket(),
-		SecurityProfileSyscallAnomaly: slices.Contains(p.config.RuntimeSecurity.AnomalyDetectionEventTypes, model.SyscallsEventType),
 		EventSamplingOpenEnabled:      p.config.RuntimeSecurity.EventSamplingEnabledFor(model.FileOpenEventType),
 		EventSamplingBindEnabled:      p.config.RuntimeSecurity.EventSamplingEnabledFor(model.BindEventType),
 		EventSamplingConnectEnabled:   p.config.RuntimeSecurity.EventSamplingEnabledFor(model.ConnectEventType),
-		EventSamplingSyscallsEnabled:  p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType),
+		EventSamplingSyscallsEnabled:  p.config.RuntimeSecurity.SecurityProfileEnabledFor(model.SyscallsEventType),
 		BasenameApproversSize:         p.config.Probe.BasenameApproversSize,
 	}
 
@@ -3827,7 +3717,7 @@ func (p *EBPFProbe) initManagerOptionsExcludedFunctions() error {
 		p.managerOptions.ExcludedFunctions = append(p.managerOptions.ExcludedFunctions, probes.GetCapabilitiesMonitoringProgramFunctions()...)
 	}
 
-	if !p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
+	if !p.config.RuntimeSecurity.SecurityProfileEnabledFor(model.SyscallsEventType) {
 		p.managerOptions.ExcludedFunctions = append(p.managerOptions.ExcludedFunctions, probes.SyscallUsageFunctionNames()...)
 	}
 
@@ -3843,11 +3733,7 @@ func (p *EBPFProbe) initManagerOptionsExcludedFunctions() error {
 
 // initManagerOptionsActivatedProbes initializes the eBPF manager activated probes options
 func (p *EBPFProbe) initManagerOptionsActivatedProbes() {
-	// Attach raw_syscalls tracepoints once when any consumer needs them.
-	if p.isSyscallMonitorEnabled() {
-		p.managerOptions.ActivatedProbes = append(p.managerOptions.ActivatedProbes, probes.SyscallMonitorSelectors()...)
-	}
-	if p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
+	if p.config.RuntimeSecurity.SecurityProfileEnabledFor(model.SyscallsEventType) {
 		p.managerOptions.ActivatedProbes = append(p.managerOptions.ActivatedProbes, probes.SyscallUsageSelectors()...)
 	}
 	p.managerOptions.ActivatedProbes = append(p.managerOptions.ActivatedProbes, probes.SnapshotSelectors(p.useFentry)...)
@@ -3892,7 +3778,7 @@ func NewEBPFProbe(probe *Probe, config *config.Config, hostname string, opts Opt
 	ctx, cancelFnc := context.WithCancel(context.Background())
 
 	var dnsRequests *dns.RequestTracker
-	if config.RuntimeSecurity.SecurityProfileV2Enabled {
+	if config.RuntimeSecurity.SecurityProfileEnabled {
 		if dnsRequests, err = dns.NewRequestTracker(); err != nil {
 			cancelFnc()
 			return nil, fmt.Errorf("couldn't create the DNS request tracker: %w", err)
@@ -4073,7 +3959,7 @@ func getFuncArgCount(prog *lib.ProgramSpec) uint64 {
 	return uint64(argc)
 }
 
-// GetProfileManager returns the V1 security profile manager.
+// GetProfileManager returns the security profile manager.
 func (p *EBPFProbe) GetProfileManager() securityprofile.ProfileManager {
 	return p.profileManager
 }

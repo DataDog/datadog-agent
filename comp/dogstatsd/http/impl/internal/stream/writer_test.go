@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"math/rand/v2"
@@ -111,7 +112,7 @@ func writeAll(t testing.TB, ms []written, maxSize int) ([]byte, []written) {
 // with ErrMetricTooLarge.
 func writeAllCount(t testing.TB, ms []written, maxSize int) ([]byte, []written, int) {
 	var buf bytes.Buffer
-	w, err := NewWriter(&buf, maxSize)
+	w, err := NewWriter(&buf, maxSize, maxTagsetID(ms))
 	require.NoError(t, err)
 	var ok []written
 	tooLarge := 0
@@ -159,13 +160,11 @@ func readBack(t testing.TB, data []byte, maxSize int) [][]written {
 		var chunk []written
 		for r.NextMetric() {
 			m := written{
-				Metric: Metric{
-					Name:       strings.Clone(r.Name()),
-					ClientTags: cloneStrings(r.ClientTags()),
-					TaggerTags: cloneStrings(r.TaggerTags()),
-					Origin:     r.OriginInfo(),
-				},
-				Type: r.Type(),
+				Name:       strings.Clone(r.Name()),
+				ClientTags: cloneStrings(r.ClientTags()),
+				TaggerTags: cloneStrings(r.TaggerTags()),
+				Origin:     r.OriginInfo(),
+				Type:       r.Type(),
 			}
 			require.Equal(t, pb.TagCardinality_Unset, r.Cardinality())
 			require.Empty(t, r.SourceTypeName())
@@ -228,12 +227,11 @@ func randMetric(rng *rand.Rand) written {
 		}
 		return out
 	}
-	m := written{Metric: Metric{
+	m := written{
 		Name:       namePool[rng.IntN(len(namePool))],
 		ClientTags: pick(tagPool, 4),
 		TaggerTags: pick(tagPool, 3),
-		Origin:     originPool[rng.IntN(len(originPool))],
-	}}
+		Origin:     originPool[rng.IntN(len(originPool))]}
 	for range rng.IntN(3) {
 		m.Resources = append(m.Resources, resPool[rng.IntN(len(resPool))])
 	}
@@ -361,7 +359,7 @@ func TestWriterValueTypes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, typ := range []pb.MetricType{pb.MetricType_Count, pb.MetricType_MergeableGauge} {
-				m := written{Metric: Metric{Name: "m"}, Type: typ, Value: tt.v}
+				m := written{Name: "m", Type: typ, Value: tt.v}
 				data, _ := writeAll(t, []written{m}, 1024)
 				var r Reader
 				require.NoError(t, r.ReadPayload(bufio.NewReader(bytes.NewReader(data)), 1024))
@@ -391,7 +389,7 @@ func TestWriterSketchValueType(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := written{Metric: Metric{Name: "m"}, Type: pb.MetricType_Sketch,
+			m := written{Name: "m", Type: pb.MetricType_Sketch,
 				Sum: tt.sum, Min: tt.min, Max: tt.max, Cnt: 3, Keys: []int32{1, 2}, Cnts: []uint32{1, 2}}
 			data, _ := writeAll(t, []written{m}, 1024)
 			var r Reader
@@ -404,12 +402,12 @@ func TestWriterSketchValueType(t *testing.T) {
 }
 
 func TestWriterTooLarge(t *testing.T) {
-	small := written{Metric: Metric{Name: "a"}, Type: pb.MetricType_Count, Value: 1}
-	large := written{Metric: Metric{Name: strings.Repeat("x", 100)}, Type: pb.MetricType_Count, Value: 1}
+	small := written{Name: "a", Type: pb.MetricType_Count, Value: 1}
+	large := written{Name: strings.Repeat("x", 100), Type: pb.MetricType_Count, Value: 1}
 	maxSize := encodedSize(t, []written{small, small, small})
 
 	var buf bytes.Buffer
-	w, err := NewWriter(&buf, maxSize)
+	w, err := NewWriter(&buf, maxSize, 0)
 	require.NoError(t, err)
 
 	require.ErrorIs(t, large.write(w), ErrMetricTooLarge)
@@ -424,10 +422,10 @@ func TestWriterTooLarge(t *testing.T) {
 }
 
 func TestWriterFlushesFullChunk(t *testing.T) {
-	m := written{Metric: Metric{Name: "a"}, Type: pb.MetricType_Count, Value: 1}
+	m := written{Name: "a", Type: pb.MetricType_Count, Value: 1}
 	maxSize := encodedSize(t, []written{m, m})
 	var buf bytes.Buffer
-	w, err := NewWriter(&buf, maxSize)
+	w, err := NewWriter(&buf, maxSize, 0)
 	require.NoError(t, err)
 	require.NoError(t, m.write(w))
 	assert.Zero(t, buf.Len())
@@ -471,6 +469,75 @@ func TestWriterDictionaries(t *testing.T) {
 	checkWritten(t, data, ms, 1<<20)
 }
 
+// withTagsetIDs returns ms with ids for their tagsets, the same for equal tags,
+// whether client or tagger.
+func withTagsetIDs(ms []written) []written {
+	ids := map[string]uint32{}
+	id := func(tags []string) uint32 {
+		k := fmt.Sprintf("%q", tags)
+		if _, ok := ids[k]; !ok {
+			ids[k] = uint32(len(ids) + 1)
+		}
+		return ids[k]
+	}
+	out := slices.Clone(ms)
+	for i := range out {
+		out[i].ClientTagset = id(out[i].ClientTags)
+		out[i].TaggerTagset = id(out[i].TaggerTags)
+	}
+	return out
+}
+
+// maxTagsetID returns the largest tagset id of ms.
+func maxTagsetID(ms []written) uint32 {
+	var id uint32
+	for i := range ms {
+		id = max(id, ms[i].ClientTagset, ms[i].TaggerTagset)
+	}
+	return id
+}
+
+func TestWriterTagsetIDs(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	ms := randMetrics(rng, 2000)
+	for _, maxSize := range []int{100, 1000, 10000, 1 << 20} {
+		want, _ := writeAll(t, ms, maxSize)
+		got, _ := writeAll(t, withTagsetIDs(ms), maxSize)
+		require.Equal(t, want, got, "chunk size %d", maxSize)
+	}
+}
+
+func TestWriterTagsetIDsTrusted(t *testing.T) {
+	a := written{Metric: Metric{Name: "m", ClientTags: []string{"a"}, ClientTagset: 1}, Type: pb.MetricType_Count, Value: 1}
+	b := a
+	b.ClientTags = []string{"b"}
+	b.TaggerTags, b.TaggerTagset = []string{"c"}, 1
+	maxSize := encodedSize(t, []written{a, a})
+
+	var buf bytes.Buffer
+	w, err := NewWriter(&buf, maxSize, 1)
+	require.NoError(t, err)
+	require.NoError(t, a.write(w))
+	// the tags of id 1 are those of a in this chunk
+	require.NoError(t, b.write(w))
+	// and those of b in the next one
+	require.NoError(t, b.write(w))
+	require.NoError(t, w.Flush())
+	want := []written{a, a, b}
+	want[1].TaggerTags = []string{"a"}
+	want[2].TaggerTags = []string{"b"}
+	checkWritten(t, buf.Bytes(), want, maxSize)
+
+	// and those of b after Reset
+	buf.Reset()
+	w.Reset(&buf)
+	require.NoError(t, a.write(w))
+	w.Reset(&buf)
+	require.NoError(t, b.write(w))
+	require.NoError(t, w.Flush())
+	checkWritten(t, buf.Bytes(), want[2:], 1<<20)
+}
+
 func TestWriterDoesNotRetain(t *testing.T) {
 	// strings borrowed from a buffer that is overwritten, as Reader's are
 	buf := []byte("aaaa:1bbbb:2")
@@ -480,20 +547,19 @@ func TestWriterDoesNotRetain(t *testing.T) {
 	m := Metric{Name: borrow(0, 4), ClientTags: tags, TaggerTags: tags, Resources: res}
 
 	var out bytes.Buffer
-	w, err := NewWriter(&out, 1<<20)
+	w, err := NewWriter(&out, 1<<20, 0)
 	require.NoError(t, err)
 	require.NoError(t, w.Count(&m, 1))
-	want := []written{{Metric: Metric{
+	want := []written{{
 		Name: "aaaa", ClientTags: []string{"aaaa:1", "bbbb:2"}, TaggerTags: []string{"aaaa:1", "bbbb:2"},
-		Resources: []Resource{{"aaaa", "bbbb"}},
-	}, Type: pb.MetricType_Count, Value: 1}}
+		Resources: []Resource{{"aaaa", "bbbb"}}, Type: pb.MetricType_Count, Value: 1}}
 
 	copy(buf, "ccccc:3dddd:")
 	tags[0], tags[1] = "x", "y"
 	res[0] = Resource{"z", "z"}
 	m2 := Metric{Name: borrow(0, 4), ClientTags: []string{borrow(0, 6)}}
 	require.NoError(t, w.Count(&m2, 2))
-	want = append(want, written{Metric: Metric{Name: "cccc", ClientTags: []string{"ccccc:"}},
+	want = append(want, written{Name: "cccc", ClientTags: []string{"ccccc:"},
 		Type: pb.MetricType_Count, Value: 2})
 
 	// the strings of the first metric are still found in the dictionaries
@@ -525,12 +591,12 @@ func (f *failingWriter) Write([]byte) (int, error) {
 
 func TestWriterErrors(t *testing.T) {
 	for _, size := range []int{0, -1, MaxMetricData + 1} {
-		_, err := NewWriter(io.Discard, size)
+		_, err := NewWriter(io.Discard, size, 0)
 		assert.Error(t, err, "size %d", size)
 	}
 
 	var buf bytes.Buffer
-	w, err := NewWriter(&buf, 1<<20)
+	w, err := NewWriter(&buf, 1<<20, 0)
 	require.NoError(t, err)
 	m := Metric{Name: "m"}
 	assert.Error(t, w.Sketch(&m, 0, 0, 0, 1, []int32{1}, nil))
@@ -556,10 +622,10 @@ func TestWriterErrors(t *testing.T) {
 
 func TestWriterResetDiscardsChunk(t *testing.T) {
 	var a, b bytes.Buffer
-	w, err := NewWriter(&a, 1<<20)
+	w, err := NewWriter(&a, 1<<20, 0)
 	require.NoError(t, err)
-	m1 := written{Metric: Metric{Name: "one", ClientTags: []string{"t"}}, Type: pb.MetricType_Count, Value: 1}
-	m2 := written{Metric: Metric{Name: "two"}, Type: pb.MetricType_Count, Value: 2}
+	m1 := written{Name: "one", ClientTags: []string{"t"}, Type: pb.MetricType_Count, Value: 1}
+	m2 := written{Name: "two", Type: pb.MetricType_Count, Value: 2}
 	require.NoError(t, m1.write(w))
 	w.Reset(&b)
 	require.NoError(t, m2.write(w))
@@ -575,7 +641,7 @@ func TestWriterAllocs(t *testing.T) {
 	for i := range ms {
 		ms[i].Resources = nil
 	}
-	w, err := NewWriter(io.Discard, 4096)
+	w, err := NewWriter(io.Discard, 4096, 0)
 	require.NoError(t, err)
 	writeMetrics := func() {
 		for i := range ms {

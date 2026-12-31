@@ -52,16 +52,14 @@ func TestMountResolver(t *testing.T) {
 				[]event{
 					{
 						mount: &model.MountEvent{
-							Mount: model.Mount{
-								MountID: 27,
-								Device:  1,
-								ParentPathKey: model.PathKey{
-									MountID: 1,
-								},
-								FSType:        "ext4",
-								MountPointStr: "/",
-								RootStr:       "",
+							MountID: 27,
+							Device:  1,
+							ParentPathKey: model.PathKey{
+								MountID: 1,
 							},
+							FSType:        "ext4",
+							MountPointStr: "/",
+							RootStr:       "",
 						},
 					},
 				},
@@ -81,16 +79,14 @@ func TestMountResolver(t *testing.T) {
 				[]event{
 					{
 						mount: &model.MountEvent{
-							Mount: model.Mount{
-								MountID: 127,
-								Device:  52,
-								ParentPathKey: model.PathKey{
-									MountID: 27,
-								},
-								FSType:        "overlay",
-								MountPointStr: "/var/lib/docker/overlay2/f44b5a1fe134f57a31da79fa2e76ea09f8659a34edfa0fa2c3b4f52adbd91963/merged",
-								RootStr:       "",
+							MountID: 127,
+							Device:  52,
+							ParentPathKey: model.PathKey{
+								MountID: 27,
 							},
+							FSType:        "overlay",
+							MountPointStr: "/var/lib/docker/overlay2/f44b5a1fe134f57a31da79fa2e76ea09f8659a34edfa0fa2c3b4f52adbd91963/merged",
+							RootStr:       "",
 						},
 					},
 				},
@@ -142,44 +138,38 @@ func TestMountResolver(t *testing.T) {
 				[]event{
 					{
 						mount: &model.MountEvent{
-							Mount: model.Mount{
+							MountID: 27,
+							Device:  1,
+							ParentPathKey: model.PathKey{
+								MountID: 1,
+							},
+							FSType:        "ext4",
+							MountPointStr: "/",
+							RootStr:       "",
+						},
+					},
+					{
+						mount: &model.MountEvent{
+							MountID: 22,
+							Device:  21,
+							ParentPathKey: model.PathKey{
 								MountID: 27,
-								Device:  1,
-								ParentPathKey: model.PathKey{
-									MountID: 1,
-								},
-								FSType:        "ext4",
-								MountPointStr: "/",
-								RootStr:       "",
 							},
+							FSType:        "sysfs",
+							MountPointStr: "/sys",
+							RootStr:       "",
 						},
 					},
 					{
 						mount: &model.MountEvent{
-							Mount: model.Mount{
+							MountID: 31,
+							Device:  26,
+							ParentPathKey: model.PathKey{
 								MountID: 22,
-								Device:  21,
-								ParentPathKey: model.PathKey{
-									MountID: 27,
-								},
-								FSType:        "sysfs",
-								MountPointStr: "/sys",
-								RootStr:       "",
 							},
-						},
-					},
-					{
-						mount: &model.MountEvent{
-							Mount: model.Mount{
-								MountID: 31,
-								Device:  26,
-								ParentPathKey: model.PathKey{
-									MountID: 22,
-								},
-								FSType:        "tmpfs",
-								MountPointStr: "/fs/cgroup",
-								RootStr:       "",
-							},
+							FSType:        "tmpfs",
+							MountPointStr: "/fs/cgroup",
+							RootStr:       "",
 						},
 					},
 				},
@@ -211,58 +201,50 @@ func TestMountResolver(t *testing.T) {
 				[]event{
 					{
 						mount: &model.MountEvent{
-							Mount: model.Mount{
+							MountID: 27,
+							Device:  1,
+							ParentPathKey: model.PathKey{
+								MountID: 1,
+							},
+							FSType:        "ext4",
+							MountPointStr: "/",
+							RootStr:       "",
+						},
+					},
+					{
+						mount: &model.MountEvent{
+							MountID: 176,
+							Device:  52,
+							ParentPathKey: model.PathKey{
 								MountID: 27,
-								Device:  1,
-								ParentPathKey: model.PathKey{
-									MountID: 1,
-								},
-								FSType:        "ext4",
-								MountPointStr: "/",
-								RootStr:       "",
 							},
+							FSType:        "overlay",
+							MountPointStr: "/var/lib/docker/overlay2/f44b5a1fe134f57a31da79fa2e76ea09f8659a34edfa0fa2c3b4f52adbd91963/merged",
+							RootStr:       "",
 						},
 					},
 					{
 						mount: &model.MountEvent{
-							Mount: model.Mount{
-								MountID: 176,
-								Device:  52,
-								ParentPathKey: model.PathKey{
-									MountID: 27,
-								},
-								FSType:        "overlay",
-								MountPointStr: "/var/lib/docker/overlay2/f44b5a1fe134f57a31da79fa2e76ea09f8659a34edfa0fa2c3b4f52adbd91963/merged",
-								RootStr:       "",
+							MountID: 638,
+							Device:  53,
+							ParentPathKey: model.PathKey{
+								MountID: 635,
 							},
+							FSType:        "bind",
+							MountPointStr: "/",
+							RootStr:       "",
 						},
 					},
 					{
 						mount: &model.MountEvent{
-							Mount: model.Mount{
+							MountID: 639,
+							Device:  54,
+							ParentPathKey: model.PathKey{
 								MountID: 638,
-								Device:  53,
-								ParentPathKey: model.PathKey{
-									MountID: 635,
-								},
-								FSType:        "bind",
-								MountPointStr: "/",
-								RootStr:       "",
 							},
-						},
-					},
-					{
-						mount: &model.MountEvent{
-							Mount: model.Mount{
-								MountID: 639,
-								Device:  54,
-								ParentPathKey: model.PathKey{
-									MountID: 638,
-								},
-								FSType:        "proc",
-								MountPointStr: "proc",
-								RootStr:       "",
-							},
+							FSType:        "proc",
+							MountPointStr: "proc",
+							RootStr:       "",
 						},
 					},
 				},
@@ -282,38 +264,32 @@ func TestMountResolver(t *testing.T) {
 				[]event{
 					{
 						mount: &model.MountEvent{
-							Mount: model.Mount{
+							MountID: 32,
+							Device:  97,
+							ParentPathKey: model.PathKey{
+								MountID: 638,
+							},
+							MountPointStr: "/",
+						},
+					},
+					{
+						mount: &model.MountEvent{
+							MountID: 41,
+							Device:  98,
+							ParentPathKey: model.PathKey{
 								MountID: 32,
-								Device:  97,
-								ParentPathKey: model.PathKey{
-									MountID: 638,
-								},
-								MountPointStr: "/",
 							},
+							MountPointStr: "/tmp",
 						},
 					},
 					{
 						mount: &model.MountEvent{
-							Mount: model.Mount{
+							MountID: 42,
+							Device:  99,
+							ParentPathKey: model.PathKey{
 								MountID: 41,
-								Device:  98,
-								ParentPathKey: model.PathKey{
-									MountID: 32,
-								},
-								MountPointStr: "/tmp",
 							},
-						},
-					},
-					{
-						mount: &model.MountEvent{
-							Mount: model.Mount{
-								MountID: 42,
-								Device:  99,
-								ParentPathKey: model.PathKey{
-									MountID: 41,
-								},
-								MountPointStr: "/tmp",
-							},
+							MountPointStr: "/tmp",
 						},
 					},
 				},
@@ -1445,6 +1421,15 @@ func TestSyncMountIfStaleReasonScopingAndCooldownExpiry(t *testing.T) {
 	_, err = mrListMount.SyncMountIfStale(50, deadPid, StaleMountReasonDeviceMismatch)
 	require.Error(t, err)
 	assert.True(t, mrListMount.opts.SnapshotUsingListMount)
+}
+
+func TestGetAllFromListEmpty(t *testing.T) {
+	called := false
+	err := getAllFromList("/proc", nil, func(*model.Mount) {
+		called = true
+	})
+	require.NoError(t, err)
+	assert.False(t, called)
 }
 
 func BenchmarkGetParentPath(b *testing.B) {

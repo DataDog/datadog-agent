@@ -53,8 +53,8 @@ func makeTestAnomaly(name string, ts int64) observer.Anomaly {
 		ref = 1
 	}
 	return observer.Anomaly{
-		Source:       observer.SeriesDescriptor{Namespace: "ns", Name: name, Aggregate: observer.AggregateAverage},
-		SourceRef:    &observer.QueryHandle{Ref: ref, Aggregate: observer.AggregateAverage},
+		Source:       observer.SeriesDescriptor{Namespace: "ns", Name: name},
+		SourceRef:    &ref,
 		DetectorName: "scanmw",
 		Timestamp:    ts,
 	}

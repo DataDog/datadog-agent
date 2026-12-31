@@ -31,6 +31,20 @@ func (rr RawResources) Merge(in RawResources) {
 	maps.Copy(rr, in)
 }
 
+type existingEnvKey struct{}
+
+// WithExistingEnv returns a copy of ctx telling provisioners that the environment they provision
+// already exists and is in use, so they must not destroy and recreate it to recover from an error.
+func WithExistingEnv(ctx context.Context) context.Context {
+	return context.WithValue(ctx, existingEnvKey{}, true)
+}
+
+// IsExistingEnv reports whether ctx was returned by [WithExistingEnv].
+func IsExistingEnv(ctx context.Context) bool {
+	existing, _ := ctx.Value(existingEnvKey{}).(bool)
+	return existing
+}
+
 // UntypedProvisioner defines the interface for a provisioner without env binding
 type UntypedProvisioner interface {
 	Provisioner

@@ -44,29 +44,6 @@ def _url_safe_to_standard(url_safe):
         return url_safe
     return url_safe[:idx] + "+git." + url_safe[idx + 5:]
 
-def standard_to_url_safe(standard):
-    """Convert a standard SemVer agent version string to the URL-safe form.
-
-    Mirrors url_safe_to_standard(): only the SemVer '+' build-metadata
-    separator is replaced with '.', matching the convention used by
-    `dda inv agent.version --url-safe`. No other character is touched.
-
-    Examples:
-      "7.81.0-devel+git.635.e3326d4.pipeline.1" -> "7.81.0-devel.git.635.e3326d4.pipeline.1"
-      "7.81.0-rc.1+git.635.e3326d4"             -> "7.81.0-rc.1.git.635.e3326d4"
-      "7.81.0"                                   -> "7.81.0"  (clean release, no change)
-
-    Args:
-      standard: standard agent version strings
-
-    Returns:
-      URL sanitized version.
-    """
-    idx = standard.find("+git.")
-    if idx < 0:
-        return standard
-    return standard[:idx] + ".git." + standard[idx + 5:]
-
 def compute_version_variables():
     """Compute the subset of common variables derived purely from env vars and release.json.
 
@@ -97,8 +74,8 @@ def compute_version_variables():
     # pipeline id.
     agent_version = _url_safe_to_standard(agent_version_url_safe.split(".pipeline.")[0])
 
-    # CI_COMMIT_SHA is set in every CI job, but only package builds set
-    # PACKAGE_VERSION: stamping it elsewhere would relink binaries on each commit.
+    # Embedding the commit forces a relink on every commit, so only do it for
+    # builds that set PACKAGE_VERSION.
     full_commit = (env_vars.CI_COMMIT_SHA or "") if env_vars.PACKAGE_VERSION else ""
 
     return {
@@ -164,8 +141,8 @@ Values provided:
     + "-1" on Windows, the install_dir basename for versioned installs,
     PACKAGE_VERSION otherwise. Also provided as the $(AGENT_PACKAGE_VERSION)
     make variable.
-  commit, full_commit: CI_COMMIT_SHA (short and full) in package builds, empty
-    otherwise.
+  commit, full_commit: CI_COMMIT_SHA (short and full) when PACKAGE_VERSION is
+    set, empty otherwise.
 """,
     attrs = {
         "etc_dir": attr.string(doc = "The config root on the target system."),

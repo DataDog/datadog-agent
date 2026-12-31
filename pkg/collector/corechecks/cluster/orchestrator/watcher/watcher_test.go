@@ -11,7 +11,9 @@ import (
 	"context"
 	"testing"
 	"testing/synctest"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -155,4 +157,32 @@ func TestWatcherDeletionSource(t *testing.T) {
 		require.Equal(t, []string{"gone", "missed"}, names(collection.Deleted))
 		require.Len(t, source.handlers, 1, "the source replaces the deletions of the informer")
 	})
+}
+
+// TestSkippedUnsynced checks that the stand-in of a loading collector returns it once its informer synced, and passes
+// on the deletions and the stop.
+func TestSkippedUnsynced(t *testing.T) {
+	_, informer, target := newWidgets(t, nil, widget("first"))
+	source := &deletions{}
+	w := New(target, informer, source)
+	w.Start()
+	skipped := NewUnsynced(w, assert.AnError, time.Now())
+	require.Nil(t, skipped.Synced())
+
+	skipped.QueueDeletions(true)
+	source.delete(widget("deleted"))
+	require.Equal(t, []string{"deleted"}, names(skipped.TakeDeleted()))
+
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go informer.Run(stop)
+	require.True(t, cache.WaitForCacheSync(stop, informer.HasSynced))
+	require.Same(t, w, skipped.Synced())
+
+	skipped.Stop()
+	select {
+	case <-w.stop:
+	default:
+		t.Error("the collector still watches")
+	}
 }

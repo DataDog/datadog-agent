@@ -23,8 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/ecs"
+	collectors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/orchestrator/ecs/collector"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
@@ -154,18 +153,16 @@ func (c *Check) Run() error {
 
 		runStartTime := time.Now()
 		runConfig := &collectors.CollectorRunConfig{
-			ECSCollectorRunConfig: collectors.ECSCollectorRunConfig{
-				WorkloadmetaStore: c.workloadmetaStore,
-				AWSAccountID:      c.awsAccountID,
-				Region:            c.region,
-				ClusterName:       c.clusterName,
-				HostName:          c.hostName,
-				SystemInfo:        c.systemInfo,
-			},
-			Config:       c.config,
-			MsgGroupRef:  c.groupID,
-			ClusterID:    c.clusterID,
-			AgentVersion: c.agentVersion,
+			WorkloadmetaStore: c.workloadmetaStore,
+			AWSAccountID:      c.awsAccountID,
+			Region:            c.region,
+			ClusterName:       c.clusterName,
+			HostName:          c.hostName,
+			SystemInfo:        c.systemInfo,
+			Config:            c.config,
+			MsgGroupRef:       c.groupID,
+			ClusterID:         c.clusterID,
+			AgentVersion:      c.agentVersion,
 		}
 		result, err := collector.Run(runConfig)
 		if err != nil {
@@ -213,5 +210,5 @@ func (c *Check) initConfig() {
 }
 
 func (c *Check) initCollectors() {
-	c.collectors = []collectors.Collector{ecs.NewTaskCollector(c.tagger)}
+	c.collectors = []collectors.Collector{collectors.NewTaskCollector(c.tagger)}
 }

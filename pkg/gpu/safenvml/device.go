@@ -41,11 +41,11 @@ var migProfileRegexp = regexp.MustCompile(`^(?:[0-9]+c\.)?([0-9]+g\.[0-9]+gb(?:[
 // already performs, and needs no privileges. Returns "" when the name does
 // not carry a recognizable profile.
 func ParseMIGProfileFromDeviceName(name string) string {
-	idx := strings.LastIndex(name, " MIG ")
-	if idx < 0 {
+	_, profile, ok := strings.CutLast(name, " MIG ")
+	if !ok {
 		return ""
 	}
-	m := migProfileRegexp.FindStringSubmatch(strings.TrimSpace(name[idx+len(" MIG "):]))
+	m := migProfileRegexp.FindStringSubmatch(strings.TrimSpace(profile))
 	if m == nil {
 		return ""
 	}
@@ -487,7 +487,7 @@ func (d *PhysicalDevice) migInstanceProfiles() (map[int]nvml.GpuInstanceProfileI
 	profiles := make(map[int]nvml.GpuInstanceProfileInfo)
 	complete := true
 	var errs []error
-	for profile := 0; profile < nvml.GPU_INSTANCE_PROFILE_COUNT; profile++ {
+	for profile := range nvml.GPU_INSTANCE_PROFILE_COUNT {
 		info, err := d.SafeDevice.GetGpuInstanceProfileInfo(profile)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("profile %d: %w", profile, err))
@@ -537,7 +537,7 @@ func (d *PhysicalDevice) fillMigChildren() error {
 	}
 
 	d.MIGChildren = make([]*MIGDevice, 0, migDeviceCount)
-	for i := 0; i < migDeviceCount; i++ {
+	for i := range migDeviceCount {
 		migChild, err := d.GetMigDeviceHandleByIndex(i)
 		var nvmlErr *NvmlAPIError
 		if errors.As(err, &nvmlErr) && nvmlErr.NvmlErrorCode == nvml.ERROR_NOT_FOUND {

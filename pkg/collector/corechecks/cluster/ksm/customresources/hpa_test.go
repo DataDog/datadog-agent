@@ -8,7 +8,6 @@
 package customresources
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
 
@@ -68,12 +67,10 @@ func TestExtendedHorizontalPodAutoscalerFactory_MetricFamilyGenerators(t *testin
 
 	t.Run("with owner reference", func(t *testing.T) {
 		hpa := &autoscalingv2.HorizontalPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "my-hpa",
-				Namespace: "default",
-				OwnerReferences: []metav1.OwnerReference{
-					{Kind: "ScaledObject", Name: "my-scaledobject"},
-				},
+			Name:      "my-hpa",
+			Namespace: "default",
+			OwnerReferences: []metav1.OwnerReference{
+				{Kind: "ScaledObject", Name: "my-scaledobject"},
 			},
 		}
 
@@ -86,10 +83,8 @@ func TestExtendedHorizontalPodAutoscalerFactory_MetricFamilyGenerators(t *testin
 
 	t.Run("without owner reference", func(t *testing.T) {
 		hpa := &autoscalingv2.HorizontalPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "my-hpa",
-				Namespace: "default",
-			},
+			Name:      "my-hpa",
+			Namespace: "default",
 		}
 
 		family := generators[0].Generate(hpa)
@@ -105,12 +100,10 @@ func TestHPAV2Beta2Factory_OwnerRefGenerator(t *testing.T) {
 
 	t.Run("with owner reference", func(t *testing.T) {
 		hpa := &autoscalingv2.HorizontalPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "my-hpa",
-				Namespace: "default",
-				OwnerReferences: []metav1.OwnerReference{
-					{Kind: "ScaledObject", Name: "my-scaledobject"},
-				},
+			Name:      "my-hpa",
+			Namespace: "default",
+			OwnerReferences: []metav1.OwnerReference{
+				{Kind: "ScaledObject", Name: "my-scaledobject"},
 			},
 		}
 
@@ -123,10 +116,8 @@ func TestHPAV2Beta2Factory_OwnerRefGenerator(t *testing.T) {
 
 	t.Run("without owner reference", func(t *testing.T) {
 		hpa := &autoscalingv2.HorizontalPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "my-hpa",
-				Namespace: "default",
-			},
+			Name:      "my-hpa",
+			Namespace: "default",
 		}
 
 		family := ownerRefGen.Generate(hpa)
@@ -142,7 +133,7 @@ func TestHPAV2Beta2Factory_SpecTargetMetricGenerator(t *testing.T) {
 	targetGen := findGenerator(t, factory.MetricFamilyGenerators(), "kube_horizontalpodautoscaler_spec_target_metric")
 
 	hpa := &autoscalingv2.HorizontalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{Name: "my-hpa", Namespace: "default"},
+		Name: "my-hpa", Namespace: "default",
 		Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 			Metrics: []autoscalingv2.MetricSpec{
 				{
@@ -207,7 +198,7 @@ func newV2beta2HPA(namespace, name string) *unstructured.Unstructured {
 // served by the dynamic client are handed out as autoscaling/v2 ones.
 func TestHPAV2Beta2Factory_ListWatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 			map[schema.GroupVersionResource]string{hpav2beta2GVR: "HorizontalPodAutoscalerList"},
 			newV2beta2HPA("default", "hpa-0"),
@@ -269,12 +260,10 @@ func TestHPAV2Beta2Factory_InfoGeneratorHasNoOwnerRefLabels(t *testing.T) {
 	infoGen := findGenerator(t, factory.MetricFamilyGenerators(), "kube_horizontalpodautoscaler_info")
 
 	hpa := &autoscalingv2.HorizontalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-hpa",
-			Namespace: "default",
-			OwnerReferences: []metav1.OwnerReference{
-				{Kind: "ScaledObject", Name: "my-scaledobject"},
-			},
+		Name:      "my-hpa",
+		Namespace: "default",
+		OwnerReferences: []metav1.OwnerReference{
+			{Kind: "ScaledObject", Name: "my-scaledobject"},
 		},
 	}
 

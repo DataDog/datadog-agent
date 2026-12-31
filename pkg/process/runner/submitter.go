@@ -226,11 +226,9 @@ func (s *CheckSubmitter) Start() error {
 	printStartMessage(s.log, s.hostname, s.processAPIEndpoints)
 
 	for _, q := range s.queues {
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
+		s.wg.Go(func() {
 			s.consumePayloads(q)
-		}()
+		})
 	}
 
 	if flavor.GetFlavor() == flavor.ProcessAgent {
@@ -243,9 +241,7 @@ func (s *CheckSubmitter) Start() error {
 		}()
 	}
 
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	s.wg.Go(func() {
 
 		queueSizeTicker := time.NewTicker(10 * time.Second)
 		defer queueSizeTicker.Stop()
@@ -277,7 +273,7 @@ func (s *CheckSubmitter) Start() error {
 				return
 			}
 		}
-	}()
+	})
 
 	return nil
 }
@@ -355,11 +351,9 @@ func (s *CheckSubmitter) consumePayloads(results *api.WeightedQueue) {
 				continue
 			}
 
-			s.wg.Add(1)
-			go func() {
-				defer s.wg.Done()
+			s.wg.Go(func() {
 				s.drainResponses(result.name, responses, generation)
-			}()
+			})
 		}
 	}
 }

@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
-
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 )
@@ -66,21 +64,21 @@ func TestCgroupV2CPUStats(t *testing.T) {
 	assert.NoError(t, err)
 	assert.ElementsMatch(t, []error{}, tr.errors)
 	assert.Empty(t, cmp.Diff(CPUStats{
-		User:             pointer.Ptr(3569637760 * uint64(time.Microsecond)),
-		System:           pointer.Ptr(2047009667 * uint64(time.Microsecond)),
-		Total:            pointer.Ptr(5616647428 * uint64(time.Microsecond)),
-		Weight:           pointer.Ptr(uint64(16)),
-		ElapsedPeriods:   pointer.Ptr(uint64(0)),
-		ThrottledPeriods: pointer.Ptr(uint64(0)),
-		ThrottledTime:    pointer.Ptr(uint64(0)),
-		SchedulerPeriod:  pointer.Ptr(100000 * uint64(time.Microsecond)),
-		SchedulerQuota:   pointer.Ptr(40000 * uint64(time.Microsecond)),
-		CPUCount:         pointer.Ptr(uint64(4)),
+		User:             new(3569637760 * uint64(time.Microsecond)),
+		System:           new(2047009667 * uint64(time.Microsecond)),
+		Total:            new(5616647428 * uint64(time.Microsecond)),
+		Weight:           new(uint64(16)),
+		ElapsedPeriods:   new(uint64(0)),
+		ThrottledPeriods: new(uint64(0)),
+		ThrottledTime:    new(uint64(0)),
+		SchedulerPeriod:  new(100000 * uint64(time.Microsecond)),
+		SchedulerQuota:   new(40000 * uint64(time.Microsecond)),
+		CPUCount:         new(uint64(4)),
 		PSISome: PSIStats{
-			Avg10:  pointer.Ptr(42.64),
-			Avg60:  pointer.Ptr(43.72),
-			Avg300: pointer.Ptr(25.76),
-			Total:  pointer.Ptr(uint64(114289003)),
+			Avg10:  new(42.64),
+			Avg60:  new(43.72),
+			Avg300: new(25.76),
+			Total:  new(uint64(114289003)),
 		},
 	}, *stats))
 
@@ -92,20 +90,20 @@ func TestCgroupV2CPUStats(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, len(tr.errors), 1)
 	assert.Empty(t, cmp.Diff(CPUStats{
-		User:             pointer.Ptr(3569637760 * uint64(time.Microsecond)),
-		System:           pointer.Ptr(2047009667 * uint64(time.Microsecond)),
-		Total:            pointer.Ptr(5616647428 * uint64(time.Microsecond)),
-		Weight:           pointer.Ptr(uint64(16)),
-		ElapsedPeriods:   pointer.Ptr(uint64(0)),
-		ThrottledPeriods: pointer.Ptr(uint64(0)),
-		ThrottledTime:    pointer.Ptr(uint64(0)),
-		SchedulerPeriod:  pointer.Ptr(100000 * uint64(time.Microsecond)),
-		SchedulerQuota:   pointer.Ptr(40000 * uint64(time.Microsecond)),
+		User:             new(3569637760 * uint64(time.Microsecond)),
+		System:           new(2047009667 * uint64(time.Microsecond)),
+		Total:            new(5616647428 * uint64(time.Microsecond)),
+		Weight:           new(uint64(16)),
+		ElapsedPeriods:   new(uint64(0)),
+		ThrottledPeriods: new(uint64(0)),
+		ThrottledTime:    new(uint64(0)),
+		SchedulerPeriod:  new(100000 * uint64(time.Microsecond)),
+		SchedulerQuota:   new(40000 * uint64(time.Microsecond)),
 		PSISome: PSIStats{
-			Avg10:  pointer.Ptr(42.64),
-			Avg60:  pointer.Ptr(43.72),
-			Avg300: pointer.Ptr(25.76),
-			Total:  pointer.Ptr(uint64(114289003)),
+			Avg10:  new(42.64),
+			Avg60:  new(43.72),
+			Avg300: new(25.76),
+			Total:  new(uint64(114289003)),
 		},
 	}, *stats))
 }
@@ -123,7 +121,7 @@ func TestParseV2CPUStat(t *testing.T) {
 			inputKey: "usage_usec",
 			inputVal: "100",
 			want: &CPUStats{
-				Total: pointer.Ptr(uint64(100000)),
+				Total: new(uint64(100000)),
 			},
 			wantErr: nil,
 		},
@@ -166,7 +164,7 @@ func TestParseV2CPUMax(t *testing.T) {
 			inputKey: "max",
 			inputVal: "100",
 			want: &CPUStats{
-				SchedulerPeriod: pointer.Ptr(uint64(100000)),
+				SchedulerPeriod: new(uint64(100000)),
 			},
 			wantErr: nil,
 		},
@@ -182,7 +180,7 @@ func TestParseV2CPUMax(t *testing.T) {
 			inputKey: "foo",
 			inputVal: "1000",
 			want: &CPUStats{
-				SchedulerPeriod: pointer.Ptr(uint64(1000000)),
+				SchedulerPeriod: new(uint64(1000000)),
 			},
 			wantErr: strconv.ErrSyntax,
 		},

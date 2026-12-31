@@ -26,7 +26,7 @@ var (
 
 func parseDenyList(raw string) map[string]struct{} {
 	denylist := map[string]struct{}{}
-	for _, p := range strings.Split(raw, ",") {
+	for p := range strings.SplitSeq(raw, ",") {
 		if trimmed := strings.TrimSpace(p); trimmed != "" {
 			denylist[trimmed] = struct{}{}
 		}

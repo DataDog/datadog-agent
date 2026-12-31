@@ -9,12 +9,8 @@
 package storage
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"strings"
-
-	"github.com/DataDog/datadog-go/v5/statsd"
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
@@ -35,39 +31,6 @@ func NewActivityDumpRemoteStorageForwarder(handler backend.ActivityDumpHandler) 
 	return &ActivityDumpRemoteStorageForwarder{
 		activityDumpHandler: handler,
 	}, nil
-}
-
-// GetStorageType returns the storage type of the ActivityDumpRemoteStorage
-func (storage *ActivityDumpRemoteStorageForwarder) GetStorageType() config.StorageType {
-	return config.RemoteStorage
-}
-
-// Persist saves the provided buffer to the persistent storage
-func (storage *ActivityDumpRemoteStorageForwarder) Persist(request config.StorageRequest, p *profile.Profile, raw *bytes.Buffer) error {
-	selector := p.GetWorkloadSelector()
-	if selector == nil {
-		return ErrUnresolvedWorkloadSelector
-	}
-	tags := strings.Join(p.GetDumpTags(), ",")
-
-	p.Lock()
-	// set activity dump size for current encoding
-	p.Metadata.Size = uint64(raw.Len())
-	p.Header.DDTags = tags
-	// marshal event metadata
-	headerData, err := json.Marshal(p.Header)
-	p.Unlock()
-	if err != nil {
-		return errors.New("couldn't marshall event metadata")
-	}
-
-	if storage.activityDumpHandler == nil {
-		return nil
-	}
-
-	err = storage.activityDumpHandler.HandleActivityDump(selector.Image, selector.Tag, headerData, raw.Bytes())
-	seclog.Infof("[%s] file for activity dump [%s] was forwarded to the activity dump handler", request.Format, selector)
-	return err
 }
 
 // HasHandler reports whether the forwarder has an activity dump handler to forward the dumps to
@@ -97,6 +60,3 @@ func (storage *ActivityDumpRemoteStorageForwarder) PersistImageTag(request confi
 	seclog.Infof("[%s] file for activity dump [%s] of image tag %s was forwarded to the activity dump handler", request.Format, selector, dump.ImageTag)
 	return nil
 }
-
-// SendTelemetry sends telemetry for the current storage
-func (storage *ActivityDumpRemoteStorageForwarder) SendTelemetry(_ statsd.ClientInterface) {}

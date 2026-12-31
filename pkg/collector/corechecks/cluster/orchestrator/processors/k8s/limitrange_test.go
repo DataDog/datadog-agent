@@ -34,10 +34,8 @@ import (
 func TestLimitRangeHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.LimitRange{}
 	resource := &corev1.LimitRange{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-limitrange",
-			Namespace: "test-ns",
-		},
+		Name:      "test-limitrange",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("", "limitranges")
@@ -72,18 +70,16 @@ func TestLimitRangeProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sLimitRange,
-			Kind:             "LimitRange",
-			APIVersion:       "v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sLimitRange,
+		Kind:             "LimitRange",
+		APIVersion:       "v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process limit ranges
@@ -144,18 +140,16 @@ func createTestLimitRange(name, namespace string) *corev1.LimitRange {
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 
 	return &corev1.LimitRange{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              name,
-			Namespace:         namespace,
-			UID:               types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
-			ResourceVersion:   "1211",
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
+		Name:              name,
+		Namespace:         namespace,
+		UID:               types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
+		ResourceVersion:   "1211",
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
 		Spec: corev1.LimitRangeSpec{
 			Limits: []corev1.LimitRangeItem{

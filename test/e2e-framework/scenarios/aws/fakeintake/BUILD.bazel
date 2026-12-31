@@ -33,7 +33,10 @@ go_library(
 
 dd_agent_go_test(
     name = "fakeintake_test",
-    srcs = ["host_test.go"],
+    srcs = [
+        "fakeintake_test.go",
+        "host_test.go",
+    ],
     embed = [":fakeintake"],
     deps = [
         "@com_github_stretchr_testify//assert",

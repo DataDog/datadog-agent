@@ -98,9 +98,9 @@ func TestHasPeerInOtherNetNS(t *testing.T) {
 func TestBPFFilters(t *testing.T) {
 	chain := uint32(3)
 	filters := []netlink.Filter{
-		&netlink.U32{FilterAttrs: netlink.FilterAttrs{Priority: 1}},
-		&netlink.BpfFilter{FilterAttrs: netlink.FilterAttrs{Priority: 1}, Name: "cil_from_netdev-eth0", Id: 7, DirectAction: true},
-		&netlink.BpfFilter{FilterAttrs: netlink.FilterAttrs{Priority: 2, Chain: &chain}, Name: "other", Id: 8},
+		&netlink.U32{Priority: 1},
+		&netlink.BpfFilter{Priority: 1, Name: "cil_from_netdev-eth0", Id: 7, DirectAction: true},
+		&netlink.BpfFilter{Priority: 2, Chain: &chain, Name: "other", Id: 8},
 	}
 
 	assert.Equal(t, []tc.Filter{

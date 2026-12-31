@@ -65,9 +65,9 @@ func TestSlowClusterIdentityDoesNotBlockReporters(t *testing.T) {
 		store := deps.Store
 		// This agent's pod, owned by a DaemonSet, so the deployment ID resolves at once: only the cluster ID is slow.
 		deps.WMeta.Set(&workloadmeta.KubernetesPod{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "self-pod-uid"},
-			EntityMeta: workloadmeta.EntityMeta{Name: "dd-agent-abc12", Namespace: namespace.GetMyNamespace()},
-			Owners:     []workloadmeta.KubernetesPodOwner{{Kind: "DaemonSet", Name: "datadog-agent", ID: "daemonset-uid-123"}},
+			Kind: workloadmeta.KindKubernetesPod, ID: "self-pod-uid",
+			Name: "dd-agent-abc12", Namespace: namespace.GetMyNamespace(),
+			Owners: []workloadmeta.KubernetesPodOwner{{Kind: "DaemonSet", Name: "datadog-agent", ID: "daemonset-uid-123"}},
 		})
 
 		// Report for longer than the lookup, so reports keep coming while it is stuck.

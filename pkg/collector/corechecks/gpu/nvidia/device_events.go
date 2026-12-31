@@ -128,17 +128,17 @@ func (c *deviceEventsCollector) Collect() ([]Sample, error) {
 		}
 
 		samples = append(samples, &Metric{
-			baseSample: baseSample{priority: Medium, tags: tags},
-			Name:       xidErrorsCountMetricName,
-			Value:      float64(intervalCounts[xidCode]),
-			Type:       metrics.CountType,
+			priority: Medium, tags: tags,
+			Name:  xidErrorsCountMetricName,
+			Value: float64(intervalCounts[xidCode]),
+			Type:  metrics.CountType,
 		})
 
 		samples = append(samples, &Metric{
-			baseSample: baseSample{priority: Medium, tags: tags},
-			Name:       xidErrorsTotalMetricName,
-			Value:      float64(accumulatedCount),
-			Type:       metrics.GaugeType,
+			priority: Medium, tags: tags,
+			Name:  xidErrorsTotalMetricName,
+			Value: float64(accumulatedCount),
+			Type:  metrics.GaugeType,
 		})
 	}
 

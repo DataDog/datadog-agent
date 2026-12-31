@@ -21,7 +21,6 @@ go_library(
             "//pkg/metrics",
             "//pkg/util/cgroups",
             "//pkg/util/log",
-            "//pkg/util/pointer",
             "//pkg/util/system",
             "@com_github_shirou_gopsutil_v4//common",
             "@com_github_shirou_gopsutil_v4//cpu",
@@ -48,7 +47,6 @@ go_library(
             "//pkg/metrics",
             "//pkg/util/cgroups",
             "//pkg/util/log",
-            "//pkg/util/pointer",
             "//pkg/util/system",
             "@com_github_shirou_gopsutil_v4//common",
             "@com_github_shirou_gopsutil_v4//cpu",
@@ -89,7 +87,6 @@ dd_agent_go_test(
         "@rules_go//go/platform:android": [
             "//pkg/metrics",
             "//pkg/util/cgroups",
-            "//pkg/util/pointer",
             "@com_github_shirou_gopsutil_v4//cpu",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//mock",
@@ -98,7 +95,6 @@ dd_agent_go_test(
         "@rules_go//go/platform:linux": [
             "//pkg/metrics",
             "//pkg/util/cgroups",
-            "//pkg/util/pointer",
             "@com_github_shirou_gopsutil_v4//cpu",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//mock",

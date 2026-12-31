@@ -206,35 +206,28 @@ func (at *ActivityTree) isBaseMountNamespace(cgroupInode uint64, nsID uint32) bo
 	return at.baseMountNSByCgroup[cgroupInode] == nsID
 }
 
-func (at *ActivityTree) InsertMount(cgroupInode uint64, nsID uint32, mountPoint, mountRoot, filesystem string, mountFlags uint32, imageTagID uint64, generationType NodeGenerationType, timestamp time.Time, dryRun bool) bool {
-	inserted, _ := at.insertMount(cgroupInode, nsID, mountPoint, mountRoot, filesystem, mountFlags, imageTagID, generationType, timestamp, dryRun)
+func (at *ActivityTree) InsertMount(cgroupInode uint64, nsID uint32, mountPoint, mountRoot, filesystem string, mountFlags uint32, imageTagID uint64, generationType NodeGenerationType, timestamp time.Time) bool {
+	inserted, _ := at.insertMount(cgroupInode, nsID, mountPoint, mountRoot, filesystem, mountFlags, imageTagID, generationType, timestamp)
 	return inserted
 }
 
 // insertMount inserts or refreshes one mount and returns the node it found or created.
-// A dry run that would insert a new mount returns a nil node.
-func (at *ActivityTree) insertMount(cgroupInode uint64, nsID uint32, mountPoint, mountRoot, filesystem string, mountFlags uint32, imageTagID uint64, generationType NodeGenerationType, timestamp time.Time, dryRun bool) (bool, *MountNode) {
+func (at *ActivityTree) insertMount(cgroupInode uint64, nsID uint32, mountPoint, mountRoot, filesystem string, mountFlags uint32, imageTagID uint64, generationType NodeGenerationType, timestamp time.Time) (bool, *MountNode) {
 	isBase := at.isBaseMountNamespace(cgroupInode, nsID)
 
 	key := mountNodeKey{mountPoint: mountPoint, filesystem: filesystem, mountFlags: mountFlags, inBaseNamespace: isBase}
 	if mn, ok := at.mountIndex[key]; ok {
-		if !dryRun {
-			before := mn.size()
-			mn.MountRoot = mountRoot
-			if isBase && nsID != 0 {
-				mn.addBaseNamespaceID(nsID)
-			}
-			if _, added := mn.AppendImageTagID(imageTagID, timestamp); added {
-				at.Stats.markTagAdded()
-				at.Stats.recordImageTagAdded(&mn.NodeBase, added)
-			}
-			at.Stats.SizeBytes += mn.size() - before
+		before := mn.size()
+		mn.MountRoot = mountRoot
+		if isBase && nsID != 0 {
+			mn.addBaseNamespaceID(nsID)
 		}
+		if _, added := mn.AppendImageTagID(imageTagID, timestamp); added {
+			at.Stats.markTagAdded()
+			at.Stats.recordImageTagAdded(&mn.NodeBase, added)
+		}
+		at.Stats.SizeBytes += mn.size() - before
 		return false, mn
-	}
-
-	if dryRun {
-		return true, nil
 	}
 
 	node := NewMountNode(mountPoint, mountRoot, filesystem, mountFlags, generationType, imageTagID, timestamp)
@@ -249,10 +242,10 @@ func (at *ActivityTree) insertMount(cgroupInode uint64, nsID uint32, mountPoint,
 
 // insertMountEvent inserts a mount event and returns the mount node it found or created.
 // The mount point is resolved once, here.
-func (at *ActivityTree) insertMountEvent(event *model.Event, imageTagID uint64, generationType NodeGenerationType, res *resolvers.EBPFResolvers, dryRun bool) (bool, *NodeBase) {
+func (at *ActivityTree) insertMountEvent(event *model.Event, imageTagID uint64, generationType NodeGenerationType, res *resolvers.EBPFResolvers) (bool, *NodeBase) {
 	m := &event.Mount.Mount
 	cgroupInode, mountPoint := mountEventLocation(event, res)
-	inserted, mn := at.insertMount(cgroupInode, m.NamespaceInode, mountPoint, m.RootStr, m.FSType, m.MountFlags, imageTagID, generationType, event.ResolveEventTime(), dryRun)
+	inserted, mn := at.insertMount(cgroupInode, m.NamespaceInode, mountPoint, m.RootStr, m.FSType, m.MountFlags, imageTagID, generationType, event.ResolveEventTime())
 	if mn == nil {
 		return inserted, nil
 	}
