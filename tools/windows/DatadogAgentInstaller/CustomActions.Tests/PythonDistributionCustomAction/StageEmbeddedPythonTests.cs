@@ -166,6 +166,23 @@ namespace CustomActions.Tests.PythonDistributionCustomAction
         }
 
         [Fact]
+        public void Stage_WhenEmbedded3Missing_OverwritesStaleRollbackRecord()
+        {
+            // Transaction A stages embedded3 and commits, but its staged folder is left behind.
+            var embedded3 = CreateEmbeddedDir("embedded3", "marker.txt", "old");
+            CreateSut().StageEmbeddedPython(TimeSpan.FromSeconds(2)).Should().Be(ActionResult.Success);
+            Directory.Exists(embedded3).Should().BeFalse();
+
+            // Transaction B finds no embedded3 to stage, then rolls back.
+            CreateSut().StageEmbeddedPython(TimeSpan.FromSeconds(2)).Should().Be(ActionResult.Success);
+            File.ReadAllText(Path.Combine(_rollbackRoot, "stageEmbeddedPython.json")).Should().NotContain("DirectoryMoveRollbackData");
+            CreateSut().StageEmbeddedPythonRollback().Should().Be(ActionResult.Success);
+
+            // B's rollback must not resurrect A's staged copy.
+            Directory.Exists(embedded3).Should().BeFalse();
+        }
+
+        [Fact]
         public void Stage_PersistsRollbackRecordBeforeMoving()
         {
             CreateEmbeddedDir("embedded3");
@@ -237,14 +254,10 @@ namespace CustomActions.Tests.PythonDistributionCustomAction
             File.ReadAllText(Path.Combine(embedded3, "marker.txt")).Should().Be("original");
             File.Exists(Path.Combine(embedded3, "partial.txt")).Should().BeFalse();
 
-            // The partial copy is left in a staging folder for the next commit sweep.
-            var wrappers = Directory.GetDirectories(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}*");
-            wrappers.Should().ContainSingle();
-            Directory.GetFiles(wrappers.Single(), "partial.txt", SearchOption.AllDirectories).Should().ContainSingle();
-
-            Datadog.CustomActions.PythonDistributionCustomAction.DeleteStagedEmbeddedPython(_session.Object);
+            // Once the lock is released, the partial copy is moved aside and deleted during rollback,
+            // and the now-empty staging folder is removed.
             Directory.GetDirectories(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}*").Should().BeEmpty();
-            Directory.Exists(embedded3).Should().BeTrue();
+            _logs.Should().Contain(l => l.Contains("Deleting partial directory"));
         }
 
         [Fact]

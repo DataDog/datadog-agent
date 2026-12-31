@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Datadog.CustomActions.Interfaces;
+using Datadog.CustomActions.Native;
 
 namespace Datadog.CustomActions.Rollback
 {
@@ -40,12 +41,15 @@ namespace Datadog.CustomActions.Rollback
                 return;
             }
             var stagingWrapper = Path.GetDirectoryName(StagingPath);
+            string aside = null;
             if (Directory.Exists(OriginalPath))
             {
                 // A partial replacement (e.g. from a failed repair) occupies the name. Rename it into the
-                // staging wrapper rather than deleting it: a rename is all-or-nothing and can be retried
-                // like the restore itself. The commit sweep of a later transaction deletes it.
-                var aside = Path.Combine(stagingWrapper ?? Path.GetDirectoryName(OriginalPath),
+                // staging wrapper rather than deleting it in place: a rename is all-or-nothing and can be
+                // retried like the restore itself, whereas a recursive delete can stop midway on a locked
+                // file. It is deleted best-effort after the restore below; if that fails, the commit sweep
+                // of a later transaction deletes it.
+                aside = Path.Combine(stagingWrapper ?? Path.GetDirectoryName(OriginalPath),
                     $"{Path.GetFileName(OriginalPath)}.partial-{Guid.NewGuid():N}");
                 session.Log($"Target directory \"{OriginalPath}\" already exists, moving it to \"{aside}\" before restore.");
                 if (!PythonDistributionCustomAction.MoveDirectoryWithRetry(
@@ -66,6 +70,19 @@ namespace Datadog.CustomActions.Rollback
                     session, StagingPath, OriginalPath, Path.GetFileName(OriginalPath), RestoreRetryTimeout))
             {
                 throw new IOException($"Could not restore \"{StagingPath}\" to \"{OriginalPath}\": directory still in use after {RestoreRetryTimeout.TotalSeconds:F0}s");
+            }
+
+            if (aside != null)
+            {
+                try
+                {
+                    session.Log($"Deleting partial directory \"{aside}\"");
+                    LongPathDirectory.DeleteRecursive(aside);
+                }
+                catch (Exception e)
+                {
+                    session.Log($"Could not delete partial directory \"{aside}\", leaving it for a later commit sweep: {e.Message}");
+                }
             }
 
             // Clean up the staging wrapper folder (e.g. .dd-remove-<guid>) if it is now empty.

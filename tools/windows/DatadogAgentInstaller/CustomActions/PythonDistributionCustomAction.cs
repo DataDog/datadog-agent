@@ -463,6 +463,19 @@ namespace Datadog.CustomActions
         /// </summary>
         internal ActionResult StageEmbeddedPython(TimeSpan retryTimeout)
         {
+            // Always overwrite the rollback record (empty) before anything else, including the early
+            // returns below. The store outlives the transaction, so without this a rollback of a run that
+            // staged nothing would replay a previous transaction's record.
+            try
+            {
+                _rollbackDataStore.Store();
+            }
+            catch (Exception e)
+            {
+                _session.Log($"Error resetting embedded Python rollback data: {e}");
+                return ActionResult.Failure;
+            }
+
             var projectLocation = _session.Property("PROJECTLOCATION");
             if (string.IsNullOrEmpty(projectLocation) || !Directory.Exists(projectLocation))
             {
