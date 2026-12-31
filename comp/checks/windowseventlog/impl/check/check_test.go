@@ -19,7 +19,6 @@ import (
 	agentConfigmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	agentEvent "github.com/DataDog/datadog-agent/pkg/metrics/event"
 	"github.com/DataDog/datadog-agent/pkg/persistentcache"
-	"github.com/DataDog/datadog-agent/pkg/util/testutil/flake"
 	evtapi "github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/api"
 	"github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/publishermetadatacache"
 	evtreporter "github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/reporter"
@@ -453,9 +452,6 @@ filters:
 
 // Test that the check can detect and recover from a broken subscription
 func (s *GetEventsTestSuite) TestRecoverFromBrokenSubscription() {
-	// TODO: https://datadoghq.atlassian.net/browse/WINA-480
-	flake.Mark(s.T())
-
 	// Put events in the log
 	err := s.ti.GenerateEvents(s.eventSource, s.numEvents)
 	require.NoError(s.T(), err)

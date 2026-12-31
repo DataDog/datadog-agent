@@ -136,7 +136,6 @@ dd_agent_go_test(
             "//pkg/metrics/event",
             "//pkg/persistentcache",
             "//pkg/util/option",
-            "//pkg/util/testutil/flake",
             "//pkg/util/winutil/eventlog/api",
             "//pkg/util/winutil/eventlog/publishermetadatacache",
             "//pkg/util/winutil/eventlog/reporter",

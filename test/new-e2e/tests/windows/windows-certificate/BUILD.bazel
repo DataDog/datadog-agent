@@ -5,7 +5,6 @@ dd_agent_go_test(
     srcs = ["windows_certificate_remote_test.go"],
     tags = ["manual"],
     deps = [
-        "//pkg/util/testutil/flake",
         "//test/e2e-framework/components/os",
         "//test/e2e-framework/components/windows/defender",
         "//test/e2e-framework/resources/aws",
