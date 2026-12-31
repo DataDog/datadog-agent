@@ -154,6 +154,9 @@ func (r *Runner) hdocReader(ctx context.Context, rd *syntax.Redirect) (*os.File,
 	var buf bytes.Buffer
 	var cur []syntax.WordPart
 	var hdocErr error
+	// Track whether a preceding line has been flushed so leading empty lines
+	// (which leave buf empty) still receive their '\n' separator.
+	var hasLine bool
 	flushLine := func() {
 		if hdocErr != nil {
 			return
@@ -165,7 +168,7 @@ func (r *Runner) hdocReader(ctx context.Context, rd *syntax.Redirect) (*os.File,
 			return
 		}
 		newLen := buf.Len() + len(expanded)
-		if buf.Len() > 0 {
+		if hasLine {
 			newLen++ // account for the '\n' separator
 		}
 		if newLen > MaxHeredocBytes {
@@ -173,9 +176,10 @@ func (r *Runner) hdocReader(ctx context.Context, rd *syntax.Redirect) (*os.File,
 				"heredoc: content exceeds maximum size (%d bytes)", MaxHeredocBytes)}
 			return
 		}
-		if buf.Len() > 0 {
+		if hasLine {
 			buf.WriteByte('\n')
 		}
+		hasLine = true
 		buf.WriteString(expanded)
 	}
 	for _, wp := range rd.Hdoc.Parts {

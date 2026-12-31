@@ -1,0 +1,7 @@
+description: Heredoc-dash preserves leading empty and tab-only lines when body has no non-empty content.
+input:
+  script: "cat <<-EOF\n\n\t\n\t\t\n\tEOF\n"
+expect:
+  stdout: "\n\n\n"
+  stderr: ""
+  exit_code: 0
