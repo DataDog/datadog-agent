@@ -81,11 +81,6 @@ func bindSize(bn *BindNode) int64 {
 	return s
 }
 
-// Matches returns true if BindNodes matches
-func (bn *BindNode) Matches(toMatch *BindNode) bool {
-	return bn.Port == toMatch.Port && bn.IP == toMatch.IP && bn.Protocol == toMatch.Protocol
-}
-
 // connectSize approximates the heap footprint of a single ConnectNode.
 func connectSize(cn *ConnectNode) int64 {
 	if cn == nil {
@@ -96,16 +91,6 @@ func connectSize(cn *ConnectNode) int64 {
 	s += int64(len(cn.IP))
 	s += sliceBackingBytes(cap(cn.MatchedRules), unsafe.Sizeof((*model.MatchedRule)(nil)))
 	return s
-}
-
-// Matches returns true if ConnectNodes matches
-func (cn *ConnectNode) Matches(toMatch *ConnectNode) bool {
-	return cn.Port == toMatch.Port && cn.IP == toMatch.IP && cn.Protocol == toMatch.Protocol
-}
-
-// Matches returns true if SocketNodes matches
-func (sn *SocketNode) Matches(toMatch *SocketNode) bool {
-	return sn.Family == toMatch.Family
 }
 
 // evictImageTag removes the imageTag from each owned bind and connect node, dropping the ones that have no remaining

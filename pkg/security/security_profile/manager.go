@@ -1010,24 +1010,21 @@ func (m *Manager) snapshotProfiles() []*profile.Profile {
 
 // persistAllProfiles encodes and persists all profiles to configured storage backends
 func (m *Manager) persistAllProfiles() {
-	profiles := m.snapshotProfiles()
-
-	m.persistLock.Lock()
-	defer m.persistLock.Unlock()
-
-	for _, p := range profiles {
-		_ = m.persistProfile(p)
-	}
+	m.persistProfiles(false)
 }
 
 func (m *Manager) persistAllProfilesLocal() {
+	m.persistProfiles(true)
+}
+
+func (m *Manager) persistProfiles(localOnly bool) {
 	profiles := m.snapshotProfiles()
 
 	m.persistLock.Lock()
 	defer m.persistLock.Unlock()
 
 	for _, p := range profiles {
-		_ = m.persistProfileWithOptions(p, true, false)
+		_ = m.persistProfileWithOptions(p, localOnly)
 	}
 }
 
@@ -1046,10 +1043,10 @@ func (m *Manager) capabilitiesMonitored() bool {
 
 // persistProfile encodes and persists a single profile to all configured storage backends
 func (m *Manager) persistProfile(p *profile.Profile) error {
-	return m.persistProfileWithOptions(p, false, true)
+	return m.persistProfileWithOptions(p, false)
 }
 
-func (m *Manager) persistProfileWithOptions(p *profile.Profile, localOnly bool, markSent bool) error {
+func (m *Manager) persistProfileWithOptions(p *profile.Profile, localOnly bool) error {
 	enabled := p.IsEnabled()
 
 	capabilitiesMonitored := m.capabilitiesMonitored()
@@ -1083,9 +1080,7 @@ func (m *Manager) persistProfileWithOptions(p *profile.Profile, localOnly bool, 
 
 			// The backend receives one activity dump per profile: one per image tag of the security profile
 			if request.Type == config.RemoteStorage {
-				// the periodic persistence only sends the versions edited since their last periodic dump, an
-				// on-demand flush sends them all
-				sentImageTags, err := m.persistImageTagsToRemoteStorage(p, request, markSent)
+				sentImageTags, err := m.persistImageTagsToRemoteStorage(p, request)
 				if errors.Is(err, storage.ErrNoActivityDumpHandler) {
 					// nothing to forward the dumps to: the backend isn't configured
 					continue
@@ -1124,24 +1119,23 @@ func (m *Manager) persistProfileWithOptions(p *profile.Profile, localOnly bool, 
 		sentVersions = remoteSentVersions
 	}
 	persisted := len(remoteSentVersions) > 0 || (!remoteConfigured && localPersisted)
-	if markSent && enabled && persisted {
+	if !localOnly && enabled && persisted {
 		p.MarkVersionsSent(sentVersions)
 	}
 	return errs
 }
 
 // persistImageTagsToRemoteStorage splits the security profile into one activity dump per image tag, and forwards
-// each of them with the header of its image tag. An image tag that no node was seen for yet isn't sent. A periodic
-// persistence doesn't send an image tag whose nodes didn't change since its last periodic dump reached the backend;
-// an on-demand flush sends every image tag, and doesn't count as their last dump. The security profile itself isn't
-// changed. Returns the image tags whose dump was sent.
-func (m *Manager) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest, periodic bool) ([]profile.VersionRef, error) {
+// each of them with the header of its image tag. An image tag that no node was seen for yet isn't sent, and an
+// image tag whose nodes didn't change since its last dump reached the backend isn't sent again. The security
+// profile itself isn't changed. Returns the image tags whose dump was sent.
+func (m *Manager) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest) ([]profile.VersionRef, error) {
 	// without a handler, the backend isn't configured: say so before encoding the dumps, even when there is none to send
 	if !m.remoteStorage.HasHandler() {
 		return nil, storage.ErrNoActivityDumpHandler
 	}
 
-	dumps, errs := p.EncodeImageTagDumps(request.Format, periodic)
+	dumps, errs := p.EncodeImageTagDumps(request.Format, true)
 	if errs != nil {
 		seclog.Errorf("couldn't encode the image tags of profile [%s] to %s format: %v", p.GetSelectorStr(), request.Format, errs)
 	}
@@ -1159,9 +1153,7 @@ func (m *Manager) persistImageTagsToRemoteStorage(p *profile.Profile, request co
 		}
 		m.sendPersistenceMetrics(request, dump.Data.Len())
 		m.sendWorkloadProfileDumpSent(p.GetWorkloadSelector().Image, dump.ImageTag, shortImage, request.Format)
-		if periodic {
-			p.MarkImageTagDumpSent(dump)
-		}
+		p.MarkImageTagDumpSent(dump)
 		sent = append(sent, dump.Version)
 	}
 	return sent, errs
@@ -1723,7 +1715,7 @@ func (m *Manager) onEventTagsResolved(event *model.Event) {
 	insertedImageTag, hasImageTag := eventImageTag(event)
 	profile, inserted, newForImageTag, activityNodes := m.insertEvent(event, insertedImageTag, hasImageTag)
 	now := event.ResolveEventTime()
-	if profile == nil || !m.shouldSendAnomalyDetection(profile, insertedImageTag, now) {
+	if profile == nil || !m.config.RuntimeSecurity.AnomalyDetectionEnabled || !m.shouldSendAnomalyDetection(profile, insertedImageTag, now) {
 		return
 	}
 	// A new activity is always eligible, a known one once the cooldown of its node has expired for the image tag
@@ -1735,10 +1727,6 @@ func (m *Manager) onEventTagsResolved(event *model.Event) {
 		newActivity = newForImageTag
 	}
 	if !newActivity && !m.HasCooldownExpired(profile, insertedImageTag, activityNodes, now) {
-		return
-	}
-
-	if !m.config.RuntimeSecurity.AnomalyDetectionEnabled {
 		return
 	}
 
@@ -1962,7 +1950,7 @@ func (m *Manager) SendStats() error {
 	}
 
 	// the profiles deleted from the disk; the profiles stored are the series of the disk profile size
-	m.localStorage.SendDeletedTelemetry(m.statsdClient, metrics.MetricSecurityProfileLocalStorageProfilesDeleted)
+	m.localStorage.SendDeletedTelemetry(m.statsdClient)
 
 	for selector, size := range m.localStorage.SizesBySelector() {
 		// Skip entries with an unresolved selector: the on-disk file is tracked for cleanup
@@ -2201,16 +2189,6 @@ func (m *Manager) isWorkloadActive(workloadID containerutils.WorkloadID) bool {
 	return m.getCacheEntryForWorkload(workloadID) != nil
 }
 
-func workloadIDFromCacheEntry(cacheEntry *cgroupModel.CacheEntry) containerutils.WorkloadID {
-	if id := cacheEntry.GetContainerID(); id != "" {
-		return id
-	}
-	if id := cacheEntry.GetCGroupID(); id != "" {
-		return id
-	}
-	return nil
-}
-
 // trackWorkloadInstance ensures cacheEntry is tracked in prof.Instances.
 // For an already-tracked instance, it checks under InstancesLock + w.RLock() without
 // allocating or taking prof.Lock(); if its selector tag or instance tags changed, it
@@ -2220,7 +2198,7 @@ func (m *Manager) trackWorkloadInstance(prof *profile.Profile, cacheEntry *cgrou
 		return false, false
 	}
 
-	workloadID := workloadIDFromCacheEntry(cacheEntry)
+	workloadID := profile.WorkloadIDFromCacheEntry(cacheEntry)
 
 	prof.InstancesLock.Lock()
 	for _, w := range prof.Instances {
@@ -2363,12 +2341,8 @@ func (m *Manager) replaceContainerWorkloadCGroup(prof *profile.Profile, deleted,
 // unlinkWorkloadFromProfile removes a workload from a profile's Instances
 // Returns (removed, remainingInstances) - whether the workload was found and removed, and the remaining instance count
 func (m *Manager) unlinkWorkloadFromProfile(prof *profile.Profile, cgce *cgroupModel.CacheEntry) (bool, int) {
-	var workloadID containerutils.WorkloadID
-	if !cgce.IsContainerContextNull() {
-		workloadID = cgce.GetContainerID()
-	} else if cgce.IsCGroupContextResolved() {
-		workloadID = cgce.GetCGroupID()
-	} else {
+	workloadID := profile.WorkloadIDFromCacheEntry(cgce)
+	if workloadID == nil {
 		prof.InstancesLock.Lock()
 		remaining := len(prof.Instances)
 		prof.InstancesLock.Unlock()
@@ -2390,7 +2364,7 @@ func (m *Manager) getOrCreateProfileForEvent(selector cgroupModel.WorkloadSelect
 	}
 	// Update existing instance tags outside m.profilesLock so tag merges don't block other profiles.
 	if needsTagUpdate && cacheEntry != nil {
-		secprof.UpdateInstanceTags(workloadIDFromCacheEntry(cacheEntry), instanceSelector, rawTags)
+		secprof.UpdateInstanceTags(profile.WorkloadIDFromCacheEntry(cacheEntry), instanceSelector, rawTags)
 	}
 	// Emitted outside profilesLock: ShortImage, IsEnabled and GetVersions take the per-profile lock. A profile created
 	// empty has no workload profile yet: its first one is counted when the version of the event is created.
@@ -2436,7 +2410,7 @@ func hasWorkloadInstance(prof *profile.Profile, cacheEntry *cgroupModel.CacheEnt
 	prof.InstancesLock.Lock()
 	defer prof.InstancesLock.Unlock()
 
-	workloadID := workloadIDFromCacheEntry(cacheEntry)
+	workloadID := profile.WorkloadIDFromCacheEntry(cacheEntry)
 	for _, w := range prof.Instances {
 		if w.GetWorkloadID() == workloadID {
 			return true
@@ -2542,6 +2516,7 @@ func (m *Manager) newProfile(selector cgroupModel.WorkloadSelector) *profile.Pro
 	return profile.New(
 		profile.WithPathsReducer(m.pathsReducer),
 		profile.WithDifferentiateArgs(m.config.RuntimeSecurity.SecurityProfileCgroupDifferentiateArgs),
+		profile.WithDNSMatchMaxDepth(m.config.RuntimeSecurity.SecurityProfileDNSMatchMaxDepth),
 		profile.WithEventTypes(m.config.RuntimeSecurity.SecurityProfileEventTypes),
 		profile.WithWorkloadSelector(selector),
 		profile.WithPathPatterns(m.pathPatternConfig()),

@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DataDog/datadog-agent/pkg/security/resolvers/process"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
@@ -77,23 +76,23 @@ func (at *ActivityTree) getGraphTitle(name string, selector string) string {
 }
 
 // PrepareGraphData returns a graph from the activity tree
-func (at *ActivityTree) PrepareGraphData(name string, selector string, resolver *process.EBPFResolver) utils.Graph {
+func (at *ActivityTree) PrepareGraphData(name string, selector string) utils.Graph {
 	data := utils.Graph{
 		Title: at.getGraphTitle(name, selector),
 		Nodes: make(map[utils.GraphID]*utils.Node),
 	}
 
 	for _, p := range at.ProcessNodes {
-		at.prepareProcessNode(p, &data, resolver)
+		at.prepareProcessNode(p, &data)
 	}
 	if at.UnattributedActivity != nil {
-		at.prepareProcessNode(at.UnattributedActivity, &data, resolver)
+		at.prepareProcessNode(at.UnattributedActivity, &data)
 	}
 
 	return data
 }
 
-func (at *ActivityTree) prepareProcessNode(p *ProcessNode, data *utils.Graph, resolver *process.EBPFResolver) utils.GraphID {
+func (at *ActivityTree) prepareProcessNode(p *ProcessNode, data *utils.Graph) utils.GraphID {
 	var args string
 	// Args are already scrubbed and resolved when the node is created (see newProcessInfo).
 	argv := p.Process.Argv
@@ -250,7 +249,7 @@ func (at *ActivityTree) prepareProcessNode(p *ProcessNode, data *utils.Graph, re
 	}
 
 	for _, child := range p.Children {
-		childID := at.prepareProcessNode(child, data, resolver)
+		childID := at.prepareProcessNode(child, data)
 		data.Edges = append(data.Edges, &utils.Edge{
 			From:  panGraphID,
 			To:    childID,

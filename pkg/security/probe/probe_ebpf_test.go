@@ -933,6 +933,7 @@ func newSecurityProfileDispatchTestProbe(t *testing.T, containerID containerutil
 			SecurityProfileEventTypes:                     []model.EventType{model.ExecEventType, model.FileOpenEventType},
 			SecurityProfileMaxDumpSize:                    func() int { return 1 << 20 },
 			SecurityProfileProfileReportingDelayTimeBased: true,
+			SecurityProfileDNSMatchMaxDepth:               3,
 			SecurityProfileCleanupDelay:                   time.Minute,
 			SecurityProfileLocalStorageDirectory:          t.TempDir(),
 			SecurityProfileLocalStorageMaxDumpsCount:      10,

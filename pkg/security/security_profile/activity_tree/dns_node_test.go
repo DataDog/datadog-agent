@@ -56,7 +56,7 @@ func dnsTestRoot(t *testing.T) (*ActivityTree, *ProcessNode, uint64) {
 }
 
 func (pn *ProcessNode) insertDNSForTest(evt *model.Event, tree *ActivityTree, tagID uint64) bool {
-	inserted, _ := pn.InsertDNSEvent(evt, tagID, Runtime, tree.Stats)
+	inserted, _ := pn.InsertDNSEvent(evt, tagID, Runtime, tree.Stats, 0)
 	return inserted
 }
 
@@ -413,4 +413,98 @@ func TestDNSRequestNodeBaseRoundTrip(t *testing.T) {
 	lastAnomalySent, sent := decoded.Requests[1].GetLastAnomalySent()
 	require.True(t, sent)
 	assert.Equal(t, time.Unix(400, 0).UnixNano(), lastAnomalySent.UnixNano())
+}
+
+func TestDNSFilterSubdomains(t *testing.T) {
+	assert.Equal(t, "a.b.c.example.com", dnsFilterSubdomains("a.b.c.example.com", 0))
+	assert.Equal(t, "c.example.com", dnsFilterSubdomains("a.b.c.example.com", 3))
+	assert.Equal(t, "c.example.com", dnsFilterSubdomains("c.example.com", 3))
+	assert.Equal(t, "example.com", dnsFilterSubdomains("example.com", 3))
+	assert.Equal(t, "com", dnsFilterSubdomains("com", 3))
+	assert.Equal(t, "", dnsFilterSubdomains("", 3))
+}
+
+func TestInsertDNSEvent_DNSMatchMaxDepth(t *testing.T) {
+	now := time.Now()
+	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	dnsEvent := func(qname string, qtype uint16) *model.Event {
+		return newAddedCountDNSTestEvent([]model.Process{app}, qname, qtype, now)
+	}
+
+	t.Run("suppresses anomaly for matching suffix while storing full domain", func(t *testing.T) {
+		tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
+		tree.DNSMatchMaxDepth = 3
+		dnsAdded := func() uint64 { return tree.Stats.counts[model.DNSEventType].addedCount[Runtime].Load() }
+
+		// First subdomain of c.example.com (A) on v1 is new.
+		inserted, pn, _, err := tree.Insert(dnsEvent("a.b.c.example.com", 1), "v1", Runtime, nil)
+		require.NoError(t, err)
+		assert.True(t, inserted)
+		assert.True(t, tree.NewForImageTag())
+		assert.Equal(t, uint64(1), dnsAdded())
+
+		// Another subdomain sharing the 3-label suffix c.example.com (A) on v1 is stored in full,
+		// counts as an added node, and suppresses the anomaly (both globally and for v1).
+		inserted, _, _, err = tree.Insert(dnsEvent("x.y.c.example.com", 1), "v1", Runtime, nil)
+		require.NoError(t, err)
+		assert.False(t, inserted)
+		assert.False(t, tree.NewForImageTag())
+		assert.Equal(t, uint64(2), dnsAdded())
+		assert.Contains(t, pn.DNSNames, "a.b.c.example.com")
+		assert.Contains(t, pn.DNSNames, "x.y.c.example.com")
+
+		// A different query type (AAAA) for the same suffix is still new.
+		inserted, _, _, err = tree.Insert(dnsEvent("x.y.c.example.com", 28), "v1", Runtime, nil)
+		require.NoError(t, err)
+		assert.True(t, inserted)
+		assert.True(t, tree.NewForImageTag())
+
+		// Another subdomain with the same suffix and query type (AAAA) on v1 is suppressed.
+		inserted, _, _, err = tree.Insert(dnsEvent("a.b.c.example.com", 28), "v1", Runtime, nil)
+		require.NoError(t, err)
+		assert.False(t, inserted)
+		assert.False(t, tree.NewForImageTag())
+
+		// A different 3-label suffix is new.
+		inserted, _, _, err = tree.Insert(dnsEvent("x.y.other.example.com", 1), "v1", Runtime, nil)
+		require.NoError(t, err)
+		assert.True(t, inserted)
+		assert.True(t, tree.NewForImageTag())
+
+		// A new image tag v2 seeing a subdomain of c.example.com (A): suppressed globally
+		// (inserted == false), but new for v2 (NewForImageTag == true).
+		inserted, _, _, err = tree.Insert(dnsEvent("z.w.c.example.com", 1), "v2", Runtime, nil)
+		require.NoError(t, err)
+		assert.False(t, inserted)
+		assert.True(t, tree.NewForImageTag())
+		assert.Contains(t, pn.DNSNames, "z.w.c.example.com")
+
+		// Once v2 has seen c.example.com (A), another subdomain on v2 is suppressed for v2 too.
+		inserted, _, _, err = tree.Insert(dnsEvent("q.r.c.example.com", 1), "v2", Runtime, nil)
+		require.NoError(t, err)
+		assert.False(t, inserted)
+		assert.False(t, tree.NewForImageTag())
+		assert.Contains(t, pn.DNSNames, "q.r.c.example.com")
+
+		// Seeing the original v1 domain on v2 is also suppressed for v2 since v2 already has the suffix.
+		inserted, _, _, err = tree.Insert(dnsEvent("a.b.c.example.com", 1), "v2", Runtime, nil)
+		require.NoError(t, err)
+		assert.False(t, inserted)
+		assert.False(t, tree.NewForImageTag())
+	})
+
+	t.Run("zero depth disables suffix suppression", func(t *testing.T) {
+		tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
+		tree.DNSMatchMaxDepth = 0
+
+		inserted, _, _, err := tree.Insert(dnsEvent("a.b.c.example.com", 1), "v1", Runtime, nil)
+		require.NoError(t, err)
+		assert.True(t, inserted)
+		assert.True(t, tree.NewForImageTag())
+
+		inserted, _, _, err = tree.Insert(dnsEvent("x.y.c.example.com", 1), "v1", Runtime, nil)
+		require.NoError(t, err)
+		assert.True(t, inserted)
+		assert.True(t, tree.NewForImageTag())
+	})
 }

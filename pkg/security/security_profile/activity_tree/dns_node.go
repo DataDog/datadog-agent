@@ -177,6 +177,24 @@ func NewDNSNode(event *model.DNSEvent, evt *model.Event, rules []*model.MatchedR
 	return node
 }
 
+// dnsFilterSubdomains returns the last maxDepth dot-separated labels of name,
+// or name unchanged when maxDepth <= 0 or name has at most maxDepth labels.
+func dnsFilterSubdomains(name string, maxDepth int) string {
+	if maxDepth <= 0 {
+		return name
+	}
+	dots := 0
+	for i := len(name) - 1; i >= 0; i-- {
+		if name[i] == '.' {
+			dots++
+			if dots == maxDepth {
+				return name[i+1:]
+			}
+		}
+	}
+	return name
+}
+
 // evictBefore runs the eviction tick on the requests of the DNS node: each one loses the image tags whose last seen
 // is before the given timestamp, and is removed once it has none left. Returns whether the DNS node has to be
 // removed, because it holds no request anymore, and the bytes freed by the requests it removed: when the node has to

@@ -735,17 +735,17 @@ func TestDNSNamesByImageTagID(t *testing.T) {
 	}
 
 	parent := &ProcessNode{NodeBase: NewNodeBase()}
-	parent.InsertDNSEvent(makeDNS("shared.example.com", 1), v1, Runtime, tree.Stats)
-	parent.InsertDNSEvent(makeDNS("shared.example.com", 28), v2, Runtime, tree.Stats)
-	parent.InsertDNSEvent(makeDNS("v1-only.example.com", 1), v1, Runtime, tree.Stats)
+	parent.InsertDNSEvent(makeDNS("shared.example.com", 1), v1, Runtime, tree.Stats, 0)
+	parent.InsertDNSEvent(makeDNS("shared.example.com", 28), v2, Runtime, tree.Stats, 0)
+	parent.InsertDNSEvent(makeDNS("v1-only.example.com", 1), v1, Runtime, tree.Stats, 0)
 
 	child := &ProcessNode{NodeBase: NewNodeBase()}
-	child.InsertDNSEvent(makeDNS("v2-only.example.com", 1), v2, Runtime, tree.Stats)
+	child.InsertDNSEvent(makeDNS("v2-only.example.com", 1), v2, Runtime, tree.Stats, 0)
 	parent.Children = []*ProcessNode{child}
 	tree.ProcessNodes = []*ProcessNode{parent}
 
 	unattributed := &ProcessNode{NodeBase: NewNodeBase()}
-	unattributed.InsertDNSEvent(makeDNS("unattributed.example.com", 1), v1, Runtime, tree.Stats)
+	unattributed.InsertDNSEvent(makeDNS("unattributed.example.com", 1), v1, Runtime, tree.Stats, 0)
 	tree.UnattributedActivity = unattributed
 
 	byTag := tree.DNSNamesByImageTagID()
@@ -763,7 +763,7 @@ func TestDNSNamesByImageTagID(t *testing.T) {
 	assert.ElementsMatch(t, []string{"shared.example.com", "v2-only.example.com"}, tree.AllDNSNames().Keys())
 }
 
-func TestProcessInfoMatches(t *testing.T) {
+func TestProcessNodeMatches(t *testing.T) {
 	node := ProcessNode{
 		Process: ProcessInfo{
 			FileEvent: model.FileEvent{PathnameStr: "/usr/bin/curl"},
@@ -772,23 +772,22 @@ func TestProcessInfoMatches(t *testing.T) {
 		},
 	}
 
-	same := ProcessInfo{
+	same := model.Process{
 		FileEvent: model.FileEvent{PathnameStr: "/usr/bin/curl"},
 		Argv0:     "curl",
 		Argv:      []string{"-s", "https://example.com"},
 	}
-	assert.True(t, node.MatchesProcessInfo(&same, false, false))
-	assert.True(t, node.MatchesProcessInfo(&same, true, false))
-	assert.True(t, node.Process.Matches(&same, true, false))
+	assert.True(t, node.Matches(&same, false, false))
+	assert.True(t, node.Matches(&same, true, false))
 
 	differentPath := same
 	differentPath.FileEvent.PathnameStr = "/usr/bin/wget"
-	assert.False(t, node.MatchesProcessInfo(&differentPath, false, false))
+	assert.False(t, node.Matches(&differentPath, false, false))
 
 	differentArgs := same
 	differentArgs.Argv = []string{"-v", "https://example.com"}
-	assert.True(t, node.MatchesProcessInfo(&differentArgs, false, false))
-	assert.False(t, node.MatchesProcessInfo(&differentArgs, true, false))
+	assert.True(t, node.Matches(&differentArgs, false, false))
+	assert.False(t, node.Matches(&differentArgs, true, false))
 
 	busybox := ProcessNode{
 		Process: ProcessInfo{
@@ -796,17 +795,10 @@ func TestProcessInfoMatches(t *testing.T) {
 			Argv0:     "sh",
 		},
 	}
-	busyboxSame := ProcessInfo{FileEvent: model.FileEvent{PathnameStr: "/bin/busybox"}, Argv0: "sh"}
-	busyboxOther := ProcessInfo{FileEvent: model.FileEvent{PathnameStr: "/bin/busybox"}, Argv0: "ls"}
-	assert.True(t, busybox.MatchesProcessInfo(&busyboxSame, false, false))
-	assert.False(t, busybox.MatchesProcessInfo(&busyboxOther, false, false))
-
-	entry := &model.Process{
-		FileEvent: model.FileEvent{PathnameStr: "/usr/bin/curl"},
-		Argv0:     "curl",
-		Argv:      []string{"-s", "https://example.com"},
-	}
-	assert.True(t, node.Matches(entry, true, false))
+	busyboxSame := model.Process{FileEvent: model.FileEvent{PathnameStr: "/bin/busybox"}, Argv0: "sh"}
+	busyboxOther := model.Process{FileEvent: model.FileEvent{PathnameStr: "/bin/busybox"}, Argv0: "ls"}
+	assert.True(t, busybox.Matches(&busyboxSame, false, false))
+	assert.False(t, busybox.Matches(&busyboxOther, false, false))
 }
 
 func TestInsertionErrorType(t *testing.T) {
@@ -1145,7 +1137,7 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 	assert.False(t, tree.IsEmpty())
 	assert.Equal(t, []uint32{1, 2}, tree.SyscallsByImageTagID()[tree.GetImageTagID("v1")])
 
-	graph := tree.PrepareGraphData("test", "", nil)
+	graph := tree.PrepareGraphData("test", "")
 	graphNode := graph.Nodes[utils.NewGraphID(utils.NewNodeIDFromPtr(node))]
 	require.NotNil(t, graphNode)
 	assert.Contains(t, graphNode.Label, "Unattributed activity")

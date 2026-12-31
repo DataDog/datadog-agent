@@ -402,6 +402,11 @@ type RuntimeSecurityConfig struct {
 	// default_value: 20
 	SecurityProfileMaxImageTags int
 
+	// description: SecurityProfileDNSMatchMaxDepth defines the max depth of subdomain to be matched for DNS anomaly detection (0 to match everything)
+	// visibility: private
+	// default_value: 3
+	SecurityProfileDNSMatchMaxDepth int
+
 	// description: SecurityProfileNodeEvictionTimeout defines the timeout after which non-touched nodes are evicted from profiles
 	// visibility: private
 	// default_value: 0s
@@ -951,6 +956,7 @@ func NewRuntimeSecurityConfig() (*RuntimeSecurityConfig, error) {
 		// security profiles
 		SecurityProfileEnabled:             pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.enabled"),
 		SecurityProfileMaxImageTags:        pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.max_image_tags"),
+		SecurityProfileDNSMatchMaxDepth:    pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.dns_match_max_depth"),
 		SecurityProfileNodeEvictionTimeout: pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.node_eviction_timeout"),
 		SecurityProfileCleanupDelay:        pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.profile_cleanup_delay"),
 		SecurityProfileEventTypes:          parseEventTypeStringSlice(pkgconfigsetup.SystemProbe().GetStringSlice("runtime_security_config.security_profile.event_types")),

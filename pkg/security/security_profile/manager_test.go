@@ -810,6 +810,7 @@ func newInsertionTestManager(t testing.TB) (*Manager, *[]*model.Event) {
 				SecurityProfileMaxDumpSize:                            func() int { return maxSize },
 				SecurityProfileProfileReportingDelayTimeBased:         true,
 				SecurityProfileAnomalyDetectionPerImageTag:            true,
+				SecurityProfileDNSMatchMaxDepth:                       3,
 				SecurityProfileCleanupDelay:                           time.Minute,
 				SecurityProfileTagResolutionMaxPendingEvents:          100,
 				SecurityProfileTagResolutionMaxPendingEventsPerCgroup: 100,
@@ -2784,7 +2785,7 @@ func TestManager_Persistence(t *testing.T) {
 			defer wg.Done()
 			for range 10 {
 				m.persistLock.Lock()
-				err := m.persistProfileWithOptions(p, false, false)
+				err := m.persistProfile(p)
 				m.persistLock.Unlock()
 				assert.NoError(t, err)
 			}

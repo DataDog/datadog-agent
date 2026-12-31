@@ -1538,7 +1538,7 @@ func TestWorkloadProfile_DumpDoesNotAlterTheSecurityProfile(t *testing.T) {
 	//	   ├─ / a                 7.2 7.4
 	//	   └─ / b                 7.4
 	//
-	// Two on-demand flushes send the same two dumps, and the tree keeps all its nodes and both versions.
+	// Two periodic dumps send the same two dumps, and the tree keeps all its nodes and both versions.
 
 	m, handler, _ := newWPDumpManager(t)
 	now := time.Now()
@@ -1547,9 +1547,12 @@ func TestWorkloadProfile_DumpDoesNotAlterTheSecurityProfile(t *testing.T) {
 	wpInsert(t, m, wpOpen(wpTag2, now, "/tmp/b"))
 	before := len(profileNodeBases(p))
 
-	// on-demand flushes send every version, edited or not
-	require.NoError(t, m.persistProfileWithOptions(p, false, false))
-	require.NoError(t, m.persistProfileWithOptions(p, false, false))
+	require.NoError(t, m.persistProfile(p))
+	p.Lock()
+	p.RecordVersionEditedLocked(wpTag1)
+	p.RecordVersionEditedLocked(wpTag2)
+	p.Unlock()
+	require.NoError(t, m.persistProfile(p))
 	assert.Equal(t, before, len(profileNodeBases(p)))
 	assert.ElementsMatch(t, []string{wpTag1, wpTag2}, p.GetVersions())
 	require.Len(t, handler.dumps, 4)

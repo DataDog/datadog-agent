@@ -427,8 +427,8 @@ func (d *Directory) ShortImagesBySelector() map[cgroupModel.WorkloadSelector]str
 }
 
 // SendDeletedTelemetry sends the count of the profiles deleted from the local storage since the last call, per
-// workload and reason, under the provided metric name.
-func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface, metricName string) {
+// workload and reason.
+func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface) {
 	d.profilesLock.Lock()
 	deleted := d.deleted
 	d.deleted = make(map[deletedProfileKey]uint64)
@@ -442,7 +442,7 @@ func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface, metricNa
 				"profile_image_tag:"+key.selector.Tag,
 			), key.shortImage)
 		}
-		_ = sender.Count(metricName, int64(count), tags, 1.0)
+		_ = sender.Count(metrics.MetricSecurityProfileLocalStorageProfilesDeleted, int64(count), tags, 1.0)
 	}
 }
 

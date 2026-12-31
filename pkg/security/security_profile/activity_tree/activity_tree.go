@@ -168,6 +168,7 @@ type ActivityTree struct {
 	validator Owner
 
 	differentiateArgs bool
+	DNSMatchMaxDepth  int
 
 	pathsReducer *PathsReducer
 
@@ -654,7 +655,7 @@ func (at *ActivityTree) insertActivity(node *ProcessNode, newProcessNode bool, e
 		newEntry, eventNode := node.InsertFileEvent(&event.Open.File, event, imageTagID, generationType, at.Stats, at.pathsReducer, resolvers)
 		return newEntry, nodeList(eventNode)
 	case model.DNSEventType:
-		newEntry, eventNode := node.InsertDNSEvent(event, imageTagID, generationType, at.Stats)
+		newEntry, eventNode := node.InsertDNSEvent(event, imageTagID, generationType, at.Stats, at.DNSMatchMaxDepth)
 		return newEntry, nodeList(eventNode)
 	case model.IMDSEventType:
 		return node.InsertIMDSEvent(event, imageTagID, generationType, at.Stats), nil
@@ -878,7 +879,6 @@ func (at *ActivityTree) lineageLeavesSelector(entry *model.ProcessCacheEntry) bo
 }
 
 // CreateProcessNode looks up or inserts the provided entry in the tree, and refreshes its lineage for the image tag.
-// It serves the snapshot, which sees the processes now: their exec time can be older than the eviction timeout.
 func (at *ActivityTree) CreateProcessNode(entry *model.ProcessCacheEntry, imageTag string, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (*ProcessNode, bool, error) {
 	imageTagID := at.GetOrInsertImageTag(imageTag)
 	return at.createProcessNode(entry, imageTagID, time.Now(), generationType, resolvers)

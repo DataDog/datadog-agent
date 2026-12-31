@@ -13,7 +13,6 @@ import (
 	"fmt"
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
-	"github.com/DataDog/datadog-agent/pkg/security/resolvers/process"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
 
@@ -63,8 +62,7 @@ func (p *Profile) ToGraph() utils.Graph {
 	p.Lock()
 	defer p.Unlock()
 
-	var resolver *process.EBPFResolver
-	return p.ActivityTree.PrepareGraphData(p.Metadata.Name, p.getSelectorStr(), resolver)
+	return p.ActivityTree.PrepareGraphData(p.Metadata.Name, p.getSelectorStr())
 }
 
 // EncodeDOT encodes a security profile in the DOT format
