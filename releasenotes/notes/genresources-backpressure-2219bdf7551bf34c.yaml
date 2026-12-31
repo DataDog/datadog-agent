@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    Python checks can now tell when a generic resource was not sent because
+    the ``genresources`` pipeline is full. ``aggregator.submit_event_platform_event``
+    now returns ``EVENT_PLATFORM_ACCEPTED``, ``EVENT_PLATFORM_FULL`` or
+    ``EVENT_PLATFORM_ERROR`` instead of ``None``, so a check can wait and retry
+    instead of losing records. Records rejected because the pipeline is full
+    are counted in the new ``EventPlatformEventsFull`` aggregator counter.

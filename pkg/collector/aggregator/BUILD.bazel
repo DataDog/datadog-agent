@@ -23,6 +23,7 @@ go_library(
         "//comp/core/tagger/types",
         "//comp/core/workloadfilter/def",
         "//comp/core/workloadfilter/fx-mock",
+        "//comp/forwarder/eventplatform/def",
         "//comp/logs/integrations/def",
         "//pkg/aggregator/mocksender",
         "//pkg/aggregator/sender",
@@ -31,6 +32,7 @@ go_library(
         "//pkg/metrics/servicecheck",
         "//pkg/util/log",
         "//pkg/util/option",
+        "@com_github_stretchr_testify//mock",
     ],
 )
 

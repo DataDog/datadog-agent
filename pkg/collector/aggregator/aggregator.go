@@ -7,8 +7,11 @@
 package aggregator
 
 import (
+	"errors"
 	"unsafe"
 
+	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
+	aggsender "github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
 	metricsevent "github.com/DataDog/datadog-agent/pkg/metrics/event"
 	"github.com/DataDog/datadog-agent/pkg/metrics/servicecheck"
@@ -207,21 +210,38 @@ func LogMsg(message *C.char, level C.int) {
 	}
 }
 
-// SubmitEventPlatformEvent is the method exposed to scripts to submit event platform events
+// SubmitEventPlatformEvent is the method exposed to scripts to submit event platform events.
+// For genresources it does not wait for room: it returns EVENT_PLATFORM_FULL so the check can retry.
+// Other event types still go through the aggregator channel, as before.
 //
 //export SubmitEventPlatformEvent
-func SubmitEventPlatformEvent(checkID *C.char, rawEventPtr *C.char, rawEventSize C.int, eventType *C.char) {
+func SubmitEventPlatformEvent(checkID *C.char, rawEventPtr *C.char, rawEventSize C.int, eventType *C.char) C.int {
 	_checkID := C.GoString(checkID)
 	checkContext, err := GetCheckContext()
 	if err != nil {
 		log.Errorf("check context: %v", err)
-		return
+		return C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ERROR
 	}
 
 	sender, err := checkContext.GetSender(checkid.ID(_checkID))
 	if err != nil || sender == nil {
 		log.Errorf("Error submitting event platform event to the Sender: %v", err)
-		return
+		return C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ERROR
 	}
-	sender.EventPlatformEvent(C.GoBytes(unsafe.Pointer(rawEventPtr), rawEventSize), C.GoString(eventType))
+	rawEvent := C.GoBytes(unsafe.Pointer(rawEventPtr), rawEventSize)
+	goEventType := C.GoString(eventType)
+	trySender, ok := sender.(aggsender.EventPlatformEventTrySender)
+	if !ok {
+		sender.EventPlatformEvent(rawEvent, goEventType)
+		return C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ACCEPTED
+	}
+	err = trySender.TryEventPlatformEvent(rawEvent, goEventType)
+	switch {
+	case err == nil:
+		return C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ACCEPTED
+	case errors.Is(err, eventplatform.ErrPipelineFull):
+		return C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_FULL
+	default:
+		return C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ERROR
+	}
 }

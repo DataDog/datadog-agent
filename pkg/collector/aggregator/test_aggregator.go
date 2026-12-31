@@ -8,12 +8,17 @@
 package aggregator
 
 import (
+	"errors"
+	"fmt"
 	"testing"
+
+	"github.com/stretchr/testify/mock"
 
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	nooptagger "github.com/DataDog/datadog-agent/comp/core/tagger/impl-noop"
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	workloadfilterfxmock "github.com/DataDog/datadog-agent/comp/core/workloadfilter/fx-mock"
+	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
 	integrations "github.com/DataDog/datadog-agent/comp/logs/integrations/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
@@ -365,7 +370,7 @@ func testSubmitEventPlatformEvent(t *testing.T) {
 	defer release()
 
 	sender.SetupAcceptAll()
-	SubmitEventPlatformEvent(
+	status := SubmitEventPlatformEvent(
 		C.CString("testID"),
 		C.CString("raw-event"),
 		C.int(len("raw-event")),
@@ -373,6 +378,66 @@ func testSubmitEventPlatformEvent(t *testing.T) {
 	)
 
 	sender.AssertEventPlatformEvent(t, []byte("raw-event"), "dbm-sample")
+	// A sender that cannot report acceptance keeps today's behavior: the event counts as accepted.
+	if status != C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ACCEPTED {
+		t.Fatalf("expected EVENT_PLATFORM_ACCEPTED, got %d", status)
+	}
+}
+
+// trySender is a MockSender that also reports whether event platform events are accepted.
+type trySender struct {
+	*mocksender.MockSender
+	err       error
+	rawEvent  string
+	eventType string
+}
+
+func (s *trySender) TryEventPlatformEvent(rawEvent []byte, eventType string) error {
+	s.rawEvent, s.eventType = string(rawEvent), eventType
+	return s.err
+}
+
+func testSubmitEventPlatformEventStatus(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want C.int
+	}{
+		{"accepted", nil, C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ACCEPTED},
+		{"full", fmt.Errorf("%w: capacity 100", eventplatform.ErrPipelineFull), C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_FULL},
+		{"full wrapped twice", fmt.Errorf("outer: %w", fmt.Errorf("%w: capacity 100", eventplatform.ErrPipelineFull)), C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_FULL},
+		{"other error", errors.New("unknown eventType=genresources"), C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ERROR},
+		{"full text without sentinel", errors.New("event platform forwarder pipeline channel is full"), C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ERROR},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ms := mocksender.NewMockSender(t, "testID")
+			ts := &trySender{MockSender: ms, err: tc.err}
+			if err := ms.GetSenderManager().SetSender(ts, "testID"); err != nil {
+				t.Fatal(err)
+			}
+			release := ScopeInitCheckContext(ms.GetSenderManager(), option.None[integrations.Component](), nooptagger.NewComponent(), workloadfilterfxmock.SetupMockFilter(t))
+			defer release()
+
+			status := SubmitEventPlatformEvent(C.CString("testID"), C.CString("resource"), C.int(len("resource")), C.CString("genresources"))
+
+			if status != tc.want {
+				t.Fatalf("expected status %d, got %d", tc.want, status)
+			}
+			if ts.rawEvent != "resource" || ts.eventType != "genresources" {
+				t.Fatalf("sender got rawEvent=%q eventType=%q", ts.rawEvent, ts.eventType)
+			}
+			ms.AssertNotCalled(t, "EventPlatformEvent", mock.Anything, mock.Anything)
+		})
+	}
+}
+
+func testSubmitEventPlatformEventNoCheckContext(t *testing.T) {
+	releaseCheckContext()
+	status := SubmitEventPlatformEvent(C.CString("testID"), C.CString("resource"), C.int(len("resource")), C.CString("genresources"))
+	if status != C.DATADOG_AGENT_RTLOADER_EVENT_PLATFORM_ERROR {
+		t.Fatalf("expected EVENT_PLATFORM_ERROR, got %d", status)
+	}
 }
 
 // ScopeInitCheckContext releases and initializes a check context

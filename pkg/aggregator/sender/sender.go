@@ -55,6 +55,14 @@ type Sender interface {
 	OrchestratorManifest(msgs []types.ProcessMessageBody, clusterID string)
 }
 
+// EventPlatformEventTrySender is implemented by senders that can tell the caller whether an event
+// platform event was accepted. For tracks that support it (genresources), the call does not wait
+// for room, and an error wrapping eventplatform.ErrPipelineFull means "retry later".
+// Other tracks behave like EventPlatformEvent and return nil.
+type EventPlatformEventTrySender interface {
+	TryEventPlatformEvent(rawEvent []byte, eventType string) error
+}
+
 type SenderManager interface {
 	GetSender(id checkid.ID) (Sender, error)
 	SetSender(Sender, checkid.ID) error

@@ -25,7 +25,7 @@ extern void SubmitServiceCheck(char *, char *, int, char **, char *, char *);
 extern void SubmitEvent(char *, event_t *);
 extern void SubmitHistogramBucket(char *, char *, long long, float, float, int, char *, char **, bool);
 extern void SubmitHistogramBucketMulti(char *, char *, long long, double, double, int, char *, char **, bool);
-extern void SubmitEventPlatformEvent(char *, char *, int, char *);
+extern int SubmitEventPlatformEvent(char *, char *, int, char *);
 extern void LogMsg(char *, int);
 
 static void *submitMetricPtr(void)               { return (void *)SubmitMetric; }
