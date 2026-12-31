@@ -79,10 +79,12 @@ func (s *dockerPARSplitSuite) TestS6AllInOneTopologyExecutesTask() {
 	coverageEnabled, _ := runner.GetProfile().ParamStore().GetBoolWithDefault(parameters.CoveragePipeline, false)
 	coverageDir, _ := runner.GetProfile().ParamStore().GetWithDefault(parameters.CoverageOutDir, "")
 	if coverageEnabled && coverageDir != "" {
-		s.Require().NoError(s.SaveCoverage(coverageDir), "save coverage before stopping the Agent")
+		assert.NoError(t, s.SaveCoverage(coverageDir), "save coverage before stopping the Agent")
 	}
 	// Register restoration before stopping so a mid-stop SSH failure still restarts the Agent.
-	t.Cleanup(func() {
+	// Use defer rather than t.Cleanup so a restart readiness failure happens before
+	// BaseSuite.AfterTest checks t.Failed() for diagnostics and skip-delete-on-failure.
+	defer func() {
 		s.Env().RemoteHost.MustExecuteOn(t, "docker start "+parSplitAgentContainer)
 		// docker start returns before the Agent serves its API, which coverage collection
 		// calls during suite teardown. Polling agent status directly keeps its stderr in the
@@ -91,11 +93,11 @@ func (s *dockerPARSplitSuite) TestS6AllInOneTopologyExecutesTask() {
 			_, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(parSplitAgentContainer, "agent", "status")
 			require.NoError(c, err, stderr)
 		}, 2*time.Minute, 2*time.Second, "Agent in %s should be ready after restart", parSplitAgentContainer)
-	})
+	}()
 	// Both containers share one runner URN, so only one may poll fakeintake.
 	s.Env().RemoteHost.MustExecute("docker stop " + parSplitAgentContainer)
 
-	t.Cleanup(func() {
+	defer func() {
 		if t.Failed() {
 			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + parSplitS6Container + " 2>&1")
 			if err != nil {
@@ -105,7 +107,7 @@ func (s *dockerPARSplitSuite) TestS6AllInOneTopologyExecutesTask() {
 			}
 		}
 		s.Env().RemoteHost.MustExecuteOn(t, "docker rm -fv "+parSplitS6Container+" >/dev/null 2>&1 || true")
-	})
+	}()
 	// The env file keeps the suite's API key and runner key out of the command line. A container
 	// left by an interrupted earlier run is removed first, so the fixed name does not collide.
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(`bash -s <<'EOS'
