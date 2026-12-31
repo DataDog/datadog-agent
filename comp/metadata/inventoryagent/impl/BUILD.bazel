@@ -73,6 +73,7 @@ dd_agent_go_test(
         "//comp/core/sysprobeconfig/mock",
         "//comp/forwarder/defaultforwarder/impl",
         "//comp/metadata/internal/agentmetadata",
+        "//comp/metadata/internal/util",
         "//comp/serializer/metricscompression/impl",
         "//pkg/config/fetcher",
         "//pkg/config/fetcher/sysprobe",

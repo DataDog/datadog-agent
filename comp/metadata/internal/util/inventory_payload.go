@@ -119,6 +119,9 @@ type InventoryPayload struct {
 	nextInterval  time.Duration
 	forceRefresh  atomic.Bool
 	FlareFileName string
+
+	// customInterval is true when inventories_max_interval is set, in which case FlagShortInterval is ignored.
+	customInterval bool
 }
 
 // SetFirstRunDelay sets a provider-specific startup delay. Providers without a
@@ -138,7 +141,8 @@ func CreateInventoryPayload(conf config.Component, l log.Component, s serializer
 	}
 
 	maxInterval := time.Duration(conf.GetInt("inventories_max_interval")) * time.Second
-	if maxInterval <= 0 {
+	customInterval := maxInterval > 0
+	if !customInterval {
 		maxInterval = defaultMaxInterval
 	}
 
@@ -153,6 +157,8 @@ func CreateInventoryPayload(conf config.Component, l log.Component, s serializer
 		FlareFileName: flareFileName,
 		MinInterval:   minInterval,
 		MaxInterval:   maxInterval,
+
+		customInterval: customInterval,
 	}
 }
 
@@ -247,6 +253,15 @@ func (i *InventoryPayload) dueInterval() time.Duration {
 	return i.MaxInterval
 }
 
+// maxInterval returns the longest time between two payloads: MaxInterval, unless FlagShortInterval shortens it. The flag
+// only replaces the default: an interval set in the configuration or by the embedding type wins over it.
+func (i *InventoryPayload) maxInterval() time.Duration {
+	if shortInterval.Load() && !i.customInterval && i.MaxInterval == defaultMaxInterval {
+		return shortMaxInterval
+	}
+	return i.MaxInterval
+}
+
 // scheduleNext picks when the payload after the one being sent is due. Without jitter, agents that start or
 // refresh at the same time (a fleet restarted or reconfigured at once) send in lockstep every MaxInterval, and
 // keep doing so: the backend receives the whole fleet's payloads within the same minute.
@@ -255,12 +270,16 @@ func (i *InventoryPayload) dueInterval() time.Duration {
 // between MinInterval and MaxInterval, which spreads such agents over the whole interval. After a scheduled one,
 // it's due after MaxInterval minus up to scheduledJitter, so their phases keep drifting apart. Payloads are never
 // further apart than MaxInterval.
+//
+// FlagShortInterval is only read here, so a change applies once the payload already scheduled is sent. Agents that
+// receive the flag together keep their own phases instead of sending at once.
 func (i *InventoryPayload) scheduleNext(scheduled bool) {
+	maxInterval := i.maxInterval()
 	if scheduled {
-		i.nextInterval = i.MaxInterval - time.Duration(randFloat()*scheduledJitter*float64(i.MaxInterval))
+		i.nextInterval = maxInterval - time.Duration(randFloat()*scheduledJitter*float64(maxInterval))
 		return
 	}
-	i.nextInterval = i.MinInterval + time.Duration(randFloat()*float64(max(i.MaxInterval-i.MinInterval, 0)))
+	i.nextInterval = i.MinInterval + time.Duration(randFloat()*float64(max(maxInterval-i.MinInterval, 0)))
 }
 
 // Submit synchronously builds a payload and enqueues it for submission now,

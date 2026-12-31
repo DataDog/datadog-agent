@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
@@ -34,9 +33,9 @@ type remoteFlagSubscribers struct {
 	Subscribers []pkgremoteflags.RemoteFlagSubscriber `group:"remoteFlagSubscriber"`
 }
 
-// The remote flag handler reaches the Remote Flags component through an fx group, which relies on
+// The remote flag handlers reach the Remote Flags component through an fx group, which relies on
 // fxutil.ProvideComponentConstructor preserving the `group` struct tag.
-func TestModuleProvidesRemoteFlagSubscriber(t *testing.T) {
+func TestModuleProvidesRemoteFlagSubscribers(t *testing.T) {
 	got := fxutil.Test[remoteFlagSubscribers](t,
 		fx.Options(
 			fx.Provide(func() config.Component { return config.NewMock(t) }),
@@ -51,8 +50,14 @@ func TestModuleProvidesRemoteFlagSubscriber(t *testing.T) {
 		),
 	)
 
-	require.Len(t, got.Subscribers, 1)
-	handlers := got.Subscribers[0].Handlers()
-	require.Len(t, handlers, 1)
-	assert.Equal(t, pkgremoteflags.FlagName("inventory_drop_full_configuration"), handlers[0].FlagName())
+	var flags []pkgremoteflags.FlagName
+	for _, subscriber := range got.Subscribers {
+		for _, handler := range subscriber.Handlers() {
+			flags = append(flags, handler.FlagName())
+		}
+	}
+	assert.ElementsMatch(t, []pkgremoteflags.FlagName{
+		"inventory_drop_full_configuration",
+		"inventory_short_interval",
+	}, flags)
 }

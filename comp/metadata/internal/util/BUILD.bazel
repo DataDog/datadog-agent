@@ -6,6 +6,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "util",
     srcs = [
+        "interval_flag.go",
         "inventory_enabled.go",
         "inventory_payload.go",
     ],
@@ -17,6 +18,7 @@ go_library(
         "//comp/core/log/def",
         "//comp/metadata/runner/def",
         "//pkg/config/model",
+        "//pkg/remoteflags",
         "//pkg/serializer",
         "//pkg/serializer/marshaler",
         "//pkg/util/log",
@@ -28,6 +30,7 @@ go_library(
 dd_agent_go_test(
     name = "util_test",
     srcs = [
+        "interval_flag_test.go",
         "inventory_enabled_test.go",
         "inventory_payload_test.go",
     ],
@@ -37,6 +40,8 @@ dd_agent_go_test(
         "//comp/core/flare/helpers",
         "//comp/core/log/mock",
         "//pkg/config/mock",
+        "//pkg/remoteconfig/state",
+        "//pkg/remoteflags",
         "//pkg/serializer/marshaler",
         "//pkg/serializer/mocks",
         "@com_github_stretchr_testify//assert",

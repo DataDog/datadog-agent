@@ -31,7 +31,6 @@ dd_agent_go_test(
         "//pkg/serializer/mocks",
         "//pkg/util/fxutil",
         "@com_github_stretchr_testify//assert",
-        "@com_github_stretchr_testify//require",
         "@org_uber_go_fx//:fx",
     ],
 )

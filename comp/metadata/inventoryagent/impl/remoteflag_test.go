@@ -14,6 +14,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	"github.com/DataDog/datadog-agent/comp/metadata/internal/agentmetadata"
+	"github.com/DataDog/datadog-agent/comp/metadata/internal/util"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgremoteflags "github.com/DataDog/datadog-agent/pkg/remoteflags"
 )
@@ -108,4 +109,12 @@ func TestComponentWiresFullConfigurationFlag(t *testing.T) {
 	assert.Contains(t, md["agent_runtime_configuration"], fullConfigurationSetting)
 	h.OnNoConfig()
 	assert.Contains(t, getMetadata(t, ia), "full_configuration")
+}
+
+func TestComponentWiresShortIntervalFlag(t *testing.T) {
+	provides := getProvides(t, nil, nil)
+
+	handlers := provides.IntervalSubscriber.Handlers()
+	require.Len(t, handlers, 1)
+	assert.Equal(t, pkgremoteflags.FlagName(util.FlagShortInterval), handlers[0].FlagName())
 }
