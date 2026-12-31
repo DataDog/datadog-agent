@@ -59,10 +59,11 @@ func TestNewAppMatchesFx(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			run := func(newApp func(...fx.Option) application) []string {
 				recorder := &eventRecorder{}
+				errStep := errors.New("step failed")
 				step := func(step string) error {
 					recorder.events = append(recorder.events, step)
 					if step == failing {
-						return errors.New(step + " failed")
+						return fmt.Errorf("%s: %w", step, errStep)
 					}
 					return nil
 				}
@@ -83,9 +84,10 @@ func TestNewAppMatchesFx(t *testing.T) {
 					fx.Module("child", fx.Invoke(func(lc fx.Lifecycle, _ int) { lc.Append(hook("child")) })),
 				)
 				ctx := context.Background()
+				initErr, startErr, stopErr := app.Err(), app.Start(ctx), app.Stop(ctx)
 				return append(recorder.events,
 					fmt.Sprint(app.StartTimeout(), app.StopTimeout()),
-					fmt.Sprint(app.Err() != nil, app.Start(ctx), app.Stop(ctx)))
+					fmt.Sprint(errors.Is(initErr, errStep), errors.Is(startErr, errStep), errors.Is(stopErr, errStep)))
 			}
 
 			want := run(func(opts ...fx.Option) application { return fx.New(opts...) })

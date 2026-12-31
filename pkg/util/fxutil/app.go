@@ -6,6 +6,8 @@
 package fxutil
 
 import (
+	"context"
+	"os"
 	"time"
 
 	"go.uber.org/fx"
@@ -14,10 +16,22 @@ import (
 
 // App is an fx.App that does not retain the dependency graph it was built from.
 type App struct {
-	*fx.App
+	app          *fx.App
 	startTimeout time.Duration
 	stopTimeout  time.Duration
 }
+
+// Err is fx.App.Err.
+func (a *App) Err() error { return a.app.Err() }
+
+// Start is fx.App.Start.
+func (a *App) Start(ctx context.Context) error { return a.app.Start(ctx) }
+
+// Stop is fx.App.Stop.
+func (a *App) Stop(ctx context.Context) error { return a.app.Stop(ctx) }
+
+// Done is fx.App.Done.
+func (a *App) Done() <-chan os.Signal { return a.app.Done() }
 
 // StartTimeout returns the start timeout configured by the options given to NewApp.
 func (a *App) StartTimeout() time.Duration { return a.startTimeout }
@@ -48,10 +62,10 @@ func NewApp(opts ...fx.Option) *App {
 		fx.Decorate(func() (fx.Lifecycle, fx.Shutdowner) { return lifecycle, shutdowner }),
 		fx.Populate(&logger.Logger),
 	)
-	app := &App{App: host, startTimeout: graph.StartTimeout(), stopTimeout: graph.StopTimeout()}
+	app := &App{app: host, startTimeout: graph.StartTimeout(), stopTimeout: graph.StopTimeout()}
 	if graph.Err() != nil {
 		// Nothing will run: let the graph's app report the error as fx.New would.
-		app.App = graph
+		app.app = graph
 	}
 	return app
 }
