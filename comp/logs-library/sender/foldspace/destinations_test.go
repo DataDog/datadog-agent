@@ -6,6 +6,8 @@
 package foldspace
 
 import (
+	"bufio"
+	"bytes"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 func TestFactoryOrderMainThenAdditional(t *testing.T) {
@@ -366,6 +369,7 @@ func TestStateRequestDefaultsToProtocolLimit(t *testing.T) {
 		{"schema default", -1, 10 * 1024 * 1024},
 		{"zero", 0, 10 * 1024 * 1024},
 		{"configured", 4096, 4096},
+		{"intake maximum", 20 * 1024 * 1024, 20 * 1024 * 1024},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := configmock.New(t)
@@ -532,4 +536,177 @@ func TestExtraHeadersInvalid(t *testing.T) {
 			assert.Contains(t, err.Error(), "logs_config.foldspace.extra_headers")
 		})
 	}
+}
+
+// captureLogs returns what the Agent logger emitted at info and above while fn
+// ran, one "[LEVEL] message" line per entry.
+func captureLogs(t *testing.T, fn func()) string {
+	t.Helper()
+	var buf bytes.Buffer
+	w := bufio.NewWriter(&buf)
+	logger, err := log.LoggerFromWriterWithMinLevelAndLvlMsgFormat(w, log.InfoLvl)
+	require.NoError(t, err)
+	previous := log.Default()
+	t.Cleanup(func() { log.SetupLogger(previous, "debug") })
+	log.SetupLogger(logger, "info")
+	fn()
+	require.NoError(t, w.Flush())
+	return buf.String()
+}
+
+// buildLogged builds the destination config and returns what it logged.
+func buildLogged(t *testing.T, cfg model.Reader, endpoints *config.Endpoints) (*DestinationConfig, string) {
+	t.Helper()
+	var dest *DestinationConfig
+	logs := captureLogs(t, func() {
+		var err error
+		dest, err = BuildDestinationConfig(cfg, endpoints)
+		require.NoError(t, err)
+	})
+	return dest, logs
+}
+
+// Unset, the budgets are the library's own: the core is told nothing, and the
+// expvar reports the defaults it keeps.
+func TestStateBudgetsDefaultToLibrary(t *testing.T) {
+	dest, logs := buildLogged(t, configmock.New(t), singleEndpoint())
+	assert.Zero(t, dest.Core.DictionaryBudgetBytes)
+	assert.Zero(t, dest.Core.PatternBudgetBytes)
+	assert.Equal(t, StateBudgets{
+		DictionaryBytes:   1280 * 1024,
+		PatternBytes:      4352 * 1024,
+		RetractionBytes:   2 * 1024 * 1024,
+		MaxPayloadBytes:   1000000,
+		StateRequestBytes: 10 * 1024 * 1024,
+		PeakStateBytes:    (1280+4352)*1024 + 1000000,
+	}, dest.Budgets)
+	assert.NotContains(t, logs, "[WARN]")
+}
+
+func TestStateBudgetsConfigured(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest(dictionaryBudgetKey, 4*1024*1024)
+	cfg.SetInTest(patternBudgetKey, 8*1024*1024)
+	cfg.SetInTest(stateRequestKey, 20*1024*1024)
+	dest, logs := buildLogged(t, cfg, singleEndpoint())
+	assert.Equal(t, 4*1024*1024, dest.Core.DictionaryBudgetBytes)
+	assert.Equal(t, 8*1024*1024, dest.Core.PatternBudgetBytes)
+	assert.Equal(t, 20*1024*1024, dest.StateRequestBytes)
+	assert.Equal(t, StateBudgets{
+		DictionaryBytes:   4 * 1024 * 1024,
+		PatternBytes:      8 * 1024 * 1024,
+		RetractionBytes:   2 * 1024 * 1024,
+		MaxPayloadBytes:   1000000,
+		StateRequestBytes: 20 * 1024 * 1024,
+		PeakStateBytes:    12*1024*1024 + 1000000,
+	}, dest.Budgets)
+	assert.NotContains(t, logs, "[WARN]", "the peak fits the request")
+}
+
+func TestStateBudgetsFromEnv(t *testing.T) {
+	t.Setenv("DD_LOGS_CONFIG_FOLDSPACE_DICTIONARY_BUDGET_BYTES", "2097152")
+	t.Setenv("DD_LOGS_CONFIG_FOLDSPACE_PATTERN_BUDGET_BYTES", "6291456")
+	t.Setenv("DD_LOGS_CONFIG_FOLDSPACE_STATE_REQUEST_BYTES", "16777216")
+	dest, logs := buildLogged(t, configmock.New(t), singleEndpoint())
+	assert.Equal(t, 2*1024*1024, dest.Core.DictionaryBudgetBytes)
+	assert.Equal(t, 6*1024*1024, dest.Core.PatternBudgetBytes)
+	assert.Equal(t, 16*1024*1024, dest.StateRequestBytes)
+	assert.Equal(t, 2*1024*1024, dest.Budgets.DictionaryBytes)
+	assert.Equal(t, 6*1024*1024, dest.Budgets.PatternBytes)
+	assert.NotContains(t, logs, "[WARN]")
+}
+
+// A nonsensical budget is a warning rather than a reason to turn foldspace
+// off: a negative one falls back to the library's default, and one past 64 MiB
+// is held to 64 MiB.
+func TestStateBudgetsOutOfRange(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		configured int
+		core       int
+		reported   func(defaultBudget int) int
+		warning    string
+	}{
+		{"negative", -1, 0, func(d int) int { return d }, "a budget cannot be negative"},
+		{"past the maximum", 128 * 1024 * 1024, 64 * 1024 * 1024, func(int) int { return 64 * 1024 * 1024 }, "held to the maximum"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			cfg.SetInTest(dictionaryBudgetKey, tc.configured)
+			cfg.SetInTest(patternBudgetKey, tc.configured)
+			cfg.SetInTest(stateRequestKey, 20*1024*1024)
+			dest, logs := buildLogged(t, cfg, singleEndpoint())
+			assert.Equal(t, tc.core, dest.Core.DictionaryBudgetBytes)
+			assert.Equal(t, tc.core, dest.Core.PatternBudgetBytes)
+			assert.Equal(t, tc.reported(libraryDictionaryBudget), dest.Budgets.DictionaryBytes)
+			assert.Equal(t, tc.reported(libraryPatternBudget), dest.Budgets.PatternBytes)
+			assert.Contains(t, logs, "[WARN] "+dictionaryBudgetKey)
+			assert.Contains(t, logs, "[WARN] "+patternBudgetKey)
+			assert.Contains(t, logs, tc.warning)
+		})
+	}
+}
+
+// The intake ends a stream whose state outgrows its grant, so a configuration
+// whose peak state can pass state_request_bytes is warned about.
+func TestStateBudgetsWarnWhenPeakPassesRequest(t *testing.T) {
+	const mib = 1024 * 1024
+	for _, tc := range []struct {
+		name       string
+		dictionary int
+		pattern    int
+		state      int
+		payload    int
+		warn       bool
+	}{
+		{name: "raised budgets at the default request", dictionary: 6 * mib, pattern: 4 * mib, warn: true},
+		{name: "raised budgets and request", dictionary: 6 * mib, pattern: 4 * mib, state: 20 * mib},
+		{name: "lowered request at the default budgets", state: 6 * mib, warn: true},
+		// The retraction budget, not the tables, sets this peak: 2 MiB plus
+		// the payload passes 2.5 MiB.
+		{name: "small budgets under the retraction budget", dictionary: mib / 4, pattern: mib / 4, state: 5 * mib / 2, warn: true},
+		// The library's defaults are sized in the intake's own measure, so a
+		// default configuration is not warned about even where its upper bound,
+		// with a 5 MB payload, passes 10 MiB.
+		{name: "defaults with the largest payload", payload: 5000000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			if tc.dictionary > 0 {
+				cfg.SetInTest(dictionaryBudgetKey, tc.dictionary)
+			}
+			if tc.pattern > 0 {
+				cfg.SetInTest(patternBudgetKey, tc.pattern)
+			}
+			if tc.state > 0 {
+				cfg.SetInTest(stateRequestKey, tc.state)
+			}
+			endpoints := singleEndpoint()
+			if tc.payload > 0 {
+				endpoints.BatchMaxContentSize = tc.payload
+			}
+			dest, logs := buildLogged(t, cfg, endpoints)
+			if tc.payload > 0 {
+				require.Greater(t, dest.Budgets.PeakStateBytes, dest.Budgets.StateRequestBytes)
+			}
+			if tc.warn {
+				assert.Contains(t, logs, "[WARN] foldspace: a stream's intake state can reach")
+				assert.Contains(t, logs, "STATE_TOO_LARGE")
+			} else {
+				assert.NotContains(t, logs, "[WARN]")
+			}
+			assert.Contains(t, logs, "[INFO] foldspace state budgets:")
+		})
+	}
+}
+
+// The intake grants up to 20 MiB. A larger request is still sent as
+// configured, so an intake with a higher limit receives it, with a warning.
+func TestStateRequestAboveIntakeMaximum(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest(stateRequestKey, 32*1024*1024)
+	dest, logs := buildLogged(t, cfg, singleEndpoint())
+	assert.Equal(t, 32*1024*1024, dest.StateRequestBytes)
+	assert.Equal(t, 32*1024*1024, NewGRPCTransport(dest, nil).state)
+	assert.Contains(t, logs, "[WARN] "+stateRequestKey+" is 33554432 bytes, above the 20971520 the intake grants a stream")
 }

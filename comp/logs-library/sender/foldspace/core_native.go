@@ -77,26 +77,7 @@ func NewNativeCore(cfg Config) (Core, error) {
 		return nil, errors.New("foldspace: at least one endpoint is required")
 	}
 
-	// Seeded from the library's own defaults rather than built from a bare
-	// struct literal, so dictionary_eviction and pattern_eviction come from
-	// foldspace itself instead of being restated here and drifting from it.
-	// Config exposes no fields for either; every assignment below overrides
-	// a field Config does own, and leaves the rest, including both eviction
-	// bounds, at what foldspace_default_config wrote.
-	var native C.foldspace_config
-	must(C.foldspace_default_config(&native))
-	native.max_inflight_payloads = C.uint64_t(cfg.MaxInflightPayloads)
-	native.max_open_buffers = C.uint64_t(cfg.MaxOpenBuffers)
-	native.batch_capacity = C.uint64_t(cfg.BatchCapacity)
-	native.max_payload_bytes = C.uint64_t(cfg.MaxPayloadBytes)
-	native.content_encoding = C.int(cfg.Compression)
-	native.zstd_level = C.int(cfg.ZstdLevel)
-	native.reconnect_backoff_base_nanos = C.uint64_t(cfg.ReconnectBackoffBase)
-	native.reconnect_backoff_factor = C.uint32_t(cfg.ReconnectBackoffFactor)
-	native.reconnect_backoff_cap_nanos = C.uint64_t(cfg.ReconnectBackoffCap)
-	native.drain_timeout_nanos = C.uint64_t(cfg.DrainTimeout)
-	native.stream_lifetime_nanos = C.uint64_t(cfg.StreamLifetime)
-	native.pattern_sightings_before_admission = C.uint32_t(cfg.PatternSightingsBeforeAdmission)
+	native := nativeConfig(cfg)
 
 	classes := make([]C.uint8_t, len(cfg.Endpoints))
 	for i, e := range cfg.Endpoints {
@@ -127,6 +108,46 @@ func NewNativeCore(cfg Config) (Core, error) {
 	// the collector's goroutine while a sender is inside a region is exactly
 	// the concurrent entry the contract forbids.
 	return core, nil
+}
+
+// nativeConfig is the configuration foldspace_client_new receives for cfg.
+//
+// It is seeded from the library's own defaults rather than built from a bare
+// struct literal, so dictionary_eviction and pattern_eviction come from
+// foldspace itself instead of being restated here and drifting from it. Every
+// assignment overrides a field Config owns and leaves the rest at what
+// foldspace_default_config wrote. Of the two eviction policies, Config owns
+// only each table's budget, and only when it sets one.
+func nativeConfig(cfg Config) C.foldspace_config {
+	var native C.foldspace_config
+	must(C.foldspace_default_config(&native))
+	native.max_inflight_payloads = C.uint64_t(cfg.MaxInflightPayloads)
+	native.max_open_buffers = C.uint64_t(cfg.MaxOpenBuffers)
+	native.batch_capacity = C.uint64_t(cfg.BatchCapacity)
+	native.max_payload_bytes = C.uint64_t(cfg.MaxPayloadBytes)
+	native.content_encoding = C.int(cfg.Compression)
+	native.zstd_level = C.int(cfg.ZstdLevel)
+	native.reconnect_backoff_base_nanos = C.uint64_t(cfg.ReconnectBackoffBase)
+	native.reconnect_backoff_factor = C.uint32_t(cfg.ReconnectBackoffFactor)
+	native.reconnect_backoff_cap_nanos = C.uint64_t(cfg.ReconnectBackoffCap)
+	native.drain_timeout_nanos = C.uint64_t(cfg.DrainTimeout)
+	native.stream_lifetime_nanos = C.uint64_t(cfg.StreamLifetime)
+	native.pattern_sightings_before_admission = C.uint32_t(cfg.PatternSightingsBeforeAdmission)
+	setEvictionBudget(&native.dictionary_eviction, cfg.DictionaryBudgetBytes)
+	setEvictionBudget(&native.pattern_eviction, cfg.PatternBudgetBytes)
+	return native
+}
+
+// setEvictionBudget bounds a table at budget bytes and leaves the rest of its
+// policy, the watermarks, grace period and staleness, as the library's default
+// wrote it. A budget of zero leaves the policy untouched. A budget also turns
+// the bound on, because foldspace ignores the policy of a table left unbounded.
+func setEvictionBudget(eviction *C.foldspace_eviction, budget int) {
+	if budget <= 0 {
+		return
+	}
+	eviction.enabled = 1
+	eviction.max_memory_bytes = C.int64_t(budget)
 }
 
 func (c *nativeCore) HasCapacity() bool {

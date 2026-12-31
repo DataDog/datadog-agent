@@ -49,6 +49,14 @@ func TestDriverExportsSenderAndCoreStats(t *testing.T) {
 		Retractions:       2,
 		OpenBuffers:       1,
 	})
+	budgets := StateBudgets{
+		DictionaryBytes:   4 << 20,
+		PatternBytes:      8 << 20,
+		RetractionBytes:   2 << 20,
+		MaxPayloadBytes:   1 << 20,
+		StateRequestBytes: 20 << 20,
+		PeakStateBytes:    13 << 20,
+	}
 	sink := newChannelSink()
 	d := NewDriver(DriverOptions{
 		Core:            core,
@@ -57,6 +65,7 @@ func TestDriverExportsSenderAndCoreStats(t *testing.T) {
 		PipelineMonitor: metrics.NewNoopPipelineMonitor("test"),
 		ShutdownTimeout: 2 * time.Second,
 		Pipeline:        pipeline,
+		Budgets:         budgets,
 	})
 	d.Start()
 	stopped := false
@@ -91,6 +100,7 @@ func TestDriverExportsSenderAndCoreStats(t *testing.T) {
 	assert.Equal(t, uint64(10), stats.Core.RetiredBytes)
 	require.Len(t, stats.Senders, 1)
 	assert.Equal(t, SenderCounts{SentRecords: 1, SentBytes: uint64(len("twelve bytes"))}, stats.Senders[0])
+	assert.Equal(t, budgets, stats.Budgets, "the pipeline reports the budgets its core runs with")
 
 	// The expvar is what a harness scrapes from /debug/vars.
 	var published Stats
@@ -98,11 +108,11 @@ func TestDriverExportsSenderAndCoreStats(t *testing.T) {
 	assert.Condition(t, func() bool {
 		for _, p := range published.Pipelines {
 			if p.Pipeline == pipeline {
-				return true
+				return p.Budgets == budgets
 			}
 		}
 		return false
-	}, "the logs-foldspace expvar carries the running pipeline")
+	}, "the logs-foldspace expvar carries the running pipeline and its budgets")
 
 	d.Stop()
 	stopped = true

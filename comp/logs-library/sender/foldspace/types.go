@@ -219,6 +219,12 @@ type Config struct {
 	// is sent in its stateless form before the next sighting defines it. Zero
 	// defines a pattern for every shape on its first sighting.
 	PatternSightingsBeforeAdmission uint32
+	// DictionaryBudgetBytes and PatternBudgetBytes replace the eviction
+	// budgets of the library's dictionary and pattern tables, the
+	// max_memory_bytes of dictionary_eviction and pattern_eviction. Zero keeps
+	// the library's default.
+	DictionaryBudgetBytes int
+	PatternBudgetBytes    int
 }
 
 // Record is one log offered to the library.

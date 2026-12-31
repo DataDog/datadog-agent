@@ -85,11 +85,13 @@ func (d *Driver) deleteStateGauges() {
 	metrics.TlmFoldspaceOpenBuffers.Delete(pipeline)
 }
 
-// PipelineStats is one driver's last reading, as expvar reports it.
+// PipelineStats is one driver's last reading, as expvar reports it, beside
+// the state budgets its core runs with.
 type PipelineStats struct {
 	Pipeline int
 	Core     CoreStats
 	Senders  []SenderCounts
+	Budgets  StateBudgets
 }
 
 // Stats is what the running foldspace drivers last read from their cores,
@@ -150,6 +152,7 @@ func CurrentStats() Stats {
 			Pipeline: d.pipeline,
 			Core:     reading.core,
 			Senders:  reading.senders,
+			Budgets:  d.budgets,
 		})
 		out.Core = out.Core.plus(reading.core)
 		for i, s := range reading.senders {

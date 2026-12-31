@@ -24,12 +24,17 @@ const (
 	// Agent sets the pool itself and sizes that bound around it.
 	maxOpenBuffers       = 2
 	defaultPipelineDepth = 8
-	// defaultStateRequest is the protocol's state limit, which the library
-	// sizes its pattern, dictionary and retraction budgets for. The ABI takes
-	// no state budget, so the library cannot be told a smaller grant; asking
-	// for less would only let an intake that honors the request end streams
-	// the library considers within bounds.
-	defaultStateRequest    = 10 * 1024 * 1024
+	// defaultStateRequest is the protocol's state limit, which the library's
+	// default pattern, dictionary and retraction budgets are sized for. The
+	// ABI takes no state budget, so the library is never told the grant;
+	// asking for less without lowering dictionary_budget_bytes and
+	// pattern_budget_bytes would only let an intake that honors the request
+	// end streams the library considers within bounds.
+	defaultStateRequest = 10 * 1024 * 1024
+	// maxIntakeStateRequest is the most stream state the intake grants
+	// (stateful.default.max-state-bytes). A request above it is still sent
+	// as configured.
+	maxIntakeStateRequest  = 20 * 1024 * 1024
 	defaultShutdownTimeout = 15 * time.Second
 	// grpc-go and Netty servers both reject pings more frequent than every five
 	// minutes by default, answering with GOAWAY too_many_pings.
@@ -47,6 +52,27 @@ const (
 	// refuses a max_payload_bytes above it, so a batch_max_content_size past it
 	// is held to it.
 	maxProtocolBatchBytes = 5 * 1024 * 1024
+
+	// libraryDictionaryBudget, libraryPatternBudget and
+	// libraryRetractionBudget are the vendored library's defaults for the
+	// state it keeps, which StateBudgets reports and the state check adds up.
+	// TestNativeConfigKeepsLibraryBudgets holds the first two to
+	// foldspace_default_config. The binding pins the retraction budget and
+	// exposes it nowhere, so a re-vendor has to check that one by hand.
+	libraryDictionaryBudget = 1280 * 1024
+	libraryPatternBudget    = 4352 * 1024
+	libraryRetractionBudget = 2 * 1024 * 1024
+	// maxTableBudget caps dictionary_budget_bytes and pattern_budget_bytes. It
+	// is past any state the intake grants, so a larger value can only be a
+	// mistake.
+	maxTableBudget = 64 * 1024 * 1024
+)
+
+// The configuration keys that size the state a stream keeps at the intake.
+const (
+	dictionaryBudgetKey = "logs_config.foldspace.dictionary_budget_bytes"
+	patternBudgetKey    = "logs_config.foldspace.pattern_budget_bytes"
+	stateRequestKey     = "logs_config.foldspace.state_request_bytes"
 )
 
 // SenderSpec is one foldspace sender derived from a logs endpoint.
@@ -95,6 +121,52 @@ type DestinationConfig struct {
 	// ExtraHeaders is gRPC metadata added when every sender opens a stream, from
 	// logs_config.foldspace.extra_headers. Keys are lowercase and validated.
 	ExtraHeaders map[string]string
+	// Budgets is the stream state each core is configured to keep, with the
+	// library's defaults filled in where Core leaves a budget at zero.
+	Budgets StateBudgets
+}
+
+// StateBudgets is the stream state one core keeps and asks the intake for, in
+// bytes, as the logs-foldspace expvar reports it.
+type StateBudgets struct {
+	// DictionaryBytes and PatternBytes are the eviction budgets of the core's
+	// dictionary and pattern tables. They are in the bytes the library charges,
+	// which count every container holding a rule, so they overstate what the
+	// same rules cost at the intake.
+	DictionaryBytes int
+	PatternBytes    int
+	// RetractionBytes is the state the intake may hold before a stream sends
+	// the deletes it owes for rules the core has evicted. The binding pins it.
+	RetractionBytes int
+	// MaxPayloadBytes is the largest payload, which bounds the new rules one
+	// payload can add to the intake's state.
+	MaxPayloadBytes int
+	// StateRequestBytes is what each stream asks the intake for.
+	StateRequestBytes int
+	// PeakStateBytes bounds what the intake can hold for one stream: the
+	// larger of RetractionBytes and the live rules, which DictionaryBytes plus
+	// PatternBytes bound, plus one payload's new rules.
+	PeakStateBytes int
+}
+
+// newStateBudgets fills in the library's defaults for the budgets Config left
+// at zero, and the peak state they allow.
+func newStateBudgets(core Config, stateRequest int) StateBudgets {
+	b := StateBudgets{
+		DictionaryBytes:   core.DictionaryBudgetBytes,
+		PatternBytes:      core.PatternBudgetBytes,
+		RetractionBytes:   libraryRetractionBudget,
+		MaxPayloadBytes:   core.MaxPayloadBytes,
+		StateRequestBytes: stateRequest,
+	}
+	if b.DictionaryBytes <= 0 {
+		b.DictionaryBytes = libraryDictionaryBudget
+	}
+	if b.PatternBytes <= 0 {
+		b.PatternBytes = libraryPatternBudget
+	}
+	b.PeakStateBytes = max(b.RetractionBytes, b.DictionaryBytes+b.PatternBytes) + b.MaxPayloadBytes
+	return b
 }
 
 // ErrWindowing is returned when max_inflight_payloads cannot hold every
@@ -129,9 +201,12 @@ func BuildDestinationConfig(cfg pkgconfigmodel.Reader, endpoints *config.Endpoin
 		pipelineDepth = defaultPipelineDepth
 	}
 	maxInflight := cfg.GetInt("logs_config.foldspace.max_inflight_payloads")
-	stateBytes := cfg.GetInt("logs_config.foldspace.state_request_bytes")
+	stateBytes := cfg.GetInt(stateRequestKey)
 	if stateBytes <= 0 {
 		stateBytes = defaultStateRequest
+	}
+	if stateBytes > maxIntakeStateRequest {
+		log.Warnf("%s is %d bytes, above the %d the intake grants a stream", stateRequestKey, stateBytes, maxIntakeStateRequest)
 	}
 	shutdown := cfg.GetDuration("logs_config.foldspace.shutdown_timeout")
 	if shutdown <= 0 {
@@ -275,22 +350,28 @@ func BuildDestinationConfig(cfg pkgconfigmodel.Reader, endpoints *config.Endpoin
 		return nil, fmt.Errorf("logs_config.foldspace.extra_headers: %w", err)
 	}
 
+	core := Config{
+		Endpoints:              coreEndpoints,
+		MaxInflightPayloads:    maxInflight,
+		MaxOpenBuffers:         maxOpenBuffers,
+		BatchCapacity:          batchCapacity,
+		MaxPayloadBytes:        maxPayload,
+		Compression:            compression,
+		ZstdLevel:              zstdLevel,
+		ReconnectBackoffBase:   time.Duration(cfg.GetFloat64("logs_config.sender_backoff_base") * float64(time.Second)),
+		ReconnectBackoffFactor: uint32(cfg.GetInt("logs_config.sender_backoff_factor")),
+		ReconnectBackoffCap:    time.Duration(cfg.GetFloat64("logs_config.sender_backoff_max") * float64(time.Second)),
+		DrainTimeout:           5 * time.Second,
+		StreamLifetime:         streamLifetime,
+		DictionaryBudgetBytes:  tableBudget(cfg, dictionaryBudgetKey),
+		PatternBudgetBytes:     tableBudget(cfg, patternBudgetKey),
+	}
+	budgets := newStateBudgets(core, stateBytes)
+	checkStateBudgets(cfg, budgets)
+
 	return &DestinationConfig{
-		Senders: senders,
-		Core: Config{
-			Endpoints:              coreEndpoints,
-			MaxInflightPayloads:    maxInflight,
-			MaxOpenBuffers:         maxOpenBuffers,
-			BatchCapacity:          batchCapacity,
-			MaxPayloadBytes:        maxPayload,
-			Compression:            compression,
-			ZstdLevel:              zstdLevel,
-			ReconnectBackoffBase:   time.Duration(cfg.GetFloat64("logs_config.sender_backoff_base") * float64(time.Second)),
-			ReconnectBackoffFactor: uint32(cfg.GetInt("logs_config.sender_backoff_factor")),
-			ReconnectBackoffCap:    time.Duration(cfg.GetFloat64("logs_config.sender_backoff_max") * float64(time.Second)),
-			DrainTimeout:           5 * time.Second,
-			StreamLifetime:         streamLifetime,
-		},
+		Senders:           senders,
+		Core:              core,
 		PipelineDepth:     pipelineDepth,
 		ConnectTimeout:    httpTimeout,
 		SendTimeout:       httpTimeout,
@@ -303,7 +384,52 @@ func BuildDestinationConfig(cfg pkgconfigmodel.Reader, endpoints *config.Endpoin
 		BatchWait:         batchWait,
 		StreamMethod:      streamMethod,
 		ExtraHeaders:      extraHeaders,
+		Budgets:           budgets,
 	}, nil
+}
+
+// tableBudget reads one table's eviction budget. Zero keeps the library's
+// default. A negative budget is ignored and one past maxTableBudget is held to
+// it, each with a warning, rather than turning foldspace off over a budget.
+func tableBudget(cfg pkgconfigmodel.Reader, key string) int {
+	budget := cfg.GetInt(key)
+	switch {
+	case budget < 0:
+		log.Warnf("%s is %d; a budget cannot be negative, so the foldspace library's default applies", key, budget)
+		return 0
+	case budget > maxTableBudget:
+		log.Warnf("%s is %d bytes, above the %d byte maximum, so it is held to the maximum", key, budget, maxTableBudget)
+		return maxTableBudget
+	}
+	return budget
+}
+
+// checkStateBudgets logs the state a stream can reach at the intake, and warns
+// when that can exceed what the stream asks for, because the intake ends a
+// stream whose state outgrows its grant with STATE_TOO_LARGE.
+//
+// The peak is an upper bound: the table budgets are in the library's measure,
+// which counts every container holding a rule, while the intake counts only a
+// rule's own bytes. The library's defaults are sized for the protocol's 10 MiB
+// in the intake's measure, and with a 5 MB payload, the logs default, their
+// bound passes the default request by about 275 KiB. The warning is therefore
+// reserved for a configuration that sets one of the three keys, so it is never
+// logged for the defaults.
+func checkStateBudgets(cfg pkgconfigmodel.Reader, b StateBudgets) {
+	log.Infof("foldspace state budgets: dictionary %d, pattern %d, retraction %d bytes; with one %d byte payload a stream's intake state can reach %d bytes, and it requests %d",
+		b.DictionaryBytes, b.PatternBytes, b.RetractionBytes, b.MaxPayloadBytes, b.PeakStateBytes, b.StateRequestBytes)
+	if b.PeakStateBytes <= b.StateRequestBytes {
+		return
+	}
+	if !cfg.IsConfigured(dictionaryBudgetKey) && !cfg.IsConfigured(patternBudgetKey) && !cfg.IsConfigured(stateRequestKey) {
+		return
+	}
+	log.Warnf("foldspace: a stream's intake state can reach %d bytes, above the %d it requests (%s), so the intake can end streams with STATE_TOO_LARGE. "+
+		"The peak is the dictionary (%d) and pattern (%d) budgets, or the %d byte retraction budget when larger, plus one %d byte payload. "+
+		"Raise %s (the intake grants up to %d) or lower the budgets",
+		b.PeakStateBytes, b.StateRequestBytes, stateRequestKey,
+		b.DictionaryBytes, b.PatternBytes, b.RetractionBytes, b.MaxPayloadBytes,
+		stateRequestKey, maxIntakeStateRequest)
 }
 
 // reservedStreamHeaders are set by the transport itself or by grpc-go and

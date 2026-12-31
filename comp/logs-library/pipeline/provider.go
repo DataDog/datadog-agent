@@ -207,6 +207,7 @@ func foldspaceDrivers(
 			Config:            cfg,
 			MRFRoute:          mrfRoute,
 			Pipeline:          i,
+			Budgets:           dest.Budgets,
 		}))
 	}
 	return drivers

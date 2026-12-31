@@ -57,6 +57,9 @@ type DriverOptions struct {
 	// the core's state gauges and its expvar entry, so each pipeline's core,
 	// and so each of its streams' state, is reported apart.
 	Pipeline int
+	// Budgets is the stream state Core was configured to keep, which the
+	// driver reports in its expvar entry.
+	Budgets StateBudgets
 }
 
 // Driver consumes processor output, drives a Core, and fans payloads out
@@ -109,6 +112,8 @@ type Driver struct {
 	// pipeline is DriverOptions.Pipeline, and pipelineTag its telemetry tag.
 	pipeline    int
 	pipelineTag string
+	// budgets is DriverOptions.Budgets.
+	budgets StateBudgets
 	// statsMu guards stats, the library's counters as last read, which the
 	// telemetry deltas are taken against and expvar reports.
 	statsMu sync.Mutex
@@ -209,6 +214,7 @@ func NewDriver(opts DriverOptions) *Driver {
 		ingestStopping:        make(chan struct{}),
 		pipeline:              opts.Pipeline,
 		pipelineTag:           strconv.Itoa(opts.Pipeline),
+		budgets:               opts.Budgets,
 	}
 }
 

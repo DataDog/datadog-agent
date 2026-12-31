@@ -349,6 +349,46 @@ func TestNativeProtocolBatchCap(t *testing.T) {
 	require.ErrorContains(t, err, "above the protocol's batch cap")
 }
 
+// TestNativeConfigKeepsLibraryBudgets checks that a Config with no budgets
+// leaves both tables bounded at the library's own defaults, and that those are
+// the defaults StateBudgets reports for it.
+func TestNativeConfigKeepsLibraryBudgets(t *testing.T) {
+	native := nativeConfig(nativeTestConfig())
+	assert.EqualValues(t, 1, native.dictionary_eviction.enabled)
+	assert.EqualValues(t, libraryDictionaryBudget, native.dictionary_eviction.max_memory_bytes)
+	assert.EqualValues(t, 1, native.pattern_eviction.enabled)
+	assert.EqualValues(t, libraryPatternBudget, native.pattern_eviction.max_memory_bytes)
+}
+
+// TestNativeConfigAppliesBudgets checks that a budget replaces only its table's
+// max_memory_bytes, leaving the rest of the library's policy, and that the
+// library accepts budgets up to the most BuildDestinationConfig allows.
+func TestNativeConfigAppliesBudgets(t *testing.T) {
+	defaults := nativeConfig(nativeTestConfig())
+
+	cfg := nativeTestConfig()
+	cfg.DictionaryBudgetBytes = 3 << 20
+	cfg.PatternBudgetBytes = 7 << 20
+	native := nativeConfig(cfg)
+
+	wantDictionary := defaults.dictionary_eviction
+	wantDictionary.max_memory_bytes = 3 << 20
+	assert.Equal(t, wantDictionary, native.dictionary_eviction)
+	wantPattern := defaults.pattern_eviction
+	wantPattern.max_memory_bytes = 7 << 20
+	assert.Equal(t, wantPattern, native.pattern_eviction)
+
+	core, err := NewNativeCore(cfg)
+	require.NoError(t, err)
+	core.Close()
+
+	cfg.DictionaryBudgetBytes = maxTableBudget
+	cfg.PatternBudgetBytes = maxTableBudget
+	core, err = NewNativeCore(cfg)
+	require.NoError(t, err)
+	core.Close()
+}
+
 // sendFirstRecord offers one record to a fresh core built from cfg, opens the
 // stream it dials, acks every batch, and returns the size of each batch in
 // send order once the record is durable.
