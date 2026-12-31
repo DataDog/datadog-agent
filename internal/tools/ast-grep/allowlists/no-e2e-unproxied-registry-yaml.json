@@ -1,6 +1,3 @@
 {
-  "test/new-e2e/tests/agent-log-pipelines/listener/testdata/syslog-tcp-compose.yaml": 1,
-  "test/new-e2e/tests/agent-log-pipelines/listener/testdata/syslog-tls-compose.yaml": 2,
-  "test/new-e2e/tests/agent-log-pipelines/listener/testdata/syslog-udp-compose.yaml": 1,
   "test/new-e2e/tests/process/compose/fake-process-compose.yaml": 2
 }
