@@ -437,12 +437,13 @@
 /examples/ # do not notify anyone
 
 /Dockerfiles/                            @DataDog/agent-devx
+/Dockerfiles/agent/entrypoint.d/_default                                   @DataDog/agent-runtimes
 /Dockerfiles/agent/entrypoint.d/privateactionrunner                         @DataDog/action-platform
-/Dockerfiles/agent/entrypoint.d/procmgr-all-in-one                         @DataDog/agent-runtimes @DataDog/agent-devx
+/Dockerfiles/agent/entrypoint.d/procmgr-all-in-one                         @DataDog/agent-runtimes
 /Dockerfiles/agent/par-probe.sh                                            @DataDog/action-platform
 /Dockerfiles/agent/processes.d/datadog-agent-action-executor.yaml          @DataDog/action-platform @DataDog/agent-runtimes
 /Dockerfiles/agent/processes.d/datadog-agent-par-control.yaml              @DataDog/action-platform @DataDog/agent-runtimes
-/Dockerfiles/agent/processes.d/aio/                                        @DataDog/agent-runtimes @DataDog/agent-devx
+/Dockerfiles/agent/processes.d/aio/                                        @DataDog/agent-runtimes
 /Dockerfiles/agent/processes.d/aio/datadog-agent-action-executor.yaml      @DataDog/action-platform @DataDog/agent-runtimes
 /Dockerfiles/agent/processes.d/aio/datadog-agent-par.yaml                  @DataDog/action-platform @DataDog/agent-runtimes
 /Dockerfiles/agent/processes.d/aio/datadog-agent-par-control.yaml          @DataDog/action-platform @DataDog/agent-runtimes
@@ -694,6 +695,7 @@
 /pkg/notableevents/                                                   @DataDog/windows-products
 /pkg/serializer/                                                      @DataDog/agent-metric-pipelines
 /pkg/serializer/internal/metrics/origin_mapping.go                    @DataDog/agent-metric-pipelines @DataDog/agent-integrations
+/pkg/serializer/sizeguard/                                            @DataDog/agent-runtimes
 /pkg/serverless/                                                      @DataDog/serverless-azure-and-gcp
 /pkg/status/                                                          @DataDog/fleet-remediation
 /pkg/status/health                                                    @DataDog/agent-runtimes
@@ -753,9 +755,6 @@
 /pkg/collector/corechecks/cluster/                                    @DataDog/container-integrations
 /pkg/collector/corechecks/cluster/gputopology/                        @DataDog/accelerator-telemetry
 /pkg/collector/corechecks/cluster/orchestrator                        @DataDog/kubernetes-experiences
-/pkg/collector/corechecks/cluster/orchestrator/collectors/ecs/        @DataDog/ecs-experiences
-/pkg/collector/corechecks/cluster/orchestrator/processors/ecs/        @DataDog/ecs-experiences
-/pkg/collector/corechecks/cluster/orchestrator/transformers/ecs/      @DataDog/ecs-experiences
 /pkg/collector/corechecks/cluster/schedulerevents/                    @DataDog/accelerator-telemetry
 /Dockerfiles/cluster-agent/conf.d/job_scheduler_events.d/             @DataDog/accelerator-telemetry
 /Dockerfiles/cluster-agent/conf.d/gpu_topology.d/                     @DataDog/accelerator-telemetry

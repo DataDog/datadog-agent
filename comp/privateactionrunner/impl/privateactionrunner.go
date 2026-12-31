@@ -142,8 +142,8 @@ func NewComponent(reqs Requires) (Provides, error) {
 	}
 	mode, err := deployment.Resolve(reqs.Config)
 	if err != nil {
-		if errors.Is(err, deployment.ErrFIPSUnsupported) {
-			reqs.Log.Error("private-action-runner is enabled but not supported in FIPS mode; it will not start. Set private_action_runner.enabled: false to disable this message.")
+		if deployment.IsUnsupportedEnvironment(err) {
+			reqs.Log.Errorf("private-action-runner will not start: %v. Set private_action_runner.enabled: false to disable this message.", err)
 			reqs.Log.Flush()
 		}
 		return Provides{}, err

@@ -269,40 +269,69 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 	}
 }
 
-// datadogCollectionSourceSHA256 pins the sha256 of the GitHub source archive of
-// the datadog.dd collection, by version. The GitHub source archive is the only
-// source the installer e2e tests build the collection from; Ansible Galaxy is
-// deliberately not contacted (incidents 65288 and 65305). When Renovate bumps
-// collectionVersion, the deps-tidy workflow runs
-// `dda inv renovate.refresh-ansible-collection-hash`, which replaces the map
-// with the new version only. A version used through
-// E2E_DATADOG_DD_COLLECTION_VERSION needs its sha256 added by hand.
+// datadogCollectionSourceSHA256 pins the sha256 of the datadog.dd collection
+// source archive, by version. The installer e2e tests download the archive from
+// the E2E artifact bucket (s3://agent-e2e-s3-bucket/fleet/) instead of
+// contacting Ansible Galaxy or GitHub (incidents 65288 and 65305). The bucket
+// archive is uploaded from the GitHub tag by the upload-datadog-dd-collection
+// workflow. When Renovate bumps collectionVersion, the deps-tidy workflow pins the
+// new archive's sha256 in this map and the upload-datadog-dd-collection
+// workflow publishes it on main after merge. If the versioned object is not in
+// the bucket yet (e.g. a Renovate bump PR before the workflow runs on main), the
+// tests fall back to the checksum-pinned GitHub source archive. A version used
+// through E2E_DATADOG_DD_COLLECTION_VERSION needs its sha256 pinned by hand.
 var datadogCollectionSourceSHA256 = map[string]string{
 	"6.5.0": "f98262e6cab2f255888f9ba89e5c3f3bd822682c8a903220eff9c0d45dca6255",
 }
 
+// datadogCollectionSourceKey is the S3 key of the vendored datadog.dd source
+// archive for version, in the E2E artifact bucket.
+func datadogCollectionSourceKey(version string) string {
+	return fmt.Sprintf("fleet/ansible-collections-Datadog-%s.tar.gz", version)
+}
+
 // installDatadogCollection installs version of the datadog.dd Ansible collection
-// with the pre-baked ansible, building it from its checksum-pinned GitHub source
-// archive. Ansible Galaxy is never used as a source (incident 65305).
+// with the pre-baked ansible, from the source archive vendored in the E2E
+// artifact bucket: the host checks it against the pinned sha256, builds it and
+// force-installs it with --no-deps (the collection has no Ansible dependencies,
+// so ansible-galaxy never contacts Galaxy). --force ensures a same-version
+// collection pre-baked in /usr/share/ansible/collections does not make
+// ansible-galaxy skip the install; the user path shadows the system one.
 func (s *packageBaseSuite) installDatadogCollection(ansiblePrefix, version string) {
 	checksum, ok := datadogCollectionSourceSHA256[version]
 	if !ok {
 		s.Require().FailNowf("failed to install the datadog.dd collection",
-			"datadogCollectionSourceSHA256 has no sha256 for datadog.dd %s, add the sha256 of its GitHub source archive", version)
+			"datadogCollectionSourceSHA256 has no sha256 for datadog.dd %s: pin the sha256 of its GitHub source archive (run `dda inv -- -e renovate.refresh-ansible-collection-hash`) and upload the archive to s3://agent-e2e-s3-bucket/%s (run the upload-datadog-dd-collection workflow from main)", version, datadogCollectionSourceKey(version))
 	}
 
-	if _, githubErr := s.Env().RemoteHost.Execute(datadogCollectionFromGitHubCmd(ansiblePrefix, version, checksum)); githubErr != nil {
-		s.Require().FailNowf("failed to install the datadog.dd collection",
-			"GitHub source archive installation failed:\n%v", githubErr)
+	key := datadogCollectionSourceKey(version)
+	archive := "/tmp/" + key[strings.LastIndex(key, "/")+1:]
+	if err := s.Env().RemoteHost.HostArtifactClient.Get(key, archive); err != nil {
+		s.T().Logf(
+			"downloading %s from the E2E artifact bucket failed (%v); falling back to the checksum-pinned GitHub source archive",
+			key, err,
+		)
+		if _, githubErr := s.Env().RemoteHost.Execute(datadogCollectionFromGitHubCmd(ansiblePrefix, version, checksum)); githubErr != nil {
+			s.Require().FailNowf("failed to install the datadog.dd collection",
+				"downloading %s from the E2E artifact bucket failed: %v\nGitHub source archive fallback failed:\n%v", key, err, githubErr)
+		}
+		return
 	}
+
+	_, err := s.Env().RemoteHost.Execute(datadogCollectionFromSourceCmd(ansiblePrefix, version, archive, checksum))
+	s.Require().NoErrorf(err, "building and installing the datadog.dd %s collection from %s", version, archive)
 }
 
-// datadogCollectionFromGitHubCmd returns a shell command that downloads the
-// source archive of the datadog.dd collection for version from GitHub, checks
-// it against checksum, then builds and installs the collection. Tags have no
-// "v" prefix, "v<version>" is only a fallback, and tasks/renovate.py tries the
-// same URLs in the same order. The collection has no Ansible dependencies,
-// hence --no-deps, which also keeps ansible-galaxy from contacting Galaxy.
+// datadogCollectionFromGitHubCmd is the fallback when the versioned archive is
+// not in the E2E artifact bucket yet (e.g. a Renovate bump PR, where the upload
+// workflow only runs on main after merge). It downloads the checksum-pinned
+// GitHub source archive, checks it against checksum, then builds and installs
+// the collection. Tags have no "v" prefix, "v<version>" is only a fallback, and
+// tasks/renovate.py tries the same URLs in the same order. The collection has
+// no Ansible dependencies, hence --no-deps, which also keeps ansible-galaxy
+// from contacting Galaxy. --force installs into the user collection path even
+// when a same-version collection is pre-baked in /usr/share/ansible/collections
+// on the AMI; the user path shadows the system one.
 func datadogCollectionFromGitHubCmd(ansiblePrefix, version, checksum string) string {
 	return fmt.Sprintf(`set -e
 dir=$(mktemp -d)
@@ -331,8 +360,25 @@ echo "%[3]s  $dir/source.tar.gz" | sha256sum -c -
 mkdir "$dir/source"
 tar -xzf "$dir/source.tar.gz" -C "$dir/source" --strip-components=1
 %[1]sansible-galaxy collection build --output-path "$dir" "$dir/source"
-%[1]sansible-galaxy collection install -vvv --no-deps "$dir/datadog-dd-%[2]s.tar.gz"
+%[1]sansible-galaxy collection install -vvv --force --no-deps "$dir/datadog-dd-%[2]s.tar.gz"
 `, ansiblePrefix, version, checksum)
+}
+
+// datadogCollectionFromSourceCmd returns a shell command that checks the
+// datadog.dd source archive downloaded from the E2E artifact bucket against
+// checksum, then builds and installs the collection. tasks/renovate.py pins the
+// sha256 of the same upstream archive that the upload-datadog-dd-collection
+// workflow vendors in the bucket.
+func datadogCollectionFromSourceCmd(ansiblePrefix, version, archive, checksum string) string {
+	return fmt.Sprintf(`set -e
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+echo "%[4]s  %[3]s" | sha256sum -c -
+mkdir "$dir/source"
+tar -xzf "%[3]s" -C "$dir/source" --strip-components=1
+%[1]sansible-galaxy collection build --output-path "$dir" "$dir/source"
+%[1]sansible-galaxy collection install -vvv --force --no-deps "$dir/datadog-dd-%[2]s.tar.gz"
+`, ansiblePrefix, version, archive, checksum)
 }
 
 func envForceInstall(pkg string) string {

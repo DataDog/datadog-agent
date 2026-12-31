@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -1282,4 +1283,68 @@ func sortEnv(envs []corev1.EnvVar) []corev1.EnvVar {
 		return envs[i].Name < envs[j].Name
 	})
 	return envs
+}
+
+func TestReadOnlyRootFilesystemMountsSupervisorVolumes(t *testing.T) {
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("admission_controller.agent_sidecar.enabled", true)
+	mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", `[{"securityContext":{"readOnlyRootFilesystem":true}}]`)
+	mockConfig.SetInTest("api_key", "fake-api-key")
+
+	webhook := NewWebhook(mockConfig)
+	pod := &corev1.Pod{
+		Name: "pod-name",
+		Spec: corev1.PodSpec{
+			Containers: []corev1.Container{{Name: "app"}},
+		},
+	}
+
+	apiClient := fake.NewSimpleClientset(&corev1.Secret{
+		Name: agentSidecarSecretName, Namespace: "default",
+		Data: map[string][]byte{
+			"api-key": []byte("fake-api-key"),
+			"token":   []byte("fake-token"),
+		},
+	})
+
+	injected, err := webhook.injectAgentSidecar(t.Context(), pod, "default", nil, apiClient, nil)
+	require.NoError(t, err)
+	require.True(t, injected)
+
+	volumes := make(map[string]corev1.Volume)
+	for _, v := range pod.Spec.Volumes {
+		volumes[v.Name] = v
+	}
+	mounts := make(map[string]corev1.VolumeMount)
+	for _, c := range pod.Spec.Containers {
+		if c.Name != agentSidecarContainerName {
+			continue
+		}
+		for _, m := range c.VolumeMounts {
+			mounts[m.MountPath] = m
+		}
+	}
+
+	for _, tt := range []struct {
+		volumeName string
+		mountPath  string
+		subPath    string
+		medium     corev1.StorageMedium
+	}{
+		{agentProcmgrStagingVolumeName, "/var/run/datadog-procmgr-staging", "", corev1.StorageMediumMemory},
+		// Sibling subPaths of one volume: clearing /tmp must not reach the s6 state.
+		{agentTmpVolumeName, "/tmp", "tmp", corev1.StorageMediumDefault},
+		{agentTmpVolumeName, "/var/run/s6", "s6", corev1.StorageMediumDefault},
+	} {
+		t.Run(tt.mountPath, func(t *testing.T) {
+			require.Contains(t, volumes, tt.volumeName)
+			require.NotNil(t, volumes[tt.volumeName].EmptyDir)
+			assert.Equal(t, tt.medium, volumes[tt.volumeName].EmptyDir.Medium)
+
+			require.Contains(t, mounts, tt.mountPath)
+			assert.Equal(t, tt.volumeName, mounts[tt.mountPath].Name)
+			assert.Equal(t, tt.subPath, mounts[tt.mountPath].SubPath)
+			assert.False(t, mounts[tt.mountPath].ReadOnly, "%s must be writable", tt.mountPath)
+		})
+	}
 }

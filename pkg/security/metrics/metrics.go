@@ -781,7 +781,7 @@ var (
 	// Tags: event_type
 	MetricEventSampleDroppedAboveCritical = newRuntimeMetric(".event_sample.dropped_above_critical")
 
-	// MetricSamplingPressureLevel is the name of the metric used to report the current sampling pressure level
+	// MetricSamplingPressureLevel is the name of the metric used to report the ring-buffer pressure percentage (peak over the interval when dynamic sampling is enabled, live occupancy otherwise)
 	// Tags: -
 	MetricSamplingPressureLevel = newRuntimeMetric(".event_sample.pressure_level")
 

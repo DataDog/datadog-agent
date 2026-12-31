@@ -1,5 +1,4 @@
 {
-  "cmd/serverless-init/enhanced-metrics/collector_test.go": 2,
   "cmd/serverless-init/lifecycle/forwarder_test.go": 2,
   "cmd/serverless-init/lifecycle/server_test.go": 2,
   "cmd/serverless-init/main_test.go": 1,
@@ -161,7 +160,6 @@
   "test/new-e2e/tests/agent-platform/tests/install_script_test.go": 5,
   "test/new-e2e/tests/agent-platform/tests/macos_procmgr_caller_auth_test.go": 2,
   "test/new-e2e/tests/agent-platform/tests/step_by_step_test.go": 5,
-  "test/new-e2e/tests/agent-platform/tests/upgrade_test.go": 1,
   "test/new-e2e/tests/agent-runtimes/forwarder_nss_failover_test.go": 2,
   "test/new-e2e/tests/agent-runtimes/procmgr/procmgr_win_test.go": 1,
   "test/new-e2e/tests/anomalydetection/config_matrix_nix_test.go": 1,
