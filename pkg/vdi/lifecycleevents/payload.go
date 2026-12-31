@@ -14,6 +14,20 @@ import (
 // ProductWorkSpaces is the product reported for AWS WorkSpaces session events.
 const ProductWorkSpaces = "workspaces"
 
+// ProductAzureVirtualDesktop is the product reported for Azure Virtual Desktop session events.
+const ProductAzureVirtualDesktop = "azure_virtual_desktop"
+
+var products = map[string]struct{ provider, titlePrefix string }{
+	ProductWorkSpaces:          {"aws", "WorkSpaces: "},
+	ProductAzureVirtualDesktop: {"azure", "Azure Virtual Desktop: "},
+}
+
+// SupportedProduct reports whether session events can be collected for the product.
+func SupportedProduct(product string) bool {
+	_, ok := products[product]
+	return ok
+}
+
 type payload struct {
 	Data eventData `json:"data"`
 }
@@ -60,7 +74,8 @@ func BuildPayload(host, product string, ev Event) ([]byte, error) {
 	if err := validateToken("host", host, true); err != nil {
 		return nil, err
 	}
-	if product != ProductWorkSpaces {
+	label, ok := products[product]
+	if !ok {
 		return nil, errors.New("invalid product")
 	}
 	if ev.User != nil && (!ev.User.Verified || ev.User.Name == "" || ev.User.Validate() != nil) {
@@ -75,7 +90,7 @@ func BuildPayload(host, product string, ev Event) ([]byte, error) {
 		displayTime = *ev.OccurredAt
 	}
 
-	title, message := eventText(host, ev)
+	title, message := eventText(host, label.titlePrefix, ev)
 	return json.Marshal(payload{Data: eventData{
 		Type: "event",
 		Attributes: envelopeAttributes{
@@ -91,7 +106,7 @@ func BuildPayload(host, product string, ev Event) ([]byte, error) {
 				Priority: "5",
 				Custom: customAttributes{VDI: vdiPayload{
 					SchemaVersion: 1,
-					Provider:      "aws",
+					Provider:      label.provider,
 					Product:       product,
 					Event:         ev,
 				}},
@@ -100,8 +115,7 @@ func BuildPayload(host, product string, ev Event) ([]byte, error) {
 	}})
 }
 
-func eventText(host string, ev Event) (string, string) {
-	const prefix = "WorkSpaces: "
+func eventText(host, prefix string, ev Event) (string, string) {
 	var action, neutral string
 	switch {
 	case ev.Action == ActionSignedIn && ev.EventType == "session.started":

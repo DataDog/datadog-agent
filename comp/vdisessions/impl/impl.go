@@ -5,7 +5,7 @@
 
 //go:build windows
 
-// Package vdisessionsimpl collects Windows session events for AWS WorkSpaces.
+// Package vdisessionsimpl collects Windows session events for VDI hosts.
 package vdisessionsimpl
 
 import (
@@ -76,13 +76,13 @@ func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount f
 		return result
 	}
 	product := reqs.Config.GetString(productKey)
-	if product != lifecycleevents.ProductWorkSpaces {
-		reqs.Log.Warn("WorkSpaces lifecycle events: vdi_sessions.product must be workspaces; session events disabled")
+	if !lifecycleevents.SupportedProduct(product) {
+		reqs.Log.Warn("VDI session events: vdi_sessions.product must be workspaces or azure_virtual_desktop; session events disabled")
 		return result
 	}
 	fwd, ok := reqs.EventPlatform.Get()
 	if !ok {
-		reqs.Log.Warn("WorkSpaces lifecycle events: event forwarder unavailable")
+		reqs.Log.Warn("VDI session events: event forwarder unavailable")
 		return result
 	}
 
@@ -114,27 +114,27 @@ func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount f
 func run(ctx context.Context, reqs Requires, product string, bootTime func() (uint64, error), agentAccount func() (string, error), source observationSource, fwd eventplatform.Forwarder) {
 	hostname, err := reqs.Hostname.Get(ctx)
 	if err != nil || hostname == "" {
-		reqs.Log.Warn("WorkSpaces lifecycle events: hostname unavailable")
+		reqs.Log.Warn("VDI session events: hostname unavailable")
 		return
 	}
 	boot, err := bootTime()
 	if err != nil || boot == 0 {
-		reqs.Log.Warn("WorkSpaces lifecycle events: boot time unavailable")
+		reqs.Log.Warn("VDI session events: boot time unavailable")
 		return
 	}
 	cached, err := persistentcache.Read(stateKey)
 	if err != nil {
-		reqs.Log.Warn("WorkSpaces lifecycle events: could not read checkpoint")
+		reqs.Log.Warn("VDI session events: could not read checkpoint")
 		return
 	}
 	serviceAccount, err := agentAccount()
 	if err != nil {
-		reqs.Log.Warn("WorkSpaces lifecycle events: Agent account unavailable; omitting user attribution")
+		reqs.Log.Warn("VDI session events: Agent account unavailable; omitting user attribution")
 		serviceAccount = ""
 	}
 	tracker, err := workspaces.Restore(cached, time.Unix(int64(boot), 0), serviceAccount, time.Now)
 	if err != nil {
-		reqs.Log.Warn("WorkSpaces lifecycle events: invalid checkpoint")
+		reqs.Log.Warn("VDI session events: invalid checkpoint")
 		return
 	}
 	lastSaved := cached
@@ -151,7 +151,7 @@ func run(ctx context.Context, reqs Requires, product string, bootTime func() (ui
 	}
 	// Persist the identity before sending anything so a crash cannot change replay IDs.
 	if err := save(); err != nil {
-		reqs.Log.Warn("WorkSpaces lifecycle events: could not initialize checkpoint")
+		reqs.Log.Warn("VDI session events: could not initialize checkpoint")
 		return
 	}
 	checkpointWarnings := rate.NewLimiter(rate.Every(time.Minute), 1)
@@ -160,7 +160,7 @@ func run(ctx context.Context, reqs Requires, product string, bootTime func() (ui
 	gap := func() {
 		tracker.MarkGap()
 		if sourceWarnings.Allow() {
-			reqs.Log.Warn("WorkSpaces lifecycle events: Event Log coverage is partial")
+			reqs.Log.Warn("VDI session events: Event Log coverage is partial")
 		}
 	}
 	visit := func(raw []byte) error {
@@ -171,7 +171,7 @@ func run(ctx context.Context, reqs Requires, product string, bootTime func() (ui
 				return lifecycleevents.Submit(fwd, hostname, product, ev)
 			})
 			if err != nil && dropWarnings.Allow() {
-				reqs.Log.Warnf("WorkSpaces lifecycle events: could not enqueue %s; event dropped", eventType)
+				reqs.Log.Warnf("VDI session events: could not enqueue %s; event dropped", eventType)
 			}
 		case !errors.Is(err, workspaces.ErrIgnoredEvent):
 			gap()
@@ -179,14 +179,14 @@ func run(ctx context.Context, reqs Requires, product string, bootTime func() (ui
 		// The collector advances its bookmark only after this callback succeeds.
 		err = save()
 		if err != nil && checkpointWarnings.Allow() {
-			reqs.Log.Warn("WorkSpaces lifecycle events: could not save checkpoint")
+			reqs.Log.Warn("VDI session events: could not save checkpoint")
 		}
 		return err
 	}
 	source(ctx, visit, func() {
 		gap()
 		if err := save(); err != nil && checkpointWarnings.Allow() {
-			reqs.Log.Warn("WorkSpaces lifecycle events: could not save checkpoint after Event Log gap")
+			reqs.Log.Warn("VDI session events: could not save checkpoint after Event Log gap")
 		}
 	}, streamProgress{lastRecord: tracker.LastRecord, reset: func() error {
 		previous := *tracker
@@ -198,6 +198,6 @@ func run(ctx context.Context, reqs Requires, product string, bootTime func() (ui
 		return nil
 	}})
 	if err := save(); err != nil && checkpointWarnings.Allow() {
-		reqs.Log.Warn("WorkSpaces lifecycle events: could not save checkpoint on shutdown")
+		reqs.Log.Warn("VDI session events: could not save checkpoint on shutdown")
 	}
 }

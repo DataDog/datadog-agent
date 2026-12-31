@@ -79,7 +79,7 @@ func TestInvalidProductDisablesSessionEvents(t *testing.T) {
 	newComponent(reqs, nil, nil, nil)
 	require.Empty(t, lc)
 	require.Empty(t, forwarder.Purge()[eventplatform.EventTypeEventManagement])
-	require.Equal(t, []string{"WorkSpaces lifecycle events: vdi_sessions.product must be workspaces; session events disabled"}, logger.warnings)
+	require.Equal(t, []string{"VDI session events: vdi_sessions.product must be workspaces or azure_virtual_desktop; session events disabled"}, logger.warnings)
 }
 
 type dropFirst struct {
@@ -97,21 +97,26 @@ func (f *dropFirst) SendEventPlatformEvent(msg *message.Message, eventType strin
 
 func TestComponentCheckpointAndDrop(t *testing.T) {
 	for _, tc := range []struct {
-		name, product, newAccount string
-		err                       error
+		name, product, provider, titlePrefix, newAccount string
+		err                                              error
 	}{
 		{name: "default product"},
 		{name: "explicit product", product: "workspaces"},
+		{name: "Azure Virtual Desktop", product: "azure_virtual_desktop", provider: "azure", titlePrefix: "Azure Virtual Desktop: "},
 		{name: "Agent account lookup fails", err: errors.New("account-lookup-private-fixture-marker")},
 		{name: "Agent account changes to the cached user", newAccount: `.\ALICE`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testComponentCheckpointAndDrop(t, tc.product, tc.newAccount, tc.err)
+			provider, titlePrefix := tc.provider, tc.titlePrefix
+			if provider == "" {
+				provider, titlePrefix = "aws", "WorkSpaces: "
+			}
+			testComponentCheckpointAndDrop(t, tc.product, provider, titlePrefix, tc.newAccount, tc.err)
 		})
 	}
 }
 
-func testComponentCheckpointAndDrop(t *testing.T, product, newAccount string, accountErr error) {
+func testComponentCheckpointAndDrop(t *testing.T, product, provider, titlePrefix, newAccount string, accountErr error) {
 	t.Helper()
 	cfg := config.NewMock(t)
 	cfg.SetInTest("run_path", t.TempDir())
@@ -135,7 +140,7 @@ func testComponentCheckpointAndDrop(t *testing.T, product, newAccount string, ac
 	boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
 	const serviceAccount = `.\ddagentuser`
 	// Record the account even though the initial event cannot be enqueued.
-	run(t.Context(), reqs, "workspaces", boot, func() (string, error) { return serviceAccount, nil }, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
+	run(t.Context(), reqs, cfg.GetString(productKey), boot, func() (string, error) { return serviceAccount, nil }, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 		require.NoError(t, visit(record(21, 1)))
 	}, fwd)
 
@@ -169,19 +174,24 @@ func testComponentCheckpointAndDrop(t *testing.T, product, newAccount string, ac
 	require.Len(t, msgs, 1)
 	body := string(msgs[0].GetContent())
 	require.Contains(t, body, `"event_type":"session.ended"`)
-	require.Contains(t, body, `"product":"workspaces"`)
+	wantProduct := product
+	if wantProduct == "" {
+		wantProduct = "workspaces"
+	}
+	require.Contains(t, body, `"product":"`+wantProduct+`"`)
+	require.Contains(t, body, `"provider":"`+provider+`"`)
 	require.NotContains(t, body, `"coverage_status"`)
-	warnings := []string{"WorkSpaces lifecycle events: could not enqueue session.started; event dropped"}
+	warnings := []string{"VDI session events: could not enqueue session.started; event dropped"}
 	if accountErr != nil {
-		warnings = append(warnings, "WorkSpaces lifecycle events: Agent account unavailable; omitting user attribution")
+		warnings = append(warnings, "VDI session events: Agent account unavailable; omitting user attribution")
 	}
 	if accountErr != nil || newAccount != "" {
 		require.NotContains(t, body, `"user"`)
-		require.Contains(t, body, "WorkSpaces: Windows session ended")
+		require.Contains(t, body, titlePrefix+"Windows session ended")
 		require.Contains(t, body, `"message":"Windows session ended on fixture-host."`)
 	} else {
 		require.Contains(t, body, `"user":{"name":"alice","domain":"EXAMPLE"}`)
-		require.Contains(t, body, `WorkSpaces: EXAMPLE\\alice signed out`)
+		require.Contains(t, body, titlePrefix+`EXAMPLE\\alice signed out`)
 	}
 	require.Equal(t, warnings, logger.warnings)
 }

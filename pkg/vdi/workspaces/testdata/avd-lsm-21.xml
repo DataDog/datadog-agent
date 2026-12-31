@@ -1,0 +1,17 @@
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-TerminalServices-LocalSessionManager"/>
+    <EventID>21</EventID>
+    <TimeCreated SystemTime="2026-01-15T08:00:01.1250000Z"/>
+    <EventRecordID>1</EventRecordID>
+    <Channel>Microsoft-Windows-TerminalServices-LocalSessionManager/Operational</Channel>
+    <Security UserID="S-1-5-21-100-200-300-1001"/>
+  </System>
+  <UserData>
+    <EventXML xmlns="Event_NS">
+      <User>PILOT\alice</User>
+      <SessionID>2</SessionID>
+      <Address>192.0.2.10</Address>
+    </EventXML>
+  </UserData>
+</Event>

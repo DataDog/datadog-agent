@@ -174,6 +174,98 @@ func TestSessionLifecycleAndReplay(t *testing.T) {
 	}
 }
 
+func TestAzureVirtualDesktopSessionLifecycle(t *testing.T) {
+	parse := func(raw []byte) Observation {
+		t.Helper()
+		o, err := ParseLocalSessionManagerXML(raw, fixtureAgentAccount)
+		require.NoError(t, err)
+		return o
+	}
+	var records []Observation
+	var logonXML string
+	for _, tc := range []struct {
+		kind Kind
+		seq  uint64
+	}{
+		{Logon, 1}, {Disconnect, 3}, {Reconnect, 4}, {Logoff, 5},
+	} {
+		raw, err := os.ReadFile(fmt.Sprintf("testdata/avd-lsm-%d.xml", tc.kind))
+		require.NoError(t, err)
+		o := parse(raw)
+		require.Equal(t, Observation{
+			Kind:             tc.kind,
+			OccurredAt:       fixtureBoot.Add(time.Duration(tc.seq)*time.Second + 125*time.Millisecond).UnixMilli(),
+			WindowsSessionID: 2,
+			RecordID:         tc.seq,
+			Account:          Account{Name: "alice", Domain: "PILOT"},
+		}, o)
+		records = append(records, o)
+		if tc.kind == Logon {
+			logonXML = string(raw)
+		}
+	}
+	second := parse([]byte(strings.NewReplacer(
+		"PILOT\\alice", "PILOT\\bob", "<SessionID>2", "<SessionID>3",
+		"<EventRecordID>1", "<EventRecordID>2", "08:00:01.125", "08:00:02.125",
+	).Replace(logonXML)))
+	reused := records[0]
+	reused.RecordID, reused.OccurredAt, reused.Account.Name = 6, records[3].OccurredAt+1000, "carol"
+	sequence := []Observation{records[0], second, records[1], records[2], records[3], reused}
+	build := func(ev lifecycleevents.Event) []byte {
+		t.Helper()
+		body, err := lifecycleevents.BuildPayload("fixture-host", lifecycleevents.ProductAzureVirtualDesktop, ev)
+		require.NoError(t, err)
+		return body
+	}
+
+	tracker := newTracker(t, "", fixtureBoot)
+	before := applyAll(t, tracker, sequence[:3]...)
+	require.Len(t, before, 3)
+	cached := snapshot(t, tracker)
+	after := applyAll(t, tracker, sequence[3:]...)
+	require.Len(t, after, 3)
+	events := append(before, after...)
+	var payloads []map[string]any
+	for i, name := range []string{"alice", "bob", "alice", "alice", "alice", "carol"} {
+		vdi := vdiPayloadFromBody(t, build(events[i]))
+		require.Equal(t, "azure", vdi["provider"])
+		require.Equal(t, "azure_virtual_desktop", vdi["product"])
+		require.Equal(t, map[string]any{"name": name, "domain": "PILOT"}, vdi["user"])
+		payloads = append(payloads, vdi)
+	}
+	aliceUID := payloads[0]["session_uid"]
+	require.NotEqual(t, aliceUID, payloads[1]["session_uid"])
+	for _, vdi := range payloads[2:5] {
+		require.Equal(t, aliceUID, vdi["session_uid"])
+	}
+	require.Equal(t, "session.active", payloads[2]["event_type"])
+	require.Equal(t, "disconnected", payloads[2]["connection_state"])
+	require.NotContains(t, payloads[2], "ended_at")
+	require.Equal(t, "session.active", payloads[3]["event_type"])
+	require.Equal(t, "connected", payloads[3]["connection_state"])
+	require.Equal(t, "session.ended", payloads[4]["event_type"])
+	require.Equal(t, float64(records[3].OccurredAt), payloads[4]["ended_at"])
+	require.Equal(t, "session.started", payloads[5]["event_type"])
+	require.NotEqual(t, aliceUID, payloads[5]["session_uid"])
+
+	restored := newTracker(t, cached, fixtureBoot)
+	replay := applyAll(t, restored, sequence...)
+	require.Len(t, replay, len(after))
+	for i, ev := range replay {
+		require.Equal(t, build(after[i]), build(ev))
+	}
+	require.Empty(t, applyAll(t, newTracker(t, snapshot(t, restored), fixtureBoot), sequence...))
+
+	upn := parse([]byte(strings.Replace(logonXML, "PILOT\\alice", "alice@example.invalid", 1)))
+	require.Empty(t, upn.Account)
+	unattributed := applyAll(t, newTracker(t, "", fixtureBoot), upn)
+	require.Len(t, unattributed, 1)
+	body := build(unattributed[0])
+	require.Contains(t, string(body), "Azure Virtual Desktop: Windows session started")
+	require.NotContains(t, string(body), "alice@example.invalid")
+	require.NotContains(t, vdiPayloadFromBody(t, body), "user")
+}
+
 func TestConflictingAccountClearsLifetimeAttribution(t *testing.T) {
 	records := fixtures(t)
 	records[1].Account = Account{Name: "bob", Domain: "EXAMPLE"}
@@ -380,6 +472,125 @@ func TestRestoreRejectsOpenLifetimeWithoutStart(t *testing.T) {
 	}
 }
 
+func logons(n int) []Observation {
+	records := make([]Observation, n)
+	for i := range records {
+		records[i] = Observation{
+			Kind:             Logon,
+			WindowsSessionID: uint32(i + 2),
+			RecordID:         uint64(i + 1),
+			OccurredAt:       fixtureBoot.Add(time.Duration(i+1) * time.Second).UnixMilli(),
+			Account:          Account{Name: fmt.Sprintf("user%03d", i+1), Domain: "EXAMPLE"},
+		}
+	}
+	return records
+}
+
+func TestEarliestOpenSessionKeepsUIDPast64(t *testing.T) {
+	tracker := newTracker(t, "", fixtureBoot)
+	records := logons(65)
+	started := applyAll(t, tracker, records...)
+	require.Len(t, started, 65)
+	tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+	require.Len(t, tracker.state.Open, 65)
+
+	for _, transition := range []struct {
+		kind      Kind
+		eventType string
+		state     string
+	}{
+		{Disconnect, "session.active", "disconnected"},
+		{Reconnect, "session.active", "connected"},
+		{Logoff, "session.ended", ""},
+	} {
+		record := Observation{
+			Kind:             transition.kind,
+			WindowsSessionID: records[0].WindowsSessionID,
+			RecordID:         uint64(len(records) + 1),
+			OccurredAt:       fixtureBoot.Add(time.Duration(len(records)+1) * time.Second).UnixMilli(),
+		}
+		records = append(records, record)
+		events := applyAll(t, tracker, record)
+		require.Len(t, events, 1)
+		require.Equal(t, transition.eventType, events[0].EventType)
+		require.Equal(t, transition.state, events[0].ConnectionState)
+		require.Equal(t, started[0].SessionUID, events[0].SessionUID)
+		require.Equal(t, started[0].StartedAt, events[0].StartedAt)
+		require.Equal(t, &lifecycleevents.User{Name: "user001", Domain: "EXAMPLE", Verified: true}, events[0].User)
+		tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+	}
+	require.Empty(t, applyAll(t, tracker, records...))
+}
+
+func TestSessionRetentionBounds(t *testing.T) {
+	t.Run("open", func(t *testing.T) {
+		tracker := newTracker(t, "", fixtureBoot)
+		records := logons(257)
+		applyAll(t, tracker, records[:64]...)
+		t.Logf("checkpoint with 64 open sessions: %d bytes", len(snapshot(t, tracker)))
+		applyAll(t, tracker, records[64:256]...)
+		cached := snapshot(t, tracker)
+		t.Logf("checkpoint with 256 open sessions: %d bytes", len(cached))
+		tracker = newTracker(t, cached, fixtureBoot)
+		require.Len(t, tracker.state.Open, 256)
+
+		oldestID := records[0].WindowsSessionID
+		require.Contains(t, tracker.state.Open, oldestID)
+		oldest := tracker.state.Open[oldestID]
+		require.Len(t, applyAll(t, tracker, records[256]), 1)
+		require.Len(t, tracker.state.Open, 256)
+		require.NotContains(t, tracker.state.Open, oldestID)
+
+		var oversized checkpoint
+		require.NoError(t, json.Unmarshal([]byte(snapshot(t, tracker)), &oversized))
+		oversized.Open[oldestID] = oldest
+		data, err := json.Marshal(oversized)
+		require.NoError(t, err)
+		_, err = Restore(string(data), fixtureBoot, fixtureAgentAccount, time.Now)
+		require.ErrorIs(t, err, errInvalidCheckpoint)
+
+		transition := Observation{
+			Kind: Disconnect, WindowsSessionID: oldestID, RecordID: 258,
+			OccurredAt: fixtureBoot.Add(258 * time.Second).UnixMilli(),
+		}
+		require.Empty(t, applyAll(t, tracker, transition))
+		transition.Kind, transition.RecordID, transition.OccurredAt = Logoff, 259, fixtureBoot.Add(259*time.Second).UnixMilli()
+		ended := applyAll(t, tracker, transition)
+		require.Len(t, ended, 1)
+		require.Equal(t, "session.ended", ended[0].EventType)
+		require.NotEqual(t, oldest.UID, ended[0].SessionUID)
+	})
+
+	t.Run("closed", func(t *testing.T) {
+		tracker := newTracker(t, "", fixtureBoot)
+		records := logons(65)
+		applyAll(t, tracker, records...)
+		for i := range records {
+			records[i].Kind = Logoff
+			records[i].RecordID += 65
+			records[i].OccurredAt += (65 * time.Second).Milliseconds()
+		}
+		require.Len(t, applyAll(t, tracker, records[:64]...), 64)
+		tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+		require.Len(t, tracker.state.Closed, 64)
+
+		oldestID := records[0].WindowsSessionID
+		require.Contains(t, tracker.state.Closed, oldestID)
+		oldest := tracker.state.Closed[oldestID]
+		require.Len(t, applyAll(t, tracker, records[64]), 1)
+		require.Len(t, tracker.state.Closed, 64)
+		require.NotContains(t, tracker.state.Closed, oldestID)
+
+		var oversized checkpoint
+		require.NoError(t, json.Unmarshal([]byte(snapshot(t, tracker)), &oversized))
+		oversized.Closed[oldestID] = oldest
+		data, err := json.Marshal(oversized)
+		require.NoError(t, err)
+		_, err = Restore(string(data), fixtureBoot, fixtureAgentAccount, time.Now)
+		require.ErrorIs(t, err, errInvalidCheckpoint)
+	})
+}
+
 func TestGapClearsCachedConnectionState(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -544,6 +755,13 @@ func TestSubmissionDropAndPrivacy(t *testing.T) {
 
 func vdiPayload(t *testing.T, msg *message.Message) map[string]any {
 	t.Helper()
+	vdi := vdiPayloadFromBody(t, msg.GetContent())
+	require.Equal(t, map[string]any{"name": "alice", "domain": "EXAMPLE"}, vdi["user"])
+	return vdi
+}
+
+func vdiPayloadFromBody(t *testing.T, body []byte) map[string]any {
+	t.Helper()
 	var payload struct {
 		Data struct {
 			Attributes struct {
@@ -555,11 +773,9 @@ func vdiPayload(t *testing.T, msg *message.Message) map[string]any {
 			} `json:"attributes"`
 		} `json:"data"`
 	}
-	body := msg.GetContent()
 	require.NoError(t, json.Unmarshal(body, &payload))
 	vdi := payload.Data.Attributes.Attributes.Custom.VDI
 	require.NotEmpty(t, vdi)
-	require.Equal(t, map[string]any{"name": "alice", "domain": "EXAMPLE"}, vdi["user"])
 	require.NotRegexp(t, `(?i)\bS-1-[0-9]+-|\b[0-9]{1,3}(?:\.[0-9]{1,3}){3}\b`, body)
 	for _, excluded := range []string{"upn", "Address", "EventXML", "LOCAL"} {
 		require.NotContains(t, string(body), excluded)

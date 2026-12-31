@@ -5,7 +5,7 @@
 
 //go:build windows
 
-// Package fx wires the Windows session event component for AWS WorkSpaces.
+// Package fx wires the Windows session event component for VDI hosts.
 package fx
 
 import (
