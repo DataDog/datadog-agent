@@ -5,7 +5,7 @@ from collections import defaultdict
 
 from invoke.tasks import task
 
-from tasks.libs.ciproviders.github_api import GithubAPI, get_pr_size
+from tasks.libs.ciproviders.github_api import RELEASE_BRANCH_PATTERN, GithubAPI, get_pr_size
 from tasks.libs.owners.parsing import read_owners
 from tasks.libs.pipeline.notifications import (
     DEFAULT_SLACK_CHANNEL,
@@ -17,8 +17,10 @@ from tasks.libs.pipeline.notifications import (
 def ask_reviews(_, pr_id, action, team_slugs):
     gh = GithubAPI()
     pr = gh.repo.get_pull(int(pr_id))
-    if pr.base.ref != gh.repo.default_branch and action != "labeled":
-        print("We don't ask for reviews on non main target PRs.")
+    # PRs targeting a release branch are most of the time backports of already reviewed changes.
+    # Other non-default bases (e.g. stacked PRs) still need a review, so they are not skipped.
+    if RELEASE_BRANCH_PATTERN.match(pr.base.ref) and action != "labeled":
+        print("We don't ask for reviews on release branch target PRs, only on label requests.")
         return
     if action != "labeled" and _is_revert(pr):
         print("We don't ask for reviews on revert PRs creation, only on label requests.")

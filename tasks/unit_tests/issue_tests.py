@@ -174,7 +174,7 @@ class TestAskReviews(unittest.TestCase):
     @patch('tasks.issue.GithubAPI')
     @patch('slack_sdk.WebClient')
     def test_backport_review_requested(self, slack_mock, gh_mock, print_mock):
-        """review_requested on a non-main branch is still rejected"""
+        """review_requested on a release branch is still rejected"""
         pr_mock = MagicMock()
         pr_mock.title = "Backport: fix issue 123"
         pr_mock.base.ref = "7.7.x"
@@ -187,8 +187,49 @@ class TestAskReviews(unittest.TestCase):
         gh_mock.return_value = gh_instance
 
         ask_reviews(MockContext(), 6, "review_requested", team_slugs=["team1"])
-        print_mock.assert_any_call("We don't ask for reviews on non main target PRs.")
+        print_mock.assert_any_call("We don't ask for reviews on release branch target PRs, only on label requests.")
         slack_mock.assert_not_called()
+
+    @patch('builtins.print')
+    @patch('tasks.issue._get_team_file_counts', return_value={'team1': 4})
+    @patch(
+        'os.environ',
+        {'SLACK_DATADOG_AGENT_BOT_TOKEN': 'fake-token'},
+    )
+    @patch('tasks.issue.GithubAPI')
+    @patch('slack_sdk.WebClient')
+    @patch('tasks.issue.get_pr_size', new=MagicMock(return_value='small'))
+    def test_stacked_pr_review_requested(self, slack_mock, gh_mock, *_):
+        """review_requested on a stacked PR (base is another feature branch) asks for reviews without the label"""
+        pr_mock = MagicMock()
+        pr_mock.title = "Stacked PR"
+        pr_mock.base.ref = "someone/feature-part-1"
+        pr_mock.get_labels.return_value = []
+        pr_mock.get_commits.return_value = [MagicMock(commit=MagicMock(message="This is a feature"))]
+        pr_mock.user.login = "actorlogin"
+        pr_mock.user.name = "actorname"
+        pr_mock.html_url = "https://github.com/foo/bar/pull/12"
+
+        gh_instance = MagicMock()
+        gh_instance.repo.default_branch = "main"
+        gh_instance.repo.get_pull.return_value = pr_mock
+        gh_mock.return_value = gh_instance
+
+        emoji_list = {'emoji': {'wave': 'url1'}}
+        slack_client = MagicMock()
+        slack_client.emoji_list.return_value = types.SimpleNamespace(data=emoji_list)
+        slack_mock.return_value = slack_client
+
+        GITHUB_SLACK_REVIEW_MAP.clear()
+        GITHUB_SLACK_REVIEW_MAP['@datadog/team1'] = 'channel1'
+
+        ask_reviews(MockContext(), 12, "review_requested", team_slugs=["team1"])
+
+        slack_client.chat_postMessage.assert_called_once()
+        _, kwargs = slack_client.chat_postMessage.call_args
+        self.assertEqual(kwargs['channel'], 'channel1')
+        self.assertIn("Stacked PR", kwargs['text'])
+        self.assertIn("team1 has 4 file(s) to review", kwargs['text'])
 
     @patch('builtins.print')
     @patch('tasks.issue._get_team_file_counts', return_value={'newteam1': 0, 'newteam2': 0})
