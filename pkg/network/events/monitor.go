@@ -143,21 +143,8 @@ func (h *eventConsumerWrapper) Copy(ev *model.Event) any {
 	// keep the map of tagsFound, so that entries found at lower levels
 	// don't supercede those at higher.  However, we must actually parse
 	// all of the inputs to ensure that we don't miss any tags that are
-	tagsFound := make(map[string]string)
-
-	envs := model.FilterEnvs(ev.GetProcessEnvp(), envFilter)
-	if len(envs) > 0 {
-		p.Tags = make([]*intern.Value, 0, len(envs))
-		for _, env := range envs {
-			k, v, _ := strings.Cut(env, "=")
-			if len(v) > 0 {
-				if t := envTagNames[k]; t != "" {
-					p.Tags = append(p.Tags, intern.GetByString(t+":"+v))
-					tagsFound[k] = v
-				}
-			}
-		}
-	}
+	var tagsFound map[string]string
+	p.Tags, tagsFound = envTags(ev.GetProcessEnvp())
 
 	if len(tagsFound) < len(envFilter) {
 		apmTags := getAPMTags(tagsFound, ev.GetExecFilePath())
@@ -183,6 +170,36 @@ func (h *eventConsumerWrapper) Copy(ev *model.Event) any {
 	}
 
 	return p
+}
+
+// TagsFromEnv returns the service, env and version tags that the DD_SERVICE, DD_ENV and
+// DD_VERSION variables in envp set, the same tags the event monitor attaches to a process
+// from its environment.
+func TagsFromEnv(envp []string) []*intern.Value {
+	tags, _ := envTags(envp)
+	return tags
+}
+
+// envTags returns the tags set by the DD_SERVICE, DD_ENV and DD_VERSION variables in envp, and
+// the variables it found with their values.
+func envTags(envp []string) ([]*intern.Value, map[string]string) {
+	tagsFound := make(map[string]string)
+	envs := model.FilterEnvs(envp, envFilter)
+	if len(envs) == 0 {
+		return nil, tagsFound
+	}
+
+	tags := make([]*intern.Value, 0, len(envs))
+	for _, env := range envs {
+		k, v, _ := strings.Cut(env, "=")
+		if len(v) > 0 {
+			if t := envTagNames[k]; t != "" {
+				tags = append(tags, intern.GetByString(t+":"+v))
+				tagsFound[k] = v
+			}
+		}
+	}
+	return tags, tagsFound
 }
 
 // EventTypes returns the event types handled by this consumer

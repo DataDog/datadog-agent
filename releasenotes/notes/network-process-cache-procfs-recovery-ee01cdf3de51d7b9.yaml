@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Cloud Network Monitoring: connections from a long-running process no longer
+    lose their container and ``service``, ``env`` and ``version`` tags for the
+    rest of system-probe's lifetime after the process drops out of system-probe's
+    process cache, for instance after it opens no connection for two minutes or
+    when the cache is full. system-probe now reads the missing process from
+    procfs on its next connection, and adds it back to the cache.
