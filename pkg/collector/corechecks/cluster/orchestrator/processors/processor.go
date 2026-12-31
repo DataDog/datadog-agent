@@ -45,7 +45,6 @@ type ProcessorContext interface {
 	GetCollectorTags() []string
 	GetAgentVersion() *model.AgentVersion
 	GetClock() clock.Clock
-	GetMaxMessageBytes() int
 }
 
 // BaseProcessorContext is the base context for all processors
@@ -63,7 +62,6 @@ type BaseProcessorContext struct {
 	TerminatedResources bool
 	AgentVersion        *model.AgentVersion
 	Clock               clock.Clock
-	MaxMessageBytes     *int
 }
 
 // GetOrchestratorConfig returns the orchestrator config
@@ -131,14 +129,6 @@ func (c *BaseProcessorContext) GetClock() clock.Clock {
 	return c.Clock
 }
 
-// GetMaxMessageBytes returns the message size budget of the collector
-func (c *BaseProcessorContext) GetMaxMessageBytes() int {
-	if c.MaxMessageBytes != nil {
-		return *c.MaxMessageBytes
-	}
-	return c.Cfg.MaxWeightPerMessageBytes
-}
-
 // K8sProcessorContext holds k8s resource processing attributes
 type K8sProcessorContext struct {
 	BaseProcessorContext
@@ -146,16 +136,6 @@ type K8sProcessorContext struct {
 	HostName   string
 	SystemInfo *model.SystemInfo
 	NodeName   string
-}
-
-// ECSProcessorContext holds ECS resource processing attributes
-type ECSProcessorContext struct {
-	BaseProcessorContext
-	AWSAccountID string
-	ClusterName  string
-	Region       string
-	SystemInfo   *model.SystemInfo
-	Hostname     string
 }
 
 // Handlers is the interface that is to be implemented for every resource type
@@ -299,7 +279,7 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 	for _, rawResource := range rawList {
 		// Attempt an early cache check on the raw resource before the expensive
 		// DeepCopy, model extraction, and tagger lookup. This fires for all typed
-		// k8s resources (every handler except Pod and ECS Task) where the resource
+		// k8s resources (every handler except Pod) where the resource
 		// version is available directly without model extraction.
 		cacheChecked := false
 		if rawVersion := p.h.ResourceVersionFromRaw(ctx, rawResource); rawVersion != "" {
@@ -332,8 +312,8 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 		resourceUID := p.h.ResourceUID(ctx, resource)
 		resourceVersion := p.h.ResourceVersion(ctx, resource, resourceMetadataModel)
 
-		// For handlers that could not pre-check (Pod with custom version hashing,
-		// ECS Task), perform the cache check now using the extracted model version.
+		// For handlers that could not pre-check (Pod with custom version hashing),
+		// perform the cache check now using the extracted model version.
 		if !cacheChecked {
 			if orchestrator.SkipKubernetesResource(resourceUID, resourceVersion, ctx.GetNodeType()) {
 				continue
@@ -399,7 +379,7 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 func ChunkManifest(ctx ProcessorContext, buildManifestBody func(ctx ProcessorContext, resourceManifests []interface{}, groupSize int) model.MessageBody, resourceManifestModels []interface{}) []model.MessageBody {
 	// Chunking resources based on the serialized size of their manifest and maximum messages number
 	// Chunk manifest messages and use itself as weight indicator
-	chunks := chunkOrchestratorPayloadsBySizeAndWeight(resourceManifestModels, resourceManifestModels, ctx.GetOrchestratorConfig().MaxPerMessage, ctx.GetMaxMessageBytes())
+	chunks := chunkOrchestratorPayloadsBySizeAndWeight(resourceManifestModels, resourceManifestModels, ctx.GetOrchestratorConfig().MaxPerMessage, ctx.GetOrchestratorConfig().MaxWeightPerMessageBytes)
 
 	chunkCount := len(chunks)
 	manifestMessages := make([]model.MessageBody, 0, chunkCount)
@@ -415,7 +395,7 @@ func ChunkManifest(ctx ProcessorContext, buildManifestBody func(ctx ProcessorCon
 func ChunkMetadata(ctx ProcessorContext, p *Processor, resourceMetadataModels, resourceManifestModels []interface{}) []model.MessageBody {
 	// Chunking resources based on the serialized size of their manifest and maximum messages number
 	// Chunk metadata messages and use resourceManifestModels as weight indicator
-	chunks := chunkOrchestratorPayloadsBySizeAndWeight(resourceMetadataModels, resourceManifestModels, ctx.GetOrchestratorConfig().MaxPerMessage, ctx.GetMaxMessageBytes())
+	chunks := chunkOrchestratorPayloadsBySizeAndWeight(resourceMetadataModels, resourceManifestModels, ctx.GetOrchestratorConfig().MaxPerMessage, ctx.GetOrchestratorConfig().MaxWeightPerMessageBytes)
 
 	chunkCount := len(chunks)
 	metadataMessages := make([]model.MessageBody, 0, chunkCount)

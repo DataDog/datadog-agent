@@ -15,7 +15,7 @@ use crate::shutdown;
 use crate::state::ProcessState;
 use crate::uuid_gen::UuidGenerator;
 use anyhow::Result;
-use log::{debug, info, warn};
+use log::{debug, error, info, warn};
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
@@ -388,12 +388,18 @@ impl ProcessManager {
         self.shutting_down.load(Ordering::SeqCst)
     }
 
-    /// Runs until a stop request. On Windows that request comes only from the handlers
-    /// `service::run_as_service` installs (SCM stop, console Ctrl+C), so a caller that does not
-    /// go through it must notify `platform::shutdown_notify` itself or use
-    /// [`ProcessManager::run_with_shutdown`].
-    pub async fn run(&self) -> Result<i32> {
-        self.run_with_shutdown(platform::shutdown_signal()).await
+    /// Builds a `ProcessManager` from the process environment and runs it until a stop request.
+    ///
+    /// On Unix, registers the shutdown signal before loading the catalog so a stop that arrives
+    /// during the catalog load is recorded and logged even while the load blocks. On Windows, the
+    /// stop request comes from the handlers `service::run_as_service` installs (SCM stop, console
+    /// Ctrl+C), so a caller that does not go through it must notify `platform::shutdown_notify`
+    /// itself or use [`ProcessManager::run_with_shutdown`].
+    pub async fn run_from_env() -> Result<i32> {
+        let shutdown = platform::shutdown_signal();
+        let loader = Arc::new(config::YamlConfigLoader::from_env());
+        let mgr = Self::new(loader, Arc::new(crate::uuid_gen::V4UuidGenerator));
+        mgr.run_with_shutdown(shutdown).await
     }
 
     /// Runs until `shutdown` resolves. Create `shutdown` before [`ProcessManager::new`] to keep
@@ -434,7 +440,18 @@ impl ProcessManager {
         let _reaper = start_reaper.then(platform::start_reaper);
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(64);
         let (grpc_shutdown_tx, grpc_shutdown_rx) = oneshot::channel::<()>();
-        let grpc_handle = tokio::spawn(grpc::server::run(self.clone(), cmd_tx, grpc_shutdown_rx));
+        let grpc_server = tokio::spawn(grpc::server::run(self.clone(), cmd_tx, grpc_shutdown_rx));
+        let grpc_handle = tokio::spawn(async move {
+            let error = match grpc_server.await {
+                Ok(Ok(cleanup)) => return Some(cleanup),
+                Ok(Err(e)) => e,
+                Err(e) => anyhow::Error::new(e),
+            };
+            // Logged here because the handle is only awaited at shutdown. The daemon keeps running,
+            // so losing the control channel does not take down the supervised processes.
+            error!("gRPC server failed, clients cannot reach this daemon: {error:#}");
+            None
+        });
 
         let (exit_tx, mut exit_rx) = mpsc::channel::<ExitEvent>(256);
         let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(256);
@@ -481,17 +498,7 @@ impl ProcessManager {
         drop(cmd_rx);
 
         let _ = grpc_shutdown_tx.send(());
-        let socket_cleanup = match grpc_handle.await {
-            Ok(Ok(cleanup)) => Some(cleanup),
-            Ok(Err(e)) => {
-                warn!("gRPC server error: {e}");
-                None
-            }
-            Err(e) => {
-                warn!("gRPC server task panicked: {e}");
-                None
-            }
-        };
+        let socket_cleanup = grpc_handle.await.unwrap_or_default();
 
         self.shutdown().await;
         if platform::staging_cleanup_requested() {

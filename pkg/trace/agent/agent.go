@@ -1061,7 +1061,13 @@ func (a *Agent) processStats(in *pb.ClientStatsPayload, lang, tracerVersion, con
 	}
 	shouldObfuscate := obfuscationVersion == ""
 	if !shouldObfuscate {
-		if versionInt, err := strconv.Atoi(obfuscationVersion); err != nil && versionInt < obfuscate.Version {
+		versionInt, err := strconv.Atoi(obfuscationVersion)
+		if err != nil {
+			log.Debugf("Tracer sent an invalid obfuscation version %q, obfuscating stats in the agent", obfuscationVersion)
+			shouldObfuscate = true
+		} else if versionInt < obfuscate.Version {
+			// Obfuscation isn't idempotent, so stats the tracer already
+			// obfuscated with an older version are not obfuscated again.
 			log.Debugf("Tracer is using older version of obfuscation %d", versionInt)
 		}
 	}

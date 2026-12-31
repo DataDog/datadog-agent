@@ -15,8 +15,11 @@ func init() {
 	diagnoseComp.RegisterMetadataAvail("Kubelet availability", diagnose)
 }
 
-// diagnose the API server availability
+// diagnose the Kubelet availability
 func diagnose() error {
+	if isCLCRunner() {
+		return errCLCRunner
+	}
 	_, err := GetKubeUtil()
 	return err
 }
