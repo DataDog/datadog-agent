@@ -589,7 +589,8 @@ ANSIBLE_COLLECTION_SHA256_MAP_RE = re.compile(
 ANSIBLE_COLLECTION_SHA256_ENTRY_RE = re.compile(
     r'^\t"(?P<version>[^"]+)":[ \t]+"(?P<sha>[0-9a-f]{64})",\n', re.MULTILINE
 )
-# Upstream GitHub archive URLs used to compute the pinned sha256.
+# Upstream GitHub archive URLs used to compute the pinned sha256; the Depot
+# downloader tries the same tag forms in the same order.
 ANSIBLE_COLLECTION_ARCHIVE_URLS = (
     "https://github.com/ansible-collections/Datadog/archive/refs/tags/{version}.tar.gz",
     "https://github.com/ansible-collections/Datadog/archive/refs/tags/v{version}.tar.gz",

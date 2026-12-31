@@ -287,39 +287,55 @@ var datadogCollectionSourceSHA256 = map[string]string{
 
 const datadogCollectionDepotURLTemplate = "https://depot-read-api-github-releases.us1.ddbuild.io/internal/mirror/github-releases/ansible-collections/Datadog/archive/refs/tags/%s.tar.gz"
 
-// datadogCollectionSourceURL is the Depot GitHub Releases mirror URL for the
-// datadog.dd source archive of version.
-func datadogCollectionSourceURL(version string) string {
-	return fmt.Sprintf(datadogCollectionDepotURLTemplate, version)
+// datadogCollectionSourceURLs returns the Depot GitHub Releases mirror URLs for
+// the datadog.dd source archive of version, matching ANSIBLE_COLLECTION_ARCHIVE_URLS
+// in tasks/renovate.py: tags have no "v" prefix, "v<version>" is the fallback.
+func datadogCollectionSourceURLs(version string) []string {
+	return []string{
+		fmt.Sprintf(datadogCollectionDepotURLTemplate, version),
+		fmt.Sprintf(datadogCollectionDepotURLTemplate, "v"+version),
+	}
 }
 
 // downloadDatadogCollectionArchive downloads the datadog.dd source archive on
 // the test runner, where the internal Depot endpoint is reachable, and returns
 // the local path to copy to the e2e host.
 func (s *packageBaseSuite) downloadDatadogCollectionArchive(version string) string {
-	sourceURL := datadogCollectionSourceURL(version)
 	archive := filepath.Join(s.T().TempDir(), fmt.Sprintf("ansible-collections-Datadog-%s.tar.gz", version))
 	httpClient := &http.Client{Timeout: 2 * time.Minute}
-	resp, err := httpClient.Get(sourceURL)
-	if err != nil {
-		s.Require().FailNowf("failed to install the datadog.dd collection", "downloading %s: %v", sourceURL, err)
+	sourceURLs := datadogCollectionSourceURLs(version)
+	for _, sourceURL := range sourceURLs {
+		resp, err := httpClient.Get(sourceURL)
+		if err != nil {
+			s.Require().FailNowf("failed to install the datadog.dd collection", "downloading %s: %v", sourceURL, err)
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			_ = resp.Body.Close()
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			status := resp.Status
+			_ = resp.Body.Close()
+			s.Require().FailNowf("failed to install the datadog.dd collection", "downloading %s: HTTP %s", sourceURL, status)
+		}
+		out, err := os.Create(archive)
+		if err != nil {
+			_ = resp.Body.Close()
+			s.Require().FailNowf("failed to install the datadog.dd collection", "creating %s: %v", archive, err)
+		}
+		_, copyErr := io.Copy(out, resp.Body)
+		_ = resp.Body.Close()
+		closeErr := out.Close()
+		if copyErr != nil {
+			s.Require().FailNowf("failed to install the datadog.dd collection", "writing %s: %v", archive, copyErr)
+		}
+		if closeErr != nil {
+			s.Require().FailNowf("failed to install the datadog.dd collection", "closing %s: %v", archive, closeErr)
+		}
+		return archive
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		s.Require().FailNowf("failed to install the datadog.dd collection", "downloading %s: HTTP %s", sourceURL, resp.Status)
-	}
-	out, err := os.Create(archive)
-	if err != nil {
-		s.Require().FailNowf("failed to install the datadog.dd collection", "creating %s: %v", archive, err)
-	}
-	if _, err := io.Copy(out, resp.Body); err != nil {
-		_ = out.Close()
-		s.Require().FailNowf("failed to install the datadog.dd collection", "writing %s: %v", archive, err)
-	}
-	if err := out.Close(); err != nil {
-		s.Require().FailNowf("failed to install the datadog.dd collection", "closing %s: %v", archive, err)
-	}
-	return archive
+	s.Require().FailNowf("failed to install the datadog.dd collection", "no source archive found at %v", sourceURLs)
+	return ""
 }
 
 // installDatadogCollection installs version of the datadog.dd Ansible collection
@@ -339,6 +355,7 @@ func (s *packageBaseSuite) installDatadogCollection(ansiblePrefix, version strin
 
 	archive := s.downloadDatadogCollectionArchive(version)
 	remoteArchive := "/tmp/" + filepath.Base(archive)
+	defer func() { _ = s.Env().RemoteHost.Remove(remoteArchive) }()
 	s.Env().RemoteHost.CopyFile(archive, remoteArchive)
 	_, err := s.Env().RemoteHost.Execute(datadogCollectionFromSourceCmd(ansiblePrefix, version, remoteArchive, checksum))
 	s.Require().NoErrorf(err, "building and installing the datadog.dd %s collection from %s", version, remoteArchive)

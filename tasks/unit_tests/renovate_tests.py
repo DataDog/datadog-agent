@@ -7,6 +7,7 @@ from pathlib import Path
 from invoke.exceptions import Exit
 
 from tasks.renovate import (
+    ANSIBLE_COLLECTION_ARCHIVE_URLS,
     ANSIBLE_COLLECTION_TEST_FILE,
     _extract_call_names,
     _extract_urls,
@@ -296,6 +297,18 @@ class TestPinAnsibleCollectionHash(unittest.TestCase):
         # before deps-tidy pins it.
         hash_archive, _ = self._hasher()
         _pin_ansible_collection_hash(ANSIBLE_COLLECTION_TEST_FILE.read_text(), hash_archive)
+
+    def test_depot_urls_match_refresh_tag_order(self):
+        text = ANSIBLE_COLLECTION_TEST_FILE.read_text()
+        self.assertIn("datadogCollectionDepotURLTemplate", text)
+        self.assertIn('fmt.Sprintf(datadogCollectionDepotURLTemplate, "v"+version)', text)
+        self.assertEqual(
+            [url.format(version="1.2.3") for url in ANSIBLE_COLLECTION_ARCHIVE_URLS],
+            [
+                "https://github.com/ansible-collections/Datadog/archive/refs/tags/1.2.3.tar.gz",
+                "https://github.com/ansible-collections/Datadog/archive/refs/tags/v1.2.3.tar.gz",
+            ],
+        )
 
 
 if __name__ == "__main__":
