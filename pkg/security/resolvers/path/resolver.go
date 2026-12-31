@@ -88,10 +88,29 @@ func (r *Resolver) ResolveMountAttributes(e *model.FileEvent, pidCtx *model.PIDC
 func (r *Resolver) ResolveFullFilePath(e *model.FileFields, pidCtx *model.PIDContext) (string, string, model.MountSource, model.MountOrigin, error) {
 	pathStr, err := r.ResolveDentryFilePath(e)
 	if err != nil {
+		if !e.IsFileless() && isEmptyDentryResolutionErr(err) {
+			if mnt, _, _, mntErr := r.mountResolver.ResolveMount(e.MountID, pidCtx.Pid); mntErr == nil && mnt != nil && mnt.GetFSType() == "nsfs" {
+				return r.resolveFullFilePathWithDentry("/", e, pidCtx)
+			}
+		}
 		return pathStr, "", model.MountSourceUnknown, model.MountOriginUnknown, err
 	}
 
 	return r.resolveFullFilePathWithDentry(pathStr, e, pidCtx)
+}
+
+func isEmptyDentryResolutionErr(err error) bool {
+	if _, ok := errors.AsType[*dentry.ErrKernelMapResolution](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[dentry.ErrKernelMapResolution](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*dentry.ErrERPCResolution](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[dentry.ErrERPCResolution](err)
+	return ok
 }
 
 func (r *Resolver) resolveFullFilePathWithDentry(pathStr string, e *model.FileFields, pidCtx *model.PIDContext) (string, string, model.MountSource, model.MountOrigin, error) {

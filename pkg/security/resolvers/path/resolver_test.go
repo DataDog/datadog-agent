@@ -458,3 +458,63 @@ func TestResolveFullFilePathMountReplacementRejectsFailedDentryRefresh(t *testin
 		assert.Equal(t, []uint32{76}, dr.invalidated)
 	})
 }
+
+func TestResolveFullFilePathNsfsEmptyDentry(t *testing.T) {
+	mr, err := mount.NewResolver(nil, nil, mount.ResolverOpts{UseProcFS: false})
+	require.NoError(t, err)
+
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       1,
+		Device:        (259 << 20) | 1,
+		FSType:        "ext4",
+		MountPointStr: "/",
+		Path:          "/",
+		RootStr:       "/",
+		Origin:        model.MountOriginProcfs,
+	}))
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       81,
+		ParentPathKey: model.PathKey{MountID: 1},
+		FSType:        "nsfs",
+		MountPointStr: "/run/docker/netns/abc123",
+		Path:          "/run/docker/netns/abc123",
+		RootStr:       "/",
+		Origin:        model.MountOriginEvent,
+	}))
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       82,
+		ParentPathKey: model.PathKey{MountID: 1},
+		FSType:        "ext4",
+		MountPointStr: "/mnt/data",
+		Path:          "/mnt/data",
+		RootStr:       "/",
+		Origin:        model.MountOriginEvent,
+	}))
+
+	var mapErr error = &dentry.ErrKernelMapResolution{PathKey: model.PathKey{MountID: 81, Inode: 4026532200}, Depth: 1, Caller: dentry.CallerFile}
+	var erpcErr error = &dentry.ErrERPCResolution{PathKey: model.PathKey{MountID: 81, Inode: 4026532200}, Depth: 1, Caller: dentry.CallerFile}
+	emptyDentryErr := fmt.Errorf("%w (erpc: %w)", mapErr, erpcErr)
+	r := &Resolver{
+		dentryResolver: &stubDentryResolver{
+			resolveFn: func(_ model.PathKey, _ bool, _ dentry.Caller) (string, error) {
+				return "", emptyDentryErr
+			},
+		},
+		mountResolver: mr,
+	}
+
+	fullPath, mountPath, _, _, err := r.ResolveFullFilePath(
+		&model.FileFields{PathKey: model.PathKey{MountID: 81, Inode: 4026532200}},
+		&model.PIDContext{Pid: 1},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "/run/docker/netns/abc123", fullPath)
+	assert.Equal(t, "/run/docker/netns/abc123", mountPath)
+
+	_, _, _, _, err = r.ResolveFullFilePath(
+		&model.FileFields{PathKey: model.PathKey{MountID: 82, Inode: 42}},
+		&model.PIDContext{Pid: 1},
+	)
+	var pathErr *ErrPathResolution
+	require.ErrorAs(t, err, &pathErr)
+}

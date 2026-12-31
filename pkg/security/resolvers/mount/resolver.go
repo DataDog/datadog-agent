@@ -78,6 +78,15 @@ func isProcessGoneErr(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ESRCH)
 }
 
+// IsTransientError reports whether err comes from a process that already exited or a mount already unmounted before resolution.
+func IsTransientError(err error) bool {
+	if isProcessGoneErr(err) {
+		return true
+	}
+	_, ok := errors.AsType[*ErrMountNotFound](err)
+	return ok
+}
+
 func makeStaleMountFingerprint(m *model.Mount) staleMountFingerprint {
 	return staleMountFingerprint{
 		mountIDUnique:  m.MountIDUnique,
