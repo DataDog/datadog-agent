@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "datadogconfig",
     srcs = [
+        "cnm.go",
         "config.go",
         "config_warnings.go",
         "host.go",
@@ -32,6 +33,7 @@ go_library(
 dd_agent_go_test(
     name = "datadogconfig_test",
     srcs = [
+        "cnm_test.go",
         "config_test.go",
         "config_warnings_test.go",
     ],

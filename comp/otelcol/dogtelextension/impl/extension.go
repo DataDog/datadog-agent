@@ -8,6 +8,7 @@ package dogtelextensionimpl
 import (
 	"context"
 	"net"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/collector/component"
@@ -56,6 +57,10 @@ type dogtelExtension struct {
 
 	// Liveness metric heartbeat
 	stopLiveness chan struct{}
+
+	// Endpoint-to-container lookups (see containers.go), built on first use
+	containersOnce sync.Once
+	containers     *containerIndex
 }
 
 // Start implements extension.Extension

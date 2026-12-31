@@ -16,6 +16,7 @@ import (
 
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	logsagentpipeline "github.com/DataDog/datadog-agent/comp/otelcol/logsagentpipeline/def"
+	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/datadogexporter/internal/cnm"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/logsagentexporter"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/serializerexporter"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/metricsclient"
@@ -56,6 +57,19 @@ type factory struct {
 	gatewayUsage   otel.GatewayUsage
 	store          serializerexporter.TelemetryStore
 	coreCfg        coreconfig.Component
+	cnmSubmitter   CNMSubmitter
+}
+
+// CNMSubmitter sends CNM connection payloads to the process intake.
+type CNMSubmitter = cnm.Submitter
+
+// FactoryOption configures optional factory dependencies.
+type FactoryOption func(*factory)
+
+// WithCNMSubmitter enables the cnm section of the exporter config by providing the
+// sender for CNM connection payloads.
+func WithCNMSubmitter(s CNMSubmitter) FactoryOption {
+	return func(f *factory) { f.cnmSubmitter = s }
 }
 
 // setupTraceAgentCmp sets up the trace agent component.
@@ -83,6 +97,7 @@ func newFactoryWithRegistry(
 	gatewayUsage otel.GatewayUsage,
 	store serializerexporter.TelemetryStore,
 	coreCfg coreconfig.Component,
+	opts ...FactoryOption,
 ) exporter.Factory {
 	f := &factory{
 		registry:       registry,
@@ -94,6 +109,9 @@ func newFactoryWithRegistry(
 		gatewayUsage:   gatewayUsage,
 		store:          store,
 		coreCfg:        coreCfg,
+	}
+	for _, opt := range opts {
+		opt(f)
 	}
 
 	return exporter.NewFactory(
@@ -115,8 +133,9 @@ func NewFactory(
 	gatewayUsage otel.GatewayUsage,
 	store serializerexporter.TelemetryStore,
 	coreCfg coreconfig.Component,
+	opts ...FactoryOption,
 ) exporter.Factory {
-	return newFactoryWithRegistry(featuregate.GlobalRegistry(), traceagentcmp, s, logsAgent, h, mclientwrapper, gatewayUsage, store, coreCfg)
+	return newFactoryWithRegistry(featuregate.GlobalRegistry(), traceagentcmp, s, logsAgent, h, mclientwrapper, gatewayUsage, store, coreCfg, opts...)
 }
 
 // CreateDefaultConfig creates the default exporter configuration
@@ -221,6 +240,10 @@ func (f *factory) createMetricsExporter(
 	// log all warnings found during configuration loading
 	cfg.LogWarnings(set.Logger)
 
+	if cfg.CNM.Enabled && f.cnmSubmitter == nil {
+		return nil, errCNMUnsupported
+	}
+
 	if err := f.setupTraceAgentCmp(set.TelemetrySettings); err != nil {
 		return nil, fmt.Errorf("failed to set up trace agent component: %w", err)
 	}
@@ -251,7 +274,22 @@ func (f *factory) createMetricsExporter(
 		close(statsIn)
 		return nil
 	})
-	return sf.CreateMetrics(ctx, set, ex)
+	exp, err := sf.CreateMetrics(ctx, set, ex)
+	if err != nil || !cfg.CNM.Enabled {
+		return exp, err
+	}
+	cnmExp, err := newCNMMetricsExporter(exp, cnm.Settings{
+		Interval:           cfg.CNM.EffectiveInterval(),
+		MaxConnsPerMessage: cfg.CNM.EffectiveMaxConnsPerMessage(),
+		Hostname:           f.h,
+		Submitter:          f.cnmSubmitter,
+		Logger:             set.Logger,
+	})
+	if err != nil {
+		// Shutdown runs the shutdown func above, which stops the stats consumer.
+		return nil, errors.Join(err, exp.Shutdown(ctx))
+	}
+	return cnmExp, nil
 }
 
 func (f *factory) consumeStatsPayload(ctx context.Context, wg *sync.WaitGroup, statsIn <-chan []byte, tracerVersion string, agentVersion string, logger *zap.Logger) {

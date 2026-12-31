@@ -115,6 +115,9 @@ type Config struct {
 
 	OrchestratorExplorer OrchestratorExplorerConfig `mapstructure:"orchestrator_explorer"`
 
+	// CNM defines the Cloud Network Monitoring payload assembly configuration.
+	CNM CNMConfig `mapstructure:"cnm"`
+
 	// Non-fatal warnings found during configuration loading.
 	warnings []error
 
@@ -189,7 +192,7 @@ func (c *Config) Validate() error {
 		return errors.New("reporter_period must be 5 minutes or higher")
 	}
 
-	return nil
+	return c.CNM.validate()
 }
 
 // StaticAPIKeyCheck checks if api::key is empty.

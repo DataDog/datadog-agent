@@ -51,9 +51,12 @@ import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	statsd "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/def"
 	statsdotel "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/otel"
+	connectionsforwarder "github.com/DataDog/datadog-agent/comp/forwarder/connectionsforwarder/def"
+	connectionsforwarderimpl "github.com/DataDog/datadog-agent/comp/forwarder/connectionsforwarder/impl"
 	defaultforwarder "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/def"
 	defaultforwarderfx "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/fx"
 	defaultforwarderimpl "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/impl"
+	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
 	"github.com/DataDog/datadog-agent/comp/forwarder/orchestrator/orchestratorinterface"
 	logconfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	inventoryagentfx "github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/fx"
@@ -310,6 +313,9 @@ func standaloneAgentFxOptions(params *cliParams) fx.Option {
 		// Local workloadmeta-backed tagger so the infraattributes processor can enrich
 		// spans with K8s tags (pod, namespace, deployment, ...) without a core agent
 		taggerfx.Module(),
+		// Forwarder for CNM payloads assembled by the Datadog exporter. Connected mode has
+		// none: the core agent's system-probe provides CNM there.
+		fx.Provide(newConnectionsForwarder),
 	)
 }
 
@@ -333,6 +339,31 @@ func connectedAgentFxOptions(params *cliParams) fx.Option {
 		// Remote tagger proxying tag lookups to core agent
 		remoteTaggerFx.Module(tagger.OptionalRemoteParams{Disable: isCmdPortNegative}, tagger.NewRemoteParams()),
 	)
+}
+
+// newConnectionsForwarder builds the process-intake forwarder for CNM payloads in standalone
+// mode. Its API key and site come from the Datadog exporter config. If it can't be built, a
+// stand-in fails each CNM submission with the reason, so startup and other signals carry on.
+func newConnectionsForwarder(lc compdef.Lifecycle, cfg coreconfig.Component, logger log.Component, secretsComp secrets.Component) connectionsforwarder.Component {
+	provides, err := connectionsforwarderimpl.NewComponent(connectionsforwarderimpl.Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Logger:    logger,
+		Secrets:   secretsComp,
+	})
+	if err != nil {
+		// Only matters with cnm::enabled, where every submission reports it.
+		logger.Debugf("Cannot create the connections forwarder for CNM payloads: %v", err)
+		return unavailableForwarder{err: fmt.Errorf("connections forwarder unavailable: %w", err)}
+	}
+	return provides.Comp
+}
+
+// unavailableForwarder stands in for a connections forwarder that couldn't be built.
+type unavailableForwarder struct{ err error }
+
+func (f unavailableForwarder) SubmitConnectionChecks(transaction.BytesPayloads, http.Header) (chan defaultforwarder.Response, error) {
+	return nil, f.err
 }
 
 // newTraceConfig creates the trace config component.
