@@ -2659,6 +2659,11 @@
           "version": "v1.22.0"
         },
         {
+          "importpath": "github.com/aws/aws-sdk-go-v2/feature/ec2/imds",
+          "sha256": "248b50fdd2c7957cbdedc61173eb0ee53872d79c4832151f27d2ffa60a00bdf8",
+          "version": "v1.20.14"
+        },
+        {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/ec2",
           "sha256": "ad43bb648f18dbeb17200e97828469c6a715032d729ae10783421cc01d6586ef",
           "version": "v1.355.0"
@@ -4302,11 +4307,6 @@
           "importpath": "github.com/aws/aws-sdk-go",
           "sha256": "85471dbba16f00f929c784e54f1f23387164d64b2aaf6f95b70c02a5314afdae",
           "version": "v1.55.8"
-        },
-        {
-          "importpath": "github.com/aws/aws-sdk-go-v2/feature/ec2/imds",
-          "sha256": "248b50fdd2c7957cbdedc61173eb0ee53872d79c4832151f27d2ffa60a00bdf8",
-          "version": "v1.20.14"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/internal/configsources",

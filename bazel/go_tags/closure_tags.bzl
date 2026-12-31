@@ -163,6 +163,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/cmd/security-agent/subcommands/version": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/security-agent/subcommands/workloadlist": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/serverless-init": ["cel", "clusterchecks", "containerd", "cri", "docker", "e2ecoverage", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "nvml", "otlp", "requirefips", "serverless", "systemd", "test", "trivy", "zlib"],
+    "github.com/DataDog/datadog-agent/cmd/serverless-init/apikey": ["test"],
     "github.com/DataDog/datadog-agent/cmd/serverless-init/cloudservice": ["cel", "clusterchecks", "docker", "e2ecoverage", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "otlp", "requirefips", "serverless", "systemd", "test", "zlib"],
     "github.com/DataDog/datadog-agent/cmd/serverless-init/enhanced-metrics": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/serverless-init/exitcode": ["test"],
