@@ -15,8 +15,12 @@ import (
 	ndmdiscovery "github.com/DataDog/datadog-agent/comp/ndmdiscovery/def"
 )
 
-// minIntervalSec is the shortest cycle interval a range can ask for.
-const minIntervalSec = 60
+const (
+	// minIntervalSec is the shortest cycle interval a range can ask for.
+	minIntervalSec = 60
+	// defaultIntervalSec is the cycle interval of a range that does not set one.
+	defaultIntervalSec = 3600
+)
 
 // autodiscoveryIDPattern is the character set the persistent cursor cache round-trips safely.
 var autodiscoveryIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
@@ -46,8 +50,7 @@ func (c rangeConfig) equal(o rangeConfig) bool {
 
 // rangeDefaults are the agent-side defaults applied to a range.
 type rangeDefaults struct {
-	Namespace   string
-	IntervalSec int
+	Namespace string
 }
 
 // parseRange validates and defaults one range. Its error is surfaced to the backend.
@@ -81,7 +84,7 @@ func parseRange(r ndmdiscovery.Range, def rangeDefaults, logger log.Component) (
 		cfg.Namespace = def.Namespace
 	}
 	if cfg.IntervalSec <= 0 {
-		cfg.IntervalSec = def.IntervalSec
+		cfg.IntervalSec = defaultIntervalSec
 	}
 	if cfg.IntervalSec < minIntervalSec {
 		cfg.IntervalSec = minIntervalSec
