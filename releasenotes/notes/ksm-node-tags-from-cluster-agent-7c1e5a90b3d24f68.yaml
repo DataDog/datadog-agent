@@ -1,0 +1,19 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    Add the ``node_tags_from_cluster_agent`` option to the ``kubernetes_state_core``
+    check. When pods are collected by node Agents (``pod_collection_mode: node_kubelet``),
+    it adds the tags of the node (``kube_region``, ``kube_zone``, ``kernel_version``,
+    ``os_image``, ``container_runtime_version``, ``kubelet_version``, and node labels and
+    annotations as tags) to the pod metrics that have a ``node`` tag. The node is read from
+    the Cluster Agent, which must be version 7.87 or later. These metrics are not sent
+    until the node is known. Set ``node_tags_fallback: true`` to send them without the node
+    tags after ``node_tags_fallback_timeout`` seconds (300 by default). The option is
+    disabled by default.

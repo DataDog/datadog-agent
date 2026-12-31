@@ -327,6 +327,24 @@ type KSMConfig struct {
 	// the sole authoritative source. Off by default (legacy behavior). Set by
 	// the operator/helm on the suppressing instances alongside that deployment.
 	ClusterAggregatesEnabled bool `yaml:"cluster_aggregates_enabled"`
+
+	// NodeTagsFromClusterAgent adds the tags of the node (kube_region, kube_zone,
+	// kernel_version, os_image, container_runtime_version, kubelet_version, and
+	// node labels and annotations as tags) to the pod series that have a node,
+	// when the check collects pods but not nodes. The node is read from the
+	// Cluster Agent (7.87 or later). These series are withheld until the node is
+	// known, to avoid sending them first without the tags. Default false.
+	// Only supported with the "node_kubelet" pod collection mode.
+	NodeTagsFromClusterAgent bool `yaml:"node_tags_from_cluster_agent"`
+
+	// NodeTagsFallback sends the series withheld by NodeTagsFromClusterAgent
+	// without the node tags after NodeTagsFallbackTimeout. Default false: they
+	// are withheld for as long as the node isn't known.
+	NodeTagsFallback bool `yaml:"node_tags_fallback"`
+
+	// NodeTagsFallbackTimeout is the delay of NodeTagsFallback, in seconds.
+	// Default 300.
+	NodeTagsFallbackTimeout int `yaml:"node_tags_fallback_timeout"`
 }
 
 // KSMCheck wraps the config and the metric stores needed to run the check
@@ -361,6 +379,8 @@ type KSMCheck struct {
 	// Autoscaler tags cached for the current run, by workload, in the DCA and
 	// CLC runners
 	workloadAutoscalerTags map[autoscaledWorkload][]string
+	// nodeTags is nil unless the node tags are read from the Cluster Agent
+	nodeTags *nodeTagsCache
 }
 
 type podOwner struct {
@@ -477,11 +497,13 @@ func (k *KSMCheck) setupLabelsAndAnnotationsAsTagsFunc() {
 
 	k.processLabelJoins()
 	k.instance.LabelsAsTags = mergeLabelsOrAnnotationAsTags(metadataAsTags.GetResourcesLabelsAsTags(), k.instance.LabelsAsTags, true, k.isRunningOnNodeAgent)
-	k.processLabelsAsTags()
 
 	// We need to merge the user-defined annotations as tags with the default annotations first
 	mergedAnnotationsAsTags := mergeLabelsOrAnnotationAsTags(k.instance.AnnotationsAsTags, defaultAnnotationsAsTags(), false, k.isRunningOnNodeAgent)
 	k.instance.AnnotationsAsTags = mergeLabelsOrAnnotationAsTags(metadataAsTags.GetResourcesAnnotationsAsTags(), mergedAnnotationsAsTags, true, k.isRunningOnNodeAgent)
+
+	k.setupNodeMetadataAsTags()
+	k.processLabelsAsTags()
 	k.processAnnotationsAsTags()
 }
 
@@ -491,6 +513,7 @@ func (k *KSMCheck) buildStores() error {
 	builder.WithUsingAPIServerCache(k.instance.UseAPIServerCache)
 
 	k.configurePodCollection(builder, k.instance.Collectors)
+	k.setupNodeTags()
 
 	var collectors []string
 	var apiServerClient *apiserver.APIClient
@@ -986,6 +1009,7 @@ func (k *KSMCheck) Run() error {
 	defer sender.Commit()
 
 	labelJoiner := newLabelJoiner(k.instance.labelJoins)
+	podNodes := make(map[string]struct{})
 	for _, stores := range k.allStores {
 		for _, store := range stores {
 			var metricsStore *ksmstore.MetricsStore
@@ -996,11 +1020,15 @@ func (k *KSMCheck) Run() error {
 			if metricsStore != nil {
 				metrics := metricsStore.Push(k.familyFilter, k.metricFilter)
 				labelJoiner.insertFamilies(metrics)
+				if k.nodeTags != nil {
+					addPodNodes(podNodes, metrics)
+				}
 			}
 		}
 	}
 
 	currentTime := time.Now()
+	k.joinNodeTags(labelJoiner, podNodes, currentTime)
 	for _, stores := range k.allStores {
 		for _, store := range stores {
 			var metricsStore *ksmstore.MetricsStore
@@ -1016,6 +1044,7 @@ func (k *KSMCheck) Run() error {
 		}
 	}
 
+	k.reportWithheld()
 	k.sendTelemetry(sender)
 
 	return nil
@@ -1088,6 +1117,9 @@ func (k *KSMCheck) processMetrics(sender sender.Sender, metrics map[string][]ksm
 			if transform, found := k.metricTransformers[metricFamily.Name]; found {
 				lMapperOverride := labelsMapperOverride(metricFamily.Name)
 				for _, m := range metricFamily.ListMetrics {
+					if k.shouldWithhold(m.Labels) {
+						continue
+					}
 					hostname, tagList := k.hostnameAndTags(metricFamily.Name, m.Labels, labelJoiner, lMapperOverride)
 					transform(sender, metricFamily.Name, m, hostname, tagList, now)
 				}
@@ -1100,6 +1132,9 @@ func (k *KSMCheck) processMetrics(sender sender.Sender, metrics map[string][]ksm
 			if ddname, found := k.metricNamesMapper[metricFamily.Name]; found {
 				lMapperOverride := labelsMapperOverride(metricFamily.Name)
 				for _, m := range metricFamily.ListMetrics {
+					if k.shouldWithhold(m.Labels) {
+						continue
+					}
 					hostname, tagList := k.hostnameAndTags(metricFamily.Name, m.Labels, labelJoiner, lMapperOverride)
 					sender.Gauge(metricPrefix+ddname, m.Val, hostname, tagList)
 				}
@@ -1492,6 +1527,14 @@ func (k *KSMCheck) processAnnotationsAsTags() {
 	k.processLabelsOrAnnotationsAsTags("annotation", k.instance.AnnotationsAsTags)
 }
 
+// ksmLabelName returns the name kube-state-metrics gives to a Kubernetes label
+// or annotation. what is either "label" or "annotation".
+// KSM converts labels to snake case.
+// Ref: https://github.com/kubernetes/kube-state-metrics/blob/v2.2.2/internal/store/utils.go#L133
+func ksmLabelName(what, name string) string {
+	return what + "_" + toSnakeCase(labelRegexp.ReplaceAllString(name, "_"))
+}
+
 // parseLabels parses the labels mapper and returns the labels, wildcard template and getAllLabels flag.
 func parseLabels(what string, labelsMapper map[string]string) (map[string]string, string, bool) {
 	labels := make(map[string]string)
@@ -1504,10 +1547,7 @@ func parseLabels(what string, labelsMapper map[string]string) (map[string]string
 			getAllLabels = true
 			continue
 		}
-		// KSM converts labels to snake case.
-		// Ref: https://github.com/kubernetes/kube-state-metrics/blob/v2.2.2/internal/store/utils.go#L133
-		label = what + "_" + toSnakeCase(labelRegexp.ReplaceAllString(label, "_"))
-		labels[label] = tag
+		labels[ksmLabelName(what, label)] = tag
 	}
 
 	return labels, wildcardTemplate, getAllLabels
