@@ -40,7 +40,7 @@ type serializer interface {
 	SendSketch(metrics.SketchesSource) error
 }
 
-func (s *server) start(ctx context.Context) error {
+func (s *server) start(ctx context.Context) (err error) {
 	if !s.config.GetBool("dogstatsd_experimental_http.enabled") {
 		s.log.Debug("dogstatsd http server disabled")
 		return nil
@@ -59,6 +59,12 @@ func (s *server) start(ctx context.Context) error {
 	if s.spool, err = spool.New(path, spool.Options{Capacity: uint64(capacity)}); err != nil {
 		return fmt.Errorf("error opening the dogstatsd http spool at %q: %w", path, err)
 	}
+	defer func() {
+		// stop is not called after a failed start
+		if err != nil {
+			_ = s.spool.Close()
+		}
+	}()
 
 	// One semaphore shared by every handler, so the limit applies to the process
 	// rather than to each endpoint.
@@ -95,8 +101,6 @@ func (s *server) start(ctx context.Context) error {
 	addr := s.config.GetString("dogstatsd_experimental_http.listen_address")
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
-		_ = s.spool.Close()
-		s.http, s.spool = nil, nil
 		return fmt.Errorf("failed to create dogstatsd http server on %q: %w", addr, err)
 	}
 

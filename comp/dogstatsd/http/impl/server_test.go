@@ -65,16 +65,20 @@ func startServer(t *testing.T, overrides map[string]interface{}) *server {
 	return s
 }
 
+func requireSpoolClosed(t *testing.T, sp *spool.Spool) {
+	t.Helper()
+	_, err := sp.CreateTmp("0f8fad5b-d9cb-469f-a165-70867728950e")
+	require.ErrorIs(t, err, os.ErrClosed, "the spool is closed")
+}
+
 func TestServerSpool(t *testing.T) {
 	t.Run("started and stopped", func(t *testing.T) {
 		s := newServer(t, map[string]interface{}{})
 		ctx := context.Background()
 		require.NoError(t, s.start(ctx))
 		require.NotNil(t, s.spool)
-		sp := s.spool
 		require.NoError(t, s.stop(ctx))
-		_, err := sp.CreateTmp("0f8fad5b-d9cb-469f-a165-70867728950e")
-		require.ErrorIs(t, err, os.ErrClosed, "the spool is closed")
+		requireSpoolClosed(t, s.spool)
 	})
 
 	t.Run("default capacity", func(t *testing.T) {
@@ -97,8 +101,7 @@ func TestServerSpool(t *testing.T) {
 	t.Run("listen failure closes the spool", func(t *testing.T) {
 		s := newServer(t, map[string]interface{}{"dogstatsd_experimental_http.listen_address": "256.0.0.1:0"})
 		require.Error(t, s.start(context.Background()))
-		require.Nil(t, s.spool)
-		require.NoError(t, s.stop(context.Background()))
+		requireSpoolClosed(t, s.spool)
 	})
 }
 
