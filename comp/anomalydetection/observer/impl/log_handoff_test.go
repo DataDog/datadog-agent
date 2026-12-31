@@ -591,3 +591,45 @@ anomaly_detection:
 	obs.IngestLogForReplay("docker", &countingTagsLogView{source: "docker", service: "checkout", status: "error", content: "accept"})
 	assert.Greater(t, observerMetric(t, telComp, telemetryLogsAcceptedBytes, map[string]string{"source": "containers"}).GetCounter().GetValue(), 0.0)
 }
+
+func TestLogHandoffDefersAdmissionTimeWhenTimestampPresent(t *testing.T) {
+	rules, err := logsfilter.NewRules(nil)
+	require.NoError(t, err)
+
+	filter := &logAdmissionFilter{
+		rules:      rules,
+		containers: newLogSourceRateState("warn", 0.1, 0.1, 0.1),
+	}
+
+	ch := make(chan observation, 2)
+	h := &handle{logsCh: ch, source: "logs", logFilter: filter}
+
+	h.ObserveLog(&logObs{
+		source:      "nginx",
+		content:     "first",
+		status:      "error",
+		timestampMs: 1_700_000_000_000,
+	})
+	h.ObserveLog(&logObs{
+		source:      "nginx",
+		content:     "second",
+		status:      "error",
+		timestampMs: 1_700_000_001_000,
+	})
+
+	first := <-ch
+	require.NotNil(t, first.log)
+	assert.True(t, first.log.admissionTime.IsZero())
+
+	second := <-ch
+	require.NotNil(t, second.log)
+	assert.True(t, second.log.admissionTime.IsZero())
+
+	admitted, reason := filter.admit(first.log)
+	assert.True(t, admitted)
+	assert.Empty(t, reason)
+
+	admitted, reason = filter.admit(second.log)
+	assert.False(t, admitted)
+	assert.Equal(t, "high", reason)
+}

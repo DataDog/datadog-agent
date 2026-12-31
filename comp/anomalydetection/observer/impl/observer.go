@@ -2165,10 +2165,11 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 		rawTags = msg.Tags()
 	}
 
-	admissionTime := time.Now()
-	// Use provided timestampMs if available, otherwise use current time
+	// Defer time.Now() unless the log has no timestamp; AllowAt falls back lazily when rate limiting is enabled.
+	var admissionTime time.Time
 	timestampMs := msg.GetTimestampUnixMilli()
 	if timestampMs == 0 {
+		admissionTime = time.Now()
 		timestampMs = admissionTime.UnixMilli()
 	}
 	content := msg.GetContent()
