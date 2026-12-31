@@ -178,6 +178,12 @@ type bulkStatusReader interface {
 	BulkSeriesStatusInto(refs []observer.SeriesRef, endTime int64, dst []seriesStatus) []seriesStatus
 }
 
+// calmBoundsChecker is an optional batch interface for checking sleeping series
+// bounds under a single storage read lock.
+type calmBoundsChecker interface {
+	CheckCalmBounds(entries []calmSleepEntry, dataTime int64) (wokeCount int)
+}
+
 // seriesRefLister is an optional optimization interface for StorageReader
 // implementations that can list matching series refs without materializing
 // full SeriesMeta values. The dst slice may be reused for the returned refs.

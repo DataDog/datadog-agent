@@ -20,7 +20,11 @@ while true; do
     large_value=100
   else
     if (( plateau_index / 60 % 2 == 0 )); then
-      small_value=104
+      if (( plateau_index % 60 == 0 )); then
+        small_value=110
+      else
+        small_value=104
+      fi
       large_value=140
     else
       small_value=100

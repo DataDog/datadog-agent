@@ -1469,6 +1469,87 @@ func (s *timeSeriesStorage) BulkSeriesStatusInto(refs []observer.SeriesRef, endT
 	return dst
 }
 
+// CheckCalmBounds checks finalized buckets in (lastCheckedTS, dataTime] for all
+// sleeping entries under a single read lock and updates entries in place.
+func (s *timeSeriesStorage) CheckCalmBounds(entries []calmSleepEntry, dataTime int64) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	wokeCount := 0
+	for idx := range entries {
+		entry := &entries[idx]
+		entry.wakeReason = calmWakeNone
+
+		stats := s.resolveByID(entry.ref)
+		if stats == nil {
+			entry.wakeReason = calmWakeMissing
+			wokeCount++
+			continue
+		}
+
+		if stats.logCounts != nil {
+			lo := stats.pointsUpTo(entry.lastCheckedTS)
+			hi := stats.pointsUpTo(dataTime)
+			if lo >= hi {
+				continue
+			}
+			var scratch [16]observer.Point
+			pts := snapshotPoints(stats, lo, hi, scratch[:0])
+			for _, pt := range pts {
+				entry.lastCheckedTS = pt.Timestamp
+				entry.sleepPoints++
+				if pt.Value < entry.low || pt.Value > entry.high || math.IsNaN(pt.Value) {
+					entry.wakeReason = calmWakeBound
+					wokeCount++
+					break
+				}
+				if entry.ttl > 0 && entry.sleepPoints >= entry.ttl {
+					entry.wakeReason = calmWakeTTL
+					wokeCount++
+					break
+				}
+			}
+			continue
+		}
+
+		buckets := stats.buckets
+		numBuckets := len(buckets)
+		if numBuckets == 0 || buckets[numBuckets-1].Timestamp <= entry.lastCheckedTS {
+			continue
+		}
+
+		var lo, hi int
+		if buckets[numBuckets-1].Timestamp <= dataTime {
+			hi = numBuckets
+			if numBuckets == 1 || buckets[numBuckets-2].Timestamp <= entry.lastCheckedTS {
+				lo = numBuckets - 1
+			} else {
+				lo = searchAfter(buckets, entry.lastCheckedTS)
+			}
+		} else {
+			lo = searchAfter(buckets, entry.lastCheckedTS)
+			hi = searchAfter(buckets, dataTime)
+		}
+
+		for bucketIdx := lo; bucketIdx < hi; bucketIdx++ {
+			pt := buckets[bucketIdx]
+			entry.lastCheckedTS = pt.Timestamp
+			entry.sleepPoints++
+			if pt.Value < entry.low || pt.Value > entry.high || math.IsNaN(pt.Value) {
+				entry.wakeReason = calmWakeBound
+				wokeCount++
+				break
+			}
+			if entry.ttl > 0 && entry.sleepPoints >= entry.ttl {
+				entry.wakeReason = calmWakeTTL
+				wokeCount++
+				break
+			}
+		}
+	}
+	return wokeCount
+}
+
 // matchTags checks if tags contain all required key=value pairs.
 func matchTags(tags tagset.CompositeTags, matchers map[string]string) bool {
 	if len(matchers) == 0 {

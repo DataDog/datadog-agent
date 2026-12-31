@@ -480,11 +480,42 @@ func readStablePipelineConfig(cfg config.Component) (*StablePipelineConfig, erro
 		"bocpd":     {},
 	}
 	for key := range cfg.GetStringMap(stablePrefix) {
-		if key != "min_relative_change" {
+		if key != "min_relative_change" && key != "calm_series_gate" {
 			if _, known := detectorNames[key]; !known {
 				return nil, fmt.Errorf("unknown stable pipeline detector %q", key)
 			}
 		}
+	}
+
+	if cfg.HasSection(prefix + "calm_series_gate") {
+		if err := validateStableDetectorBlock(cfg, stablePrefix+".calm_series_gate", "enabled", "ttl", "mad_multiplier", "max_calm_z", "tail_len"); err != nil {
+			return nil, err
+		}
+		gateCfg := DefaultCalmSeriesGateConfig()
+		gatePrefix := prefix + "calm_series_gate."
+		if cfg.IsConfigured(gatePrefix + "enabled") {
+			enabled := cfg.GetBool(gatePrefix + "enabled")
+			gateCfg.Enabled = &enabled
+		}
+		if cfg.IsConfigured(gatePrefix + "ttl") {
+			gateCfg.TTL = cfg.GetInt(gatePrefix + "ttl")
+			if gateCfg.TTL < 1 {
+				return nil, fmt.Errorf("calm_series_gate.ttl must be >= 1, got %d", gateCfg.TTL)
+			}
+		}
+		if cfg.IsConfigured(gatePrefix + "mad_multiplier") {
+			gateCfg.MADMultiplier = cfg.GetFloat64(gatePrefix + "mad_multiplier")
+		}
+		if cfg.IsConfigured(gatePrefix + "max_calm_z") {
+			gateCfg.MaxCalmZ = cfg.GetFloat64(gatePrefix + "max_calm_z")
+		}
+		if cfg.IsConfigured(gatePrefix + "tail_len") {
+			gateCfg.TailLen = cfg.GetInt(gatePrefix + "tail_len")
+		}
+		if err := validateCalmSeriesGateConfig(gateCfg); err != nil {
+			return nil, err
+		}
+		stable.CalmSeriesGate = gateCfg
 	}
 
 	selected := 0

@@ -558,3 +558,96 @@ func TestScanMW_OnsetLocalization_IgnoresIsolatedPreFaultSpike(t *testing.T) {
 	require.Len(t, result.Anomalies, 1, "should detect sustained step despite pre-fault spike")
 	assert.Equal(t, int64(41), result.Anomalies[0].Timestamp, "timestamp should ignore isolated pre-fault spike and land on sustained onset")
 }
+
+func TestScanMWDetector_CalmGate_ConstantAndNoisyAndLifecycle(t *testing.T) {
+	// 1. Constant series hibernates, skips updates, wakes on step, and matches ungated anomaly.
+	gated := NewScanMWDetector(DefaultScanMWConfig())
+	gated.calmGate = NewCalmSeriesGate(DefaultCalmSeriesGateConfig(), 0.05, gated.config.MinSegment)
+	ungated := NewScanMWDetector(DefaultScanMWConfig())
+
+	storage := newTimeSeriesStorage()
+	var ref observer.SeriesRef
+	var gatedAnomalies, ungatedAnomalies []observer.Anomaly
+	for ts := int64(1); ts <= 70; ts++ {
+		val := 40.0
+		if ts > 50 {
+			val = 80.0
+		}
+		ref = storage.Add("ns", "const.metric", val, ts, nil).Ref
+		if ts >= 2 {
+			gatedRes := gated.Detect(storage, ts-1, observer.DetectionFilter{})
+			ungatedRes := ungated.Detect(storage, ts-1, observer.DetectionFilter{})
+			gatedAnomalies = append(gatedAnomalies, gatedRes.Anomalies...)
+			ungatedAnomalies = append(ungatedAnomalies, ungatedRes.Anomalies...)
+		}
+	}
+	require.Len(t, gatedAnomalies, 1)
+	require.Len(t, ungatedAnomalies, 1)
+	assert.Equal(t, ungatedAnomalies[0].Timestamp, gatedAnomalies[0].Timestamp)
+	snap := gated.calmGate.drainTelemetry()
+	assert.Greater(t, snap.skippedUpdates, uint64(0))
+
+	// RemoveSeries and Reset clear sleeping state.
+	gated.RemoveSeries([]observer.SeriesRef{ref})
+	assert.False(t, gated.calmGate.IsSleeping(ref))
+	gated.Reset()
+	assert.Equal(t, int64(0), gated.calmGate.drainTelemetry().sleepingSeries)
+
+	// 2. Noisy series (40, 42, 41, 40...) hibernates, wakes on 50, stays awake, and fires.
+	gatedNoisy := NewScanMWDetector(DefaultScanMWConfig())
+	gatedNoisy.calmGate = NewCalmSeriesGate(DefaultCalmSeriesGateConfig(), 0.05, gatedNoisy.config.MinSegment)
+	noisyStorage := newTimeSeriesStorage()
+	pattern := []float64{40, 42, 41, 40}
+	var noisyAnomalies []observer.Anomaly
+	for ts := int64(1); ts <= 80; ts++ {
+		val := pattern[(ts-1)%int64(len(pattern))]
+		if ts > 55 {
+			val = 50.0
+		}
+		noisyStorage.Add("ns", "noisy.metric", val, ts, nil)
+		if ts >= 2 {
+			res := gatedNoisy.Detect(noisyStorage, ts-1, observer.DetectionFilter{})
+			noisyAnomalies = append(noisyAnomalies, res.Anomalies...)
+		}
+	}
+	require.Len(t, noisyAnomalies, 1)
+	assert.Equal(t, int64(56), noisyAnomalies[0].Timestamp)
+
+	// 3. Streaming vs ReplayStoredData parity.
+	replayDet := NewScanMWDetector(DefaultScanMWConfig())
+	replayDet.calmGate = NewCalmSeriesGate(DefaultCalmSeriesGateConfig(), 0.05, replayDet.config.MinSegment)
+	var replayAnomalies []observer.Anomaly
+	for ts := int64(1); ts <= 79; ts++ {
+		res := replayDet.Detect(noisyStorage, ts, observer.DetectionFilter{})
+		replayAnomalies = append(replayAnomalies, res.Anomalies...)
+	}
+	require.Len(t, replayAnomalies, 1)
+	assert.Equal(t, noisyAnomalies[0].Timestamp, replayAnomalies[0].Timestamp)
+}
+
+func TestScanMWDetector_CalmGate_MinPointsBelowDoubleMinSegment(t *testing.T) {
+	// MinPoints=20 < 2*MinSegment=24 must not panic or read stale workspace bounds.
+	cfg := DefaultScanMWConfig()
+	cfg.MinPoints = 20
+	cfg.MinSegment = 12
+
+	for _, enabled := range []bool{true, false} {
+		det := NewScanMWDetector(cfg)
+		gateCfg := DefaultCalmSeriesGateConfig()
+		gateCfg.Enabled = &enabled
+		det.calmGate = NewCalmSeriesGate(gateCfg, 0.05, det.config.MinSegment)
+
+		storage := newTimeSeriesStorage()
+		var smallRef observer.SeriesRef
+		for ts := int64(1); ts <= 30; ts++ {
+			storage.Add("ns", "large.series", 100.0, ts, nil)
+		}
+		for ts := int64(1); ts <= 21; ts++ {
+			smallRef = storage.Add("ns", "small.series", 50.0, ts, nil).Ref
+		}
+		require.NotPanics(t, func() {
+			det.Detect(storage, 20, observer.DetectionFilter{})
+		})
+		assert.False(t, det.calmGate.IsSleeping(smallRef))
+	}
+}
