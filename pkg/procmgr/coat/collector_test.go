@@ -572,8 +572,11 @@ func TestCollectAllInOneContainerProcessNames(t *testing.T) {
 	})
 
 	// The container catalog lists DDOT even in images that do not ship it, and a derived image can install
-	// it outside the marker paths. Only evidence that the process ran tells them apart.
+	// it outside the marker paths. The process state and its executable tell them apart.
 	exitCode, signal := int32(1), int32(9)
+	binDir := t.TempDir()
+	present, missing := filepath.Join(binDir, "otel-agent"), filepath.Join(binDir, "missing")
+	require.NoError(t, os.WriteFile(present, []byte("bin"), 0o755))
 	noMarker := []struct {
 		name       string
 		process    ProcessSnapshot
@@ -586,9 +589,13 @@ func TestCollectAllInOneContainerProcessNames(t *testing.T) {
 		{"created", ProcessSnapshot{State: ProcessStateCreated}, false, false, ManagementModeNone, ProcessStateUnknown},
 		{"running", ProcessSnapshot{State: ProcessStateRunning}, true, true, ManagementModeProcmgr, ProcessStateRunning},
 		{"exited", ProcessSnapshot{State: ProcessStateExited}, true, true, ManagementModeProcmgr, ProcessStateExited},
-		{"failed to spawn", ProcessSnapshot{State: ProcessStateFailed}, false, false, ManagementModeNone, ProcessStateUnknown},
-		{"failed with an exit code", ProcessSnapshot{State: ProcessStateFailed, LastExitCode: &exitCode}, true, true, ManagementModeProcmgr, ProcessStateFailed},
-		{"failed with a signal", ProcessSnapshot{State: ProcessStateFailed, LastSignal: &signal}, true, true, ManagementModeProcmgr, ProcessStateFailed},
+		{"failed to spawn, executable missing", ProcessSnapshot{State: ProcessStateFailed, Command: missing}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"failed to spawn, executable present", ProcessSnapshot{State: ProcessStateFailed, Command: present}, true, true, ManagementModeProcmgr, ProcessStateFailed},
+		{"failed to spawn, command is a directory", ProcessSnapshot{State: ProcessStateFailed, Command: binDir}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"failed after a run, executable removed since", ProcessSnapshot{State: ProcessStateFailed, Command: missing, LastExitCode: &exitCode}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"failed to spawn, relative command", ProcessSnapshot{State: ProcessStateFailed, Command: "otel-agent"}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"failed with an exit code, relative command", ProcessSnapshot{State: ProcessStateFailed, Command: "otel-agent", LastExitCode: &exitCode}, true, true, ManagementModeProcmgr, ProcessStateFailed},
+		{"failed with a signal, relative command", ProcessSnapshot{State: ProcessStateFailed, Command: "otel-agent", LastSignal: &signal}, true, true, ManagementModeProcmgr, ProcessStateFailed},
 		{"invalid config", ProcessSnapshot{State: ProcessStateInvalidConfig}, false, true, ManagementModeNone, ProcessStateInvalidConfig},
 	}
 	for _, test := range noMarker {

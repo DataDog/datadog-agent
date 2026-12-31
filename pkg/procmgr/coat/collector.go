@@ -130,9 +130,9 @@ func debugProcmgrClientErr(err error) bool {
 
 // findProcmgrProcess returns the process dd-procmgrd lists for service, under its host name or, in an
 // all-in-one container, the name that catalog uses. That catalog also lists services the image does not
-// ship (DDOT in the default image). Without an install marker, the container name only counts once the
-// process has run or when its definition is invalid. That covers derived images that install the service
-// outside the marker paths.
+// ship (DDOT in the default image). Without an install marker, the container name only counts when the
+// process state shows that the service is there or its definition is invalid. That covers derived images
+// that install the service outside the marker paths.
 // Names that both catalogs share are not covered: a process skipped because its binary is missing still
 // counts as managed by dd-procmgrd.
 func findProcmgrProcess(processes map[string]ProcessSnapshot, service MigratableService, installed bool) (ProcessSnapshot, bool) {
@@ -151,14 +151,24 @@ func findProcmgrProcess(processes map[string]ProcessSnapshot, service Migratable
 		case ProcessStateSkipped, ProcessStateCreated, ProcessStateUnknown:
 			return ProcessSnapshot{}, false
 		case ProcessStateFailed:
-			// A manual start does not check that the binary exists. When it is missing the process fails
-			// without ever running, so it has no exit code or signal.
-			if process.LastExitCode == nil && process.LastSignal == nil {
+			// A manual start does not check that the binary exists, so a missing one also ends up here.
+			if !failedProcessInstalled(process) {
 				return ProcessSnapshot{}, false
 			}
 		}
 	}
 	return process, true
+}
+
+// failedProcessInstalled reports whether the executable of a failed process exists. A command that is not
+// an absolute path cannot be looked up from here, so it needs an exit code or signal, which a process that
+// never ran does not have.
+func failedProcessInstalled(process ProcessSnapshot) bool {
+	if !filepath.IsAbs(process.Command) {
+		return process.LastExitCode != nil || process.LastSignal != nil
+	}
+	info, err := os.Stat(process.Command)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // runsAllInOneCatalog reports whether dd-procmgrd loaded the all-in-one container catalog, the only one
