@@ -7,9 +7,11 @@ on:
       - created
       - edited
 
+permissions: {}
+
 jobs:
   check_comment:
-    if: github.event.comment.user.id == 'dd-devflow[bot]' && (github.event.issue.user.login == 'dependabot[bot]' || github.event.issue.user.login == 'renovate[bot]')
+    if: github.event.comment.user.login == 'dd-devflow[bot]' && (github.event.issue.user.login == 'dependabot[bot]' || github.event.issue.user.login == 'renovate[bot]')
     runs-on: ubuntu-latest
     environment:
       name: dependabot
@@ -26,6 +28,9 @@ jobs:
               fi
       - name: Contact agent-devx
         if: ${{ steps.check-comment.outputs.not_merged == 'true' }}
+        env:
+          PR_URL: ${{ github.event.issue.html_url }}
+          SLACK_WEBHOOK: ${{ secrets.SLACK_DEPENDABOT_WEBHOOK }}
         run: |
-          message="Hi!\nThis dependabot PR ${{github.event.issue.html_url}} was not merged.\nPlease have a look."
-          curl -X POST -H "Content-Type: application/json" --data '{"message": "'"$message"'"}' ${{ secrets.SLACK_DEPENDABOT_WEBHOOK }}
+          message=$(printf 'Hi!\nThis dependabot PR %s was not merged.\nPlease have a look.' "$PR_URL")
+          jq -n --arg message "$message" '{message: $message}' | curl -X POST -H "Content-Type: application/json" --data @- "$SLACK_WEBHOOK"
