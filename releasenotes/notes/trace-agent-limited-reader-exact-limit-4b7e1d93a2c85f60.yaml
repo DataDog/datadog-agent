@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    APM: Fix the trace-agent rejecting a request body whose size is exactly
+    the configured limit, such as ``apm_config.max_request_bytes``, when it
+    is read in full before being forwarded. Only bodies larger than the limit
+    are rejected now.
