@@ -117,6 +117,18 @@ type State interface {
 
 	// DumpState returns a map with the current network state for a client ID
 	DumpState(clientID string) map[string]interface{}
+
+	// SetClosedConnectionRetry sets a function that GetDelta calls on each closed connection with no
+	// source container ID, before local resolution and aggregation, so a process that was not yet known
+	// when the connection closed can still be matched. Call it before the first GetDelta.
+	SetClosedConnectionRetry(retry func(*ConnectionStats))
+}
+
+// SetClosedConnectionRetry implements State.
+func (ns *networkState) SetClosedConnectionRetry(retry func(*ConnectionStats)) {
+	ns.Lock()
+	defer ns.Unlock()
+	ns.retryClosedConn = retry
 }
 
 // Delta represents a delta of network data compared to the last call to State.
@@ -275,6 +287,8 @@ type networkState struct {
 	dnsMonitoringPorts          []int
 
 	localResolver LocalResolver
+
+	retryClosedConn func(*ConnectionStats)
 }
 
 // NewState creates a new network state
@@ -367,6 +381,14 @@ func (ns *networkState) GetDelta(
 
 	// Update all connections with relevant up-to-date stats for client
 	active, closed := ns.mergeConnections(id, active)
+
+	if ns.retryClosedConn != nil {
+		for i := range closed {
+			if closed[i].ContainerID.Source == nil {
+				ns.retryClosedConn(&closed[i])
+			}
+		}
+	}
 
 	cs := slice.NewChain(active, closed)
 	ns.determineConnectionIntraHost(cs)

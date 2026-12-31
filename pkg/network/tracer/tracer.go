@@ -72,12 +72,14 @@ var tracerTelemetry = struct {
 	closedConns          *telemetryComponent.StatCounterWrapper
 	connStatsMapSize     telemetryComponent.Gauge
 	payloadSizePerClient telemetryComponent.Gauge
+	lateProcessMatches   telemetryComponent.Counter
 }{
 	telemetryimpl.GetCompatComponent().NewCounter(tracerModuleName, "skipped_conns", []string{"ip_proto"}, "Counter measuring skipped connections"),
 	telemetryimpl.GetCompatComponent().NewCounter(tracerModuleName, "expired_tcp_conns", []string{}, "Counter measuring expired TCP connections"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), tracerModuleName, "closed_conns", []string{"ip_proto"}, "Counter measuring closed TCP connections"),
 	telemetryimpl.GetCompatComponent().NewGauge(tracerModuleName, "conn_stats_map_size", []string{}, "Gauge measuring the size of the active connections map"),
 	telemetryimpl.GetCompatComponent().NewGauge(tracerModuleName, "payload_conn_count", []string{"client_id", "ip_proto"}, "Gauge measuring the number of connections in the system-probe payload"),
+	telemetryimpl.GetCompatComponent().NewCounter(tracerModuleName, "late_process_matches", []string{"ip_proto"}, "Counter measuring closed connections given process info only at check time"),
 }
 
 // Tracer implements the functionality of the network tracer
@@ -274,6 +276,16 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 		cfg.EnableProcessEventMonitoring,
 		cfg.DNSMonitoringPortList,
 	)
+	if tr.processCache != nil {
+		// A closed connection is looked up in the process cache when it closes. A short-lived process can
+		// close a socket before its exec event reaches the cache, so the state looks it up again when the
+		// payload is built.
+		tr.state.SetClosedConnectionRetry(func(c *network.ConnectionStats) {
+			if tr.retryProcessInfo(c) {
+				tracerTelemetry.lateProcessMatches.IncWithTags(c.Type.Tags())
+			}
+		})
+	}
 
 	return tr, nil
 }
@@ -474,16 +486,38 @@ func (t *Tracer) addProcessInfo(c *network.ConnectionStats) {
 	c.ContainerID.Source, c.ContainerID.Dest = nil, nil
 	c.NetNSOriginalContainerID = nil
 
+	if p, ok := t.lookupProcess(c); ok {
+		t.applyProcessInfo(c, p)
+	}
+}
+
+// retryProcessInfo looks up a closed connection that has no container ID again, for a process whose
+// exec event reached the cache after the connection closed. It writes only when the entry adds
+// something: a container ID, or process tags the connection lacks. A host process that matched when
+// the connection closed already has its tags, so it costs a lookup and no writes. It reports whether
+// it set anything.
+func (t *Tracer) retryProcessInfo(c *network.ConnectionStats) bool {
+	if t.processCache == nil {
+		return false
+	}
+	p, ok := t.lookupProcess(c)
+	if !ok || (p.ContainerID == nil && (len(p.Tags) == 0 || len(c.Tags) > 0)) {
+		return false
+	}
+	t.applyProcessInfo(c, p)
+	return true
+}
+
+func (t *Tracer) lookupProcess(c *network.ConnectionStats) (*events.Process, bool) {
 	ts := t.timeResolver.ResolveMonotonicTimestamp(c.LastUpdateEpoch)
 	p, ok := t.processCache.Get(c.Pid, ts.UnixNano())
-	if !ok {
-		return
-	}
-
-	if log.ShouldLog(log.TraceLvl) {
+	if ok && log.ShouldLog(log.TraceLvl) {
 		log.Tracef("got process cache entry for pid %d: %+v", c.Pid, p)
 	}
+	return p, ok
+}
 
+func (t *Tracer) applyProcessInfo(c *network.ConnectionStats, p *events.Process) {
 	if len(p.Tags) > 0 {
 		c.Tags = make([]*intern.Value, len(p.Tags))
 		copy(c.Tags, p.Tags)

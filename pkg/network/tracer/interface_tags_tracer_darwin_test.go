@@ -65,6 +65,9 @@ func (m *interfaceTagState) GetStats() map[string]interface{} { return nil }
 // DumpState returns no state.
 func (m *interfaceTagState) DumpState(_ string) map[string]interface{} { return nil }
 
+// SetClosedConnectionRetry does nothing.
+func (m *interfaceTagState) SetClosedConnectionRetry(_ func(*network.ConnectionStats)) {}
+
 // hasInterfaceTag reports whether tags contains the interned name.
 func hasInterfaceTag(tags []*intern.Value, name string) bool {
 	want := intern.GetByString(name)

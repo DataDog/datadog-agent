@@ -3727,6 +3727,95 @@ func BenchmarkAddProcessInfo(b *testing.B) {
 	}
 }
 
+func (s *TracerSuite) TestClosedConnProcessInfoRetriedAtCheck() {
+	t := s.T()
+	cfg := testConfig()
+	cfg.EnableProcessEventMonitoring = true
+	tr := setupTracer(t, cfg)
+	require.NotNil(t, tr.processCache)
+	initTracerState(t, tr)
+
+	ts, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+	start := tr.timeResolver.ResolveMonotonicTimestamp(uint64(ts)).Add(-time.Millisecond)
+	addProcess := func(pid uint32, startTime time.Time, containerID string, tags ...string) {
+		p := &events.Process{Pid: pid, StartTime: startTime.UnixNano()}
+		if containerID != "" {
+			p.ContainerID = intern.GetByString(containerID)
+		}
+		for _, tag := range tags {
+			p.Tags = append(p.Tags, intern.GetByString(tag))
+		}
+		tr.processCache.add(p)
+	}
+	closeConn := func(pid uint32, sport uint16) {
+		tr.storeClosedConnection(&network.ConnectionStats{
+			ConnectionTuple: network.ConnectionTuple{
+				Source:    util.AddressFromString("10.250.0.1"),
+				Dest:      util.AddressFromString("10.250.0.2"),
+				Pid:       pid,
+				SPort:     sport,
+				DPort:     53,
+				Type:      network.UDP,
+				Family:    network.AFINET,
+				Direction: network.OUTGOING,
+			},
+			Monotonic:       network.StatCounters{SentBytes: 60, RecvBytes: 100, SentPackets: 1, RecvPackets: 1},
+			Cookie:          network.StatCookie(sport),
+			LastUpdateEpoch: uint64(ts),
+		})
+	}
+
+	// pids no real process uses, so only the entries added below can match them
+	const (
+		containerPid     = 0x7ffffff0 // exec event reaches the cache after the socket closes
+		hostPid          = 0x7ffffff1 // same, for a process with no container
+		hostMatchedPid   = 0x7ffffff2 // in the cache when the socket closes
+		containerTag     = "service:late"
+		hostTag          = "service:host-late"
+		hostMatchedTag   = "service:host-matched"
+		hostMatchedTagV2 = "service:host-matched-v2"
+	)
+	addProcess(hostMatchedPid, start, "", hostMatchedTag)
+	closeConn(containerPid, 40000)
+	closeConn(hostPid, 40001)
+	closeConn(hostMatchedPid, 40002)
+	addProcess(containerPid, start, "late-container", containerTag)
+	addProcess(hostPid, start, "", hostTag)
+	// a later entry for the matched pid that the retry would find; it must keep the tags set at close
+	addProcess(hostMatchedPid, start.Add(time.Microsecond), "", hostMatchedTagV2)
+
+	conns, cleanup := getConnections(t, tr)
+	defer cleanup()
+	byPid := map[uint32]network.ConnectionStats{}
+	for _, c := range conns.Conns {
+		byPid[c.Pid] = c
+	}
+	tagsOf := func(c network.ConnectionStats) []string {
+		var tags []string
+		for _, tag := range c.Tags {
+			tags = append(tags, tag.Get().(string))
+		}
+		return tags
+	}
+
+	c, ok := byPid[containerPid]
+	require.True(t, ok, "closed container connection missing from the payload")
+	require.NotNil(t, c.ContainerID.Source)
+	assert.Equal(t, "late-container", c.ContainerID.Source.Get().(string))
+	assert.Equal(t, []string{containerTag}, tagsOf(c))
+
+	c, ok = byPid[hostPid]
+	require.True(t, ok, "closed host connection missing from the payload")
+	assert.Nil(t, c.ContainerID.Source)
+	assert.Equal(t, []string{hostTag}, tagsOf(c))
+
+	c, ok = byPid[hostMatchedPid]
+	require.True(t, ok, "closed matched host connection missing from the payload")
+	assert.Nil(t, c.ContainerID.Source)
+	assert.Equal(t, []string{hostMatchedTag}, tagsOf(c))
+}
+
 func (s *TracerSuite) TestConnectionDuration() {
 	t := s.T()
 	cfg := testConfig()

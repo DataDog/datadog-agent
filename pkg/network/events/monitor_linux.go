@@ -14,20 +14,17 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
+// getProcessStartTime returns the time the process started, which keys its process cache entry. Fork, exec and
+// memfd seal events of one process all carry its fork time, so they key the same entry and an exec replaces the
+// fork's entry instead of taking a second one. A process forked before the event monitor started has no fork
+// time, so its exec time is used.
 func getProcessStartTime(ev *model.Event) time.Time {
-	if ev.GetEventType() == model.ExecEventType {
-		return ev.GetProcessExecTime()
-	}
-	if ev.GetEventType() == model.ForkEventType {
-		return ev.GetProcessForkTime()
-	}
-	if ev.GetEventType() == model.TracerMemfdSealEventType {
-		exec := ev.GetProcessExecTime()
-		fork := ev.GetProcessForkTime()
-		if exec.After(fork) {
-			return exec
+	switch ev.GetEventType() {
+	case model.ForkEventType, model.ExecEventType, model.TracerMemfdSealEventType:
+		if fork := ev.GetProcessForkTime(); !fork.IsZero() {
+			return fork
 		}
-		return fork
+		return ev.GetProcessExecTime()
 	}
 	return time.Time{}
 }

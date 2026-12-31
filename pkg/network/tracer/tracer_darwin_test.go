@@ -123,6 +123,8 @@ func (m *mockNetworkState) GetStats() map[string]interface{} { return nil }
 
 func (m *mockNetworkState) DumpState(_ string) map[string]interface{} { return nil }
 
+func (m *mockNetworkState) SetClosedConnectionRetry(_ func(*network.ConnectionStats)) {}
+
 // newTestTracer builds a Tracer directly without opening pcap handles.
 func newTestTracer(connTracer connection.Tracer, state network.State) *Tracer {
 	cfg := config.New()

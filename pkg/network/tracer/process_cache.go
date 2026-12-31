@@ -29,15 +29,25 @@ const (
 	maxProcessListSize     = 3
 	processCacheModuleName = "network_tracer__process_cache"
 	defaultExpiry          = 2 * time.Minute
+	// earlyEvictionAge is the default connections check interval. Connections, closed ones included, are matched
+	// to their process when the check runs, so an entry evicted sooner than this after it was added or last
+	// matched can leave a short-lived process's connections without a container.
+	earlyEvictionAge = 30 * time.Second
+	// sameProcessTolerance bounds how far apart two start times of one pid can be and still be one process. The
+	// fork, exec and memfd seal events of a process carry the same fork time, but each converts it to wall-clock
+	// time separately, so the values can differ slightly.
+	sameProcessTolerance = time.Millisecond
 )
 
 var processCacheTelemetry = struct {
 	cacheEvicts   telemetry.Counter
+	earlyEvicts   telemetry.Counter
 	cacheLength   *prometheus.Desc
 	eventsDropped telemetry.Counter
 	eventsSkipped telemetry.Counter
 }{
 	telemetryimpl.GetCompatComponent().NewCounter(processCacheModuleName, "cache_evicts", []string{}, "Counter measuring the number of evictions in the process cache"),
+	telemetryimpl.GetCompatComponent().NewCounter(processCacheModuleName, "early_evicts", []string{}, "Counter measuring process cache evictions of entries added or matched less than one connections check interval before, a sign the cache is too small"),
 	prometheus.NewDesc(processCacheModuleName+"__cache_length", "Gauge measuring the current size of the process cache", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(processCacheModuleName, "events_dropped", []string{}, "Counter measuring the number of dropped process events"),
 	telemetryimpl.GetCompatComponent().NewCounter(processCacheModuleName, "events_skipped", []string{}, "Counter measuring the number of skipped process events"),
@@ -59,6 +69,11 @@ type processCache struct {
 	in      chan *events.Process
 	stopped chan struct{}
 	stop    sync.Once
+
+	// adding is set while add inserts into cache, so the evict callback can tell evictions for capacity from
+	// removals
+	adding bool
+	now    func() time.Time
 }
 
 type processCacheKey struct {
@@ -71,11 +86,16 @@ func newProcessCache(maxProcs int) (*processCache, error) {
 		cacheByPid: map[uint32]processList{},
 		in:         make(chan *events.Process, maxProcessQueueLen),
 		stopped:    make(chan struct{}),
+		now:        time.Now,
 	}
 
 	var err error
 	pc.cache, err = lru.NewWithEvict(maxProcs, func(_ processCacheKey, p *events.Process) {
 		log.TraceFunc(func() string { return fmt.Sprintf("evicting process %+v", p) })
+		// Expiry is set defaultExpiry after the entry was added or last matched
+		if pc.adding && pc.now().Unix()-(p.Expiry-int64(defaultExpiry/time.Second)) < int64(earlyEvictionAge/time.Second) {
+			processCacheTelemetry.earlyEvicts.Inc()
+		}
 		pl := pc.cacheByPid[p.Pid]
 		if pl = pl.remove(p); len(pl) == 0 {
 			delete(pc.cacheByPid, p.Pid)
@@ -145,7 +165,7 @@ func (pc *processCache) Trim() {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
 
-	now := time.Now().Unix()
+	now := pc.now().Unix()
 	trimmed := 0
 	for _, v := range pc.cache.Values() {
 		if now > v.Expiry {
@@ -183,8 +203,17 @@ func (pc *processCache) add(p *events.Process) {
 	if log.ShouldLog(log.TraceLvl) {
 		log.Tracef("adding process %+v to process cache", p)
 	}
-	p.Expiry = time.Now().Add(defaultExpiry).Unix()
-	if evicted := pc.cache.Add(processCacheKey{pid: p.Pid, startTime: p.StartTime}, p); evicted {
+	// The exec of a process replaces the entry its fork added, so a fork and exec take one entry, not two.
+	if prev := pc.cacheByPid[p.Pid].sameProcess(p); prev != nil && prev.StartTime != p.StartTime {
+		// the evict callback removes it from cacheByPid
+		pc.cache.Remove(processCacheKey{pid: prev.Pid, startTime: prev.StartTime})
+	}
+
+	p.Expiry = pc.now().Add(defaultExpiry).Unix()
+	pc.adding = true
+	evicted := pc.cache.Add(processCacheKey{pid: p.Pid, startTime: p.StartTime}, p)
+	pc.adding = false
+	if evicted {
 		processCacheTelemetry.cacheEvicts.Inc()
 	}
 
@@ -204,7 +233,7 @@ func (pc *processCache) Get(pid uint32, ts int64) (*events.Process, bool) {
 
 	pl := pc.cacheByPid[pid]
 	if closest := pl.closest(ts); closest != nil {
-		closest.Expiry = time.Now().Add(defaultExpiry).Unix()
+		closest.Expiry = pc.now().Add(defaultExpiry).Unix()
 		pc.cache.Get(processCacheKey{pid: closest.Pid, startTime: closest.StartTime})
 		log.TraceFunc(func() string { return fmt.Sprintf("found entry for pid %d: %+v", pid, closest) })
 		return closest, true
@@ -224,7 +253,7 @@ func (pc *processCache) GetAllPIDTags() map[uint32][]string {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
 
-	now := time.Now().Unix()
+	now := pc.now().Unix()
 	result := make(map[uint32][]string, len(pc.cacheByPid))
 	for pid, pl := range pc.cacheByPid {
 		// pick the most recent entry for this PID
@@ -300,6 +329,17 @@ func (pl processList) update(p *events.Process) processList {
 	}
 
 	return append(pl, p)
+}
+
+// sameProcess returns the entry for the process p belongs to: the one whose start time is within
+// sameProcessTolerance of p's.
+func (pl processList) sameProcess(p *events.Process) *events.Process {
+	for _, q := range pl {
+		if abs(q.StartTime-p.StartTime) <= int64(sameProcessTolerance) {
+			return q
+		}
+	}
+	return nil
 }
 
 func (pl processList) remove(p *events.Process) processList {

@@ -20,7 +20,7 @@ import (
 const (
 	maxConnsMessageBatchSize     = 1000
 	maxOffsetThreshold           = 3000
-	defaultMaxProcessesTracked   = 1024
+	defaultMaxProcessesTracked   = 16384
 	defaultMaxTrackedConnections = 65536
 )
 
