@@ -16,6 +16,7 @@
 #include "mmap.h"
 #include "module.h"
 #include "mount.h"
+#include "mount_write.h"
 #include "mprotect.h"
 #include "namespaces.h"
 #include "open.h"

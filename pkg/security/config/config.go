@@ -1353,7 +1353,8 @@ func (c *RuntimeSecurityConfig) AnyEventSamplingEnabled() bool {
 	return c.EventSamplingEnabledFor(model.FileOpenEventType) ||
 		c.EventSamplingEnabledFor(model.BindEventType) ||
 		c.EventSamplingEnabledFor(model.ConnectEventType) ||
-		c.SecurityProfileV2EnabledFor(model.SyscallsEventType)
+		c.SecurityProfileV2EnabledFor(model.SyscallsEventType) ||
+		c.SecurityProfileV2EnabledFor(model.FileMountEventType)
 }
 
 // SBOMOpenUsageMask returns the excluded_cgroups flag bits that approve_open_sample must

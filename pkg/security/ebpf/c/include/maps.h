@@ -53,6 +53,7 @@ BPF_ARRAY_MAP(raw_packet_filter_rate_limiters, struct rate_limiter_ctx, RAW_PACK
 BPF_ARRAY_MAP(filtered_dns_rcodes, u16, 1)
 BPF_ARRAY_MAP(in_upper_layer_approvers, struct event_mask_filter_t, 1)
 BPF_ARRAY_MAP(syscall_usage_ticker_sent, u64, 1)
+BPF_ARRAY_MAP(mount_release_revisions, u32, REVISION_ARRAY_SIZE)
 
 BPF_HASH_MAP(activity_dump_config_defaults, u32, struct activity_dump_config, 1)
 BPF_HASH_MAP(traced_cgroups, u64, u64, 1) // max entries will be overridden at runtime
@@ -118,6 +119,9 @@ BPF_LRU_MAP(open_sample_pid_limiters, u32, struct rate_limiter_ctx, 1) // max en
 BPF_LRU_MAP(pid_path_keys, u32, struct path_key_t, 1) // max entries will be overridden at runtime
 BPF_LRU_MAP(bind_samples, struct bind_connect_sample_key_t, struct sample_entry_t, 1) // max entries will be overridden at runtime
 BPF_LRU_MAP(connect_samples, struct bind_connect_sample_key_t, struct sample_entry_t, 1) // max entries will be overridden at runtime
+BPF_LRU_MAP(mount_written_samples, struct mount_write_sample_key_t, u64, 1) // max entries will be overridden at runtime
+BPF_LRU_MAP(pending_mount_writes, u64, struct mount_write_sample_key_t, 1) // max entries will be overridden at runtime
+BPF_LRU_MAP(pending_open_mount_writes, u64, struct pending_open_mount_write_t, 1) // max entries will be overridden at runtime
 
 BPF_LRU_MAP_FLAGS(tasks_in_coredump, u64, u8, 64, BPF_F_NO_COMMON_LRU)
 BPF_LRU_MAP_FLAGS(syscalls, u64, struct syscall_cache_t, 1, BPF_F_NO_COMMON_LRU) // max entries will be overridden at runtime. Will be changed to BPF_TASK_STORAGE_MAP if USE_SYSCALL_TASK_STORAGE is set to 1 at runtime

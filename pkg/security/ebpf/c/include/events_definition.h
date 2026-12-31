@@ -349,6 +349,17 @@ struct mount_event_t {
     u32    source;
 };
 
+struct mount_written_event_t {
+    struct kevent_t event;
+    struct process_context_t process;
+    struct span_context_t span;
+    struct go_labels_context_t go_labels;
+    struct cgroup_context_t cgroup;
+
+    u32 mount_id;
+    u32 padding;
+};
+
 struct unshare_event_t {
     struct kevent_t event;
     struct process_context_t process;
@@ -762,6 +773,7 @@ union event_t {
     struct tracer_memfd_seal_event_t tracer_memfd_seal;
     struct otel_process_ctx_event_t otel_process_ctx;
     struct sample_refresh_event_t sample_refresh;
+    struct mount_written_event_t mount_written;
     struct nop_event_t nop;
 };
 

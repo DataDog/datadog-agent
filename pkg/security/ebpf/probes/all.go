@@ -40,6 +40,8 @@ const (
 	// inodes plus container cgroups whose v2 profile is excluded or disabled.
 	ExcludedCgroupsMaxEntries       = 4096
 	OpenSamplePidLimitersMaxEntries = 4096
+	MountWrittenSamplesMaxEntries   = 4096
+	PendingMountWritesMaxEntries    = 4096
 )
 
 var (
@@ -97,6 +99,7 @@ func AllProbes(fentry bool, cgroup2MountPoint string) []*manager.Probe {
 	allProbes = append(allProbes, getLinkProbe(fentry)...)
 	allProbes = append(allProbes, getMkdirProbes(fentry)...)
 	allProbes = append(allProbes, getMountProbes(fentry)...)
+	allProbes = append(allProbes, getMountWriteProbes()...)
 	allProbes = append(allProbes, getOpenProbes(fentry)...)
 	allProbes = append(allProbes, getRenameProbes(fentry)...)
 	allProbes = append(allProbes, getRmdirProbe(fentry)...)
@@ -206,26 +209,27 @@ func getMaxEntries(numCPU int, min int, max int) uint32 {
 
 // MapSpecEditorOpts defines some options of the map spec editor
 type MapSpecEditorOpts struct {
-	TracedCgroupSize              int
-	UseMmapableMaps               bool
-	UseRingBuffers                bool
-	UseSyscallTaskStorage         bool
-	RingBufferSize                uint32
-	PathResolutionEnabled         bool
-	SecurityProfileMaxCount       int
-	ReducedProcPidCacheSize       bool
-	NetworkFlowMonitorEnabled     bool
-	NetworkSkStorageEnabled       bool
-	NetworkSkLookupPidEnabled     bool
-	SpanTrackMaxCount             int
-	CapabilitiesMonitoringEnabled bool
-	CgroupSocketEnabled           bool
-	SecurityProfileSyscallAnomaly bool
-	EventSamplingOpenEnabled      bool
-	EventSamplingBindEnabled      bool
-	EventSamplingConnectEnabled   bool
-	EventSamplingSyscallsEnabled  bool
-	BasenameApproversSize         int
+	TracedCgroupSize                 int
+	UseMmapableMaps                  bool
+	UseRingBuffers                   bool
+	UseSyscallTaskStorage            bool
+	RingBufferSize                   uint32
+	PathResolutionEnabled            bool
+	SecurityProfileMaxCount          int
+	ReducedProcPidCacheSize          bool
+	NetworkFlowMonitorEnabled        bool
+	NetworkSkStorageEnabled          bool
+	NetworkSkLookupPidEnabled        bool
+	SpanTrackMaxCount                int
+	CapabilitiesMonitoringEnabled    bool
+	CgroupSocketEnabled              bool
+	SecurityProfileSyscallAnomaly    bool
+	EventSamplingOpenEnabled         bool
+	EventSamplingBindEnabled         bool
+	EventSamplingConnectEnabled      bool
+	EventSamplingSyscallsEnabled     bool
+	EventSamplingMountWrittenEnabled bool
+	BasenameApproversSize            int
 }
 
 // AllMapSpecEditors returns the list of map editors
@@ -345,7 +349,22 @@ func AllMapSpecEditors(numCPU int, opts MapSpecEditorOpts, kv *kernel.Version) m
 		}
 	}
 
-	if opts.EventSamplingOpenEnabled || opts.EventSamplingBindEnabled || opts.EventSamplingConnectEnabled || opts.EventSamplingSyscallsEnabled {
+	if opts.EventSamplingMountWrittenEnabled {
+		editors["mount_written_samples"] = manager.MapSpecEditor{
+			MaxEntries: MountWrittenSamplesMaxEntries,
+			EditorFlag: manager.EditMaxEntries,
+		}
+		editors["pending_mount_writes"] = manager.MapSpecEditor{
+			MaxEntries: PendingMountWritesMaxEntries,
+			EditorFlag: manager.EditMaxEntries,
+		}
+		editors["pending_open_mount_writes"] = manager.MapSpecEditor{
+			MaxEntries: PendingMountWritesMaxEntries,
+			EditorFlag: manager.EditMaxEntries,
+		}
+	}
+
+	if opts.EventSamplingOpenEnabled || opts.EventSamplingBindEnabled || opts.EventSamplingConnectEnabled || opts.EventSamplingSyscallsEnabled || opts.EventSamplingMountWrittenEnabled {
 		editors["excluded_cgroups"] = manager.MapSpecEditor{
 			MaxEntries: ExcludedCgroupsMaxEntries,
 			EditorFlag: manager.EditMaxEntries,

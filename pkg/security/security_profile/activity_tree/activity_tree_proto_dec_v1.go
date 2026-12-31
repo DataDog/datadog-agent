@@ -61,11 +61,12 @@ func ProtoDecodeMounts(dest *ActivityTree, nodes []*adproto.MountNode) {
 		}
 		mn := NewMountNode(m.MountPoint, m.MountRoot, m.Filesystem, m.MountFlags, Runtime, 0, time.Time{})
 		mn.InBaseNamespace = m.BaseNamespace
+		mn.Written = m.Written
 		if m.BaseNamespace {
 			mn.addBaseNamespaceID(0)
 		}
 		protoDecodeNodeBase(&mn.NodeBase, m.NodeBase, getIDFromTag)
-		dest.indexMount(mountNodeKey{mountPoint: m.MountPoint, filesystem: m.Filesystem, mountFlags: m.MountFlags, inBaseNamespace: m.BaseNamespace}, mn)
+		dest.indexMount(mountNodeKey{mountPoint: m.MountPoint, filesystem: m.Filesystem, mountFlags: m.MountFlags, inBaseNamespace: m.BaseNamespace, written: m.Written}, mn)
 		dest.Stats.SizeBytes += mn.size()
 	}
 }

@@ -1785,3 +1785,13 @@ func (e *TracerMemfdSealEvent) UnmarshalBinary(data []byte) (int, error) {
 	e.Fd = binary.NativeEndian.Uint32(data[read : read+4])
 	return read + 4, nil
 }
+
+// UnmarshalBinary unmarshals a binary representation of itself
+func (e *MountWrittenEvent) UnmarshalBinary(data []byte) (int, error) {
+	if len(data) < 8 {
+		return 0, ErrNotEnoughData
+	}
+
+	e.MountID = binary.NativeEndian.Uint32(data[0:4])
+	return 8, nil
+}

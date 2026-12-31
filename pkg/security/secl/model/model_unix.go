@@ -150,6 +150,7 @@ type Event struct {
 	InvalidateDentry InvalidateDentryEvent `field:"-"`
 	ArgsEnvs         ArgsEnvsEvent         `field:"-"`
 	MountReleased    MountReleasedEvent    `field:"-"`
+	MountWritten     MountWrittenEvent     `field:"-"`
 	CgroupTracing    CgroupTracingEvent    `field:"-"`
 	NetDevice        NetDeviceEvent        `field:"-"`
 	VethPair         VethPairEvent         `field:"-"`
@@ -196,6 +197,9 @@ func NewEventZeroer() func(*Event) {
 			e.BaseEvent = eventZero.BaseEvent
 		case AcceptEventType:
 			e.Accept = eventZero.Accept
+			e.BaseEvent = eventZero.BaseEvent
+		case MountWrittenEventType:
+			e.MountWritten = eventZero.MountWritten
 			e.BaseEvent = eventZero.BaseEvent
 		default:
 			*e = eventZero
@@ -1281,6 +1285,12 @@ type PrCtlEvent struct {
 type TracerMemfdSealEvent struct {
 	SyscallEvent
 	Fd uint32
+}
+
+// MountWrittenEvent represents a per-mount write sample event
+type MountWrittenEvent struct {
+	Mount   Mount
+	MountID uint32
 }
 
 func (e *Event) initPlatformPointerFields() {

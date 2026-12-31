@@ -159,6 +159,7 @@ func GetEventTypeCategory(eventType eval.EventType) EventCategory {
 		FileUmountEventType.String(),
 		InvalidateDentryEventType.String(),
 		MountReleasedEventType.String(),
+		MountWrittenEventType.String(),
 		StatEventType.String(),
 		FileFsmountEventType.String(),
 		FileMoveMountEventType.String(),

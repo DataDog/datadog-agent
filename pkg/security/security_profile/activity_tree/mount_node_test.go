@@ -325,3 +325,198 @@ func TestInsertMountEventReturnsExistingNode(t *testing.T) {
 	require.NotNil(t, other)
 	assert.NotSame(t, node, other)
 }
+
+func findMountWritten(at *ActivityTree, mountPoint string, mountFlags uint32, inBase, written bool) *MountNode {
+	for _, mn := range at.Mounts {
+		if mn.MountPoint == mountPoint && mn.MountFlags == mountFlags && mn.InBaseNamespace == inBase && mn.Written == written {
+			return mn
+		}
+	}
+	return nil
+}
+
+func assertMountTreeSizeMatchesRecompute(t *testing.T, at *ActivityTree) {
+	t.Helper()
+	tracked := at.Stats.SizeBytes
+	at.recomputeSizeBytes()
+	assert.Equal(t, at.Stats.SizeBytes, tracked, "incremental SizeBytes must match recomputeSizeBytes()")
+}
+
+func TestInsertMountWrittenPromotesInPlace(t *testing.T) {
+	at := newMountTestTree()
+	v1 := at.GetOrInsertImageTag("img:v1")
+	t0 := time.Unix(0, 1000)
+	t1 := time.Unix(0, 2000)
+	t2 := time.Unix(0, 3000)
+
+	at.SetBaseMountNamespace(testCgroupA, testNsA)
+	require.True(t, at.InsertMount(testCgroupA, testNsA, "/", "/", "overlay", 0, v1, Snapshot, t0, false))
+	require.Len(t, at.Mounts, 1)
+	assert.False(t, at.Mounts[0].Written)
+	assertMountTreeSizeMatchesRecompute(t, at)
+
+	// Promoting the sole tag's mount flips Written in-place, preserving GenerationType and firstSeen.
+	require.True(t, at.InsertMountWritten(testCgroupA, testNsA, "/", "/", "overlay", 0, v1, Runtime, t1, false))
+	require.Len(t, at.Mounts, 1)
+	mn := findMountWritten(at, "/", 0, true, true)
+	require.NotNil(t, mn)
+	assert.Nil(t, findMountWritten(at, "/", 0, true, false))
+	assert.Equal(t, Snapshot, mn.GenerationType)
+	firstSeen, lastSeen, ok := mn.GetSeenTimes(v1)
+	require.True(t, ok)
+	assert.Equal(t, t0.UnixNano(), firstSeen)
+	assert.Equal(t, t1.UnixNano(), lastSeen)
+	assertMountTreeSizeMatchesRecompute(t, at)
+
+	// Subsequent writes deduplicate and advance lastSeen.
+	require.False(t, at.InsertMountWritten(testCgroupA, testNsA, "/", "/", "overlay", 0, v1, Runtime, t2, false))
+	require.Len(t, at.Mounts, 1)
+	firstSeen, lastSeen, ok = mn.GetSeenTimes(v1)
+	require.True(t, ok)
+	assert.Equal(t, t0.UnixNano(), firstSeen)
+	assert.Equal(t, t2.UnixNano(), lastSeen)
+	assertMountTreeSizeMatchesRecompute(t, at)
+}
+
+func TestInsertMountWrittenSplitsSharedTag(t *testing.T) {
+	at := newMountTestTree()
+	v1 := at.GetOrInsertImageTag("img:v1")
+	v2 := at.GetOrInsertImageTag("img:v2")
+	t0 := time.Unix(0, 1000)
+	t1 := time.Unix(0, 1500)
+	t2 := time.Unix(0, 2000)
+	t3 := time.Unix(0, 3000)
+
+	at.SetBaseMountNamespace(testCgroupA, testNsA)
+	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, v1, Snapshot, t0, false))
+	require.False(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, v2, Snapshot, t1, false))
+	require.Len(t, at.Mounts, 1)
+
+	// Only v1 writes: v1 moves to a Written=true node while v2 stays on Written=false.
+	require.True(t, at.InsertMountWritten(testCgroupA, testNsA, "/data", "/", "ext4", 0, v1, Runtime, t2, false))
+	require.Len(t, at.Mounts, 2)
+	assertMountTreeSizeMatchesRecompute(t, at)
+
+	writtenNode := findMountWritten(at, "/data", 0, true, true)
+	require.NotNil(t, writtenNode)
+	assert.Equal(t, Snapshot, writtenNode.GenerationType)
+	assert.True(t, writtenNode.HasImageTag(v1))
+	assert.False(t, writtenNode.HasImageTag(v2))
+	f1, l1, ok := writtenNode.GetSeenTimes(v1)
+	require.True(t, ok)
+	assert.Equal(t, t0.UnixNano(), f1)
+	assert.Equal(t, t2.UnixNano(), l1)
+
+	unwrittenNode := findMountWritten(at, "/data", 0, true, false)
+	require.NotNil(t, unwrittenNode)
+	assert.False(t, unwrittenNode.HasImageTag(v1))
+	assert.True(t, unwrittenNode.HasImageTag(v2))
+
+	v1Proto := MountsToProtoForImageTag(at, "img:v1")
+	require.Len(t, v1Proto, 1)
+	assert.True(t, v1Proto[0].GetWritten())
+
+	v2Proto := MountsToProtoForImageTag(at, "img:v2")
+	require.Len(t, v2Proto, 1)
+	assert.False(t, v2Proto[0].GetWritten())
+
+	// Now v2 also writes: v2 joins Written=true and the empty Written=false node is evicted.
+	require.False(t, at.InsertMountWritten(testCgroupA, testNsA, "/data", "/", "ext4", 0, v2, Runtime, t3, false))
+	require.Len(t, at.Mounts, 1)
+	assert.Nil(t, findMountWritten(at, "/data", 0, true, false))
+	assert.True(t, writtenNode.HasImageTag(v1))
+	assert.True(t, writtenNode.HasImageTag(v2))
+	f2, l2, ok := writtenNode.GetSeenTimes(v2)
+	require.True(t, ok)
+	assert.Equal(t, t1.UnixNano(), f2)
+	assert.Equal(t, t3.UnixNano(), l2)
+	assertMountTreeSizeMatchesRecompute(t, at)
+}
+
+func TestInsertMountStickyWhenAlreadyWritten(t *testing.T) {
+	at := newMountTestTree()
+	v1 := at.GetOrInsertImageTag("img:v1")
+	v2 := at.GetOrInsertImageTag("img:v2")
+	t0 := time.Unix(0, 1000)
+	t1 := time.Unix(0, 2000)
+	t2 := time.Unix(0, 3000)
+
+	at.SetBaseMountNamespace(testCgroupA, testNsA)
+	require.True(t, at.InsertMountWritten(testCgroupA, testNsA, "/var/tmp", "/", "tmpfs", 0, v1, Runtime, t0, false))
+	require.Len(t, at.Mounts, 1)
+	assert.True(t, at.Mounts[0].Written)
+
+	// Re-seeding /var/tmp for v1 (e.g. a new container of v1) refreshes the Written=true node instead of adding an unwritten one.
+	require.False(t, at.InsertMount(testCgroupA, testNsA, "/var/tmp", "/", "tmpfs", 0, v1, Snapshot, t1, false))
+	require.Len(t, at.Mounts, 1)
+	assert.True(t, at.Mounts[0].Written)
+	f1, l1, ok := at.Mounts[0].GetSeenTimes(v1)
+	require.True(t, ok)
+	assert.Equal(t, t0.UnixNano(), f1)
+	assert.Equal(t, t1.UnixNano(), l1)
+	assertMountTreeSizeMatchesRecompute(t, at)
+
+	// Another tag v2 that has not written still gets an unwritten node.
+	require.True(t, at.InsertMount(testCgroupA, testNsA, "/var/tmp", "/", "tmpfs", 0, v2, Snapshot, t2, false))
+	require.Len(t, at.Mounts, 2)
+	assert.NotNil(t, findMountWritten(at, "/var/tmp", 0, true, true))
+	assert.NotNil(t, findMountWritten(at, "/var/tmp", 0, true, false))
+	assertMountTreeSizeMatchesRecompute(t, at)
+}
+
+func TestDemoteBaseMountNamespaceReconcilesWritten(t *testing.T) {
+	at := newMountTestTree()
+	v1 := at.GetOrInsertImageTag("img:v1")
+	t0 := time.Unix(0, 1000)
+	t1 := time.Unix(0, 2000)
+
+	// Tentative base namespace testNsA has a written /data, while foreign testNsB has an unwritten /data.
+	at.SetBaseMountNamespace(testCgroupA, testNsA)
+	require.True(t, at.InsertMount(testCgroupA, testNsB, "/data", "/", "ext4", 0, v1, Snapshot, t0, false))
+	require.True(t, at.InsertMountWritten(testCgroupA, testNsA, "/data", "/", "ext4", 0, v1, Runtime, t1, false))
+	require.Len(t, at.Mounts, 2)
+	assertMountTreeSizeMatchesRecompute(t, at)
+
+	// Authoritative update switches base namespace to testNsB, demoting testNsA to inBaseNamespace=false.
+	at.SetBaseMountNamespace(testCgroupA, testNsB)
+	require.Len(t, at.Mounts, 1)
+	mn := findMountWritten(at, "/data", 0, false, true)
+	require.NotNil(t, mn)
+	assert.Nil(t, findMountWritten(at, "/data", 0, false, false))
+	firstSeen, lastSeen, ok := mn.GetSeenTimes(v1)
+	require.True(t, ok)
+	assert.Equal(t, t0.UnixNano(), firstSeen)
+	assert.Equal(t, t1.UnixNano(), lastSeen)
+	assertMountTreeSizeMatchesRecompute(t, at)
+}
+
+func TestMountsWrittenProtoRoundTripAndEviction(t *testing.T) {
+	src := newMountTestTree()
+	v1 := src.GetOrInsertImageTag("img:v1")
+	t0 := time.Unix(0, 1000)
+	t1 := time.Unix(0, 2000)
+
+	src.SetBaseMountNamespace(testCgroupA, testNsA)
+	require.True(t, src.InsertMount(testCgroupA, testNsA, "/", "/", "overlay", 0, v1, Snapshot, t0, false))
+	require.True(t, src.InsertMountWritten(testCgroupA, testNsA, "/var/tmp", "/", "tmpfs", 0, v1, Runtime, t1, false))
+
+	encoded := MountsToProto(src)
+	require.Len(t, encoded, 2)
+
+	dst := newMountTestTree()
+	ProtoDecodeMounts(dst, encoded)
+	dst.recomputeSizeBytes()
+
+	root := findMountWritten(dst, "/", 0, true, false)
+	require.NotNil(t, root)
+	assert.False(t, root.Written)
+
+	varTmp := findMountWritten(dst, "/var/tmp", 0, true, true)
+	require.NotNil(t, varTmp)
+	assert.True(t, varTmp.Written)
+
+	dst.EvictImageTag("img:v1")
+	assert.Empty(t, dst.Mounts)
+	assert.Empty(t, dst.mountIndex)
+	assertMountTreeSizeMatchesRecompute(t, dst)
+}

@@ -159,6 +159,8 @@ const (
 	OTelProcessCtxEventType
 	// SetNSEventType is sent when a thread joins an existing namespace
 	SetNSEventType
+	// MountWrittenEventType is sent when a write operation succeeds on a mount
+	MountWrittenEventType
 	// MaxKernelEventType is used internally to get the maximum number of kernel events.
 	MaxKernelEventType
 
@@ -368,6 +370,8 @@ func (t EventType) String() string {
 		return "otel_process_ctx"
 	case SetNSEventType:
 		return "setns"
+	case MountWrittenEventType:
+		return "mount_written"
 	default:
 		return "unknown"
 	}

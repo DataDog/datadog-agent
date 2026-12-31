@@ -101,6 +101,7 @@ func (e *Event) DeepCopy() *Event {
 	copied.Mkdir = deepCopyMkdirEvent(e.Mkdir, c)
 	copied.Mount = deepCopyMountEvent(e.Mount, c)
 	copied.MountReleased = deepCopyMountReleasedEvent(e.MountReleased, c)
+	copied.MountWritten = deepCopyMountWrittenEvent(e.MountWritten, c)
 	copied.NetDevice = deepCopyNetDeviceEvent(e.NetDevice, c)
 	copied.NetworkContext = deepCopyNetworkContext(e.NetworkContext, c)
 	copied.NetworkFlowMonitor = deepCopyNetworkFlowMonitorEvent(e.NetworkFlowMonitor, c)
@@ -1098,6 +1099,12 @@ func deepCopyMountReleasedEvent(fieldToCopy MountReleasedEvent, c deepCopyContex
 	copied := MountReleasedEvent{}
 	copied.MountID = fieldToCopy.MountID
 	copied.MountIDUnique = fieldToCopy.MountIDUnique
+	return copied
+}
+func deepCopyMountWrittenEvent(fieldToCopy MountWrittenEvent, c deepCopyContext) MountWrittenEvent {
+	copied := MountWrittenEvent{}
+	copied.Mount = deepCopyMount(fieldToCopy.Mount, c)
+	copied.MountID = fieldToCopy.MountID
 	return copied
 }
 func deepCopyNetDeviceEvent(fieldToCopy NetDeviceEvent, c deepCopyContext) NetDeviceEvent {

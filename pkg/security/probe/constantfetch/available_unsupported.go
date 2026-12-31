@@ -52,3 +52,8 @@ func GetHasVFSRenameStructArgs() (bool, error) {
 func GetBTFFunctionArgCount(_ string) (int, error) {
 	return 0, errors.New("unsupported BTF request")
 }
+
+// GetVFSMkdirReturnsDentry not available
+func GetVFSMkdirReturnsDentry() (bool, error) {
+	return false, errors.New("unsupported BTF request")
+}

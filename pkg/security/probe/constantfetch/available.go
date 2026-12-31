@@ -130,3 +130,19 @@ func GetBTFFunctionArgCount(funcName string) (int, error) {
 
 	return len(proto.Params), nil
 }
+
+// GetVFSMkdirReturnsDentry uses BTF to check whether vfs_mkdir returns a struct dentry *
+// (kernel >= 6.15 and its backports) rather than an int.
+func GetVFSMkdirReturnsDentry() (bool, error) {
+	proto, err := getBTFFuncProto("vfs_mkdir")
+	if err != nil {
+		return false, err
+	}
+
+	if proto.Return == nil {
+		return false, errors.New("vfs_mkdir has void return type")
+	}
+
+	_, isPtr := btf.UnderlyingType(proto.Return).(*btf.Pointer)
+	return isPtr, nil
+}

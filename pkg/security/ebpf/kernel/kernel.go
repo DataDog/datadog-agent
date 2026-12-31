@@ -117,6 +117,8 @@ var (
 	Kernel6_11 = kernel.VersionCode(6, 11, 0)
 	// Kernel6_14 is the KernelVersion representation of kernel version 6.14
 	Kernel6_14 = kernel.VersionCode(6, 14, 0)
+	// Kernel6_15 is the KernelVersion representation of kernel version 6.15
+	Kernel6_15 = kernel.VersionCode(6, 15, 0)
 )
 
 // Version defines a kernel version helper

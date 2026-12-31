@@ -144,6 +144,7 @@ func mountsToProto(at *ActivityTree, enc tagEncoding) []*adproto.MountNode {
 			Filesystem:    mn.Filesystem,
 			MountFlags:    mn.MountFlags,
 			BaseNamespace: mn.InBaseNamespace,
+			Written:       mn.Written,
 		})
 	}
 	return out

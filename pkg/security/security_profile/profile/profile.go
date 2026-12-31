@@ -668,7 +668,7 @@ func (p *Profile) InsertLocked(event *model.Event, insertMissingProcesses bool, 
 	}
 
 	inserted, processNode, activityNodes, err := p.ActivityTree.Insert(event, insertMissingProcesses, imageTag, generationType, resolvers)
-	if err == nil && processNode != nil && p.observedRollups && event != nil {
+	if err == nil && (processNode != nil || len(activityNodes) > 0) && p.observedRollups && event != nil {
 		// the header of the version follows the nodes the event created or refreshed
 		p.recordVersionSeenLocked(imageTag, event.ResolveEventTime())
 		if event.GetEventType() == model.SyscallsEventType {
@@ -1253,6 +1253,9 @@ func (p *Profile) SetVersionState(imageTag string, state model.EventFilteringPro
 
 // IsEventTypeValid returns true if the event type is valid for the profile
 func (p *Profile) IsEventTypeValid(evtType model.EventType) bool {
+	if evtType == model.MountWrittenEventType {
+		evtType = model.FileMountEventType
+	}
 	return slices.Contains(p.eventTypes, evtType)
 }
 

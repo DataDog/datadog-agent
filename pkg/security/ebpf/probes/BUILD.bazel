@@ -28,6 +28,7 @@ go_library(
         "mmap.go",
         "module.go",
         "mount.go",
+        "mount_write.go",
         "mprotect.go",
         "net_device.go",
         "ondemand.go",
