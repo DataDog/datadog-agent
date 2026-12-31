@@ -157,6 +157,17 @@ func (distribution *configsDistribution) addConfig(digest, checkName string, wor
 	configInfo.Pinned = configInfo.Pinned || pinned
 }
 
+// moveConfig moves an already placed config to another runner of the distribution.
+func (distribution *configsDistribution) moveConfig(digest, runner string) {
+	config := distribution.configs[digest]
+	from, to := distribution.runners[config.Runner], distribution.runners[runner]
+	from.WorkersUsed -= config.WorkersNeeded
+	from.NumChecks--
+	to.WorkersUsed += config.WorkersNeeded
+	to.NumChecks++
+	config.Runner = runner
+}
+
 func (distribution *configsDistribution) runnerForConfig(digest string) string {
 	if info, found := distribution.configs[digest]; found {
 		return info.Runner

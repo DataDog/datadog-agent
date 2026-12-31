@@ -114,7 +114,7 @@ properties:
     type: integer
     default: 10
     comment: Experimental. Subject to change. Rebalance only if the distribution found
-      improves the current one by this.
+      improves the current one by this. Runners without any check are filled regardless.
   rebalance_period:
     node_type: setting
     type: string
