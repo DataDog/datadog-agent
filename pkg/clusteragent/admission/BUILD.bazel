@@ -4,7 +4,6 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "admission",
     srcs = [
-        "api_discovery.go",
         "doc.go",
         "start.go",
         "status.go",
@@ -31,7 +30,6 @@ go_library(
         "//pkg/clusteragent/instrumentation",
         "//pkg/config/remote/client",
         "//pkg/config/setup",
-        "//pkg/errors",
         "//pkg/util/kubernetes/apiserver",
         "//pkg/util/kubernetes/apiserver/common/namespace",
         "//pkg/util/kubernetes/certificate",

@@ -74,30 +74,6 @@ func TestNewController(t *testing.T) {
 	)
 
 	assert.IsType(t, &ControllerV1{}, controller)
-
-	// V1beta1
-	controller = NewController(
-		client,
-		factory.Core().V1().Secrets(),
-		factory.Admissionregistration(),
-		factory.Admissionregistration(),
-		func() bool { return true },
-		make(<-chan struct{}),
-		getV1beta1Cfg(t),
-		wmeta,
-		nil,
-		nil,
-		datadogConfig,
-		nil,
-		nil,
-		newFilterStoreFromConfig(t, datadogConfig),
-		nil,
-		nil,
-		nil,
-		nil,
-	)
-
-	assert.IsType(t, &ControllerV1beta1{}, controller)
 }
 
 func TestAutoInstrumentation(t *testing.T) {

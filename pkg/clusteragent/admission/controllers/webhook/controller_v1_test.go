@@ -43,7 +43,7 @@ const (
 	tick    = 50 * time.Millisecond
 )
 
-func getV1Cfg(t *testing.T) Config { return NewConfig(true, false, false, configComp.NewMock(t)) }
+func getV1Cfg(t *testing.T) Config { return NewConfig(false, false, configComp.NewMock(t)) }
 
 func TestSecretNotFoundV1(t *testing.T) {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
@@ -176,7 +176,7 @@ func TestAdmissionControllerFailureModeV1(t *testing.T) {
 
 	for _, value := range []string{"Ignore", "ignore", "BadVal", ""} {
 		mockConfig.SetInTest("admission_controller.failure_policy", value)
-		c.config = NewConfig(true, false, false, mockConfig)
+		c.config = NewConfig(false, false, mockConfig)
 
 		validatingWebhookSkeleton := c.getValidatingWebhookSkeleton("foo", "/bar", []admiv1.OperationType{admiv1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
 		assert.Equal(t, admiv1.Ignore, *validatingWebhookSkeleton.FailurePolicy)
@@ -186,7 +186,7 @@ func TestAdmissionControllerFailureModeV1(t *testing.T) {
 
 	for _, value := range []string{"Fail", "fail"} {
 		mockConfig.SetInTest("admission_controller.failure_policy", value)
-		c.config = NewConfig(true, false, false, mockConfig)
+		c.config = NewConfig(false, false, mockConfig)
 
 		validatingWebhookSkeleton := c.getValidatingWebhookSkeleton("foo", "/bar", []admiv1.OperationType{admiv1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
 		assert.Equal(t, admiv1.Fail, *validatingWebhookSkeleton.FailurePolicy)
@@ -202,7 +202,7 @@ func TestAdmissionControllerReinvocationPolicyV1(t *testing.T) {
 
 	for _, value := range []string{"IfNeeded", "ifneeded", "Never", "never", "wrong", ""} {
 		mockConfig.SetInTest("admission_controller.reinvocationpolicy", value)
-		c.config = NewConfig(true, false, false, mockConfig)
+		c.config = NewConfig(false, false, mockConfig)
 
 		mutatingWebhookSkeleton := c.getMutatingWebhookSkeleton("foo", "/bar", []admiv1.OperationType{admiv1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
 		assert.Equal(t, admiv1.IfNeededReinvocationPolicy, *mutatingWebhookSkeleton.ReinvocationPolicy)
@@ -283,7 +283,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.agent.config", "/injectconfig", &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
@@ -306,7 +306,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.agent.config", "/injectconfig", &metav1.LabelSelector{
 					MatchLabels: map[string]string{
@@ -325,7 +325,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.standard.tags", "/injecttags", &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
@@ -348,7 +348,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.standard.tags", "/injecttags", &metav1.LabelSelector{
 					MatchLabels: map[string]string{
@@ -367,7 +367,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", true)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.lib.injection", "/injectlib", &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
@@ -391,7 +391,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("apm_config.instrumentation.apm_basic.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.lib.injection", "/injectlib", &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
@@ -416,7 +416,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("apm_config.instrumentation.apm_basic.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.lib.injection", "/injectlib", &metav1.LabelSelector{
 					MatchLabels: map[string]string{
@@ -434,7 +434,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				webhookConfig := webhook("datadog.webhook.agent.config", "/injectconfig", &metav1.LabelSelector{
 					MatchLabels: map[string]string{
@@ -458,7 +458,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				webhookConfig := webhook("datadog.webhook.agent.config", "/injectconfig", &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
@@ -491,7 +491,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.namespace_selector_fallback", true)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				webhookConfig := webhook("datadog.webhook.agent.config", "/injectconfig", nil, &metav1.LabelSelector{
 					MatchLabels: map[string]string{
@@ -531,7 +531,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.inject_tags.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook(
 					"datadog.webhook.agent.config",
@@ -588,7 +588,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				configWebhook := webhook(
 					"datadog.webhook.agent.config",
@@ -644,7 +644,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook(
 					"datadog.webhook.agent.config",
@@ -699,7 +699,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("cluster_agent.service_account_name", "datadog-cluster-agent")
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.timeout", 2)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.cws.pod.instrumentation",
@@ -746,7 +746,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("cluster_agent.service_account_name", "datadog-cluster-agent")
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.timeout", 2)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				aksOnlySelector := &metav1.LabelSelector{
 					MatchExpressions: common.AzureAKSLabelSelectorRequirement(),
@@ -795,7 +795,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("cluster_agent.service_account_name", "datadog-cluster-agent")
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.timeout", 2)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.cws.pod.instrumentation",
@@ -837,7 +837,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("cluster_agent.service_account_name", "datadog-cluster-agent")
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.timeout", 2)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.cws.pod.instrumentation",
@@ -883,7 +883,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("cluster_agent.service_account_name", "datadog-cluster-agent")
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.timeout", 2)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.cws.pod.instrumentation",
@@ -927,7 +927,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "misconfigured")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				return []admiv1.MutatingWebhook{}
 			},
@@ -947,7 +947,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.agent.sidecar",
@@ -981,7 +981,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				return []admiv1.MutatingWebhook{}
 			},
@@ -1001,7 +1001,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				return []admiv1.MutatingWebhook{}
 			},
@@ -1021,7 +1021,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[{\"NamespaceSelector\": {\"MatchLabels\": {\"labelKey\": \"labelVal\"}}}]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.agent.sidecar",
@@ -1053,7 +1053,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[{\"ObjectSelector\": {\"MatchLabels\": {\"labelKey\": \"labelVal\"}}}]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				return []admiv1.MutatingWebhook{}
 			},
@@ -1073,7 +1073,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[{\"ObjectSelector\": {\"MatchLabels\": {\"labelKey\": \"labelVal\"}}}]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.agent.sidecar",
@@ -1103,7 +1103,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[{\"ObjectSelector\": {\"MatchLabels\": {\"labelKey1\": \"labelVal1\"}}, \"NamespaceSelector\": {\"MatchLabels\": {\"labelKey2\": \"labelVal2\"}}}]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.agent.sidecar",
@@ -1133,7 +1133,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[{\"NamespaceSelector\": {\"MatchLabels\":{\"labelKey1\": \"labelVal1\"}}} , {\"ObjectSelector\": {\"MatchLabels\": {\"labelKey2\": \"labelVal2\"}}}]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
 			want: func() []admiv1.MutatingWebhook {
 				return []admiv1.MutatingWebhook{}
 			},
@@ -1259,7 +1259,7 @@ func TestGetValidatingWebhookSkeletonV1(t *testing.T) {
 			}
 
 			c := &ControllerV1{}
-			c.config = NewConfig(false, tt.namespaceSelector, false, mockConfig)
+			c.config = NewConfig(tt.namespaceSelector, false, mockConfig)
 
 			nsSelector, objSelector := common.DefaultLabelSelectors(tt.namespaceSelector, common.LabelSelectorsConfig{})
 
@@ -1363,7 +1363,7 @@ func TestGetMutatingWebhookSkeletonV1(t *testing.T) {
 			}
 
 			c := &ControllerV1{}
-			c.config = NewConfig(false, tt.namespaceSelector, false, mockConfig)
+			c.config = NewConfig(tt.namespaceSelector, false, mockConfig)
 
 			nsSelector, objSelector := common.DefaultLabelSelectors(tt.namespaceSelector, common.LabelSelectorsConfig{})
 

@@ -52,7 +52,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
-// Controller is an interface implemented by ControllerV1 and ControllerV1beta1.
+// Controller is an interface implemented by ControllerV1.
 type Controller interface {
 	Run(stopCh <-chan struct{})
 	EnabledWebhooks() []Webhook
@@ -60,10 +60,7 @@ type Controller interface {
 
 // NewController returns the adequate implementation of the Controller interface.
 func NewController(client kubernetes.Interface, secretInformer coreinformers.SecretInformer, validatingInformers admissionregistration.Interface, mutatingInformers admissionregistration.Interface, isLeaderFunc func() bool, leadershipStateNotif <-chan struct{}, config Config, wmeta workloadmeta.Component, pp workload.PodPatcher, sh clusterspot.PodHandler, datadogConfig config.Component, rcClient *rcclient.Client, demultiplexer demultiplexer.Component, filterStore workloadfilter.Component, handlers []instrumentation.Handler, informerFactory dynamicinformer.DynamicSharedInformerFactory, csiDriverWatcher libraryinjection.CSIDriverWatcher, ddiTargets autoinstrumentation.DDITargetProvider) Controller {
-	if config.useAdmissionV1() {
-		return NewControllerV1(client, secretInformer, validatingInformers.V1().ValidatingWebhookConfigurations(), mutatingInformers.V1().MutatingWebhookConfigurations(), isLeaderFunc, leadershipStateNotif, config, wmeta, pp, sh, datadogConfig, rcClient, demultiplexer, filterStore, handlers, informerFactory, csiDriverWatcher, ddiTargets)
-	}
-	return NewControllerV1beta1(client, secretInformer, validatingInformers.V1beta1().ValidatingWebhookConfigurations(), mutatingInformers.V1beta1().MutatingWebhookConfigurations(), isLeaderFunc, leadershipStateNotif, config, wmeta, pp, sh, datadogConfig, rcClient, demultiplexer, filterStore, handlers, informerFactory, csiDriverWatcher, ddiTargets)
+	return NewControllerV1(client, secretInformer, validatingInformers.V1().ValidatingWebhookConfigurations(), mutatingInformers.V1().MutatingWebhookConfigurations(), isLeaderFunc, leadershipStateNotif, config, wmeta, pp, sh, datadogConfig, rcClient, demultiplexer, filterStore, handlers, informerFactory, csiDriverWatcher, ddiTargets)
 }
 
 // Webhook represents an admission webhook
