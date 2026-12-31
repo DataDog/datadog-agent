@@ -15,9 +15,11 @@ import (
 )
 
 const (
-	bootJitter  = 30 * time.Second
-	maxSessions = 64
-	maxSeen     = 4096
+	bootJitter = 30 * time.Second
+	// The Agent cap leaves headroom for pooled multi-session hosts; it is not a platform limit.
+	maxOpenSessions   = 256
+	maxClosedSessions = 64
+	maxSeen           = 4096
 )
 
 var errInvalidCheckpoint = errors.New("invalid WorkSpaces lifecycle checkpoint")
@@ -50,8 +52,8 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 	var state checkpoint
 	if raw != "" {
 		if err := json.Unmarshal([]byte(raw), &state); err != nil || len(state.Incarnation) != 32 ||
-			len(state.BootTimes) == 0 || len(state.BootTimes) > 2 || len(state.Open) > maxSessions ||
-			len(state.Closed) > maxSessions || len(state.Seen) > maxSeen {
+			len(state.BootTimes) == 0 || len(state.BootTimes) > 2 || len(state.Open) > maxOpenSessions ||
+			len(state.Closed) > maxClosedSessions || len(state.Seen) > maxSeen {
 			return nil, errInvalidCheckpoint
 		}
 		for _, s := range state.Open {
@@ -105,9 +107,9 @@ func (t *Tracker) Checkpoint() (string, error) {
 	return string(data), err
 }
 
-func keepNewest(sessions map[uint32]lifetime, id uint32, s lifetime) {
+func keepNewest(sessions map[uint32]lifetime, id uint32, s lifetime, limit int) {
 	sessions[id] = s
-	if len(sessions) <= maxSessions {
+	if len(sessions) <= limit {
 		return
 	}
 	oldest := id

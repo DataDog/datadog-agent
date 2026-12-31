@@ -472,6 +472,125 @@ func TestRestoreRejectsOpenLifetimeWithoutStart(t *testing.T) {
 	}
 }
 
+func logons(n int) []Observation {
+	records := make([]Observation, n)
+	for i := range records {
+		records[i] = Observation{
+			Kind:             Logon,
+			WindowsSessionID: uint32(i + 2),
+			RecordID:         uint64(i + 1),
+			OccurredAt:       fixtureBoot.Add(time.Duration(i+1) * time.Second).UnixMilli(),
+			Account:          Account{Name: fmt.Sprintf("user%03d", i+1), Domain: "EXAMPLE"},
+		}
+	}
+	return records
+}
+
+func TestEarliestOpenSessionKeepsUIDPast64(t *testing.T) {
+	tracker := newTracker(t, "", fixtureBoot)
+	records := logons(65)
+	started := applyAll(t, tracker, records...)
+	require.Len(t, started, 65)
+	tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+	require.Len(t, tracker.state.Open, 65)
+
+	for _, transition := range []struct {
+		kind      Kind
+		eventType string
+		state     string
+	}{
+		{Disconnect, "session.active", "disconnected"},
+		{Reconnect, "session.active", "connected"},
+		{Logoff, "session.ended", ""},
+	} {
+		record := Observation{
+			Kind:             transition.kind,
+			WindowsSessionID: records[0].WindowsSessionID,
+			RecordID:         uint64(len(records) + 1),
+			OccurredAt:       fixtureBoot.Add(time.Duration(len(records)+1) * time.Second).UnixMilli(),
+		}
+		records = append(records, record)
+		events := applyAll(t, tracker, record)
+		require.Len(t, events, 1)
+		require.Equal(t, transition.eventType, events[0].EventType)
+		require.Equal(t, transition.state, events[0].ConnectionState)
+		require.Equal(t, started[0].SessionUID, events[0].SessionUID)
+		require.Equal(t, started[0].StartedAt, events[0].StartedAt)
+		require.Equal(t, &lifecycleevents.User{Name: "user001", Domain: "EXAMPLE", Verified: true}, events[0].User)
+		tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+	}
+	require.Empty(t, applyAll(t, tracker, records...))
+}
+
+func TestSessionRetentionBounds(t *testing.T) {
+	t.Run("open", func(t *testing.T) {
+		tracker := newTracker(t, "", fixtureBoot)
+		records := logons(257)
+		applyAll(t, tracker, records[:64]...)
+		t.Logf("checkpoint with 64 open sessions: %d bytes", len(snapshot(t, tracker)))
+		applyAll(t, tracker, records[64:256]...)
+		cached := snapshot(t, tracker)
+		t.Logf("checkpoint with 256 open sessions: %d bytes", len(cached))
+		tracker = newTracker(t, cached, fixtureBoot)
+		require.Len(t, tracker.state.Open, 256)
+
+		oldestID := records[0].WindowsSessionID
+		require.Contains(t, tracker.state.Open, oldestID)
+		oldest := tracker.state.Open[oldestID]
+		require.Len(t, applyAll(t, tracker, records[256]), 1)
+		require.Len(t, tracker.state.Open, 256)
+		require.NotContains(t, tracker.state.Open, oldestID)
+
+		var oversized checkpoint
+		require.NoError(t, json.Unmarshal([]byte(snapshot(t, tracker)), &oversized))
+		oversized.Open[oldestID] = oldest
+		data, err := json.Marshal(oversized)
+		require.NoError(t, err)
+		_, err = Restore(string(data), fixtureBoot, fixtureAgentAccount, time.Now)
+		require.ErrorIs(t, err, errInvalidCheckpoint)
+
+		transition := Observation{
+			Kind: Disconnect, WindowsSessionID: oldestID, RecordID: 258,
+			OccurredAt: fixtureBoot.Add(258 * time.Second).UnixMilli(),
+		}
+		require.Empty(t, applyAll(t, tracker, transition))
+		transition.Kind, transition.RecordID, transition.OccurredAt = Logoff, 259, fixtureBoot.Add(259*time.Second).UnixMilli()
+		ended := applyAll(t, tracker, transition)
+		require.Len(t, ended, 1)
+		require.Equal(t, "session.ended", ended[0].EventType)
+		require.NotEqual(t, oldest.UID, ended[0].SessionUID)
+	})
+
+	t.Run("closed", func(t *testing.T) {
+		tracker := newTracker(t, "", fixtureBoot)
+		records := logons(65)
+		applyAll(t, tracker, records...)
+		for i := range records {
+			records[i].Kind = Logoff
+			records[i].RecordID += 65
+			records[i].OccurredAt += (65 * time.Second).Milliseconds()
+		}
+		require.Len(t, applyAll(t, tracker, records[:64]...), 64)
+		tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+		require.Len(t, tracker.state.Closed, 64)
+
+		oldestID := records[0].WindowsSessionID
+		require.Contains(t, tracker.state.Closed, oldestID)
+		oldest := tracker.state.Closed[oldestID]
+		require.Len(t, applyAll(t, tracker, records[64]), 1)
+		require.Len(t, tracker.state.Closed, 64)
+		require.NotContains(t, tracker.state.Closed, oldestID)
+
+		var oversized checkpoint
+		require.NoError(t, json.Unmarshal([]byte(snapshot(t, tracker)), &oversized))
+		oversized.Closed[oldestID] = oldest
+		data, err := json.Marshal(oversized)
+		require.NoError(t, err)
+		_, err = Restore(string(data), fixtureBoot, fixtureAgentAccount, time.Now)
+		require.ErrorIs(t, err, errInvalidCheckpoint)
+	})
+}
+
 func TestGapClearsCachedConnectionState(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

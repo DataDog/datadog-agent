@@ -155,9 +155,9 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 	if o.Kind == Logoff {
 		delete(t.state.Open, id)
 		s.UserName, s.UserDomain = "", ""
-		keepNewest(t.state.Closed, id, s)
+		keepNewest(t.state.Closed, id, s, maxClosedSessions)
 	} else {
-		keepNewest(t.state.Open, id, s)
+		keepNewest(t.state.Open, id, s, maxOpenSessions)
 	}
 	observed := t.now().UnixMilli()
 	return lifecycleevents.Event{
