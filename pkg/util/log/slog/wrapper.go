@@ -16,16 +16,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/util/log/slog/formatters"
 	"github.com/DataDog/datadog-agent/pkg/util/log/types"
 )
 
 var _ types.LoggerInterface = (*Wrapper)(nil)
 
-const baseStackDepth = 4
-
 // logStackBaseDepth is the frames runtime.Callers skips to reach the caller
-// of Log/Logf; extraDepth counts the frames to skip below that point.
+// of the function invoking handle; extraDepth counts the frames to skip
+// below that point.
 const logStackBaseDepth = 3
 
 // Wrapper is a wrapper around the slog.Handler interface.
@@ -35,9 +33,6 @@ type Wrapper struct {
 	closed  atomic.Bool
 	flush   func()
 	close   func()
-
-	attrs           atomic.Pointer[[]slog.Attr]
-	extraStackDepth atomic.Int32
 }
 
 // NewWrapper returns a new Wrapper implementing the LoggerInterface interface.
@@ -62,45 +57,22 @@ func (w *Wrapper) Handler() slog.Handler {
 func (w *Wrapper) handleArgs(level types.LogLevel, v ...interface{}) {
 	if !w.closed.Load() && w.handler.Enabled(context.Background(), types.ToSlogLevel(level)) {
 		// rendering is only done if the level is enabled
-		w.handle(level, renderArgs(v...))
+		w.handle(level, renderArgs(v...), 1, nil)
 	}
 }
 
 func (w *Wrapper) handleFormat(level types.LogLevel, format string, params ...interface{}) {
 	if !w.closed.Load() && w.handler.Enabled(context.Background(), types.ToSlogLevel(level)) {
 		// rendering is only done if the level is enabled
-		w.handle(level, renderFormat(format, params...))
+		w.handle(level, renderFormat(format, params...), 1, nil)
 	}
 }
 
 func (w *Wrapper) handleError(level types.LogLevel, message string) error {
 	if !w.closed.Load() && w.handler.Enabled(context.Background(), types.ToSlogLevel(level)) {
-		w.handle(level, message)
+		w.handle(level, message, 1, nil)
 	}
 	return errors.New(message)
-}
-
-func (w *Wrapper) handle(level types.LogLevel, message string) {
-	var pc [1]uintptr
-	runtime.Callers(baseStackDepth+int(w.extraStackDepth.Load()), pc[:])
-	r := slog.NewRecord(
-		time.Now(),
-		types.ToSlogLevel(level),
-		message,
-		pc[0],
-	)
-
-	// we only set a context to perform a single log, so adding them directly on the record is fine
-	// this can be optimized once we stop using seelog and can change the API
-	attrs := w.attrs.Load()
-	if attrs != nil && len(*attrs) > 0 {
-		r.AddAttrs(*attrs...)
-	}
-
-	err := w.handler.Handle(context.Background(), r)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "log: wrapper internal error: %v\n", err)
-	}
 }
 
 func renderArgs(v ...interface{}) string {
@@ -111,25 +83,41 @@ func renderFormat(format string, params ...interface{}) string {
 	return fmt.Sprintf(format, params...)
 }
 
-// Log implements LoggerInterface.Log, ignoring the state set by SetContext
-// (unlike the per-level methods).
+// toSlogAttrs converts a list of context key/value pairs to slog attributes,
+// skipping non-string keys and ignoring a list with an odd number of
+// elements.
+func toSlogAttrs(contextPairs []interface{}) []slog.Attr {
+	if len(contextPairs) == 0 || len(contextPairs)%2 != 0 {
+		return nil
+	}
+
+	attrs := make([]slog.Attr, 0, len(contextPairs)/2)
+	for i := 0; i < len(contextPairs); i += 2 {
+		if key, ok := contextPairs[i].(string); ok {
+			attrs = append(attrs, slog.Attr{Key: key, Value: slog.AnyValue(contextPairs[i+1])})
+		}
+	}
+	return attrs
+}
+
+// Log implements LoggerInterface.Log.
 func (w *Wrapper) Log(level types.LogLevel, extraDepth int, message string, contextPairs ...interface{}) {
 	if !w.closed.Load() && w.handler.Enabled(context.Background(), types.ToSlogLevel(level)) {
-		w.record(level, message, extraDepth, formatters.ToSlogAttrs(contextPairs))
+		w.handle(level, message, extraDepth, toSlogAttrs(contextPairs))
 	}
 }
 
 // Logf implements LoggerInterface.Logf.
 func (w *Wrapper) Logf(level types.LogLevel, extraDepth int, format string, params ...interface{}) {
 	if !w.closed.Load() && w.handler.Enabled(context.Background(), types.ToSlogLevel(level)) {
-		w.record(level, renderFormat(format, params...), extraDepth, nil)
+		w.handle(level, renderFormat(format, params...), extraDepth, nil)
 	}
 }
 
-// record writes one log record, resolving the origin of the entry
+// handle writes one log record, resolving the origin of the entry
 // logStackBaseDepth+extraDepth frames up the call stack, with the given
 // attributes attached to the record.
-func (w *Wrapper) record(level types.LogLevel, message string, extraDepth int, attrs []slog.Attr) {
+func (w *Wrapper) handle(level types.LogLevel, message string, extraDepth int, attrs []slog.Attr) {
 	var pc [1]uintptr
 	runtime.Callers(logStackBaseDepth+extraDepth, pc[:])
 	r := slog.NewRecord(
@@ -241,24 +229,4 @@ func (w *Wrapper) Flush() {
 	if w.flush != nil {
 		w.flush()
 	}
-}
-
-// SetAdditionalStackDepth sets the additional number of frames to skip by runtime.Caller
-func (w *Wrapper) SetAdditionalStackDepth(depth int) error {
-	if w.closed.Load() {
-		return nil
-	}
-
-	w.extraStackDepth.Store(int32(depth))
-	return nil
-}
-
-// SetContext sets context which will be added to every log records
-func (w *Wrapper) SetContext(context interface{}) {
-	if w.closed.Load() {
-		return
-	}
-
-	attrs := formatters.ToSlogAttrs(context)
-	w.attrs.Store(&attrs)
 }

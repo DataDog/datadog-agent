@@ -14,9 +14,9 @@ import (
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/dogstatsdhttp"
 )
 
-// windowDuration is the duration of the aggregation window of a client
+// WindowDuration is the duration of the aggregation window of a client
 // payload, in seconds.
-const windowDuration = 10
+const WindowDuration = 10
 
 // OriginTags returns the tagger tags of the origin of a request, for a tag
 // cardinality: none for None, and those of the default cardinality for Unset.
@@ -112,7 +112,7 @@ func (p *payload) decode(r *stream.Reader) error {
 		case pb.MetricType_MergeableGauge:
 			v.value = r.Value()
 			v.offset = r.GaugeOffset()
-			if uint64(v.offset) >= windowDuration*1000 {
+			if uint64(v.offset) >= WindowDuration*1000 {
 				return malformed("gauge offset %d ms exceeds the window duration", v.offset)
 			}
 		case pb.MetricType_Sketch:

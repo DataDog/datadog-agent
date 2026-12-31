@@ -138,11 +138,6 @@ func (pc *ProcessorContext) GetOrchestratorConfig() *config.OrchestratorConfig {
 }
 
 //nolint:revive
-func (pc *ProcessorContext) GetMaxMessageBytes() int {
-	return pc.OrchestratorConfig.MaxWeightPerMessageBytes
-}
-
-//nolint:revive
 func (pc *ProcessorContext) IsManifestProducer() bool {
 	return pc.ManifestProducer
 }

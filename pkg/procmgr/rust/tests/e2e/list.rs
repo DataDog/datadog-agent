@@ -17,6 +17,15 @@ fn list_empty_when_no_processes() {
     let json = out.stdout_json();
     let arr = json.as_array().expect("expected JSON array");
     assert!(arr.is_empty(), "expected empty array, got {json}");
+
+    // The text table has no rows to print, so the CLI says so in words.
+    let text = procmgr.cli_list();
+    text.assert_success();
+    assert_eq!(
+        text.stdout.trim(),
+        "No processes",
+        "unexpected text output for an empty list"
+    );
 }
 
 #[test]

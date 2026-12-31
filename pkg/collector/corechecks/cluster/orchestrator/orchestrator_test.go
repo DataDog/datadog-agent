@@ -71,6 +71,7 @@ func newCollectorBundle(t *testing.T, chk *OrchestratorCheck) *CollectorBundle {
 		activatedCollectors:   map[string]struct{}{},
 		initializedCollectors: map[string]struct{}{},
 		startedInformers:      map[cache.Store]struct{}{},
+		unsyncedInformers:     map[apiserver.InformerName]cache.SharedInformer{},
 	}
 	bundle.importCollectorsFromInventory()
 	bundle.prepareExtraSyncTimeout()

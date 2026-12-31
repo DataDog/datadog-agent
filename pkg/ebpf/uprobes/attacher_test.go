@@ -965,7 +965,8 @@ func TestAttachToBinaryAndDetach(t *testing.T) {
 	// Tell the manager to accept the probe
 	uid := "1hipfd0" // this is the UID that the manager will generate, from a path identifier with 0/0 as device/inode
 	expectedProbe := &manager.Probe{
-		EBPFFuncName: "uprobe__SSL_connect", UID: uid,
+		EBPFFuncName: "uprobe__SSL_connect",
+		UID:          uid,
 		BinaryPath:   target.HostPath,
 		UprobeOffset: symbolToAttach.EntryLocation,
 		HookFuncName: "SSL_connect",
@@ -1118,7 +1119,8 @@ func TestAttachToLibrariesOfPid(t *testing.T) {
 	// Tell the manager to accept the probe
 	uid := "1hipfd0" // this is the UID that the manager will generate, from a path identifier with 0/0 as device/inode
 	expectedProbe := &manager.Probe{
-		EBPFFuncName: "uprobe__SSL_connect", UID: uid,
+		EBPFFuncName: "uprobe__SSL_connect",
+		UID:          uid,
 		BinaryPath:   target.HostPath,
 		UprobeOffset: symbolToAttach.EntryLocation,
 		HookFuncName: "SSL_connect",
@@ -1205,7 +1207,8 @@ func TestMultipleRulesForBinaryOnlyOneMatchesFunctions(t *testing.T) {
 	// Tell the manager to accept the probe
 	uid := "1hipfd0" // this is the UID that the manager will generate, from a path identifier with 0/0 as device/inode
 	expectedProbe := &manager.Probe{
-		EBPFFuncName: "uprobe__func1", UID: uid,
+		EBPFFuncName: "uprobe__func1",
+		UID:          uid,
 		BinaryPath:   target.HostPath,
 		UprobeOffset: symbolAddress,
 		HookFuncName: "func1",

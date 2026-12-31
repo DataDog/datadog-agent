@@ -8,8 +8,8 @@ networkPolicy:
 # If your cluster does not enforce NetworkPolicy resources, this manifest is
 # accepted but does not restrict egress.
 #
-# This NetworkPolicy allows DNS, Datadog intake egress, and kubelet API access
-# required by the Host Profiler.
+# This NetworkPolicy allows DNS, Datadog intake, Kubernetes API, and kubelet API
+# egress required by the Host Profiler.
 extraManifests:
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
@@ -31,6 +31,10 @@ extraManifests:
               protocol: TCP
         - ports:
             - port: 443
+              protocol: TCP
+        # Kubernetes API backend on clusters that enforce policy after Service DNAT.
+        - ports:
+            - port: 6443
               protocol: TCP
         - ports:
             - port: 10250

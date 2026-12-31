@@ -22,14 +22,16 @@
 //!   Invalid values are reported and keep the file on. Ignored on Windows; macOS writes no file.
 //!
 //! On Linux the default file is `/var/log/datadog/dd-procmgr.log` (`DD_PM_LOG_FILE` overrides it,
-//! empty disables it). macOS writes no file and ignores `DD_PM_LOG_FILE`. On Windows the service
-//! passes its own path.
+//! empty disables it). macOS writes no file and ignores `DD_PM_LOG_FILE`. On Windows the default
+//! file is `<ConfigRoot>\logs\dd-procmgr.log` (defaulting to
+//! `%ProgramData%\Datadog\logs\dd-procmgr.log`, used by the SCM service; console fallback passes
+//! `None`).
 //!
 //! The settings are read once at startup. Logging is not up yet while they are read, so a
 //! value that cannot be used, and a file that cannot be read or parsed, are held and
 //! reported through the logger afterwards.
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -92,14 +94,31 @@ const DEFAULT_CONFIG_PATH: &str = "/opt/datadog-agent/etc/datadog.yaml";
 #[cfg(all(not(windows), not(target_os = "macos")))]
 const DEFAULT_CONFIG_PATH: &str = crate::env::AGENT_CONFIG_PATH;
 
-/// Returns the Unix log file path (`/var/log/datadog/dd-procmgr.log`, or `DD_PM_LOG_FILE`;
-/// empty disables it).
-#[cfg(not(windows))]
-pub fn unix_log_file() -> Option<PathBuf> {
-    log_file_in(std::env::var_os("DD_PM_LOG_FILE").as_deref())
+/// Returns the default log file path for this platform:
+/// - Linux: `/var/log/datadog/dd-procmgr.log`, overridden by `DD_PM_LOG_FILE` (empty disables it).
+/// - macOS: `None` (macOS writes no log file and ignores `DD_PM_LOG_FILE`).
+/// - Windows: `<ConfigRoot>\logs\dd-procmgr.log` (defaulting to
+///   `%ProgramData%\Datadog\logs\dd-procmgr.log`).
+pub fn default_log_file() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        None
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        log_file_in(std::env::var_os("DD_PM_LOG_FILE").as_deref())
+    }
+    #[cfg(windows)]
+    {
+        Some(
+            crate::platform::program_data_root()
+                .join("logs")
+                .join("dd-procmgr.log"),
+        )
+    }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn log_file_in(override_path: Option<&OsStr>) -> Option<PathBuf> {
     match override_path {
         Some(path) if path.is_empty() => None,
@@ -809,7 +828,13 @@ mod tests {
         assert!(problems[0].contains("log_to_console"), "{problems:?}");
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn default_log_file_is_none_on_macos() {
+        assert_eq!(default_log_file(), None);
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn the_default_unix_log_file_is_on_linux() {
         assert_eq!(
@@ -818,7 +843,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn dd_pm_log_file_replaces_the_default_and_an_empty_one_turns_the_file_off() {
         assert_eq!(
@@ -828,7 +853,7 @@ mod tests {
         assert_eq!(log_file_in(Some(OsStr::new(""))), None);
     }
 
-    #[cfg(unix)]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn a_non_utf8_dd_pm_log_file_is_kept() {
         use std::os::unix::ffi::OsStrExt;

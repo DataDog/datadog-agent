@@ -107,8 +107,29 @@ pub fn stderr_inheritable() -> bool {
     true
 }
 
-/// Installs SIGTERM and SIGINT handlers that only record the stop request. Call it first in
-/// `main`. As PID 1 an unhandled SIGTERM is discarded, and tokio chains to this handler.
+struct UnixHost;
+
+impl crate::DaemonHost for UnixHost {
+    fn log_file(&self) -> Option<PathBuf> {
+        crate::logging::default_log_file()
+    }
+
+    fn startup_message(&self) -> &'static str {
+        "dd-procmgrd starting"
+    }
+}
+
+/// Unix daemon entry point: installs early stop handlers before any startup work, then runs the
+/// process manager via the shared host lifecycle.
+pub(crate) fn run_daemon() -> Result<i32> {
+    // Must run first, so a SIGTERM after the entrypoint's exec is recorded, not lost.
+    install_early_stop_handler();
+    crate::run_with_host(&mut UnixHost)
+}
+
+/// Installs SIGTERM and SIGINT handlers that only record the stop request. Called first by
+/// `run_daemon` (so `dd_procmgrd::run()` must remain the first action in `main`). As PID 1 an
+/// unhandled SIGTERM is discarded, and tokio chains to this handler.
 pub fn install_early_stop_handler() {
     extern "C" fn on_stop(signal: nix::libc::c_int) {
         crate::stop::request_stop(signal);
