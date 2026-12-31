@@ -256,6 +256,10 @@ entries:
   function: TestSBOMEKSSuite
   status: debt
   reason: Restricted EKS workers fail to join. Retain access until the restricted bootstrap works.
+- file: test/new-e2e/tests/sbom/host_win_test.go
+  function: TestSBOMHostWindowsVulnerabilitiesSuite
+  status: justified
+  reason: 'Ships to the real Datadog backend: tests check the vulnerabilities it matches from the host SBOM.'
 - file: test/new-e2e/tests/cws/kind_test.go
   function: TestKindSuite
   status: justified

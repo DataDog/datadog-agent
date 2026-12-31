@@ -45,7 +45,7 @@
 .if_deploy: &if_deploy
   if: $DEPLOY_AGENT == "true" || $DDR_WORKFLOW_ID != null
 
-# Windows-specific Go source files, pkg/, and cmd/ (26 paths), need to be split because Gitlab has a limit to 50 paths in a single rule
+# Windows-specific Go source files, pkg/, and cmd/ (31 paths), need to be split because Gitlab has a limit to 50 paths in a single rule
 .windows_path:
   &windows_path # Windows-specific Go source files (by filename convention)
   - "**/*_windows.go"
@@ -65,11 +65,16 @@
   - pkg/logs/tailers/windowsevent/**/*
   - pkg/logs/util/windowsevent/**/*
   - pkg/network/driver/**/*
+  - pkg/sbom/collectors/host/host_wmi*.go
 
   # Global packages likely to impact windows
   - pkg/config/**/*
   # pkg/security: changes in platform-agnostic Go files can affect Windows behavior.
   - pkg/security/**/*
+  # Host SBOM collector files that Windows builds too.
+  - pkg/sbom/collectors/host/collector.go
+  - pkg/sbom/collectors/host/flare_provider.go
+  - pkg/sbom/collectors/host/request.go
 
   # cmd/
   - cmd/agent/**/*
@@ -141,6 +146,7 @@
   - test/new-e2e/tests/fleet/**/* # cross platform tests
   - test/new-e2e/tests/installer/windows/**/*
   - test/new-e2e/tests/windows/**/*
+  - test/new-e2e/tests/sbom/host_win_test.go
   - test/new-e2e/tests/sysprobe-functional/**/*
   - test/new-e2e/tests/process/**/*
   - test/new-e2e/tests/agent-runtimes/**/*
