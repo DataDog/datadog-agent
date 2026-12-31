@@ -29,6 +29,7 @@ const (
 	oauth2RefreshTokenURLName      = "token_url"
 	oauth2RefreshClientIDName      = "client_id"
 	oauth2RefreshScopeName         = "scope"
+	oauth2RefreshResourceName      = "resource"
 	oauth2RefreshClientAuthName    = "client_auth"
 	oauth2RefreshClientSecretName  = "client_secret"
 	oauth2RefreshRefreshTokenName  = "refresh_token"
@@ -50,6 +51,7 @@ var oauth2RefreshPlainValues = map[string]bool{
 	oauth2RefreshTokenURLName:                                        true,
 	oauth2RefreshClientIDName:                                        true,
 	oauth2RefreshScopeName:                                           true,
+	oauth2RefreshResourceName:                                        true,
 	oauth2RefreshClientAuthName:                                      true,
 	oauth2RefreshNotAfterName:                                        true,
 	oauth2RefreshAccessTokenFields:                                   true,
@@ -111,6 +113,13 @@ func (p *privateCredentialResolver) resolveOAuth2Refresh(ctx context.Context, to
 	if err != nil || tokenURL.Host == "" || tokenURL.User != nil || (tokenURL.Scheme != "https" && tokenURL.Scheme != "http") {
 		return nil, errInvalidOAuth2Refresh
 	}
+	// RFC 8707 section 2: an absolute URI without a fragment.
+	if resource := values[oauth2RefreshResourceName]; resource != "" {
+		parsed, err := url.Parse(resource)
+		if err != nil || !parsed.IsAbs() || parsed.Fragment != "" || strings.HasSuffix(resource, "#") {
+			return nil, errInvalidOAuth2Refresh
+		}
+	}
 	notAfter, err := time.Parse(time.RFC3339, values[oauth2RefreshNotAfterName])
 	if err != nil {
 		return nil, errInvalidOAuth2Refresh
@@ -133,6 +142,7 @@ func (p *privateCredentialResolver) resolveOAuth2Refresh(ctx context.Context, to
 		TokenURL:         tokenURL.String(),
 		ClientID:         values[oauth2RefreshClientIDName],
 		Scope:            values[oauth2RefreshScopeName],
+		Resource:         values[oauth2RefreshResourceName],
 		ClientSecret:     values[oauth2RefreshClientSecretName],
 		RefreshToken:     values[oauth2RefreshRefreshTokenName],
 		NotAfter:         notAfter,

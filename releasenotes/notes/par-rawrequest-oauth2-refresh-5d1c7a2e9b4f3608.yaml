@@ -1,0 +1,8 @@
+---
+features:
+  - |
+    The private action runner's ``http.rawRequest`` action now refreshes an
+    expired OAuth2 access token for a PAR OAuth2 connection, as ``http.request``
+    does. The new token is only sent to the connection's base URL origin.
+    Both actions also send the connection's RFC 8707 ``resource`` indicator in
+    the refresh request when one is set.

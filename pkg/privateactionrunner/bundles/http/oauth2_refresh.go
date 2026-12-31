@@ -63,10 +63,16 @@ var (
 	errOAuth2RefreshSkipped = errors.New("OAuth2 token refresh was skipped")
 )
 
+// oauth2Refresher refreshes a connection's OAuth2 access token for the http actions.
+type oauth2Refresher struct {
+	allowIMDSEndpoints bool
+	httpClientProvider httpclient.Provider
+}
+
 // refreshOAuth2AccessToken runs the refresh_token grant and returns the new
 // access token. The token endpoint response is sealed for Datadog as soon as it
 // is read, whatever its status, so a rotated refresh token reaches Datadog.
-func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task, refresh *privateconnection.OAuth2Refresh) (string, error) {
+func (r oauth2Refresher) refreshOAuth2AccessToken(ctx context.Context, task *types.Task, refresh *privateconnection.OAuth2Refresh) (string, error) {
 	systemsOutput := task.SystemsOutput()
 	if systemsOutput == nil {
 		return "", errOAuth2RefreshSkipped
@@ -95,6 +101,9 @@ func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task
 	if refresh.ClientSecret != "" {
 		form.Set("client_secret", refresh.ClientSecret)
 	}
+	if refresh.Resource != "" {
+		form.Set("resource", refresh.Resource)
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, oauth2RefreshTimeout)
 	defer cancel()
@@ -107,8 +116,8 @@ func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task
 	req.Header.Set("User-Agent", "Datadog")
 	req.Header.Set(DdSecurityHeader, task.Data.Attributes.SecDatadogHeaderValue)
 
-	client, err := h.httpClientProvider.NewClient(&httpclient.RunnerHttpClientConfig{
-		AllowIMDSEndpoints: h.allowIMDSEndpoints,
+	client, err := r.httpClientProvider.NewClient(&httpclient.RunnerHttpClientConfig{
+		AllowIMDSEndpoints: r.allowIMDSEndpoints,
 		HTTPTimeout:        oauth2RefreshTimeout,
 		DisableRedirects:   true,
 		Transport:          &httpclient.RunnerHttpTransportConfig{DisableCompression: true},
@@ -198,11 +207,11 @@ func isOAuth2CredentialRejection(body []byte) bool {
 
 // applyOAuth2Refresh returns the credential to build the request with and the
 // access token to send, if the refresh produced one.
-func (h *Handler) applyOAuth2Refresh(ctx context.Context, task *types.Task, credential *privateconnection.PrivateCredentials) (*privateconnection.PrivateCredentials, string, error) {
+func (r oauth2Refresher) applyOAuth2Refresh(ctx context.Context, task *types.Task, credential *privateconnection.PrivateCredentials) (*privateconnection.PrivateCredentials, string, error) {
 	if credential == nil || credential.OAuth2Refresh == nil {
 		return credential, "", nil
 	}
-	token, err := h.refreshOAuth2AccessToken(ctx, task, credential.OAuth2Refresh)
+	token, err := r.refreshOAuth2AccessToken(ctx, task, credential.OAuth2Refresh)
 	if err == nil {
 		return withoutAuthorizationHeader(credential), token, nil
 	}

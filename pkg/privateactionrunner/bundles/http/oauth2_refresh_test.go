@@ -435,3 +435,188 @@ func TestOAuth2TokenResponseGoldenVector(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, opened, reopened)
 }
+
+func newRawRefreshTask(t *testing.T, requestURL string, headers map[string][]string) *types.Task {
+	t.Helper()
+	privateKey, err := hpke.DHKEM(ecdh.P256()).GenerateKey()
+	require.NoError(t, err)
+	var requestHeaders []interface{}
+	for name, values := range headers {
+		requestHeaders = append(requestHeaders, map[string]interface{}{"key": name, "value": values})
+	}
+	task := &types.Task{}
+	task.Data.ID = "task-1"
+	task.Data.Attributes = &types.Attributes{
+		BundleID: "com.datadoghq.http", Name: "rawRequest",
+		Inputs: map[string]interface{}{
+			"verb": "GET", "url": requestURL, "requestHeaders": requestHeaders,
+			"encryptResponseTo": responseKeyInput(privateKey),
+		},
+		SecDatadogHeaderValue: "sec-value",
+	}
+	return task
+}
+
+func refreshConnection(baseURL, tokenURL string, resultKey encryptioncontext.ResponseKey, notAfter time.Time, sealedHeader bool) *privateconnection.PrivateCredentials {
+	credential := &privateconnection.PrivateCredentials{
+		Type: privateconnection.TokenAuthType,
+		HttpDetails: privateconnection.HttpDetails{
+			BaseURL: baseURL,
+			Headers: []privateconnection.PrivateCredentialsToken{{Name: "X-Static", Value: "static"}},
+		},
+		OAuth2Refresh: &privateconnection.OAuth2Refresh{
+			TokenURL: tokenURL, ClientID: "client-1", Scope: "read write",
+			ClientSecret: testClientSecret, RefreshToken: testRefreshToken, NotAfter: notAfter,
+			AccessTokenField: "access_token", ResultKey: resultKey,
+		},
+	}
+	if sealedHeader {
+		credential.HttpDetails.Headers = append(credential.HttpDetails.Headers, privateconnection.PrivateCredentialsToken{Name: "Authorization", Value: testSealedBearer})
+	}
+	return credential
+}
+
+func TestRawRequestRefreshesOAuth2AccessToken(t *testing.T) {
+	success := `{"access_token":"` + testNewAccessToken + `","refresh_token":"` + testNewRefresh + `","expires_in":300}`
+	invalidGrant := `{"error":"invalid_grant","error_description":"` + testRefreshToken + `"}`
+	for _, test := range []struct {
+		name           string
+		idpStatus      int
+		idpBody        string
+		noRefreshGroup bool
+		sealedHeader   bool
+		notAfterIn     time.Duration // zero means a minute from now
+		wantIdPCall    bool
+		wantAPIAuth    string // empty means the API must not be called
+		wantDisplayErr string
+	}{
+		{name: "no refresh group", noRefreshGroup: true, sealedHeader: true, wantAPIAuth: testSealedBearer},
+		{name: "after not_after", notAfterIn: -time.Second, sealedHeader: true, wantAPIAuth: testSealedBearer},
+		{name: "refresh then call", idpStatus: 200, idpBody: success, sealedHeader: true,
+			wantIdPCall: true, wantAPIAuth: "Bearer " + testNewAccessToken},
+		{name: "refresh without a current token", idpStatus: 200, idpBody: success,
+			wantIdPCall: true, wantAPIAuth: "Bearer " + testNewAccessToken},
+		{name: "invalid_grant falls back to the sealed token", idpStatus: 400, idpBody: invalidGrant, sealedHeader: true,
+			wantIdPCall: true, wantAPIAuth: testSealedBearer},
+		{name: "invalid_grant without a sealed token", idpStatus: 400, idpBody: invalidGrant,
+			wantIdPCall: true, wantDisplayErr: oauth2RefreshRejectedMessage},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			idp := newRecordingServer(t, respondWith(test.idpStatus, test.idpBody))
+			api := newRecordingServer(t, respondWith(401, `{"error":"unauthorized"}`))
+			privateKey, resultKey := newResultKey(t)
+			notAfter := time.Now().Add(time.Minute)
+			if test.notAfterIn != 0 {
+				notAfter = time.Now().Add(test.notAfterIn)
+			}
+			credential := refreshConnection(api.URL, idp.URL+"/token", resultKey, notAfter, test.sealedHeader)
+			if test.noRefreshGroup {
+				credential.OAuth2Refresh = nil
+			}
+			task := newRawRefreshTask(t, api.URL+"/mcp", nil)
+
+			output, err := NewRawRequestAction(newHTTPTestConfig(t, api.URL), nil).Run(t.Context(), task, credential)
+
+			if test.wantIdPCall {
+				require.Equal(t, 1, idp.calls())
+				assert.Equal(t, url.Values{
+					"grant_type": {"refresh_token"}, "refresh_token": {testRefreshToken}, "client_id": {"client-1"},
+					"scope": {"read write"}, "client_secret": {testClientSecret},
+				}, idp.forms[0])
+				assert.Empty(t, idp.requests[0].Header.Get("Authorization"))
+				assert.Equal(t, oauth2TokenResponse{
+					Version: 1, TaskID: "task-1", Status: test.idpStatus, Body: test.idpBody,
+				}, openOAuth2Tokens(t, privateKey, task.SystemsOutput().GetSealedOAuth2Tokens()))
+			} else {
+				assert.Zero(t, idp.calls())
+				assert.Empty(t, task.SystemsOutput().GetSealedOAuth2Tokens())
+			}
+			if test.wantDisplayErr != "" {
+				require.Error(t, err)
+				parErr := util.DefaultPARError(err)
+				assert.Equal(t, aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, parErr.ErrorCode)
+				assert.Equal(t, test.wantDisplayErr, parErr.ExternalMessage)
+				for _, secret := range []string{testRefreshToken, testClientSecret, "sealed-access-token"} {
+					assert.NotContains(t, err.Error(), secret)
+				}
+				assert.Zero(t, api.calls(), "the user's request must not be sent")
+				return
+			}
+			require.NoError(t, err)
+			// rawRequest returns every response, a 401 included.
+			assert.Equal(t, 401, output.(*RawRequestOutputs).Status)
+			require.Equal(t, 1, api.calls())
+			assert.Equal(t, []string{test.wantAPIAuth}, api.requests[0].Header.Values("Authorization"))
+			assert.Equal(t, "static", api.requests[0].Header.Get("X-Static"))
+		})
+	}
+}
+
+// A request to another origin gets none of the connection's headers, so it must not spend a refresh either.
+func TestRawRequestSendsNoOAuth2TokenToAnotherOrigin(t *testing.T) {
+	idp := newRecordingServer(t, respondWith(200, `{"access_token":"`+testNewAccessToken+`"}`))
+	api := newRecordingServer(t, respondWith(200, `{}`))
+	other := newRecordingServer(t, respondWith(200, `{}`))
+	_, resultKey := newResultKey(t)
+	for _, sealedHeader := range []bool{true, false} {
+		credential := refreshConnection(api.URL, idp.URL+"/token", resultKey, time.Now().Add(time.Minute), sealedHeader)
+		task := newRawRefreshTask(t, other.URL+"/mcp", nil)
+
+		_, err := NewRawRequestAction(newHTTPTestConfig(t, other.URL), nil).Run(t.Context(), task, credential)
+
+		require.NoError(t, err)
+		assert.Zero(t, idp.calls())
+		assert.Empty(t, task.SystemsOutput().GetSealedOAuth2Tokens())
+	}
+	require.Equal(t, 2, other.calls())
+	for _, req := range other.requests {
+		assert.Empty(t, req.Header.Values("Authorization"))
+		assert.Empty(t, req.Header.Get("X-Static"))
+	}
+	assert.Zero(t, api.calls())
+}
+
+func TestRawRequestRejectsCallerAuthorizationWithRefreshedToken(t *testing.T) {
+	idp := newRecordingServer(t, respondWith(200, `{"access_token":"`+testNewAccessToken+`"}`))
+	api := newRecordingServer(t, respondWith(200, `{}`))
+	_, resultKey := newResultKey(t)
+	credential := refreshConnection(api.URL, idp.URL+"/token", resultKey, time.Now().Add(time.Minute), false)
+	task := newRawRefreshTask(t, api.URL+"/mcp", map[string][]string{"Authorization": {"Bearer caller"}})
+
+	_, err := NewRawRequestAction(newHTTPTestConfig(t, api.URL), nil).Run(t.Context(), task, credential)
+
+	require.ErrorContains(t, err, "both the request and the connection set Authorization")
+	assert.NotContains(t, err.Error(), testNewAccessToken)
+	assert.Zero(t, api.calls())
+}
+
+func TestOAuth2RefreshSendsResource(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		resource string
+		wantForm url.Values
+	}{
+		{name: "set", resource: "https://mcp.example.com/mcp", wantForm: url.Values{
+			"grant_type": {"refresh_token"}, "refresh_token": {testRefreshToken}, "client_id": {"client-1"},
+			"scope": {"read write"}, "client_secret": {testClientSecret}, "resource": {"https://mcp.example.com/mcp"},
+		}},
+		{name: "unset", wantForm: url.Values{
+			"grant_type": {"refresh_token"}, "refresh_token": {testRefreshToken}, "client_id": {"client-1"},
+			"scope": {"read write"}, "client_secret": {testClientSecret},
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			idp := newRecordingServer(t, respondWith(200, `{"access_token":"`+testNewAccessToken+`"}`))
+			api := newRecordingServer(t, respondWith(200, `{}`))
+			_, resultKey := newResultKey(t)
+			credential := refreshConnection(api.URL, idp.URL+"/token", resultKey, time.Now().Add(time.Minute), false)
+			credential.OAuth2Refresh.Resource = test.resource
+
+			_, err := NewRawRequestAction(newHTTPTestConfig(t, api.URL), nil).Run(t.Context(), newRawRefreshTask(t, api.URL+"/mcp", nil), credential)
+
+			require.NoError(t, err)
+			require.Equal(t, 1, idp.calls())
+			assert.Equal(t, test.wantForm, idp.forms[0])
+		})
+	}
+}

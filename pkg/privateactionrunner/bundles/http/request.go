@@ -133,7 +133,8 @@ func (h *Handler) Run(
 		}
 	}
 
-	credential, accessToken, err := h.applyOAuth2Refresh(ctx, task, credential)
+	refresher := oauth2Refresher{allowIMDSEndpoints: h.allowIMDSEndpoints, httpClientProvider: h.httpClientProvider}
+	credential, accessToken, err := refresher.applyOAuth2Refresh(ctx, task, credential)
 	if err != nil {
 		return nil, err
 	}

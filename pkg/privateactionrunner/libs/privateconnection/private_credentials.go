@@ -31,9 +31,11 @@ type PrivateCredentials struct {
 // OAuth2Refresh is what a task needs to run an OAuth2 refresh_token grant and
 // return the token endpoint response sealed to Datadog.
 type OAuth2Refresh struct {
-	TokenURL         string
-	ClientID         string
-	Scope            string
+	TokenURL string
+	ClientID string
+	Scope    string
+	// Resource is the RFC 8707 resource indicator; empty when the connection has none.
+	Resource         string
 	ClientSecret     string
 	RefreshToken     string
 	NotAfter         time.Time

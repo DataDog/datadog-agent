@@ -162,7 +162,15 @@ func (h *RawRequestHandler) Run(
 		e := errors.New("bodyBase64 is not valid base64")
 		return nil, util.DefaultActionErrorWithDisplayError(e, e.Error())
 	}
-	connectionHeaders, err := connectionHeadersFor(target, credential)
+	var accessToken string
+	// Only the connection's origin gets its token, so no other request spends a refresh.
+	if credential != nil && sameOrigin(target, credential.HttpDetails.BaseURL) {
+		refresher := oauth2Refresher{allowIMDSEndpoints: h.allowIMDSEndpoints, httpClientProvider: h.httpClientProvider}
+		if credential, accessToken, err = refresher.applyOAuth2Refresh(ctx, task, credential); err != nil {
+			return nil, err
+		}
+	}
+	connectionHeaders, err := connectionHeadersFor(target, credential, accessToken)
 	if err != nil {
 		return nil, util.DefaultActionErrorWithDisplayError(err, err.Error())
 	}
@@ -297,14 +305,14 @@ func connectionBodyFor(target *url.URL, credential *privateconnection.PrivateCre
 }
 
 // connectionHeadersFor returns the connection's headers only when the target is
-// the connection's base URL host.
-func connectionHeadersFor(target *url.URL, credential *privateconnection.PrivateCredentials) (http.Header, error) {
+// the connection's base URL host. A refreshed accessToken replaces its Authorization.
+func connectionHeadersFor(target *url.URL, credential *privateconnection.PrivateCredentials, accessToken string) (http.Header, error) {
 	headers := http.Header{}
 	if credential == nil {
 		return headers, nil
 	}
 	details := credential.HttpDetails
-	hasHeaders := len(details.Headers) > 0 || credential.Type == privateconnection.BasicAuthType
+	hasHeaders := len(details.Headers) > 0 || credential.Type == privateconnection.BasicAuthType || accessToken != ""
 	if details.BaseURL == "" {
 		if hasHeaders {
 			return nil, errors.New("connection headers require a base URL to scope them to a host")
@@ -332,6 +340,10 @@ func connectionHeadersFor(target *url.URL, credential *privateconnection.Private
 			return nil, err
 		}
 		headers.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(username+":"+password)))
+	}
+	// Set after template rendering, so the access token is never a template input.
+	if accessToken != "" {
+		headers.Set("Authorization", "Bearer "+accessToken)
 	}
 	return headers, nil
 }

@@ -60,6 +60,7 @@ func refreshGroup(t *testing.T, key *runnerkey.Key, notAfter time.Time) (map[str
 		"token_url":             plainV2("https://idp.example.com/token", "oauth2_refresh", "token_url"),
 		"client_id":             plainV2("client-1", "oauth2_refresh", "client_id"),
 		"scope":                 plainV2("read write", "oauth2_refresh", "scope"),
+		"resource":              plainV2("https://mcp.example.com/mcp", "oauth2_refresh", "resource"),
 		"client_auth":           plainV2("client_secret_post", "oauth2_refresh", "client_auth"),
 		"client_secret":         sealedV2(t, key, testClientSecret, "oauth2_refresh", "client_secret"),
 		"refresh_token":         sealedV2(t, key, testRefreshToken, "oauth2_refresh", "refresh_token"),
@@ -90,7 +91,7 @@ func TestResolveOAuth2Refresh(t *testing.T) {
 			want: func(resultKey encryptioncontext.ResponseKey) *privateconnection.OAuth2Refresh {
 				return &privateconnection.OAuth2Refresh{
 					TokenURL: "https://idp.example.com/token", ClientID: "client-1", Scope: "read write",
-					ClientSecret: testClientSecret, RefreshToken: testRefreshToken, NotAfter: notAfter,
+					Resource: "https://mcp.example.com/mcp", ClientSecret: testClientSecret, RefreshToken: testRefreshToken, NotAfter: notAfter,
 					AccessTokenField: "token", ResultKey: resultKey,
 				}
 			},
@@ -98,7 +99,7 @@ func TestResolveOAuth2Refresh(t *testing.T) {
 		{
 			name: "optional values left out",
 			edit: func(group map[string]*privateactionspb.ConnectionTokenV2) {
-				for _, name := range []string{"scope", "client_auth", "client_secret", "access_token_field"} {
+				for _, name := range []string{"scope", "resource", "client_auth", "client_secret", "access_token_field"} {
 					delete(group, name)
 				}
 			},
@@ -137,6 +138,15 @@ func TestResolveOAuth2Refresh(t *testing.T) {
 		}, invalid: true},
 		{name: "invalid token url", edit: func(g map[string]*privateactionspb.ConnectionTokenV2) {
 			g["token_url"] = plainV2("ftp://idp.example.com/token", "oauth2_refresh", "token_url")
+		}, invalid: true},
+		{name: "relative resource", edit: func(g map[string]*privateactionspb.ConnectionTokenV2) {
+			g["resource"] = plainV2("/mcp", "oauth2_refresh", "resource")
+		}, invalid: true},
+		{name: "resource with a fragment", edit: func(g map[string]*privateactionspb.ConnectionTokenV2) {
+			g["resource"] = plainV2("https://mcp.example.com/mcp#frag", "oauth2_refresh", "resource")
+		}, invalid: true},
+		{name: "sealed resource", edit: func(g map[string]*privateactionspb.ConnectionTokenV2) {
+			g["resource"] = sealedV2(t, key, "https://mcp.example.com/mcp", "oauth2_refresh", "resource")
 		}, invalid: true},
 		{name: "unsupported client auth", edit: func(g map[string]*privateactionspb.ConnectionTokenV2) {
 			g["client_auth"] = plainV2("client_secret_basic", "oauth2_refresh", "client_auth")
