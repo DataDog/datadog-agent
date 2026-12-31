@@ -36,6 +36,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpupodresources"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidconfig"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidsysprobeconfig"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/logsdropped"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missedbytes"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missingclcrunners"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/rofspermissions"
@@ -83,6 +84,7 @@ func Bundle(options ...Option) fxutil.BundleOptions {
 		gpupodresources.Module(),
 		invalidconfig.Module(),
 		invalidsysprobeconfig.Module(),
+		logsdropped.Module(),
 		missedbytes.Module(),
 		missingclcrunners.Module(),
 		rofspermissions.Module(),
