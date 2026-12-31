@@ -152,6 +152,7 @@ dd_agent_go_test(
         "cri_test.go",
         "evaluator_xccdf_leak_test.go",
         "evaluator_xccdf_test.go",
+        "packages_linux_test.go",
         "packages_test.go",
         "status_provider_test.go",
     ],
@@ -187,5 +188,13 @@ dd_agent_go_test(
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_goleak//:goleak",
-    ],
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "@com_github_mattn_go_sqlite3//:go-sqlite3",
+        ],
+        "@rules_go//go/platform:linux": [
+            "@com_github_mattn_go_sqlite3//:go-sqlite3",
+        ],
+        "//conditions:default": [],
+    }),
 )
