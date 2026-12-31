@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    The Private Action Runner now allows
+    ``com.datadoghq.remoteaction.internal.prepareEncryption`` whenever
+    ``com.datadoghq.http.rawRequest`` is allowed, so ``rawRequest`` calls with
+    secret inputs work when ``private_action_runner.default_actions_enabled``
+    is ``false``.
