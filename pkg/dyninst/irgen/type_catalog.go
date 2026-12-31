@@ -380,6 +380,11 @@ func (c *typeCatalog) buildType(
 	case dwarf.TagTypedef:
 		switch goAttrs.GoKind {
 		case reflect.Chan:
+			// The DWARF typedef of a channel carries no byte size. A channel
+			// value is a pointer to the runtime's hchan structure.
+			if common.ByteSize == 0 {
+				common.ByteSize = uint32(c.ptrSize)
+			}
 			return &ir.GoChannelType{
 				TypeCommon:       common,
 				GoTypeAttributes: goAttrs,

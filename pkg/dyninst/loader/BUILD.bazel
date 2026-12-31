@@ -13,7 +13,9 @@ exports_files([
 go_library(
     name = "loader",
     srcs = [
+        "constants.go",
         "loader.go",
+        "native.go",
         "serialize.go",
         "types_linux.go",
     ],

@@ -14,6 +14,7 @@ dd_agent_go_test(
     srcs = [
         "circuit_breaker_test.go",
         "end_to_end_test.go",
+        "failed_read_test.go",
         "integration_drop_test.go",
         "integration_duration_test.go",
         "integration_first_flush_fail_test.go",

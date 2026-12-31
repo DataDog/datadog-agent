@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -317,7 +318,7 @@ func (ia *inventoryagent) fetchSystemProbeMetadata() {
 	ia.data.Set("feature_tcp_queue_length_enabled", sysProbeConf.GetBool("system_probe_config.enable_tcp_queue_length"))
 	ia.data.Set("feature_oom_kill_enabled", sysProbeConf.GetBool("system_probe_config.enable_oom_kill"))
 	ia.data.Set("feature_windows_crash_detection_enabled", sysProbeConf.GetBool("windows_crash_detection.enabled"))
-	ia.data.Set("feature_dynamic_instrumentation_enabled", sysProbeConf.GetBool("dynamic_instrumentation.enabled"))
+	ia.data.Set("feature_dynamic_instrumentation_enabled", sysProbeConf.GetBool("dynamic_instrumentation.enabled") || liveProbesEnabled())
 
 	ia.data.Set("system_probe_core_enabled", sysProbeConf.GetBool("system_probe_config.enable_co_re"))
 	ia.data.Set("system_probe_runtime_compilation_enabled", sysProbeConf.GetBool("system_probe_config.enable_runtime_compiler"))
@@ -333,7 +334,16 @@ func (ia *inventoryagent) fetchSystemProbeMetadata() {
 	ia.data.Set("system_probe_gateway_lookup_enabled", sysProbeConf.GetBool("network_config.enable_gateway_lookup"))
 	ia.data.Set("system_probe_root_namespace_enabled", sysProbeConf.GetBool("network_config.enable_root_netns"))
 
-	ia.data.Set("feature_dynamic_instrumentation_enabled", sysProbeConf.GetBool("dynamic_instrumentation.enabled"))
+	ia.data.Set("feature_dynamic_instrumentation_enabled", sysProbeConf.GetBool("dynamic_instrumentation.enabled") || liveProbesEnabled())
+}
+
+// liveProbesEnabled reports whether this Agent installs Go probes itself, with
+// the live probes proof of concept (pkg/dyninst/userspacepoc, enabled in
+// cmd/agent/subcommands/run): such an Agent can run Go Dynamic
+// Instrumentation without system-probe.
+func liveProbesEnabled() bool {
+	on, _ := strconv.ParseBool(os.Getenv("DD_LIVE_PROBES_ENABLED"))
+	return on
 }
 
 func (ia *inventoryagent) fetchApplicationMonitoringMetadata() {

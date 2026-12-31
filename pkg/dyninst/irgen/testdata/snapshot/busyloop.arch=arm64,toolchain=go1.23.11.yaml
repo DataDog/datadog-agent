@@ -81,9 +81,9 @@ Subprograms:
           Type: 104 GoChannelType chan struct {}
           Locations:
             - Range: 0xb52d0..0xb52e0
-              Pieces: [{Size: 0, Op: {RegNo: 0, Shift: 0}}]
+              Pieces: [{Size: 8, Op: {RegNo: 0, Shift: 0}}]
             - Range: 0xb52e0..0xb5470
-              Pieces: [{Size: 0, Op: {CfaOffset: -24}}]
+              Pieces: [{Size: 8, Op: {CfaOffset: -24}}]
           Role: Local
           DictIndex: -1
           LoopBaseOffset: 0
@@ -91,9 +91,9 @@ Subprograms:
           Type: 104 GoChannelType chan struct {}
           Locations:
             - Range: 0xb52e4..0xb52f4
-              Pieces: [{Size: 0, Op: {RegNo: 0, Shift: 0}}]
+              Pieces: [{Size: 8, Op: {RegNo: 0, Shift: 0}}]
             - Range: 0xb52f4..0xb5470
-              Pieces: [{Size: 0, Op: {CfaOffset: -32}}]
+              Pieces: [{Size: 8, Op: {CfaOffset: -32}}]
           Role: Local
           DictIndex: -1
           LoopBaseOffset: 0
@@ -101,9 +101,9 @@ Subprograms:
           Type: 104 GoChannelType chan struct {}
           Locations:
             - Range: 0xb52f8..0xb5308
-              Pieces: [{Size: 0, Op: {RegNo: 0, Shift: 0}}]
+              Pieces: [{Size: 8, Op: {RegNo: 0, Shift: 0}}]
             - Range: 0xb5308..0xb5470
-              Pieces: [{Size: 0, Op: {CfaOffset: -40}}]
+              Pieces: [{Size: 8, Op: {CfaOffset: -40}}]
           Role: Local
           DictIndex: -1
           LoopBaseOffset: 0
@@ -111,11 +111,11 @@ Subprograms:
           Type: 105 GoChannelType chan int
           Locations:
             - Range: 0xb530c..0xb5318
-              Pieces: [{Size: 0, Op: {RegNo: 0, Shift: 0}}]
+              Pieces: [{Size: 8, Op: {RegNo: 0, Shift: 0}}]
             - Range: 0xb5318..0xb532c
-              Pieces: [{Size: 0, Op: {CfaOffset: -16}}]
+              Pieces: [{Size: 8, Op: {CfaOffset: -16}}]
             - Range: 0xb532c..0xb5470
-              Pieces: [{Size: 0, Op: {CfaOffset: -16}}]
+              Pieces: [{Size: 8, Op: {CfaOffset: -16}}]
           Role: Local
           DictIndex: -1
           LoopBaseOffset: 0
@@ -651,11 +651,13 @@ Types:
     - __kind: GoChannelType
       ID: 105
       Name: chan int
+      ByteSize: 8
       GoRuntimeType: 38880
       GoKind: 18
     - __kind: GoChannelType
       ID: 104
       Name: chan struct {}
+      ByteSize: 8
       GoRuntimeType: 38944
       GoKind: 18
     - __kind: BaseType

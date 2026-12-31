@@ -1,0 +1,66 @@
+// Copied into a real program's main package by run-real.sh, with the import
+// path of the program's module substituted for MODULE. It starts the PoC's
+// runtime as the tracer would: DYNPOC_LIB names libdynpoc.so, and the
+// runtime's shared memory is offered to the agent at DYNPOC_SOCKET.
+
+//go:build linux && (amd64 || arm64)
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"sync"
+	"syscall"
+	"time"
+
+	"MODULE/dynpoc/goload"
+	"MODULE/dynpoc/handoff"
+)
+
+func init() {
+	// DYNPOC_STW_STORM=<duration>: stop Go's world all the time, held stopped
+	// for up to that long (dynpoc_stwstorm.go, testprog's stwstorm.go).
+	if v := os.Getenv("DYNPOC_STW_STORM"); v != "" {
+		hold, err := time.ParseDuration(v)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dynpoc: DYNPOC_STW_STORM: %v\n", err)
+			os.Exit(2)
+		}
+		var wg sync.WaitGroup
+		var stops int64
+		stwStorm(make(chan struct{}) /* stop: never */, &wg, hold, &stops)
+		fmt.Fprintf(os.Stderr, "dynpoc: stop-the-world storm, held up to %v\n", hold)
+	}
+	lib := os.Getenv("DYNPOC_LIB")
+	if lib == "" {
+		return
+	}
+	// Let the chaos agent read /proc/<pid>/mem to compare the program text
+	// with the executable, under Yama's ptrace scope 1 (PR_SET_PTRACER,
+	// PR_SET_PTRACER_ANY).
+	syscall.RawSyscall(syscall.SYS_PRCTL, 0x59616d61, ^uintptr(0), 0)
+	go func() {
+		// Start while the program is already busy, as with a tracer that
+		// starts the runtime when the first probe arrives.
+		time.Sleep(2 * time.Second)
+		image, err := os.ReadFile(lib)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dynpoc: %v\n", err)
+			return
+		}
+		rt, err := goload.Start(image)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dynpoc: start: %v\n", err)
+			return
+		}
+		fmt.Fprintf(os.Stderr, "dynpoc: runtime started\n")
+		h := handoff.Hello{
+			RuntimeID: fmt.Sprintf("real-%d", os.Getpid()),
+			Service:   "real",
+		}
+		_ = handoff.Offer(context.Background(), os.Getenv("DYNPOC_SOCKET"), h,
+			rt, nil /* connected */, nil /* logf */)
+	}()
+}

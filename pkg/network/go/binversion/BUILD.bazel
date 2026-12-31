@@ -6,10 +6,7 @@ go_library(
     srcs = ["buildinfo.go"],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/go/binversion",
     visibility = ["//visibility:public"],
-    deps = [
-        "//pkg/util/safeelf",
-        "//pkg/util/sync",
-    ],
+    deps = ["//pkg/util/safeelf"],
 )
 
 dd_agent_go_test(

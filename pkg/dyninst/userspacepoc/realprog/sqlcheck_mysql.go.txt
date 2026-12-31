@@ -1,0 +1,4 @@
+// The MySQL driver for sqlcheck.go.txt (TiDB).
+package main
+
+import _ "github.com/go-sql-driver/mysql"

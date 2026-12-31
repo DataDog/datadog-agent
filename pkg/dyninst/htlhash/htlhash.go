@@ -18,8 +18,7 @@ import (
 	"hash"
 	"io"
 	"os"
-
-	"github.com/DataDog/datadog-agent/pkg/util/sync"
+	"sync"
 )
 
 // Hash is the htl (head, tail, length) hash of a file.
@@ -33,7 +32,7 @@ type Hash [16]byte
 //
 // Derived from https://github.com/open-telemetry/opentelemetry-ebpf-profiler/blob/ec6ee459/libpf/fileid.go#L122-L128.
 func Compute(f io.ReadSeeker) (Hash, error) {
-	hasher := hasherPool.Get()
+	hasher := hasherPool.Get().(*hasher)
 	defer hasherPool.Put(hasher)
 	return hasher.hash(f)
 }
@@ -43,11 +42,11 @@ type hasher struct {
 	sha hash.Hash
 }
 
-var hasherPool = sync.NewTypedPool(func() *hasher {
+var hasherPool = sync.Pool{New: func() any {
 	return &hasher{
 		sha: sha256.New(),
 	}
-})
+}}
 
 // String returns the hex-encoded hash.
 func (h Hash) String() string {

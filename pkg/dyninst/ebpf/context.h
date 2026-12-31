@@ -596,21 +596,36 @@ struct {
   __type(value, call_depths_t);
 } in_progress_calls SEC(".maps");
 
+// Records a call in depths. A slot that already holds the same depth and
+// probe belongs to an earlier call at the same stack position, which can no
+// longer be in progress (its return probe never ran for it), so it is reused:
+// keeping both would make call_depths_delete hand the return the stale call's
+// state.
 static inline __attribute__((always_inline)) bool call_depths_insert(
     call_depths_t* depths, uint32_t depth, uint16_t probe_id,
     uint16_t condition_state,
     uint64_t dict_ptr, uint64_t entry_ktime_ns) {
+  int slot = -1;
   for (int i = 0; i < CALL_DEPTHS_SIZE; i++) {
-    if (depths->depths[i].depth == 0 && depths->depths[i].probe_id == 0) {
-      depths->depths[i].depth = depth;
-      depths->depths[i].probe_id = probe_id;
-      depths->depths[i].condition_state = condition_state;
-      depths->depths[i].dict_ptr = dict_ptr;
-      depths->depths[i].entry_ktime_ns = entry_ktime_ns;
-      return true;
+    if (depths->depths[i].depth == depth &&
+        depths->depths[i].probe_id == probe_id) {
+      slot = i;
+      break;
+    }
+    if (slot < 0 && depths->depths[i].depth == 0 &&
+        depths->depths[i].probe_id == 0) {
+      slot = i;
     }
   }
-  return false;
+  if (slot < 0 || slot >= CALL_DEPTHS_SIZE) {
+    return false;
+  }
+  depths->depths[slot].depth = depth;
+  depths->depths[slot].probe_id = probe_id;
+  depths->depths[slot].condition_state = condition_state;
+  depths->depths[slot].dict_ptr = dict_ptr;
+  depths->depths[slot].entry_ktime_ns = entry_ktime_ns;
+  return true;
 }
 
 static inline __attribute__((always_inline)) bool call_depths_delete(
@@ -618,6 +633,7 @@ static inline __attribute__((always_inline)) bool call_depths_delete(
     int* remaining, uint64_t* out_dict_ptr, uint64_t* out_entry_ktime_ns,
     uint16_t* out_condition_state) {
   bool found = false;
+  *remaining = 0;
   for (int i = 0; i < CALL_DEPTHS_SIZE; i++) {
     if (depths->depths[i].depth == depth && depths->depths[i].probe_id == probe_id) {
       if (out_dict_ptr) {

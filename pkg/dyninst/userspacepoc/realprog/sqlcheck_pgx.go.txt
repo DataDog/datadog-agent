@@ -1,0 +1,4 @@
+// The Postgres driver for sqlcheck.go.txt (CockroachDB), as "pgx".
+package main
+
+import _ "github.com/jackc/pgx/v5/stdlib"

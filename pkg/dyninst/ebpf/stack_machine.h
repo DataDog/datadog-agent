@@ -375,12 +375,20 @@ sm_chase_pointer(global_ctx_t* ctx, pointers_queue_item_t item) {
   if (serialize_len > MAX_DATA_ITEM_SIZE) {
     serialize_len = MAX_DATA_ITEM_SIZE;
   }
-  sm->offset = scratch_buf_serialize(ctx->buf, &item.di, serialize_len);
-  if (!sm->offset) {
+  buf_offset_t offset =
+      scratch_buf_serialize(ctx->buf, &item.di, serialize_len);
+  if (offset & FAILED_READ_OFFSET_BIT) {
+    // The item was recorded as a failed read; there is nothing to recurse
+    // into.
+    LOG(3, "chase: failed read for type %d", item.di.type);
+    return true;
+  }
+  if (!offset) {
     LOG(3, "chase: buffer full for type %d", item.di.type);
     sm->buffer_full = true;
     return true;
   }
+  sm->offset = offset;
 
   // Recurse if there is more to capture object of this type.
   sm->pointer_chasing_ttl = item.ttl;
@@ -5138,6 +5146,11 @@ stack_machine_process_frame(global_ctx_t* ctx, frame_data_t* frame_data,
 __attribute__((always_inline)) int
 stack_machine_chase_pointers(global_ctx_t* ctx) {
   ctx->stack_machine->pc = chase_pointers_entrypoint;
+  // A frame's program that stopped early (an op returned 1) leaves its call
+  // stack behind. Without this reset, the chase's final return would resume
+  // the frame's program where it stopped, and evaluate the frame's remaining
+  // expressions after the pointers were chased.
+  ctx->stack_machine->pc_stack_pointer = 0;
   ctx->stack_machine->offset = scratch_buf_len(ctx->buf);
   ctx->stack_machine->condition_failed = false;
   ctx->stack_machine->condition_eval_error = false;
