@@ -43,6 +43,7 @@ pub(crate) mod test_utils;
 // Re-export the public API
 pub use language::Language;
 pub use params::Params;
+pub use procfs::root_path as procfs_root_path;
 pub use services::{Service, ServicesResponse, get_services};
 pub use tracer_metadata::TracerMetadata;
 pub use ust::UST;

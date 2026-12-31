@@ -161,6 +161,20 @@ fn try_drop_capabilities() -> Result<bool> {
     let has_ptrace = current_permitted.contains(&Capability::CAP_SYS_PTRACE);
     let has_dac = current_permitted.contains(&Capability::CAP_DAC_READ_SEARCH);
 
+    if !has_ptrace {
+        // Without CAP_SYS_PTRACE (e.g. the default `docker run` install), keep the
+        // inherited capabilities instead of dropping to none:
+        // - the kernel only lets us read /proc/<pid>/fd of a process with the same
+        //   uid if our capabilities are a superset of its own, so root processes in
+        //   other containers (Docker default capabilities) stay readable;
+        // - CAP_SETUID/CAP_SETGID are needed to run the per-uid helper, see
+        //   get_services_any_uid().
+        warn!(
+            "CAP_SYS_PTRACE is not in the permitted set; keeping inherited capabilities and scanning other uids through a helper process"
+        );
+        return Ok(false);
+    }
+
     let mut keep = caps::CapsHashSet::new();
     if has_ptrace {
         keep.insert(Capability::CAP_SYS_PTRACE);
@@ -199,6 +213,107 @@ fn try_drop_capabilities() -> Result<bool> {
     Ok(has_ptrace && has_dac)
 }
 
+/// When set, the binary runs as a one-shot helper: read `Params` JSON on stdin,
+/// write the `get_services()` response JSON on stdout, exit.
+const HELPER_ENV: &str = "DD_SPL_DISCOVERY_HELPER";
+
+fn run_helper() -> Result<()> {
+    let params: Params = serde_json::from_reader(std::io::stdin())?;
+    serde_json::to_writer(std::io::stdout(), &get_services(params))?;
+    Ok(())
+}
+
+/// Without CAP_SYS_PTRACE, the kernel only lets us read /proc/<pid>/{fd,environ,maps,root}
+/// of processes running as our own uid and gid. So we scan our own uid in-process and,
+/// for every other (uid, gid), re-exec ourselves as that uid/gid and let the child scan
+/// its processes. The child loses all capabilities when it leaves uid 0.
+///
+/// We re-exec instead of forking: we are multi-threaded, and a forked child could
+/// deadlock on a lock (allocator, logger) held by another thread at fork time.
+/// `Command` only runs setgroups/setgid/setuid/exec between fork and exec.
+fn get_services_any_uid(params: Params) -> serde_json::Value {
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::MetadataExt;
+
+    let has_ptrace = caps::has_cap(
+        None,
+        caps::CapSet::Effective,
+        caps::Capability::CAP_SYS_PTRACE,
+    )
+    .unwrap_or(false);
+    let me = (uzers::get_effective_uid(), uzers::get_effective_gid());
+
+    // (uid, gid) -> (new_pids, heartbeat_pids). /proc/<pid> is owned by the process' euid/egid.
+    let mut by_owner: BTreeMap<(u32, u32), (Vec<i32>, Vec<i32>)> = BTreeMap::new();
+    let owner = |pid: i32| {
+        if has_ptrace {
+            return me;
+        }
+        std::fs::metadata(dd_discovery::procfs_root_path().join(pid.to_string()))
+            .map(|m| (m.uid(), m.gid()))
+            .unwrap_or(me)
+    };
+    for pid in params.new_pids.unwrap_or_default() {
+        by_owner.entry(owner(pid)).or_default().0.push(pid);
+    }
+    for pid in params.heartbeat_pids.unwrap_or_default() {
+        by_owner.entry(owner(pid)).or_default().1.push(pid);
+    }
+
+    let (local_new, local_heartbeat) = by_owner.remove(&me).unwrap_or_default();
+    let local = get_services(Params {
+        new_pids: Some(local_new),
+        heartbeat_pids: Some(local_heartbeat),
+    });
+    let mut resp = serde_json::to_value(local).unwrap_or_else(|_| json!({}));
+
+    for ((uid, gid), (new_pids, heartbeat_pids)) in by_owner {
+        match run_helper_as(uid, gid, &new_pids, &heartbeat_pids) {
+            Ok(other) => {
+                for key in ["services", "injected_pids", "gpu_pids"] {
+                    if let (Some(dst), Some(src)) = (
+                        resp.get_mut(key).and_then(|v| v.as_array_mut()),
+                        other.get(key).and_then(|v| v.as_array()),
+                    ) {
+                        dst.extend(src.iter().cloned());
+                    }
+                }
+            }
+            Err(e) => debug!("discovery helper for uid={uid} gid={gid} failed: {e:#}"),
+        }
+    }
+    resp
+}
+
+fn run_helper_as(
+    uid: u32,
+    gid: u32,
+    new_pids: &[i32],
+    heartbeat_pids: &[i32],
+) -> Result<serde_json::Value> {
+    use std::io::Write;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("/proc/self/exe")
+        .env(HELPER_ENV, "1")
+        .uid(uid)
+        .gid(gid)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let input = json!({ "new_pids": new_pids, "heartbeat_pids": heartbeat_pids });
+    // Dropping stdin after the write closes it, so the helper sees EOF.
+    child
+        .stdin
+        .take()
+        .context("helper stdin")?
+        .write_all(&serde_json::to_vec(&input)?)?;
+    let output = child.wait_with_output()?;
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
 async fn handle_services<B>(req: Request<B>) -> Result<Response<BoxBody<Bytes, std::io::Error>>>
 where
     B: hyper::body::Body<Data = Bytes>,
@@ -228,8 +343,7 @@ where
         }
     };
 
-    let services = tokio::task::spawn_blocking(|| get_services(params)).await?;
-    debug!("Found {} services", services.services.len());
+    let services = tokio::task::spawn_blocking(|| get_services_any_uid(params)).await?;
 
     Response::builder()
         .header("Content-Type", "application/json")
@@ -451,6 +565,9 @@ async fn run_system_probe_lite(socket_path: &str) -> Result<()> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    if env::var_os(HELPER_ENV).is_some() {
+        return run_helper();
+    }
     let args = Args::parse(env::args())?;
     dd_agent_log::init(dd_agent_log::LogConfig {
         logger_name: "SYS-PROBE-LITE",
