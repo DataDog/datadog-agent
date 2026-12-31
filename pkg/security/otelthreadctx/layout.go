@@ -506,10 +506,14 @@ func (p *Target) locateOTelTLS(bias uint64, tlsVar tls.Var) (Layout, error) {
 	info, pending, err := tlsVar.Locate(remotememory.RemoteMemory{ReaderAt: mem}, libpf.Address(bias))
 	if err != nil {
 		// A failed read keeps its errno, which tells a vanished or forbidden
-		// target apart. Anything else is a slot the loader left unapplied or
-		// holding no plausible location.
+		// target apart. A slot the loader has not relocated yet is not a
+		// contract violation. Anything else is a slot holding no plausible
+		// location.
 		if errno := syscall.Errno(0); errors.As(err, &errno) {
 			return Layout{}, err
+		}
+		if errors.Is(err, tls.ErrUnresolved) {
+			return Layout{}, fmt.Errorf("%w: locate %v: %w", ErrUnpublished, tlsVar, err)
 		}
 		return Layout{}, fmt.Errorf("%w: locate %v: %w", ErrMalformed, tlsVar, err)
 	}

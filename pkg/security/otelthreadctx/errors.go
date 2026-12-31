@@ -19,4 +19,7 @@ var (
 	// ErrMalformed marks a process that violated the contract it published
 	// under
 	ErrMalformed = errors.New("malformed")
+	// ErrUnpublished marks a thread context variable the dynamic loader has not
+	// relocated yet
+	ErrUnpublished = errors.New("unpublished")
 )
