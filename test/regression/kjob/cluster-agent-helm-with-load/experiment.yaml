@@ -1,0 +1,48 @@
+runner: kind
+runtime_config:
+  # KWOK puts the activity Pods on one fake Node, so their containers do not run.
+  kwok: true
+# CI can replace this image with the Cluster Agent image of the commit.
+parameters:
+  cluster_agent_repository:
+    type: string
+    default: "registry.datadoghq.com/cluster-agent"
+  cluster_agent_tag:
+    type: string
+    default: "7.86.3"
+  # CI sets "main" or "pr". The default marks a run that somebody submits by hand.
+  run_source:
+    type: string
+    default: "manual"
+helm:
+  - release_name: datadog
+    repository: https://helm.datadoghq.com
+    chart: datadog
+    version: "3.293.0"
+    values_files:
+      - helm/datadog-values.yaml
+readiness:
+  - apiVersion: apps/v1
+    kind: Deployment
+    name: datadog-cluster-agent
+# The Cluster Agent payloads go to this receiver, not to public Datadog endpoints.
+blackhole:
+  - id: intake
+    http:
+      binding_addr: "0.0.0.0:9091"
+      status: 200
+      response_delay_millis: 0
+
+# The bounds are high until a calibration run with the CI images. Until then, the checks only report values.
+# A direct selector checks each sample, so it reports the peak. avg(...) reports the mean of the measurement.
+checks:
+  - name: cluster_agent_memory_peak
+    description: Limit peak working-set memory of the Cluster Agent container.
+    bounds:
+      series: "target.memory.working_set_bytes{container:cluster-agent}"
+      upper_bound: "10 GiB"
+  - name: cluster_agent_memory_mean
+    description: Limit mean working-set memory of the Cluster Agent container.
+    bounds:
+      series: "avg(target.memory.working_set_bytes{container:cluster-agent})"
+      upper_bound: "10 GiB"
