@@ -6,8 +6,12 @@
 package allowedpaths
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+
+	"github.com/DataDog/datadog-agent/pkg/rshell/allowedpaths/internal/writeopen"
 )
 
 // PathOperation identifies a policy check, without performing the operation.
@@ -31,7 +35,6 @@ func (s *Sandbox) CheckPath(path, cwd string, operation PathOperation) error {
 	if (operation == PathStat || operation == PathLstat) && IsDevNull(path) {
 		return nil // Stat and Lstat expose null-device metadata without a root.
 	}
-	abs := toAbs(path, cwd)
 	denied := func() error {
 		return &os.PathError{Op: string(operation), Path: path, Err: os.ErrPermission}
 	}
@@ -39,6 +42,16 @@ func (s *Sandbox) CheckPath(path, cwd string, operation PathOperation) error {
 		return denied()
 	}
 	if operation == PathRead || operation == PathStat || operation == PathLstat {
+		abs, err := s.resolveAbsPath(path, cwd)
+		if err != nil {
+			if !isPathExistenceOrNotDirError(err) {
+				return denied()
+			}
+			// Missing or non-directory intermediate components before ".." are
+			// execution-time errors, not policy denials; fall back to checking
+			// authorization against the lexical path.
+			abs = filepath.Clean(toAbs(path, cwd))
+		}
 		ar, rel, ok := s.resolve(abs)
 		if !ok {
 			return denied()
@@ -46,13 +59,13 @@ func (s *Sandbox) CheckPath(path, cwd string, operation PathOperation) error {
 		// Match Open's primary rooted operation before its cross-root fallback.
 		// Walking every symlink ourselves would incorrectly apply the fallback's
 		// smaller hop limit to ordinary in-root symlink chains.
-		var err error
+		var statErr error
 		if operation == PathLstat {
-			_, err = ar.root.Lstat(rel)
+			_, statErr = ar.root.Lstat(rel)
 		} else {
-			_, err = ar.root.Stat(rel)
+			_, statErr = ar.root.Stat(rel)
 		}
-		if isPathEscapeError(err) {
+		if isPathEscapeError(statErr) {
 			if _, _, ok := s.resolveRootFollowingSymlinks(abs, operation == PathLstat); !ok {
 				return denied()
 			}
@@ -64,6 +77,19 @@ func (s *Sandbox) CheckPath(path, cwd string, operation PathOperation) error {
 	}
 	if s.readOnly {
 		return denied()
+	}
+	abs, err := s.resolveWriteAbsPath(path, cwd)
+	if err != nil {
+		if errors.Is(err, writeopen.ErrSymlinkWriteTarget) {
+			return rewrapPathError(string(operation), path, err)
+		}
+		if !isPathExistenceOrNotDirError(err) {
+			return denied()
+		}
+		// Missing or non-directory intermediate components before ".." (when no
+		// symlink was traversed) are execution-time errors, not policy denials;
+		// check grant authorization against the lexical path.
+		abs = toAbs(path, cwd)
 	}
 	var ar *root
 	var rel string

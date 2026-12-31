@@ -501,9 +501,11 @@ func (s *Sandbox) openWithSymlinkFallback(root *os.Root, relPath, absPath string
 // All operations are fd-relative through os.Root — no filesystem path is
 // re-resolved through the mutable namespace after initial validation.
 func (s *Sandbox) Access(path string, cwd string, mode uint32) error {
-	absPath := toAbs(path, cwd)
-
 	if s == nil {
+		return &os.PathError{Op: "access", Path: path, Err: os.ErrPermission}
+	}
+	absPath, err := s.resolveAbsPath(path, cwd)
+	if err != nil {
 		return &os.PathError{Op: "access", Path: path, Err: os.ErrPermission}
 	}
 	ar, rel, ok := s.resolve(absPath)
@@ -518,7 +520,7 @@ func (s *Sandbox) Access(path string, cwd string, mode uint32) error {
 	checkWrite := mode&modeWrite != 0
 	checkExec := mode&modeExecute != 0
 
-	_, err := ar.accessCheck(rel, checkRead, checkWrite, checkExec)
+	_, err = ar.accessCheck(rel, checkRead, checkWrite, checkExec)
 	if err == nil {
 		return nil
 	}
@@ -612,7 +614,19 @@ func (s *Sandbox) Open(path string, cwd string, flag int, perm os.FileMode) (io.
 		return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
 	}
 
-	absPath := toAbs(path, cwd)
+	var absPath string
+	var resolveErr error
+	if flag&writeOpenFlags != 0 {
+		// Write opens must keep literal symlink component names intact so
+		// writeopen's O_NOFOLLOW walk can detect and reject symlink targets,
+		// while refusing ".." operands that diverge from physical resolution.
+		absPath, resolveErr = s.resolveWriteAbsPath(path, cwd)
+	} else {
+		absPath, resolveErr = s.resolveAbsPath(path, cwd)
+	}
+	if resolveErr != nil {
+		return nil, rewrapPathError("open", path, resolveErr)
+	}
 
 	var ar *root
 	var relPath string
@@ -681,7 +695,10 @@ func (s *Sandbox) openRegular(path, cwd string, beforeOpen func()) (io.ReadWrite
 		return nil, &os.PathError{Op: "open", Path: path, Err: writeopen.ErrNotRegularFile}
 	}
 
-	absPath := toAbs(path, cwd)
+	absPath, err := s.resolveAbsPath(path, cwd)
+	if err != nil {
+		return nil, rewrapPathError("open", path, err)
+	}
 	ar, relPath, ok := s.resolve(absPath)
 	if !ok {
 		return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
@@ -761,7 +778,12 @@ func (s *Sandbox) Truncate(path string, cwd string, size int64, create bool) err
 		return &os.PathError{Op: "truncate", Path: path, Err: syscall.EINVAL}
 	}
 
-	absPath := toAbs(path, cwd)
+	// Writes must not have symlink components resolved away, and ".."
+	// operands that diverge from physical resolution fail closed; see Open.
+	absPath, err := s.resolveWriteAbsPath(path, cwd)
+	if err != nil {
+		return rewrapPathError("truncate", path, err)
+	}
 
 	ar, relPath, ok := s.resolveWriteTarget(absPath)
 	if !ok {
@@ -839,7 +861,12 @@ func (s *Sandbox) TruncateToZeroIfAtLeast(path string, cwd string, minSize int64
 		return 0, false, &os.PathError{Op: "truncate", Path: path, Err: syscall.EINVAL}
 	}
 
-	absPath := toAbs(path, cwd)
+	// Writes must not have symlink components resolved away, and ".."
+	// operands that diverge from physical resolution fail closed; see Open.
+	absPath, err := s.resolveWriteAbsPath(path, cwd)
+	if err != nil {
+		return 0, false, rewrapPathError("truncate", path, err)
+	}
 
 	ar, relPath, ok := s.resolveWriteTarget(absPath)
 	if !ok {
@@ -1097,7 +1124,10 @@ func raceAcquisitionAgainstContext(ctx context.Context, acquire func() (*os.File
 // any failure it closes the descriptor it opened (if any) before
 // returning, so acquireWriteHandleBounded's caller never has to.
 func (s *Sandbox) acquireWriteHandle(path string, cwd string, expectedIdentity fs.FileInfo) (*os.File, error) {
-	absPath := toAbs(path, cwd)
+	absPath, err := s.resolveWriteAbsPath(path, cwd)
+	if err != nil {
+		return nil, rewrapPathError("write", path, err)
+	}
 
 	ar, relPath, ok := s.resolveWriteTarget(absPath)
 	if !ok {
@@ -1449,7 +1479,10 @@ func (s *Sandbox) Remove(path string, cwd string) error {
 	// trailing-dir-syntax enforcement still sees it.
 	requiresDir := writeopen.HasTrailingDirSyntax(path)
 
-	absPath := toAbs(path, cwd)
+	absPath, err := s.resolveWriteAbsPath(path, cwd)
+	if err != nil {
+		return rewrapPathError("remove", path, err)
+	}
 
 	ar, relPath, ok := s.resolveRemoveTarget(absPath)
 	if !ok {
@@ -1508,7 +1541,10 @@ func (s *Sandbox) ReadDirForGlob(path string, cwd string) ([]fs.DirEntry, error)
 // maxEntries+1 to cap the read at the OS level; if the directory has more
 // entries than the limit an error is returned.
 func (s *Sandbox) readDirN(path string, cwd string, maxEntries int) ([]fs.DirEntry, error) {
-	absPath := toAbs(path, cwd)
+	absPath, err := s.resolveAbsPath(path, cwd)
+	if err != nil {
+		return nil, rewrapPathError("readdir", path, err)
+	}
 
 	ar, relPath, ok := s.resolve(absPath)
 	if !ok {
@@ -1556,7 +1592,10 @@ func (s *Sandbox) readDirN(path string, cwd string, maxEntries int) ([]fs.DirEnt
 // via ReadDir(n). The caller must close the returned handle when done.
 // Returns fs.ReadDirFile to expose only read-only directory methods.
 func (s *Sandbox) OpenDir(path string, cwd string) (fs.ReadDirFile, error) {
-	absPath := toAbs(path, cwd)
+	absPath, err := s.resolveAbsPath(path, cwd)
+	if err != nil {
+		return nil, rewrapPathError("opendir", path, err)
+	}
 
 	ar, relPath, ok := s.resolve(absPath)
 	if !ok {
@@ -1574,7 +1613,10 @@ func (s *Sandbox) OpenDir(path string, cwd string) (fs.ReadDirFile, error) {
 // entry. More efficient than reading all entries when only emptiness
 // needs to be determined.
 func (s *Sandbox) IsDirEmpty(path string, cwd string) (bool, error) {
-	absPath := toAbs(path, cwd)
+	absPath, err := s.resolveAbsPath(path, cwd)
+	if err != nil {
+		return false, rewrapPathError("readdir", path, err)
+	}
 
 	ar, relPath, ok := s.resolve(absPath)
 	if !ok {
@@ -1603,7 +1645,10 @@ func (s *Sandbox) IsDirEmpty(path string, cwd string) (bool, error) {
 // pages may overlap or miss entries. This is an acceptable tradeoff to achieve
 // O(n) memory regardless of offset value, where n = min(maxRead, entries).
 func (s *Sandbox) ReadDirLimited(path string, cwd string, offset, maxRead int) ([]fs.DirEntry, bool, error) {
-	absPath := toAbs(path, cwd)
+	absPath, err := s.resolveAbsPath(path, cwd)
+	if err != nil {
+		return nil, false, rewrapPathError("readdir", path, err)
+	}
 	ar, relPath, ok := s.resolve(absPath)
 	if !ok {
 		return nil, false, &os.PathError{Op: "readdir", Path: path, Err: os.ErrPermission}
@@ -1696,7 +1741,10 @@ func (s *Sandbox) Stat(path string, cwd string) (fs.FileInfo, error) {
 		return os.Stat(os.DevNull)
 	}
 
-	absPath := toAbs(path, cwd)
+	absPath, err := s.resolveAbsPath(path, cwd)
+	if err != nil {
+		return nil, rewrapPathError("stat", path, err)
+	}
 
 	ar, relPath, ok := s.resolve(absPath)
 	if !ok {
@@ -1730,7 +1778,10 @@ func (s *Sandbox) Lstat(path string, cwd string) (fs.FileInfo, error) {
 		return os.Stat(os.DevNull)
 	}
 
-	absPath := toAbs(path, cwd)
+	absPath, err := s.resolveAbsPath(path, cwd)
+	if err != nil {
+		return nil, rewrapPathError("lstat", path, err)
+	}
 
 	ar, relPath, ok := s.resolve(absPath)
 	if !ok {
@@ -1757,7 +1808,10 @@ func (s *Sandbox) Lstat(path string, cwd string) (fs.FileInfo, error) {
 
 // Readlink returns the destination of a symbolic link within the sandbox.
 func (s *Sandbox) Readlink(path string, cwd string) (string, error) {
-	absPath := toAbs(path, cwd)
+	absPath, err := s.resolveAbsPath(path, cwd)
+	if err != nil {
+		return "", rewrapPathError("readlink", path, err)
+	}
 
 	ar, relPath, ok := s.resolve(absPath)
 	if !ok {

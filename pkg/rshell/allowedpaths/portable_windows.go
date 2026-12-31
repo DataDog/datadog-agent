@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -132,4 +133,20 @@ func (r *root) accessCheck(rel string, checkRead, checkWrite, checkExec bool) (f
 	}
 
 	return info, nil
+}
+
+func isPathExistenceOrNotDirError(err error) bool {
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// resolveAbsPath uses lexical path normalization on Windows to match Win32's
+// GetFullPathName / RtlDosPathNameToNtPathName, which collapses ".." before
+// the filesystem resolves symlinks or reparse points.
+func (s *Sandbox) resolveAbsPath(path, cwd string) (string, error) {
+	return filepath.Clean(toAbs(path, cwd)), nil
+}
+
+// resolveWriteAbsPath matches resolveAbsPath's lexical semantics on Windows.
+func (s *Sandbox) resolveWriteAbsPath(path, cwd string) (string, error) {
+	return filepath.Clean(toAbs(path, cwd)), nil
 }
