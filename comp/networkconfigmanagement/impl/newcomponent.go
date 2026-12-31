@@ -84,10 +84,6 @@ func newComponent(reqs Requires) (*networkDeviceConfigImpl, error) {
 	if err != nil {
 		return nil, err
 	}
-	profiles, err := ncmprofile.GetProfileMap()
-	if err != nil {
-		return nil, err
-	}
 	var store ncmstore.ConfigStore
 	if rollbackEnabled {
 		runPath := reqs.Config.GetString("run_path")
@@ -118,7 +114,7 @@ func newComponent(reqs Requires) (*networkDeviceConfigImpl, error) {
 		store,
 		sender,
 		hostname,
-		profiles,
+		ncmprofile.GetProfileMap,
 		ncmremote.ConnectOverSSH,
 		clock.New(),
 	)

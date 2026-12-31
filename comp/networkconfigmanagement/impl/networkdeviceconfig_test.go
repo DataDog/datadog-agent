@@ -211,7 +211,7 @@ func createTestComponent(t *testing.T) (*networkDeviceConfigImpl, *services) {
 		reqs.store,
 		reqs.sender,
 		"test-agent-host",
-		profile.TestProfiles,
+		func() (profile.Map, error) { return profile.TestProfiles, nil },
 		reqs.connFactory.Connect,
 		reqs.clock,
 	), reqs
@@ -383,7 +383,7 @@ func TestCheck_Run_NoStartupConfig(t *testing.T) {
 					comp, reqs := createTestComponent(t)
 					prof := profile.DefaultProfile(t, tt.profile)
 					require.Nil(t, prof.Commands.GetStartup)
-					comp.profiles = profile.Map{tt.profile: prof}
+					comp.profiles = func() (profile.Map, error) { return profile.Map{tt.profile: prof}, nil }
 					reqs.connFactory.conn.OutputMap[prof.Commands.GetRunning.Command] = ok(tt.output)
 					if !withStore {
 						comp.store = nil

@@ -138,7 +138,7 @@ func newTestProfile() *NCMProfile {
 
 // DefaultProfile extracts the official default profile by name
 func DefaultProfile(t testing.TB, profileName ProfileName) *NCMProfile {
-	p, ok := DefaultProfiles[profileName]
+	p, ok := DefaultProfiles()[profileName]
 	if !ok {
 		t.Fatalf("Attempted to load nonexistent profile %q", profileName)
 	}
