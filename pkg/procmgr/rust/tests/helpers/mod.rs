@@ -2279,6 +2279,38 @@ pub fn wait_for_pid_gone(pid: u32, timeout: Duration) -> bool {
     }
 }
 
+/// Kills a child's process group when dropped, unless disarmed. Stopping the daemon does not end a
+/// child it failed to stop, so a failed shutdown test would leave that child running. The child
+/// leads its own group.
+///
+/// Declare it before the daemon or environment, so a panic stops the daemon first.
+#[cfg(unix)]
+#[derive(Default)]
+pub struct KillGroupOnDrop(Option<u32>);
+
+#[cfg(unix)]
+impl KillGroupOnDrop {
+    /// Sets the child to kill. Until this is called, dropping the guard does nothing.
+    pub fn arm(&mut self, pid: u32) {
+        self.0 = Some(pid);
+    }
+
+    /// Stops the guard from killing the group. Call it once the child has exited, since the PID
+    /// may be reused after that.
+    pub fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for KillGroupOnDrop {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            test_helpers::cleanup_process(pid);
+        }
+    }
+}
+
 /// Force-kill a PID (simulates external crash, not dd-procmgr stop).
 #[cfg(unix)]
 pub fn kill_pid_force(pid: u32) {

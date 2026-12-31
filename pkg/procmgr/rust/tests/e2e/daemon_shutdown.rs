@@ -11,7 +11,7 @@
 //! stop or fail before they are ready, and `TestEnv::start` waits for readiness.
 
 #[cfg(unix)]
-use crate::helpers::{ProcessExpect, ReloadExpect, pid_is_alive};
+use crate::helpers::{KillGroupOnDrop, ProcessExpect, ReloadExpect, pid_is_alive};
 use crate::helpers::{TestEnv, wait_for_pid_gone};
 use std::time::Duration;
 #[cfg(unix)]
@@ -25,11 +25,17 @@ use std::time::Instant;
 /// this test checks job-object cleanup rather than ordered teardown.
 #[test]
 fn shutdown_on_drop_stops_children() {
+    // Unix only: the guard kills a process group. On Windows a child that outlives the daemon is
+    // not cleaned up.
+    #[cfg(unix)]
+    let mut kill_child = KillGroupOnDrop::default();
     let env = TestEnv::new().with_process("sleeper").start();
     let pid = env
         .wait_for_process_running("sleeper")
         .expect("sleeper should be running")
         .pid;
+    #[cfg(unix)]
+    kill_child.arm(pid as u32);
 
     drop(env);
 
@@ -37,6 +43,8 @@ fn shutdown_on_drop_stops_children() {
         wait_for_pid_gone(pid as u32, Duration::from_secs(5)),
         "child PID {pid} should be gone after daemon shutdown"
     );
+    #[cfg(unix)]
+    kill_child.disarm();
 }
 
 /// Wait until `slow_stopper` handles SIGTERM. Before that, SIGTERM would end it at once.
@@ -62,11 +70,14 @@ fn assert_slow_stopper_saw_daemon(env: &TestEnv) {
 #[cfg(unix)]
 #[test]
 fn shutdown_on_sigterm_stops_children() {
+    // Declared before the environment, so on a panic the daemon is stopped before the child.
+    let mut kill_child = KillGroupOnDrop::default();
     let mut env = TestEnv::new().with_process("slow_stopper").start();
     let pid = env
         .wait_for_process_running_stable("slow_stopper", Duration::ZERO)
         .expect("slow_stopper should be running")
         .pid;
+    kill_child.arm(pid as u32);
     wait_for_slow_stopper_ready(&env);
 
     env.send_daemon_sigterm();
@@ -78,6 +89,7 @@ fn shutdown_on_sigterm_stops_children() {
         !pid_is_alive(pid as u32),
         "child PID {pid} should be gone when the daemon exits: {status:?}"
     );
+    kill_child.disarm();
     assert_slow_stopper_saw_daemon(&env);
 
     assert_eq!(
@@ -92,11 +104,14 @@ fn shutdown_on_sigterm_stops_children() {
 #[cfg(unix)]
 #[test]
 fn shutdown_on_sigint_stops_children() {
+    // Declared before the environment, so on a panic the daemon is stopped before the child.
+    let mut kill_child = KillGroupOnDrop::default();
     let mut env = TestEnv::new().with_process("slow_stopper").start();
     let pid = env
         .wait_for_process_running_stable("slow_stopper", Duration::ZERO)
         .expect("slow_stopper should be running")
         .pid;
+    kill_child.arm(pid as u32);
     wait_for_slow_stopper_ready(&env);
 
     env.send_daemon_sigint();
@@ -108,6 +123,7 @@ fn shutdown_on_sigint_stops_children() {
         !pid_is_alive(pid as u32),
         "child PID {pid} should be gone when the daemon exits: {status:?}"
     );
+    kill_child.disarm();
     assert_slow_stopper_saw_daemon(&env);
 
     assert_eq!(
@@ -120,7 +136,7 @@ fn shutdown_on_sigint_stops_children() {
 
 #[cfg(unix)]
 mod startup_stop {
-    use crate::helpers::{DaemonHandle, TestEnv, pid_is_alive, wait_for_pid_gone};
+    use crate::helpers::{DaemonHandle, KillGroupOnDrop, TestEnv, pid_is_alive, wait_for_pid_gone};
     use dd_procmgrd::test_helpers;
     use nix::sys::signal::Signal;
     use std::io::Write;
@@ -210,29 +226,6 @@ mod startup_stop {
         }
     }
 
-    /// Kills a child's process group when dropped, unless disarmed. The child leads its own group.
-    struct KillGroupOnDrop(Option<u32>);
-
-    impl KillGroupOnDrop {
-        /// Stops the guard from killing the group. Call it once the child has exited, since the PID
-        /// may be reused after that.
-        fn disarm(&mut self) {
-            self.0 = None;
-        }
-    }
-
-    impl Drop for KillGroupOnDrop {
-        fn drop(&mut self) {
-            if let Some(pid) = self.0 {
-                // A pid of 0 or 1 would name this test's own group or every process we can signal.
-                if pid > 1 {
-                    // SAFETY: a negative PID targets only the process group led by the child.
-                    unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
-                }
-            }
-        }
-    }
-
     fn logs(daemon: &DaemonHandle) -> String {
         daemon.captured_logs().join("\n")
     }
@@ -311,13 +304,14 @@ mod startup_stop {
             .with_config("gated", &gated_config("earlier", &gate));
         // Declared before the daemon, so on a panic the daemon is stopped before the child.
         let mut fifo = BlockedFifo::new(&gate, GATE_OPEN.into());
-        let mut kill_earlier = KillGroupOnDrop(None);
+        let mut kill_earlier = KillGroupOnDrop::default();
         let mut daemon = start_daemon(&env);
-        fifo.wait_opened(&daemon);
         assert_logged(&daemon, "[earlier] spawned");
         let earlier_pid = spawned_pid(&daemon, "earlier");
         // The daemon handle only kills the daemon, so this guard kills the child group on a panic.
-        kill_earlier.0 = Some(earlier_pid);
+        // Armed before the FIFO wait, which can time out while `earlier` is already running.
+        kill_earlier.arm(earlier_pid);
+        fifo.wait_opened(&daemon);
         assert!(
             pid_is_alive(earlier_pid),
             "earlier PID {earlier_pid} should be alive"
@@ -688,18 +682,29 @@ fn staging_dir_is_removed_after_children_stop_when_opted_in() {
     let env = TestEnv::new().with_process("staging_probe");
     let staging = make_staging_dir(&env);
     let staging_str = staging.display().to_string();
+    // Declared before the environment, so on a panic the daemon is stopped before the child.
+    let mut kill_probe = KillGroupOnDrop::default();
     let mut procmgr = env
         .with_daemon_env(&[
             ("DD_PM_CLEANUP_DIR", staging_str.as_str()),
             ("DD_PM_CLEANUP_TOKEN", STAGING_TOKEN),
         ])
         .start();
-    procmgr
+    let probe_pid = procmgr
         .wait_for_process_running("staging_probe")
-        .expect("staging_probe should be running");
+        .expect("staging_probe should be running")
+        .pid;
+    kill_probe.arm(probe_pid as u32);
     wait_for_probe_ready(&procmgr);
 
     let status = procmgr.stop_daemon();
+    // Checked once, without a wait: the probe waits 0.5 seconds before its record, so a wait here
+    // would hide a daemon that exits without waiting for its child.
+    assert!(
+        !pid_is_alive(probe_pid as u32),
+        "staging_probe PID {probe_pid} should be gone when the daemon exits: {status:?}"
+    );
+    kill_probe.disarm();
     assert_eq!(
         status.code(),
         Some(0),
@@ -723,13 +728,27 @@ fn staging_dir_is_removed_after_children_stop_when_opted_in() {
 fn staging_dir_is_left_alone_without_the_opt_in() {
     let env = TestEnv::new().with_process("staging_probe");
     let staging = make_staging_dir(&env);
+    // Declared before the environment, so on a panic the daemon is stopped before the child.
+    let mut kill_probe = KillGroupOnDrop::default();
     let mut procmgr = env.start();
-    procmgr
+    let probe_pid = procmgr
         .wait_for_process_running("staging_probe")
-        .expect("staging_probe should be running");
+        .expect("staging_probe should be running")
+        .pid;
+    kill_probe.arm(probe_pid as u32);
     wait_for_probe_ready(&procmgr);
 
-    let status = procmgr.stop_daemon_and_drain_output();
+    let status = procmgr.stop_daemon();
+    // Checked once, without a wait: the probe waits 0.5 seconds before its record, so a wait here
+    // would hide a daemon that exits without waiting for its child.
+    assert!(
+        !pid_is_alive(probe_pid as u32),
+        "staging_probe PID {probe_pid} should be gone when the daemon exits: {status:?}"
+    );
+    kill_probe.disarm();
+    // Drained after the check: the probe holds the daemon's pipes until it exits, so draining
+    // first would wait out the probe and hide an early exit.
+    procmgr.drain_daemon_output();
     assert_eq!(
         status.code(),
         Some(0),
@@ -760,15 +779,26 @@ fn staging_dir_is_left_alone_when_only_the_path_is_set() {
     let env = TestEnv::new().with_process("staging_probe");
     let staging = make_staging_dir(&env);
     let staging_str = staging.display().to_string();
+    // Declared before the environment, so on a panic the daemon is stopped before the child.
+    let mut kill_probe = KillGroupOnDrop::default();
     let mut procmgr = env
         .with_daemon_env(&[("DD_PM_CLEANUP_DIR", staging_str.as_str())])
         .start();
-    procmgr
+    let probe_pid = procmgr
         .wait_for_process_running("staging_probe")
-        .expect("staging_probe should be running");
+        .expect("staging_probe should be running")
+        .pid;
+    kill_probe.arm(probe_pid as u32);
     wait_for_probe_ready(&procmgr);
 
     let status = procmgr.stop_daemon();
+    // Checked once, without a wait: the probe waits 0.5 seconds before its record, so a wait here
+    // would hide a daemon that exits without waiting for its child.
+    assert!(
+        !pid_is_alive(probe_pid as u32),
+        "staging_probe PID {probe_pid} should be gone when the daemon exits: {status:?}"
+    );
+    kill_probe.disarm();
     assert_eq!(
         status.code(),
         Some(0),
