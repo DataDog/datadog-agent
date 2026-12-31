@@ -780,9 +780,10 @@ impl DaemonHandle {
         }
     }
 
-    /// The daemon's own log file on Linux and macOS. Windows ignores `DD_PM_LOG_FILE`.
+    /// The path `DD_PM_LOG_FILE` is set to on Linux and macOS. macOS ignores the variable and
+    /// writes no file, so there this path is only checked for absence. Windows ignores it.
     #[cfg(not(windows))]
-    pub fn isolated_log_file(&self) -> std::path::PathBuf {
+    fn isolated_log_file(&self) -> std::path::PathBuf {
         self._isolated_dir.path().join("dd-procmgr.log")
     }
 
@@ -834,18 +835,19 @@ impl DaemonHandle {
         self.wait_for_log(pattern, DEFAULT_TIMEOUT)
     }
 
-    /// Wait until `path` contains `pattern`, or `DEFAULT_TIMEOUT`.
+    /// Wait until `path` contains `pattern`, or `DEFAULT_TIMEOUT`. On timeout, returns what the
+    /// last read saw: the content, or the read error.
     #[cfg(target_os = "linux")]
-    pub fn wait_for_file_containing(&self, path: &Path, pattern: &str) -> Option<String> {
+    fn wait_for_file_containing(&self, path: &Path, pattern: &str) -> Result<(), String> {
         let deadline = Instant::now() + DEFAULT_TIMEOUT;
         loop {
-            if let Ok(content) = std::fs::read_to_string(path)
-                && content.contains(pattern)
-            {
-                return Some(content);
-            }
+            let last = match std::fs::read_to_string(path) {
+                Ok(content) if content.contains(pattern) => return Ok(()),
+                Ok(content) => format!("content:\n{content}"),
+                Err(err) => format!("read error: {err}"),
+            };
             if Instant::now() >= deadline {
-                return None;
+                return Err(last);
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -1750,6 +1752,7 @@ impl TestEnv {
         }
     }
 
+    #[track_caller]
     pub fn assert_daemon_log_line_contains(&self, patterns: &[&str]) {
         assert!(
             self.daemon()
@@ -1759,17 +1762,79 @@ impl TestEnv {
         );
     }
 
+    /// Checks the lines captured so far, without waiting. To prove a line is never logged, first
+    /// stop the daemon and drain its output, or wait for a line that would come after it on the
+    /// same stream.
+    #[track_caller]
+    pub fn assert_daemon_log_count(&self, pattern: &str, expected: usize) {
+        let logs = self.daemon().captured_logs();
+        let count = logs.iter().filter(|l| l.contains(pattern)).count();
+        assert_eq!(
+            count,
+            expected,
+            "unexpected number of daemon log lines containing {pattern:?}, got:\n{}",
+            logs.join("\n")
+        );
+    }
+
+    /// Wait until the harness's default log file path contains `pattern`. It does not follow a
+    /// `DD_PM_LOG_FILE` set by the test.
+    #[cfg(target_os = "linux")]
+    #[track_caller]
+    pub fn assert_daemon_log_file_contains(&self, pattern: &str) {
+        self.assert_file_contains(&self.daemon().isolated_log_file(), pattern);
+    }
+
+    /// Wait until the first rolled-over file (`<default log file>.1`) contains `pattern`. Like
+    /// `assert_daemon_log_file_contains`, it does not follow a `DD_PM_LOG_FILE` set by the test.
+    #[cfg(target_os = "linux")]
+    #[track_caller]
+    pub fn assert_daemon_rolled_log_file_contains(&self, pattern: &str) {
+        let mut rolled = self.daemon().isolated_log_file().into_os_string();
+        rolled.push(".1");
+        self.assert_file_contains(Path::new(&rolled), pattern);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[track_caller]
+    fn assert_file_contains(&self, path: &Path, pattern: &str) {
+        if let Err(last) = self.daemon().wait_for_file_containing(path, pattern) {
+            panic!(
+                "expected {} to contain {pattern:?}, last observed:\n{last}\ndaemon output:\n{}",
+                path.display(),
+                self.daemon().captured_logs().join("\n")
+            );
+        }
+    }
+
+    /// Checks once, without waiting, so first wait for a startup line or stop the daemon.
+    /// Checks the harness's default path, not a `DD_PM_LOG_FILE` set by the test.
+    #[cfg(not(windows))]
+    #[track_caller]
+    pub fn assert_no_daemon_log_file(&self) {
+        let log_file = self.daemon().isolated_log_file();
+        assert!(
+            !log_file.exists(),
+            "the daemon should not have created {}, daemon output:\n{}",
+            log_file.display(),
+            self.daemon().captured_logs().join("\n")
+        );
+    }
+
+    #[track_caller]
     pub fn assert_config_skip_logged(&self, name: &str) {
         let prefix = format!("[{name}] skipping config");
         self.assert_daemon_log_line_contains(&[&prefix]);
     }
 
+    #[track_caller]
     pub fn assert_condition_path_not_met_logged(&self, name: &str, path: &str) {
         let prefix = format!("[{name}] condition_path_exists not met");
         self.assert_daemon_log_line_contains(&[&prefix, path]);
     }
 
     /// `path` is matched against the rendered condition summary, which lists `path:key`.
+    #[track_caller]
     pub fn assert_config_gate_not_met_logged(&self, name: &str, path: &str) {
         let prefix = format!("[{name}] condition_config_any not met");
         self.assert_daemon_log_line_contains(&[&prefix, path]);
