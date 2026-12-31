@@ -6,6 +6,8 @@
 package runner
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"strings"
@@ -41,14 +43,20 @@ func NewCIProfile() (Profile, error) {
 	secretStore := parameters.NewAWSStore(ciSecretPrefix)
 
 	// Set Pulumi password: only a shared state backend (PULUMI_BACKEND_URL) decrypts state
-	// from a previous job, so a job-local state can use an ephemeral passphrase.
-	passVal := "ephemeral-local-state"
+	// from a previous job, so a job-local state gets a random per-job passphrase.
+	var passVal string
 	var err error
 	if os.Getenv("PULUMI_BACKEND_URL") != "" {
 		passVal, err = secretStore.Get(parameters.PulumiPassword)
 		if err != nil {
 			return nil, fmt.Errorf("unable to get pulumi state password, err: %w", err)
 		}
+	} else {
+		buf := make([]byte, 32)
+		if _, err = rand.Read(buf); err != nil {
+			return nil, fmt.Errorf("generating the pulumi state password, err: %w", err)
+		}
+		passVal = hex.EncodeToString(buf)
 	}
 	// TODO move to job script
 	os.Setenv("PULUMI_CONFIG_PASSPHRASE", passVal)

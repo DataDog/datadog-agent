@@ -38,7 +38,6 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	sshutils "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/ssh"
-	fakeintakeversion "github.com/DataDog/datadog-agent/test/fakeintake/version"
 )
 
 // localVMFakeIntakeContainer names the fakeintake Docker container started on a LOCAL_VM host, so
@@ -188,8 +187,9 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteCon
 // so a leftover from a previous, aborted run can be removed before starting a fresh one.
 const localFakeintakeContainer = "e2e-fakeintake-local"
 
-// localFakeintakeImage is the fakeintake image started on the host running the test.
-var localFakeintakeImage = "public.ecr.aws/datadog/fakeintake:" + fakeintakeversion.Tag
+// fakeintakeImage is the image of the fakeintake containers started by this provisioner,
+// resolved like every other fakeintake (E2E_FAKEINTAKE_IMAGE_OVERRIDE applies).
+var fakeintakeImage = fakeintake.ImageURL("public.ecr.aws/datadog/fakeintake")
 
 // newLocalDockerClient returns a client for the Docker daemon of the host running the test,
 // resolved like the docker CLI resolves it (DOCKER_HOST > current context > default socket).
@@ -222,7 +222,7 @@ func startLocalFakeintakeContainer(t *testing.T, docker dockerclient.APIClient, 
 	createOpts := dockerclient.ContainerCreateOptions{
 		Name: localFakeintakeContainer,
 		Config: &container.Config{
-			Image:        localFakeintakeImage,
+			Image:        fakeintakeImage,
 			Cmd:          cmd,
 			ExposedPorts: network.PortSet{fiPort: {}},
 		},
@@ -234,7 +234,7 @@ func startLocalFakeintakeContainer(t *testing.T, docker dockerclient.APIClient, 
 	created, err := docker.ContainerCreate(ctx, createOpts)
 	if cerrdefs.IsNotFound(err) {
 		// like `docker run`: pull the image when the daemon does not have it, then create again
-		require.NoError(t, pullImage(ctx, docker, localFakeintakeImage), "pulling the fakeintake image %s", localFakeintakeImage)
+		require.NoError(t, pullImage(ctx, docker, fakeintakeImage), "pulling the fakeintake image %s", fakeintakeImage)
 		created, err = docker.ContainerCreate(ctx, createOpts)
 	}
 	require.NoError(t, err, "creating the fakeintake container")
@@ -350,7 +350,7 @@ func startLocalVMFakeIntake(t *testing.T, user, addr string, sshPort int, remote
 	// Best-effort: a container from a previous, aborted run may still be around.
 	_ = sshCommand("docker rm -f " + localVMFakeIntakeContainer).Run()
 
-	runArgs := "docker run -d --name " + localVMFakeIntakeContainer + " -p 0:80 public.ecr.aws/datadog/fakeintake:" + fakeintakeversion.Tag
+	runArgs := "docker run -d --name " + localVMFakeIntakeContainer + " -p 0:80 " + fakeintakeImage
 	if remoteConfig {
 		runArgs += " --remoteconfig --rc-key-data=" + fakeintake.DefaultRCSigningKeySeed
 	}
