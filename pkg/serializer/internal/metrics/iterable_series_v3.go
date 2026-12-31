@@ -12,6 +12,7 @@ import (
 	"math"
 	"math/bits"
 	"slices"
+	"strings"
 
 	"github.com/twmb/murmur3"
 
@@ -957,12 +958,13 @@ func deltaEncode[T int32 | int64](v []T) {
 	}
 }
 
-type internable interface {
+type internable[T any] interface {
 	comparable
 	appendTo(txn *stream.ColumnTransaction, dataColumnID int)
+	clone() T
 }
 
-type interner[T internable] struct {
+type interner[T internable[T]] struct {
 	txn          *stream.ColumnTransaction
 	dataColumnID int
 
@@ -970,7 +972,7 @@ type interner[T internable] struct {
 	index  map[T]int64
 }
 
-func newInterner[T internable](txn *stream.ColumnTransaction, dataColumnID int) interner[T] {
+func newInterner[T internable[T]](txn *stream.ColumnTransaction, dataColumnID int) interner[T] {
 	return interner[T]{
 		txn:          txn,
 		dataColumnID: dataColumnID,
@@ -988,7 +990,7 @@ func (i *interner[T]) intern(v T) int64 {
 		return id
 	}
 	i.lastID++
-	i.index[v] = i.lastID
+	i.index[v.clone()] = i.lastID
 	v.appendTo(i.txn, i.dataColumnID)
 	return i.lastID
 }
@@ -998,6 +1000,10 @@ type istr string
 func (v istr) appendTo(txn *stream.ColumnTransaction, dataColumnID int) {
 	txn.Int64(dataColumnID, int64(len(v)))
 	txn.Write(dataColumnID, []byte(v))
+}
+
+func (v istr) clone() istr {
+	return istr(strings.Clone(string(v)))
 }
 
 type originInfo struct {
@@ -1010,6 +1016,10 @@ func (info originInfo) appendTo(txn *stream.ColumnTransaction, dataColumnID int)
 	txn.Int64(dataColumnID, int64(info.product))
 	txn.Int64(dataColumnID, int64(info.category))
 	txn.Int64(dataColumnID, int64(info.service))
+}
+
+func (info originInfo) clone() originInfo {
+	return info
 }
 
 type dictionaryBuilder struct {
