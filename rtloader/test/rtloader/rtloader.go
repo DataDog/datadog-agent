@@ -60,7 +60,7 @@ func tearDown() {
 	os.Remove(tmpfile.Name())
 }
 
-func getPyInfo() (string, string) {
+func getPyInfo() (string, string, int) {
 	runtime.LockOSThread()
 	state := C.ensure_gil(rtloader)
 
@@ -70,7 +70,7 @@ func getPyInfo() (string, string) {
 	C.release_gil(rtloader, state)
 	runtime.UnlockOSThread()
 
-	return C.GoString(info.version), C.GoString(info.path)
+	return C.GoString(info.version), C.GoString(info.path), int(info.fips_mode)
 }
 
 func runString(code string) (string, error) {

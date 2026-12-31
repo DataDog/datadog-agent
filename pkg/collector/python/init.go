@@ -475,6 +475,7 @@ func Initialize(paths ...string) error {
 	pyInfo := C.get_py_info(rtloader)
 	glock.unlock()
 
+	pythonFIPSMode := -1
 	// store the Python version after killing \n chars within the string
 	if pyInfo != nil {
 		PythonVersion = strings.ReplaceAll(C.GoString(pyInfo.version), "\n", "")
@@ -482,9 +483,22 @@ func Initialize(paths ...string) error {
 		cache.Cache.Set(pythonInfoCacheKey, PythonVersion, cache.NoExpiration)
 
 		PythonPath = C.GoString(pyInfo.path)
+		pythonFIPSMode = int(pyInfo.fips_mode)
 		C.free_py_info(rtloader, pyInfo)
 	} else {
 		log.Errorf("Could not query python information: %s", C.GoString(C.get_error(rtloader)))
+	}
+
+	// The agent's own crypto is FIPS-enabled but Python's OpenSSL is not: Python-based
+	// checks would then run with non-FIPS-compliant cryptography.
+	goFIPSEnabled, _ := fips.Enabled()
+	if goFIPSEnabled {
+		switch pythonFIPSMode {
+		case 0:
+			log.Warnf("FIPS mode is enabled in the agent but Python's OpenSSL is not FIPS-enabled: Python-based checks will run with non-FIPS-compliant cryptography")
+		case -1:
+			log.Warnf("FIPS mode is enabled in the agent but Python's OpenSSL FIPS mode could not be determined")
+		}
 	}
 
 	sendTelemetry()

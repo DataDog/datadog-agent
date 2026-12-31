@@ -70,6 +70,7 @@ typedef struct event_s {
 typedef struct py_info_s {
     const char *version; // returned by Py_GetInfo(); is static string owned by python
     char *path; // allocated within getPyInfo()
+    int fips_mode; // OpenSSL FIPS mode of the interpreter's _hashlib: -1 unknown, 0 not enabled, 1 enabled
 } py_info_t;
 
 typedef enum {
