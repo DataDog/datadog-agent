@@ -179,6 +179,9 @@ func (w *noAggregationStreamWorker) run() {
 					case trigger := <-w.stopChan:
 						stopped = true
 						stopBlockChan = trigger.blockChan
+						// select doesn't order stopChan against samplesChan, so
+						// serialize whatever's already queued before the final flush.
+						w.drainQueuedSamples(seriesSink)
 						break mainloop // end `Serialize` call and trigger a flush to the forwarder
 
 					case <-ticker.C:
@@ -192,68 +195,8 @@ func (w *noAggregationStreamWorker) run() {
 
 					// receiving samples
 					case samples := <-w.samplesChan:
-						log.Tracef("Streaming %d metrics from the no-aggregation pipeline", len(samples))
-						countProcessed := 0
-						countUnsupportedType := 0
-
-						for _, sample := range samples {
-							mtype, supported := metricSampleAPIType(sample)
-
-							if !supported {
-								if !w.logThrottling.ShouldThrottle() {
-									log.Warnf("Discarding unsupported metric sample in the no-aggregation pipeline for sample '%s', sample type '%s'", sample.Name, sample.Mtype.String())
-								}
-								countUnsupportedType++
-								continue
-							}
-
-							// enrich metric sample tags
-							sample.GetTags(w.taggerBuffer, w.metricBuffer, w.tagger)
-							w.metricBuffer.AppendHashlessAccumulator(w.taggerBuffer)
-							tags := tagset.CompositeTagsFromSlice(w.metricBuffer.Copy())
-							if w.observerHandle != nil {
-								// The observer derives the key from these resolved tags.
-								w.observerHandle.ObserveMetric(resolvedMetricView{
-									sample: &sample,
-									host:   sample.Host,
-									tags:   tags,
-								}, 0)
-							}
-
-							// if the value is a rate, we have to account for the 10s interval
-							if mtype == metrics.APIRateType {
-								sample.Value /= bucketSize
-							}
-
-							// turns this metric sample into a serie
-							var serie metrics.Serie
-							serie.Name = sample.Name
-							serie.Points = []metrics.Point{{Ts: sample.Timestamp, Value: sample.Value}}
-							serie.Tags = tags
-							serie.Host = sample.Host
-							serie.MType = mtype
-							serie.Interval = bucketSize
-							serie.Source = sample.Source
-							if w.lookback != nil {
-								w.lookback.AppendDogStatsDNoAggSerie(&serie)
-							}
-							seriesSink.Append(&serie)
-
-							w.taggerBuffer.Reset()
-							w.metricBuffer.Reset()
-							countProcessed++
-						}
-
+						serializedSamples += w.processBatch(seriesSink, samples)
 						lastStream = time.Now()
-
-						serializedSamples += countProcessed
-
-						tlmNoAggSamplesProcessedOk.Add(float64(countProcessed))
-						expvarNoAggSamplesProcessedOk.Add(int64(countProcessed))
-						tlmNoAggSamplesProcessedUnsupportedType.Add(float64(countUnsupportedType))
-						expvarNoAggSamplesProcessedUnsupportedType.Add(int64(countUnsupportedType))
-
-						w.metricSamplePool.PutBatch(samples) // return the sample batch back to the pool for reuse
 
 						if serializedSamples > w.maxMetricsPerPayload {
 							tlmNoAggFlush.Add(1)
@@ -277,6 +220,85 @@ func (w *noAggregationStreamWorker) run() {
 	if stopBlockChan != nil {
 		close(stopBlockChan)
 	}
+}
+
+// drainQueuedSamples processes the batches already queued on samplesChan when
+// called. It is bounded by the queue length at call time, and never blocks:
+// other workers share samplesChan and may take some of these batches first.
+func (w *noAggregationStreamWorker) drainQueuedSamples(seriesSink metrics.SerieSink) {
+	for n := len(w.samplesChan); n > 0; n-- {
+		select {
+		case samples := <-w.samplesChan:
+			w.processBatch(seriesSink, samples)
+		default:
+			return
+		}
+	}
+}
+
+// processBatch converts the samples into series appended to seriesSink, then
+// returns the batch to the pool. It returns the number of series appended.
+func (w *noAggregationStreamWorker) processBatch(seriesSink metrics.SerieSink, samples metrics.MetricSampleBatch) int {
+	log.Tracef("Streaming %d metrics from the no-aggregation pipeline", len(samples))
+	countProcessed := 0
+	countUnsupportedType := 0
+
+	for _, sample := range samples {
+		mtype, supported := metricSampleAPIType(sample)
+
+		if !supported {
+			if !w.logThrottling.ShouldThrottle() {
+				log.Warnf("Discarding unsupported metric sample in the no-aggregation pipeline for sample '%s', sample type '%s'", sample.Name, sample.Mtype.String())
+			}
+			countUnsupportedType++
+			continue
+		}
+
+		// enrich metric sample tags
+		sample.GetTags(w.taggerBuffer, w.metricBuffer, w.tagger)
+		w.metricBuffer.AppendHashlessAccumulator(w.taggerBuffer)
+		tags := tagset.CompositeTagsFromSlice(w.metricBuffer.Copy())
+		if w.observerHandle != nil {
+			// The observer derives the key from these resolved tags.
+			w.observerHandle.ObserveMetric(resolvedMetricView{
+				sample: &sample,
+				host:   sample.Host,
+				tags:   tags,
+			}, 0)
+		}
+
+		// if the value is a rate, we have to account for the 10s interval
+		if mtype == metrics.APIRateType {
+			sample.Value /= bucketSize
+		}
+
+		// turns this metric sample into a serie
+		var serie metrics.Serie
+		serie.Name = sample.Name
+		serie.Points = []metrics.Point{{Ts: sample.Timestamp, Value: sample.Value}}
+		serie.Tags = tags
+		serie.Host = sample.Host
+		serie.MType = mtype
+		serie.Interval = bucketSize
+		serie.Source = sample.Source
+		if w.lookback != nil {
+			w.lookback.AppendDogStatsDNoAggSerie(&serie)
+		}
+		seriesSink.Append(&serie)
+
+		w.taggerBuffer.Reset()
+		w.metricBuffer.Reset()
+		countProcessed++
+	}
+
+	tlmNoAggSamplesProcessedOk.Add(float64(countProcessed))
+	expvarNoAggSamplesProcessedOk.Add(int64(countProcessed))
+	tlmNoAggSamplesProcessedUnsupportedType.Add(float64(countUnsupportedType))
+	expvarNoAggSamplesProcessedUnsupportedType.Add(int64(countUnsupportedType))
+
+	w.metricSamplePool.PutBatch(samples) // return the sample batch back to the pool for reuse
+
+	return countProcessed
 }
 
 // metricSampleAPIType returns the APIMetricType of the given sample, the second
