@@ -24,6 +24,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/DataDog/datadog-agent/comp/logs-library/processor/ottl/internal/ottlfuncs"
+	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 )
 
 func compileOTTLMaskStatement(pattern string) (*OTTLStatement, error) {
@@ -153,8 +154,8 @@ func checkedMaskFactory(factory upstreamottl.Factory[*OTTLContext], target *mask
 	})
 }
 
-// ApplyMask executes one statement and reports actual content changes. The
-// caller must drop the message on error, as with the original OTTL masking rule.
+// ApplyMask executes one statement and reports actual content changes. It
+// returns evaluation errors to the processor for the rule's error policy.
 func (c *OTTLContext) ApplyMask(ctx context.Context, statement *OTTLStatement) (bool, error) {
 	before := c.revision
 	_, _, err := statement.Execute(ctx, c)
@@ -162,11 +163,15 @@ func (c *OTTLContext) ApplyMask(ctx context.Context, statement *OTTLStatement) (
 	// values in the original bytes once the record parsed as JSON, whether or not
 	// it ran. Reads use the last duplicate, so on {"password":"hunter2","password":null}
 	// a guard such as where IsString(attributes["password"]) sees null, skips the
-	// statement, and the unmasked first copy would be forwarded. A statement that
-	// fails changes nothing (the caller drops the message). A body-only statement
-	// never edits the tree, so it does not normalize, and a where clause that read
-	// only the body on a record nothing parsed leaves the bytes alone.
-	if err == nil && statement.jsonTarget && c.parsed && c.parseErr == nil && !c.jsonDirty && !c.canonical {
+	// statement, and the unmasked first copy would be forwarded. When a mask
+	// errors and processing continues, preserve this protection for any JSON
+	// object already parsed. A body-only rule can use the original bytes when
+	// no rule has parsed them as JSON.
+	normalizeJSON := statement.jsonTarget
+	if err != nil {
+		normalizeJSON = statement.continueOnError
+	}
+	if normalizeJSON && c.parsed && c.parseErr == nil && !c.jsonDirty && !c.canonical {
 		if !c.duplicatesChecked {
 			c.duplicates = c.hasDuplicateNames(c.root)
 			c.duplicatesChecked = true
@@ -220,7 +225,7 @@ func (c *OTTLContext) setJSONValue(ctx context.Context, keys []ottlJSONKey, valu
 		return err
 	}
 	if parent == nil || parent.Type() == fastjson.TypeNull {
-		return errors.New("OTTL masking target has a missing parent")
+		return config.ErrOTTLMaskMissingParent
 	}
 	key, err := keys[len(keys)-1].resolve(ctx, c)
 	if err != nil {

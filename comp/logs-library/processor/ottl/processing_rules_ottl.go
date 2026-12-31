@@ -32,11 +32,12 @@ import (
 type OTTLCondition = upstreamottl.Condition[*OTTLContext]
 
 // OTTLStatement is an upstream OTTL masking statement for the Agent log context.
-// jsonTarget records at compile time that the statement writes a JSON field
-// rather than the whole body.
+// jsonTarget indicates a write to a JSON field. continueOnError preserves
+// duplicate-key normalization if the processor continues after an error.
 type OTTLStatement struct {
 	*upstreamottl.Statement[*OTTLContext]
-	jsonTarget bool
+	jsonTarget      bool
+	continueOnError bool
 }
 
 // ottlPath is the Agent's GetSetter for body and attributes paths. It keeps the

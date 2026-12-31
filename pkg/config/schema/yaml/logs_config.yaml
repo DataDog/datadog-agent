@@ -57,7 +57,10 @@ properties:
       Global processing rules that are applied to all logs. The available rules are
       "exclude_at_match", "include_at_match", "mask_sequences", "exclude_truncated" and "remap_source".
       "exclude_at_match", "include_at_match" and "mask_sequences" accept an OTTL expression in "ottl"
-      instead of a regular expression in "pattern", to process fields in a JSON log message. More information in Datadog documentation:
+      instead of a regular expression in "pattern", to process fields in a JSON log message.
+      An OTTL "mask_sequences" rule can set "on_error" to "drop" (the default) or "continue".
+      If masking fails, "continue" runs subsequent rules and may forward unmasked data.
+      More information in Datadog documentation:
       https://docs.datadoghq.com/agent/logs/advanced_log_collection/#global-processing-rules
     example: |2-
 
@@ -86,6 +89,13 @@ properties:
         pattern:
           type: string
           description: Regex pattern to match against log content.
+        on_error:
+          type: string
+          description: How an OTTL mask_sequences rule handles evaluation errors. An empty value defaults to drop.
+          enum:
+          - ''
+          - drop
+          - continue
   auto_multi_line_detection:
     node_type: setting
     type: boolean

@@ -466,7 +466,11 @@ func applyProcessingRules(msg *message.Message, processingRules []*config.Proces
 						msg.RecordProcessingRule(rule.Type, rule.Name)
 					case config.MaskSequences:
 						if err != nil {
-							// Masking is fail-closed: never forward a message that failed to mask.
+							if rule.OnError == config.OTTLMaskOnErrorContinue {
+								recordOTTLFailure(msg, rule, err, ottlOutcomeContinued)
+								continue
+							}
+							// Masking is fail-closed by default.
 							recordOTTLFailure(msg, rule, err, ottlOutcomeDropped)
 							return false, nil
 						}
