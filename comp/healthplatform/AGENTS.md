@@ -35,6 +35,32 @@ Polling starts with the component lifecycle; shutdown cancels and waits for an i
 
 The GPU check preserves remote issues when resolving its local issues. With the registry disabled, system-probe's internal GPU sub-states are not reported; Core still reports failures it can observe directly.
 
+### Classifying an existing reporting path
+
+Run `dda inv healthplatform.classify --issue=<IssueType> --format=json`, or select
+a producer with `--path=<repo-relative-path>`. The command returns versioned,
+AST-backed evidence for identity/scope, detection, payload construction, reporting,
+resolution, config gates, and build constraints. See the
+[classification guide](../../doc/impl/subsystem/health/classify-reporting-path.md)
+and the [investigation skill](../../.agents/skills/detect-agent-health-issue/SKILL.md)
+when starting from an engineer's description.
+
+Classify mechanism, trigger, and transport separately. `Issue.Source` is a
+component label. A timer does not imply Path A: the admission probe reports
+directly on its own timer, and its registered module supplies only a template.
+Likewise, collector execution can call an injected reporter directly. Trace
+`SetIssueReporter`/`NewCheckWrapper`, Python/CGO callbacks, or remote gRPC forwarding
+as wiring; adapters alone do not establish the producer's detection predicate.
+
+For Path A, verify a non-nil built-in callback or a direct `runner.Run` caller.
+A built-in check is registered when its package's `Module()` provides it to the
+`healthplatform_issue` Fx value group and `bundle.go` lists that `Module()`; a
+constructor may also return an empty `Provides` to opt out. One check may report several identities, and
+direct reporters may share a package without `module.go`. Preserve competing
+candidates and unresolved dispatch; source discovery does not establish which
+build variants or config gates are active in a deployed Agent. Keep this tooling
+under `tasks/` and documentation; it must add no Agent runtime footprint.
+
 Sub-package roles:
 
 | Sub-package | Role |

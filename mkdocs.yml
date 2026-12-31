@@ -92,6 +92,8 @@ nav:
         - OTTL log processing experiment: impl/subsystem/telemetry/log/ottl-experiment.md
     - Private actions:
       - Generate Kubernetes private actions: impl/subsystem/action/kubernetes-generator.md
+    - Health platform:
+      - Classify a health issue's reporting path: impl/subsystem/health/classify-reporting-path.md
   - Platforms and interoperability:
     - Go modules:
       - Add nested modules: impl/platform/go-module/add.md
