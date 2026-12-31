@@ -93,8 +93,8 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 	webhookController := webhook.NewController(
 		ctx.Client,
 		ctx.SecretInformers.Core().V1().Secrets(),
-		ctx.ValidatingInformers.Admissionregistration(),
-		ctx.MutatingInformers.Admissionregistration(),
+		ctx.ValidatingInformers.Admissionregistration().V1().ValidatingWebhookConfigurations(),
+		ctx.MutatingInformers.Admissionregistration().V1().MutatingWebhookConfigurations(),
 		isLeaderFunc,
 		notifChanWebhook,
 		webhookConfig,

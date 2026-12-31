@@ -10,16 +10,12 @@ package webhook
 import (
 	"encoding/json"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/fx"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/client-go/informers"
-	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/DataDog/datadog-agent/cmd/cluster-agent/admission"
-	"github.com/DataDog/datadog-agent/comp/core"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
@@ -43,37 +39,6 @@ func newFilterStoreFromConfig(t testing.TB, cfg config.Component) workloadfilter
 		noopTelemetry.Module(),
 		workloadfilterfxmock.MockModule(),
 	))
-}
-
-func TestNewController(t *testing.T) {
-	client := fake.NewSimpleClientset()
-	wmeta := fxutil.Test[workloadmeta.Component](t, core.MockBundle(), workloadmetafxmock.MockModule(workloadmeta.NewParams()))
-	datadogConfig := config.NewMock(t)
-	factory := informers.NewSharedInformerFactory(client, time.Duration(0))
-
-	// V1
-	controller := NewController(
-		client,
-		factory.Core().V1().Secrets(),
-		factory.Admissionregistration(),
-		factory.Admissionregistration(),
-		func() bool { return true },
-		make(<-chan struct{}),
-		getV1Cfg(t),
-		wmeta,
-		nil,
-		nil,
-		datadogConfig,
-		nil,
-		nil,
-		newFilterStoreFromConfig(t, datadogConfig),
-		nil,
-		nil,
-		nil,
-		nil,
-	)
-
-	assert.IsType(t, &ControllerV1{}, controller)
 }
 
 func TestAutoInstrumentation(t *testing.T) {

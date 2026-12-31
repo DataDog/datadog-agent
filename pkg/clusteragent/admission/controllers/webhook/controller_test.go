@@ -43,20 +43,20 @@ const (
 	tick    = 50 * time.Millisecond
 )
 
-func getV1Cfg(t *testing.T) Config { return NewConfig(false, false, configComp.NewMock(t)) }
+func getCfg(t *testing.T) Config { return NewConfig(false, false, configComp.NewMock(t)) }
 
-func TestSecretNotFoundV1(t *testing.T) {
+func TestSecretNotFound(t *testing.T) {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		t.Skip("Skipping on macOS and Windows as Datadog Cluster Agent is not supported on those platforms.")
 	}
-	f := newFixtureV1(t)
-	v1Cfg := getV1Cfg(t)
+	f := newFixture(t)
+	cfg := getCfg(t)
 
 	stopCh := make(chan struct{})
 	defer close(stopCh)
 	c := f.run(stopCh)
 
-	_, err := c.mutatingWebhooksLister.Get(v1Cfg.getWebhookName())
+	_, err := c.mutatingWebhooksLister.Get(cfg.getWebhookName())
 	if !errors.IsNotFound(err) {
 		t.Fatal("Webhook shouldn't be created")
 	}
@@ -67,19 +67,19 @@ func TestSecretNotFoundV1(t *testing.T) {
 	}, waitFor, tick, "Work queue isn't empty")
 }
 
-func TestCreateWebhookV1(t *testing.T) {
+func TestCreateWebhook(t *testing.T) {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		t.Skip("Skipping on macOS and Windows as Datadog Cluster Agent is not supported on those platforms.")
 	}
-	f := newFixtureV1(t)
-	v1Cfg := getV1Cfg(t)
+	f := newFixture(t)
+	cfg := getCfg(t)
 
 	data, err := certificate.GenerateSecretData(time.Now(), time.Now().Add(365*24*time.Hour), []string{"my.svc.dns"})
 	if err != nil {
 		t.Fatalf("Failed to create the Secret: %v", err)
 	}
 
-	secret := buildSecret(data, v1Cfg)
+	secret := buildSecret(data, cfg)
 	f.populateSecretsCache(secret)
 
 	stopCh := make(chan struct{})
@@ -88,40 +88,40 @@ func TestCreateWebhookV1(t *testing.T) {
 
 	var validatingWebhookConfiguration *admiv1.ValidatingWebhookConfiguration
 	require.Eventually(t, func() bool {
-		validatingWebhookConfiguration, err = c.validatingWebhooksLister.Get(v1Cfg.getWebhookName())
+		validatingWebhookConfiguration, err = c.validatingWebhooksLister.Get(cfg.getWebhookName())
 		return err == nil
 	}, waitFor, tick)
 
 	var mutatingWebhookConfiguration *admiv1.MutatingWebhookConfiguration
 	require.Eventually(t, func() bool {
-		mutatingWebhookConfiguration, err = c.mutatingWebhooksLister.Get(v1Cfg.getWebhookName())
+		mutatingWebhookConfiguration, err = c.mutatingWebhooksLister.Get(cfg.getWebhookName())
 		return err == nil
 	}, waitFor, tick)
 
-	validateV1(t, validatingWebhookConfiguration, mutatingWebhookConfiguration, secret)
+	validate(t, validatingWebhookConfiguration, mutatingWebhookConfiguration, secret)
 
 	assert.Eventually(t, func() bool {
 		return c.queue.Len() == 0
 	}, waitFor, tick, "Work queue isn't empty")
 }
 
-func TestUpdateOutdatedWebhookV1(t *testing.T) {
+func TestUpdateOutdatedWebhook(t *testing.T) {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		t.Skip("Skipping on macOS and Windows as Datadog Cluster Agent is not supported on those platforms.")
 	}
-	f := newFixtureV1(t)
-	v1Cfg := getV1Cfg(t)
+	f := newFixture(t)
+	cfg := getCfg(t)
 
 	data, err := certificate.GenerateSecretData(time.Now(), time.Now().Add(365*24*time.Hour), []string{"my.svc.dns"})
 	if err != nil {
 		t.Fatalf("Failed to create the Secret: %v", err)
 	}
 
-	secret := buildSecret(data, v1Cfg)
+	secret := buildSecret(data, cfg)
 	f.populateSecretsCache(secret)
 
 	oldValidatingWebhookConfiguration := &admiv1.ValidatingWebhookConfiguration{
-		Name: v1Cfg.getWebhookName(),
+		Name: cfg.getWebhookName(),
 		Webhooks: []admiv1.ValidatingWebhook{
 			{
 				Name: "webhook-foo",
@@ -134,7 +134,7 @@ func TestUpdateOutdatedWebhookV1(t *testing.T) {
 	f.populateValidatingWebhooksCache(oldValidatingWebhookConfiguration)
 
 	oldMutatingWebhookConfiguration := &admiv1.MutatingWebhookConfiguration{
-		Name: v1Cfg.getWebhookName(),
+		Name: cfg.getWebhookName(),
 		Webhooks: []admiv1.MutatingWebhook{
 			{
 				Name: "webhook-foo",
@@ -152,26 +152,26 @@ func TestUpdateOutdatedWebhookV1(t *testing.T) {
 
 	var newValidatingWebhookConfiguration *admiv1.ValidatingWebhookConfiguration
 	require.Eventually(t, func() bool {
-		newValidatingWebhookConfiguration, err = c.validatingWebhooksLister.Get(v1Cfg.getWebhookName())
+		newValidatingWebhookConfiguration, err = c.validatingWebhooksLister.Get(cfg.getWebhookName())
 		return err == nil && !reflect.DeepEqual(oldValidatingWebhookConfiguration, newValidatingWebhookConfiguration)
 	}, waitFor, tick)
 
 	var newMutatingWebhookConfiguration *admiv1.MutatingWebhookConfiguration
 	require.Eventually(t, func() bool {
-		newMutatingWebhookConfiguration, err = c.mutatingWebhooksLister.Get(v1Cfg.getWebhookName())
+		newMutatingWebhookConfiguration, err = c.mutatingWebhooksLister.Get(cfg.getWebhookName())
 		return err == nil && !reflect.DeepEqual(oldMutatingWebhookConfiguration, newMutatingWebhookConfiguration)
 	}, waitFor, tick)
 
-	validateV1(t, newValidatingWebhookConfiguration, newMutatingWebhookConfiguration, secret)
+	validate(t, newValidatingWebhookConfiguration, newMutatingWebhookConfiguration, secret)
 
 	assert.Eventually(t, func() bool {
 		return c.queue.Len() == 0
 	}, waitFor, tick, "Work queue isn't empty")
 }
 
-func TestAdmissionControllerFailureModeV1(t *testing.T) {
+func TestAdmissionControllerFailureMode(t *testing.T) {
 	mockConfig := configmock.New(t)
-	f := newFixtureV1(t)
+	f := newFixture(t)
 	c, _ := f.createController()
 
 	for _, value := range []string{"Ignore", "ignore", "BadVal", ""} {
@@ -195,9 +195,9 @@ func TestAdmissionControllerFailureModeV1(t *testing.T) {
 	}
 }
 
-func TestAdmissionControllerReinvocationPolicyV1(t *testing.T) {
+func TestAdmissionControllerReinvocationPolicy(t *testing.T) {
 	mockConfig := configmock.New(t)
-	f := newFixtureV1(t)
+	f := newFixture(t)
 	c, _ := f.createController()
 
 	for _, value := range []string{"IfNeeded", "ifneeded", "Never", "never", "wrong", ""} {
@@ -209,7 +209,7 @@ func TestAdmissionControllerReinvocationPolicyV1(t *testing.T) {
 	}
 }
 
-func TestGenerateTemplatesV1(t *testing.T) {
+func TestGenerateTemplates(t *testing.T) {
 	mockConfig := configmock.New(t)
 	defaultReinvocationPolicy := admiv1.IfNeededReinvocationPolicy
 	failurePolicy := admiv1.Ignore
@@ -1155,7 +1155,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 			mockConfig.SetInTest("admission_controller.probe.enabled", false)
 			tt.setupConfig(mockConfig)
 
-			c := &ControllerV1{}
+			c := &Controller{}
 			c.config = tt.configFunc(mockConfig)
 			filterStore := newFilterStoreFromConfig(t, mockConfig)
 			c.webhooks = c.generateWebhooks(mockConfig, wmeta, nil, nil, nil, nil, filterStore, nil, nil, nil, nil)
@@ -1166,7 +1166,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 	}
 }
 
-func TestGetValidatingWebhookSkeletonV1(t *testing.T) {
+func TestGetValidatingWebhookSkeleton(t *testing.T) {
 	mockConfig := configmock.New(t)
 	failurePolicy := admiv1.Ignore
 	matchPolicy := admiv1.Exact
@@ -1258,7 +1258,7 @@ func TestGetValidatingWebhookSkeletonV1(t *testing.T) {
 				defer mockConfig.UnsetForSource("admission_controller.timeout_seconds", model.SourceUnknown)
 			}
 
-			c := &ControllerV1{}
+			c := &Controller{}
 			c.config = NewConfig(tt.namespaceSelector, false, mockConfig)
 
 			nsSelector, objSelector := common.DefaultLabelSelectors(tt.namespaceSelector, common.LabelSelectorsConfig{})
@@ -1268,7 +1268,7 @@ func TestGetValidatingWebhookSkeletonV1(t *testing.T) {
 	}
 }
 
-func TestGetMutatingWebhookSkeletonV1(t *testing.T) {
+func TestGetMutatingWebhookSkeleton(t *testing.T) {
 	mockConfig := configmock.New(t)
 	defaultReinvocationPolicy := admiv1.IfNeededReinvocationPolicy
 	failurePolicy := admiv1.Ignore
@@ -1362,7 +1362,7 @@ func TestGetMutatingWebhookSkeletonV1(t *testing.T) {
 				defer mockConfig.SetDefault("admission_controller.timeout_seconds", defaultTimeout)
 			}
 
-			c := &ControllerV1{}
+			c := &Controller{}
 			c.config = NewConfig(tt.namespaceSelector, false, mockConfig)
 
 			nsSelector, objSelector := common.DefaultLabelSelectors(tt.namespaceSelector, common.LabelSelectorsConfig{})
@@ -1372,29 +1372,30 @@ func TestGetMutatingWebhookSkeletonV1(t *testing.T) {
 	}
 }
 
-type fixtureV1 struct {
-	fixture
+type fixture struct {
+	t      *testing.T
+	client *fake.Clientset
 }
 
-func newFixtureV1(t *testing.T) *fixtureV1 {
-	f := &fixtureV1{}
-	f.t = t
-	f.client = fake.NewSimpleClientset()
-	return f
+func newFixture(t *testing.T) *fixture {
+	return &fixture{
+		t:      t,
+		client: fake.NewSimpleClientset(),
+	}
 }
 
-func (f *fixtureV1) createController() (*ControllerV1, informers.SharedInformerFactory) {
+func (f *fixture) createController() (*Controller, informers.SharedInformerFactory) {
 	factory := informers.NewSharedInformerFactory(f.client, time.Duration(0))
 	wmeta := fxutil.Test[workloadmeta.Component](f.t, core.MockBundle(), workloadmetafxmock.MockModule(workloadmeta.NewParams()))
 	datadogConfig := fxutil.Test[configComp.Component](f.t, core.MockBundle())
-	return NewControllerV1(
+	return NewController(
 		f.client,
 		factory.Core().V1().Secrets(),
 		factory.Admissionregistration().V1().ValidatingWebhookConfigurations(),
 		factory.Admissionregistration().V1().MutatingWebhookConfigurations(),
 		func() bool { return true },
 		make(<-chan struct{}),
-		getV1Cfg(f.t),
+		getCfg(f.t),
 		wmeta,
 		nil,
 		nil,
@@ -1409,7 +1410,7 @@ func (f *fixtureV1) createController() (*ControllerV1, informers.SharedInformerF
 	), factory
 }
 
-func (f *fixtureV1) run(stopCh chan struct{}) *ControllerV1 {
+func (f *fixture) run(stopCh chan struct{}) *Controller {
 	c, factory := f.createController()
 
 	factory.Start(stopCh)
@@ -1418,19 +1419,33 @@ func (f *fixtureV1) run(stopCh chan struct{}) *ControllerV1 {
 	return c
 }
 
-func (f *fixtureV1) populateValidatingWebhooksCache(webhooks ...*admiv1.ValidatingWebhookConfiguration) {
+func (f *fixture) populateSecretsCache(secrets ...*corev1.Secret) {
+	for _, s := range secrets {
+		_, _ = f.client.CoreV1().Secrets(s.Namespace).Create(context.TODO(), s, metav1.CreateOptions{})
+	}
+}
+
+func (f *fixture) populateValidatingWebhooksCache(webhooks ...*admiv1.ValidatingWebhookConfiguration) {
 	for _, w := range webhooks {
 		_, _ = f.client.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(context.TODO(), w, metav1.CreateOptions{})
 	}
 }
 
-func (f *fixtureV1) populateMutatingWebhooksCache(webhooks ...*admiv1.MutatingWebhookConfiguration) {
+func (f *fixture) populateMutatingWebhooksCache(webhooks ...*admiv1.MutatingWebhookConfiguration) {
 	for _, w := range webhooks {
 		_, _ = f.client.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(context.TODO(), w, metav1.CreateOptions{})
 	}
 }
 
-func validateV1(t *testing.T, validatingWebhooks *admiv1.ValidatingWebhookConfiguration, mutatingWebhooks *admiv1.MutatingWebhookConfiguration, s *corev1.Secret) {
+func buildSecret(data map[string][]byte, cfg Config) *corev1.Secret {
+	return &corev1.Secret{
+		Namespace: cfg.getSecretNs(),
+		Name:      cfg.getSecretName(),
+		Data:      data,
+	}
+}
+
+func validate(t *testing.T, validatingWebhooks *admiv1.ValidatingWebhookConfiguration, mutatingWebhooks *admiv1.MutatingWebhookConfiguration, s *corev1.Secret) {
 	// Validate the number of webhooks.
 	require.Len(t, validatingWebhooks.Webhooks, 0)
 	require.Len(t, mutatingWebhooks.Webhooks, 3)

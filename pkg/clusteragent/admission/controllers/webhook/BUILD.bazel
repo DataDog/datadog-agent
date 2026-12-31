@@ -5,8 +5,8 @@ go_library(
     name = "webhook",
     srcs = [
         "config.go",
-        "controller_base.go",
-        "controller_v1.go",
+        "controller.go",
+        "webhooks.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/controllers/webhook",
     visibility = ["//visibility:public"],
@@ -46,7 +46,6 @@ go_library(
         "@io_k8s_apimachinery//pkg/util/wait",
         "@io_k8s_apimachinery//pkg/version",
         "@io_k8s_client_go//dynamic/dynamicinformer",
-        "@io_k8s_client_go//informers/admissionregistration",
         "@io_k8s_client_go//informers/admissionregistration/v1:admissionregistration",
         "@io_k8s_client_go//informers/core/v1:core",
         "@io_k8s_client_go//kubernetes",
@@ -60,9 +59,8 @@ go_library(
 dd_agent_go_test(
     name = "webhook_test",
     srcs = [
-        "controller_base_test.go",
-        "controller_v1_test.go",
-        "utils_test.go",
+        "controller_test.go",
+        "webhooks_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":webhook"],
