@@ -51,7 +51,7 @@ func GetHostname(ctx context.Context) (string, error) {
 
 // getNodename returns the name of the node the agent runs on.
 //
-// It prefers kubernetes_kubelet_nodename, which deployments set through the
+// Outside DDOT standalone mode, it prefers kubernetes_kubelet_nodename, which deployments set through the
 // downward API, to the kubelet: on a new node, the kubelet can't be queried
 // until its serving certificate is approved, and the Agent can't start without
 // a hostname.
@@ -78,9 +78,7 @@ func getNodename(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("couldn't read the host nodename from the environment: %w (otelcollector.standalone.node_from_env_var)", err)
 		}
 		log.Debugf("Couldn't read the host nodename from the environment, falling back to the kubelet: %s", err)
-	}
-
-	if nodeName := nodename.FromConfig(cfg); nodeName != "" {
+	} else if nodeName := nodename.FromConfig(cfg); nodeName != "" {
 		log.Debugf("Using kubernetes nodename %q from kubernetes_kubelet_nodename", nodeName)
 		return nodeName, nil
 	}

@@ -162,11 +162,12 @@ func Test_makeClusterNameRFC1123Compliant(t *testing.T) {
 	}
 }
 
-// TestHostnameProviderOTelStandalone verifies that otel-agent in DDOT
-// standalone mode takes the node name from the environment, falling back to
-// the kubelet only when it may use it, and the cluster name from
-// OTEL_RESOURCE_ATTRIBUTES, and that otel-agent in connected mode and other
-// flavors keep using the kubelet.
+// TestHostnameProviderNodename verifies where the node name comes from:
+//   - otel-agent in DDOT standalone mode takes it from its own list of
+//     environment variables, and only uses the kubelet when it may, and takes the
+//     cluster name from OTEL_RESOURCE_ATTRIBUTES;
+//   - otel-agent in connected mode and other flavors take it from
+//     kubernetes_kubelet_nodename, or else from the kubelet.
 func TestHostnameProviderNodename(t *testing.T) {
 	tests := []struct {
 		name   string

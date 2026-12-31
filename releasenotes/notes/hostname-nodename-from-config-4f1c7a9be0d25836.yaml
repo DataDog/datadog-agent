@@ -8,12 +8,14 @@
 ---
 enhancements:
   - |
-    On Kubernetes, the Agent uses the node name in ``kubernetes_kubelet_nodename``
-    (``DD_KUBERNETES_KUBELET_NODENAME``), when it is set to a valid node name, to
-    resolve its hostname and cluster name, instead of querying the kubelet. Set
-    the environment variable from ``spec.nodeName`` through the downward API to
-    keep the Agent from exiting at startup on new nodes whose kubelet isn't
-    reachable yet, for example because its serving certificate isn't approved.
-    When the Cluster Agent is enabled but not reachable yet, the Agent retries to
-    read the cluster name from the node labels for up to 30 seconds, if it found
-    no cluster name elsewhere or ``kubernetes_node_label_as_cluster_name`` is set.
+    On Kubernetes, the node Agent uses the node name in
+    ``kubernetes_kubelet_nodename`` (``DD_KUBERNETES_KUBELET_NODENAME``), when it
+    is set to a valid node name, to resolve its hostname and cluster name, instead
+    of querying the kubelet. Set the environment variable from ``spec.nodeName``
+    through the downward API to keep the Agent from exiting at startup on new
+    nodes whose kubelet isn't reachable yet, for example because its serving
+    certificate isn't approved. With this setting, the Agent also retries for up
+    to 30 seconds to read the cluster name from the node labels when the Cluster
+    Agent, or the API server without a Cluster Agent, isn't reachable yet. It
+    doesn't retry when a valid ``cluster_name`` is set, unless
+    ``kubernetes_node_label_as_cluster_name`` is set too.

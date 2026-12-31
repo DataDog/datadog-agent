@@ -67,6 +67,10 @@ func (n *NodeInfo) GetNodeLabels(ctx context.Context) (map[string]string, error)
 		if err != nil {
 			return nil, err
 		}
+		// GetNodeLabels doesn't take a context: don't start it for a caller that gave up.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return cl.GetNodeLabels(nodeName)
 	}
 	return n.apiserverNodeLabelsFunc(ctx, nodeName)
