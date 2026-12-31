@@ -13,6 +13,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 func runExpansionScript(t *testing.T, script string, opts ...RunnerOption) (string, string, error) {
@@ -188,16 +191,165 @@ func TestExpandedArgumentCountLimitAllowsBoundary(t *testing.T) {
 	}
 }
 
+func TestNonWhitespaceIFSEmptyFieldsCountTowardLimit(t *testing.T) {
+	for _, count := range []int{MaxExpandedArgumentsPerCommand, MaxExpandedArgumentsPerCommand + 1} {
+		stdout, stderr, err := runExpansionScript(t, "IFS=:; true $X\necho after",
+			Env("X="+strings.Repeat(":", count)),
+			AllowedCommands([]string{"rshell:true", "rshell:echo"}),
+		)
+		if count == MaxExpandedArgumentsPerCommand {
+			if err != nil || stdout != "after\n" || stderr != "" {
+				t.Fatalf("at limit: stdout=%q, stderr=%q, err=%v", stdout, stderr, err)
+			}
+		} else {
+			requireExitStatus(t, err, 1)
+			if stdout != "" || !strings.Contains(stderr, "expansion exceeds maximum field count") {
+				t.Fatalf("over limit: stdout=%q, stderr=%q", stdout, stderr)
+			}
+		}
+	}
+
+	// Empty fields from an unquoted command substitution are charged before a
+	// following substitution runs.
+	stdout, stderr, err := runExpansionScript(t,
+		"IFS=:; true {1..16383} $(printf '::')$(echo REACHED >&2)\necho after",
+		AllowedCommands([]string{"rshell:true", "rshell:printf", "rshell:echo"}),
+	)
+	requireExitStatus(t, err, 1)
+	if stdout != "" || strings.Contains(stderr, "REACHED") || !strings.Contains(stderr, "expansion exceeds maximum field count") {
+		t.Fatalf("subst empty-field limit: stdout=%q, stderr=%q", stdout, stderr)
+	}
+
+	// Expanding a parameter followed by a command substitution in the same word
+	// must stay within the field budget at the exact argument limit.
+	stdout, stderr, err = runExpansionScript(t,
+		"IFS=:; P='a:b:c'; true {1..16380} $P$(printf ':d')\necho after",
+		AllowedCommands([]string{"rshell:true", "rshell:printf", "rshell:echo"}),
+	)
+	if err != nil || stdout != "after\n" || stderr != "" {
+		t.Fatalf("param+subst at limit: stdout=%q, stderr=%q, err=%v", stdout, stderr, err)
+	}
+}
+
+func TestCheckNonWhitespaceIFSAmbiguousRedirect(t *testing.T) {
+	dir := t.TempDir()
+	runner := checkRunner(t,
+		AllowedPaths([]string{dir}),
+		AllowedCommands([]string{"rshell:cat"}),
+	)
+	cases := []struct {
+		name   string
+		script string
+	}{
+		{
+			// Without the empty-field fix, the leading "|" is dropped and Check allows
+			// reading dir/input.txt instead of flagging an ambiguous redirect.
+			name:   "leading delimiter",
+			script: "IFS='|'\ntarget='|" + dir + "/input.txt'\ncat < $target\n",
+		},
+		{
+			// Redirect checking stops after two fields, so a target expanding past
+			// MaxExpandedArgumentsPerCommand+2 fields must still be classified as
+			// deterministically ambiguous rather than requiring execution.
+			name:   "exceeds argument limit",
+			script: "IFS=:\ntarget='" + strings.Repeat(":", MaxExpandedArgumentsPerCommand+10) + "'\ncat < $target\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := checkScript(t, runner, tc.script)
+			if res.Status != CheckDenied {
+				t.Fatalf("status = %v, want %v (issues: %+v)", res.Status, CheckDenied, res.Issues)
+			}
+			if checkHasIssue(res, CheckRequiresExecution) {
+				t.Fatalf("unexpected CheckRequiresExecution in %+v", res.Commands)
+			}
+			foundAmbiguous := false
+			for _, cmd := range res.Commands {
+				for _, issue := range cmd.Issues {
+					if issue.Code == CheckInvalidArguments && strings.Contains(issue.Message, "ambiguous redirect") {
+						foundAmbiguous = true
+					}
+				}
+			}
+			if !foundAmbiguous {
+				t.Fatalf("expected ambiguous redirect issue in %+v", res.Commands)
+			}
+		})
+	}
+}
+
+func TestForEachCheckFieldNonWhitespaceIFSBraces(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+		env    []string
+		want   []string
+	}{
+		{
+			name:   "split expansion inside brace",
+			script: `echo {$x,b}`,
+			env:    []string{"IFS=:", "x=p:q"},
+			want:   []string{"p", "q", "b"},
+		},
+		{
+			name:   "vanished expansion does not re-run SplitBraces",
+			script: `echo {1${x}..3}`,
+			env:    []string{"IFS=:", "x="},
+			want:   []string{"{1..3}"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prog, err := ParseScript(tc.script, "")
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			call := prog.Stmts[0].Cmd.(*syntax.CallExpr)
+			word := call.Args[1]
+			cfg := &expand.Config{Env: expand.ListEnviron(tc.env...)}
+			var got []string
+			ok := forEachCheckField(cfg, word, func(field string, err error) bool {
+				if err != nil {
+					t.Fatalf("unexpected field error: %v", err)
+				}
+				got = append(got, field)
+				return true
+			})
+			if !ok {
+				t.Fatal("forEachCheckField returned ok=false")
+			}
+			if len(got) != len(tc.want) || strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
+				t.Fatalf("fields = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// Check() keeps unquoted braces indeterminate rather than running path
+	// checks on unsplit brace fragments.
+	dir := t.TempDir()
+	runner := checkRunner(t,
+		AllowedPaths([]string{dir}),
+		AllowedCommands([]string{"rshell:cat"}),
+	)
+	res := checkScript(t, runner, "IFS=:; x=p:q; cat {$x,b}\n")
+	if res.Status != CheckIndeterminate || !checkHasIssue(res, CheckRequiresExecution) || checkHasIssue(res, CheckPathNotAllowed) {
+		t.Fatalf("Check with braces = %+v, want CheckIndeterminate without path denial", res)
+	}
+}
+
 func TestExpandedArgumentByteLimit(t *testing.T) {
 	value := strings.Repeat("x", 1<<20)
 	script := "true " + strings.TrimSpace(strings.Repeat("$X ", 11))
-	_, stderr, err := runExpansionScript(t, script,
-		Env("X="+value),
-		AllowedCommands([]string{"rshell:true"}),
-	)
-	requireExitStatus(t, err, 1)
-	if !strings.Contains(stderr, "expansion exceeds maximum command size") {
-		t.Fatalf("stderr = %q, want command expansion byte limit", stderr)
+	for _, prefix := range []string{"", "IFS=:; "} {
+		_, stderr, err := runExpansionScript(t, prefix+script,
+			Env("X="+value),
+			AllowedCommands([]string{"rshell:true"}),
+		)
+		requireExitStatus(t, err, 1)
+		if !strings.Contains(stderr, "expansion exceeds maximum command size") {
+			t.Fatalf("stderr = %q, want command expansion byte limit", stderr)
+		}
 	}
 }
 

@@ -19,6 +19,7 @@ go_library(
         "runner.go",
         "runner_exec.go",
         "runner_expand.go",
+        "runner_fields.go",
         "runner_redir.go",
         "runner_redir_remediation.go",
         "stdin_deadline.go",

@@ -521,7 +521,17 @@ func forEachCheckField(cfg *expand.Config, word *syntax.Word, yield func(string,
 			ok = false
 		}
 	}()
-	for field, err := range expand.FieldsSeq(cfg, word) {
+	if braceSplitWorkExceeds(word.Parts) {
+		yield("", braceWorkLimitError())
+		return
+	}
+	braceSplit := *word
+	syntax.SplitBraces(&braceSplit)
+	ifs := envFieldSplitIFS(cfg.Env)
+	limitErr := func() error {
+		return &expansionLimitError{message: "command expansion exceeds argument or byte limit"}
+	}
+	for field, err := range expandFieldsSeq(cfg, word, &braceSplit, ifs, MaxExpandedArgumentsPerCommand+2, limitErr, nil) {
 		if !yield(field, err) {
 			return
 		}
@@ -544,6 +554,10 @@ func (c *scriptChecker) call(stmt *syntax.Stmt, call *syntax.CallExpr, state *ch
 		}
 		if !forEachCheckField(state.expansionConfig(), word, func(field string, err error) bool {
 			if err != nil {
+				var limitErr *expansionLimitError
+				if errors.As(err, &limitErr) {
+					entry.issue(CheckLimitExceeded, "command expansion exceeds argument or byte limit")
+				}
 				complete = false
 				return false
 			}
