@@ -149,6 +149,23 @@ func TestInvokeCommandRunErrorAborts(t *testing.T) {
 	assert.Contains(t, stderr.String(), "boom")
 }
 
+// TestInvokeCommandChildBrokenPipeAborts verifies that a child broken-pipe
+// (SIGPIPE) failure emits GNU xargs' signal-13 diagnostic, returns 125, and
+// aborts further batches.
+func TestInvokeCommandChildBrokenPipeAborts(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	cc := newPentestCallCtx(&stdout, &stderr)
+	cc.RunCommand = func(_ context.Context, _ string, _ string, _ []string) (uint8, error) {
+		return 0, builtins.ErrChildBrokenPipe
+	}
+	o := options{cmdName: "echo", maxChars: DefaultMaxChars}
+
+	code, stop := invokeCommand(context.Background(), cc, o, []string{"a"})
+	assert.Equal(t, exitSubCmdNotStart, code)
+	assert.True(t, stop)
+	assert.Equal(t, "xargs: echo: terminated by signal 13\n", stderr.String())
+}
+
 // TestInvokeCommandPreCancelledContext verifies that a cancelled context
 // exits the function before any RunCommand call.
 func TestInvokeCommandPreCancelledContext(t *testing.T) {

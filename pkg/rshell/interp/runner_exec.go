@@ -1079,6 +1079,9 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string, setup 
 				child.Stdin = r.stdin
 			}
 			result := cmdFn(ctx, child, cmdArgs)
+			if builtins.IsBrokenPipe(childOut.Err()) {
+				return result.Code, builtins.ErrChildBrokenPipe
+			}
 			if result.Code == 0 {
 				if msg := builtins.WriteErrorMessage(cmdName, childOut.Err()); msg != "" {
 					r.errf("%s", msg)

@@ -332,6 +332,73 @@ func TestEvalEmpty(t *testing.T) {
 	})
 }
 
+// TestEvalExecBrokenPipePreservesExitCode verifies that a child broken-pipe
+// (SIGPIPE) error preserves the child's exit code for predicate evaluation
+// without marking find as failed or emitting an error, so expressions like
+// `find . -exec echo {} \; -o -quit` do not spuriously take the -o fallback
+// when the child returned exit code 0.
+func TestEvalExecBrokenPipePreservesExitCode(t *testing.T) {
+	t.Run("zero exit code matches and skips -o -quit", func(t *testing.T) {
+		var stderr strings.Builder
+		ec := &evalContext{
+			ctx:       context.Background(),
+			info:      &fakeFileInfo{},
+			printPath: "./a.txt",
+			callCtx: &builtins.CallContext{
+				Stderr: &stderr,
+				RunCommand: func(_ context.Context, _, _ string, _ []string) (uint8, error) {
+					return 0, builtins.ErrChildBrokenPipe
+				},
+			},
+		}
+		expr := &expr{
+			kind: exprOr,
+			left: &expr{
+				kind:     exprExec,
+				execCmd:  "echo",
+				execArgs: []string{"{}"},
+			},
+			right: &expr{kind: exprQuit},
+		}
+
+		res := evaluate(ec, expr)
+		assert.True(t, res.matched)
+		assert.False(t, res.quit, "-o -quit must not trigger when child exited 0 on broken pipe")
+		assert.False(t, ec.failed)
+		assert.Empty(t, stderr.String())
+	})
+
+	t.Run("nonzero exit code does not match and triggers -o -quit", func(t *testing.T) {
+		var stderr strings.Builder
+		ec := &evalContext{
+			ctx:       context.Background(),
+			info:      &fakeFileInfo{},
+			printPath: "./a.txt",
+			callCtx: &builtins.CallContext{
+				Stderr: &stderr,
+				RunCommand: func(_ context.Context, _, _ string, _ []string) (uint8, error) {
+					return 1, builtins.ErrChildBrokenPipe
+				},
+			},
+		}
+		expr := &expr{
+			kind: exprOr,
+			left: &expr{
+				kind:     exprExec,
+				execCmd:  "cat",
+				execArgs: []string{"{}"},
+			},
+			right: &expr{kind: exprQuit},
+		}
+
+		res := evaluate(ec, expr)
+		assert.True(t, res.matched)
+		assert.True(t, res.quit, "-o -quit should trigger when child exited non-zero on broken pipe")
+		assert.False(t, ec.failed)
+		assert.Empty(t, stderr.String())
+	})
+}
+
 // fakeFileInfo implements the minimal fs.FileInfo interface for testing.
 type fakeFileInfo struct {
 	modTime time.Time
