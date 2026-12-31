@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2023-present Datadog, Inc.
 
-// Package demultiplexerendpointimpl component provides the /dogstatsd-contexts-dump API endpoint that can register via Fx value groups.
+// Package demultiplexerendpointimpl component provides the /dogstatsd-contexts-dump and /dogstatsd-contexts-top API endpoints that can register via Fx value groups.
 package demultiplexerendpointimpl
 
 import (
@@ -45,11 +45,13 @@ type demultiplexerEndpoint struct {
 	dogstatsdOnDataPlane bool
 	log                  log.Component
 	dumpGroup            singleflight.Group
+	topGroup             singleflight.Group
 }
 
 // Provides defines the output of the demultiplexerendpoint component
 type Provides struct {
-	Endpoint api.AgentEndpointProvider
+	Endpoint    api.AgentEndpointProvider
+	TopEndpoint api.AgentEndpointProvider
 }
 
 // NewComponent creates a new demultiplexerendpoint component
@@ -62,7 +64,8 @@ func NewComponent(reqs Requires) Provides {
 	}
 
 	return Provides{
-		Endpoint: api.NewAgentEndpointProvider(endpoint.dumpDogstatsdContexts, "/dogstatsd-contexts-dump", "POST"),
+		Endpoint:    api.NewAgentEndpointProvider(endpoint.dumpDogstatsdContexts, "/dogstatsd-contexts-dump", "POST"),
+		TopEndpoint: api.NewAgentEndpointProvider(endpoint.topDogstatsdContexts, "/dogstatsd-contexts-top", "POST"),
 	}
 }
 
@@ -102,29 +105,41 @@ func (demuxendpoint *demultiplexerEndpoint) writeDogstatsdContexts() (string, er
 }
 
 func (demuxendpoint *demultiplexerEndpoint) writeDogstatsdContextsFile(finalPath string) (string, error) {
-	f, err := os.CreateTemp(demuxendpoint.runPath, "dogstatsd_contexts-*.tmp")
+	tempPath, err := demuxendpoint.writeDogstatsdContextsTemp()
 	if err != nil {
 		return "", err
 	}
-	tempPath := f.Name()
 	defer os.Remove(tempPath)
-
-	c, err := zstd.NewWriter(f)
-	if err != nil {
-		_ = f.Close()
-		return "", err
-	}
-	w := bufio.NewWriter(c)
-
-	for _, err := range []error{demuxendpoint.demux.DumpDogstatsdContexts(w), w.Flush(), c.Close(), f.Close()} {
-		if err != nil {
-			return "", err
-		}
-	}
 
 	if err := os.Rename(tempPath, finalPath); err != nil {
 		return "", err
 	}
 
 	return finalPath, nil
+}
+
+// writeDogstatsdContextsTemp writes a zstd-compressed context dump to a new temp file in the run path.
+func (demuxendpoint *demultiplexerEndpoint) writeDogstatsdContextsTemp() (string, error) {
+	f, err := os.CreateTemp(demuxendpoint.runPath, "dogstatsd_contexts-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tempPath := f.Name()
+
+	c, err := zstd.NewWriter(f)
+	if err != nil {
+		_ = f.Close()
+		os.Remove(tempPath)
+		return "", err
+	}
+	w := bufio.NewWriter(c)
+
+	for _, err := range []error{demuxendpoint.demux.DumpDogstatsdContexts(w), w.Flush(), c.Close(), f.Close()} {
+		if err != nil {
+			os.Remove(tempPath)
+			return "", err
+		}
+	}
+
+	return tempPath, nil
 }
