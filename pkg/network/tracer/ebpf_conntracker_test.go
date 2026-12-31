@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
+	telemetryComp "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/prebuilt"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
@@ -304,7 +305,8 @@ func TestEBPFConntrackerInitTimeoutReleasesObjects(t *testing.T) {
 		cfg.EnableRuntimeCompiler = false
 		cfg.EnableCORE = false
 	}
-	// expire before the initial dump can complete
+	// the blocking init, whose dump expires before it can complete
+	cfg.ConntrackInitAsync = false
 	cfg.ConntrackInitTimeout = time.Nanosecond
 
 	conntracker, err := NewEBPFConntracker(cfg, nil)
@@ -345,4 +347,194 @@ func TestEBPFConntrackerInitTimeoutReleasesObjects(t *testing.T) {
 	if !assert.Eventually(t, objectsGone, 30*time.Second, 250*time.Millisecond) {
 		t.Fatalf("eBPF objects still loaded after a timed-out ebpf conntracker init: maps %v, programs %v", lastMaps, lastProgs)
 	}
+}
+
+// ebpfConntrackerTestConfig returns a config that loads the eBPF conntracker
+// in a single build mode the kernel supports, CO-RE if it can.
+func ebpfConntrackerTestConfig(t *testing.T) *config.Config {
+	if !ebpfPrebuiltConntrackerSupportedOnKernelT(t) && !ebpfCOREConntrackerSupportedOnKernelT(t) {
+		t.Skip("ebpf conntracker not supported on this kernel")
+	}
+	cfg := testConfig()
+	cfg.EnableRuntimeCompiler = false
+	if ebpfCOREConntrackerSupportedOnKernelT(t) {
+		cfg.EnableCORE = true
+		cfg.AllowPrebuiltFallback = false
+	} else {
+		cfg.EnableCORE = false
+	}
+	return cfg
+}
+
+// gateInitialDump replaces the eBPF conntracker's initial dump with one that
+// reports through the returned started channel when it begins, then waits
+// until release is closed before running the real dump, or returns when its
+// context is done first. Never closing release simulates a dump too slow to
+// finish.
+func gateInitialDump(t *testing.T) (started <-chan struct{}, release chan struct{}) {
+	startedCh := make(chan struct{}, 1)
+	release = make(chan struct{})
+	orig := ebpfConntrackerInitialDump
+	t.Cleanup(func() { ebpfConntrackerInitialDump = orig })
+	ebpfConntrackerInitialDump = func(e *ebpfConntracker, ctx context.Context, cfg *config.Config, telemetrycomp telemetryComp.Component) error {
+		select {
+		case startedCh <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return orig(e, ctx, cfg, telemetrycomp)
+	}
+	return startedCh, release
+}
+
+func hasProbe(e *ebpfConntracker, funcName string) bool {
+	for _, p := range e.m.GetProbes() {
+		if p.EBPFFuncName == funcName {
+			return true
+		}
+	}
+	return false
+}
+
+func waitClosed(t *testing.T, ch <-chan struct{}, timeout time.Duration, msg string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(timeout):
+		t.Fatal(msg)
+	}
+}
+
+// TestEBPFConntrackerAsyncInitDoesNotWaitForDump checks that with
+// conntrack_init_async the constructor returns while the initial dump is
+// still running, that the status reports it, and that Close cancels the dump
+// and waits for its goroutine.
+func TestEBPFConntrackerAsyncInitDoesNotWaitForDump(t *testing.T) {
+	cfg := ebpfConntrackerTestConfig(t)
+	cfg.ConntrackInitAsync = true
+	cfg.ConntrackInitAsyncTimeout = time.Hour
+
+	// neither the dump goroutine nor its consumer may outlive Close
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+
+	started, _ := gateInitialDump(t)
+
+	ct, err := NewEBPFConntracker(cfg, nil)
+	require.NoError(t, err)
+	require.NotNil(t, ct)
+	e := ct.(*ebpfConntracker)
+	closed := false
+	defer func() {
+		if !closed {
+			ct.Close()
+		}
+	}()
+
+	// the constructor returned although the dump can't finish before its
+	// one-hour deadline
+	waitClosed(t, started, 30*time.Second, "the initial dump did not start")
+	status := e.initialDumpStatus()
+	assert.True(t, status.Async)
+	assert.Equal(t, backfillRunning, status.State)
+	assert.True(t, hasProbe(e, probes.ConntrackFillInfo), "ctnetlink_fill_info must stay attached while the dump runs")
+	assert.Equal(t, backfillRunning, conntrackerStatus(ct)["initial_dump"].(conntrackBackfillStatus).State)
+
+	closeDone := make(chan struct{})
+	go func() {
+		ct.Close()
+		close(closeDone)
+	}()
+	waitClosed(t, closeDone, 30*time.Second, "Close did not return while the initial dump was running")
+	closed = true
+	select {
+	case <-e.backfill.Done():
+	default:
+		t.Fatal("Close returned before the initial dump goroutine exited")
+	}
+
+	status = e.initialDumpStatus()
+	assert.Equal(t, backfillIncomplete, status.State)
+	assert.Equal(t, "stopped before completion", status.Reason)
+}
+
+// TestEBPFConntrackerAsyncInitDetachesFillInfo checks that the
+// ctnetlink_fill_info kprobe is detached once the background dump ends,
+// whether it completed or timed out, while the insert hooks stay attached.
+func TestEBPFConntrackerAsyncInitDetachesFillInfo(t *testing.T) {
+	tests := []struct {
+		name    string
+		timeout time.Duration
+		state   string
+	}{
+		{name: "complete", timeout: time.Minute, state: backfillComplete},
+		{name: "timeout", timeout: time.Nanosecond, state: backfillIncomplete},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := ebpfConntrackerTestConfig(t)
+			cfg.ConntrackInitAsync = true
+			cfg.ConntrackInitAsyncTimeout = tt.timeout
+
+			ct, err := NewEBPFConntracker(cfg, nil)
+			require.NoError(t, err)
+			t.Cleanup(ct.Close)
+			e := ct.(*ebpfConntracker)
+
+			waitClosed(t, e.backfill.Done(), 2*time.Minute, "the initial dump did not end")
+			status := e.initialDumpStatus()
+			assert.Equal(t, tt.state, status.State, "reason: %s", status.Reason)
+			assert.False(t, hasProbe(e, probes.ConntrackFillInfo), "ctnetlink_fill_info must be detached once the dump ends")
+			assert.True(t, hasProbe(e, probes.ConntrackHashInsert) || hasProbe(e, probes.ConntrackConfirm),
+				"the conntrack insert hooks must stay attached")
+		})
+	}
+}
+
+// TestEBPFConntrackerSyncInitDetachesFillInfo checks that the blocking init
+// also detaches ctnetlink_fill_info once its dump completed.
+func TestEBPFConntrackerSyncInitDetachesFillInfo(t *testing.T) {
+	cfg := ebpfConntrackerTestConfig(t)
+	cfg.ConntrackInitAsync = false
+
+	ct, err := NewEBPFConntracker(cfg, nil)
+	require.NoError(t, err)
+	t.Cleanup(ct.Close)
+	e := ct.(*ebpfConntracker)
+	assert.Nil(t, e.backfill)
+	status := e.initialDumpStatus()
+	assert.False(t, status.Async)
+	assert.Equal(t, backfillComplete, status.State)
+	assert.False(t, hasProbe(e, probes.ConntrackFillInfo), "ctnetlink_fill_info must be detached once the dump completed")
+}
+
+// TestNewConntrackerSlowDumpDoesNotFallBack checks that a slow initial dump
+// no longer makes the tracer fall back to the netlink conntracker: with an
+// init timeout the blocking init would miss, the eBPF conntracker is used.
+func TestNewConntrackerSlowDumpDoesNotFallBack(t *testing.T) {
+	cfg := ebpfConntrackerTestConfig(t)
+	cfg.EnableConntrack = true
+	cfg.EnableEbpfConntracker = true
+	cfg.EnableEbpfless = false
+	cfg.EnableCiliumLBConntracker = false
+	cfg.ConntrackInitAsync = true
+	cfg.ConntrackInitAsyncTimeout = time.Hour
+	// the blocking init would time out and fall back with this
+	cfg.ConntrackInitTimeout = time.Nanosecond
+
+	started, _ := gateInitialDump(t)
+
+	ct, err := newConntracker(cfg, nil)
+	require.NoError(t, err)
+	require.NotNil(t, ct)
+	t.Cleanup(ct.Close)
+	require.Equal(t, "ebpf", ct.GetType(), "a slow initial dump must not trigger the netlink fallback")
+
+	waitClosed(t, started, 30*time.Second, "the initial dump did not start")
+	status := conntrackerStatus(ct)
+	assert.Equal(t, "ebpf", status["type"])
+	assert.Equal(t, backfillRunning, status["initial_dump"].(conntrackBackfillStatus).State)
 }

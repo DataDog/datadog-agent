@@ -46,6 +46,16 @@
     {{- if .network_tracer.state.clients }}
     Client Count: {{ len .network_tracer.state.clients }}
     {{- end }}
+    {{- with .network_tracer.conntrack }}
+    {{- if .type }}
+    Conntracker: {{ .type }}
+    {{- end }}
+    {{- with .initial_dump }}
+    {{- if .async }}
+    Conntrack Backfill: {{ .state }}{{ if .reason }}, {{ .reason }}{{ end }} (duration {{ .duration }}, timeout {{ .timeout }})
+    {{- end }}
+    {{- end }}
+    {{- end }}
   {{- end }}
 {{- end }}
 {{- if .oom_kill_probe }}
