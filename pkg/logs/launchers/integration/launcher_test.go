@@ -74,6 +74,57 @@ func (suite *LauncherTestSuite) TestFileCreation() {
 	assert.NotNil(suite.T(), logFilePath)
 }
 
+func (suite *LauncherTestSuite) TestLogFilePermissions() {
+	seed := func(name string, size int, modTime time.Time) *fileInfo {
+		path := filepath.Join(suite.s.runPath, name)
+		suite.Require().NoError(afero.WriteFile(suite.fs, path, make([]byte, size), 0600))
+		return &fileInfo{fileWithPath: path, size: int64(size), lastModified: modTime}
+	}
+	assertPerm := func(path string) {
+		info, err := suite.fs.Stat(path)
+		suite.Require().NoError(err)
+		suite.Equal(os.FileMode(0640), info.Mode().Perm())
+	}
+
+	suite.Run("create", func() {
+		info, err := suite.s.createFile("perm_create:1")
+		suite.Require().NoError(err)
+		assertPerm(info.fileWithPath)
+	})
+
+	suite.Run("write to missing file", func() {
+		path := filepath.Join(suite.s.runPath, "perm_write_1.log")
+		suite.Require().NoError(writeLogToFile(suite.fs, path, "line"))
+		assertPerm(path)
+	})
+
+	suite.Run("rotation", func() {
+		suite.s.fileSizeMax = 100
+		suite.s.combinedUsageMax = 1000
+		f := seed("perm_rotate_1.log", 80, time.Now())
+		suite.s.integrationToFile = map[string]*fileInfo{"perm_rotate:1": f}
+		suite.s.combinedUsageSize = f.size
+
+		suite.s.receiveLogs(integrations.IntegrationLog{Log: string(make([]byte, 30)), IntegrationID: "perm_rotate:1"})
+
+		assertPerm(f.fileWithPath)
+	})
+
+	suite.Run("eviction", func() {
+		suite.s.fileSizeMax = 100
+		suite.s.combinedUsageMax = 10
+		evicted := seed("perm_evict_1.log", 5, time.Now().Add(-time.Hour))
+		target := seed("perm_evict_2.log", 0, time.Now())
+		suite.s.integrationToFile = map[string]*fileInfo{"perm_evict:1": evicted, "perm_evict:2": target}
+		suite.s.combinedUsageSize = evicted.size
+
+		suite.s.receiveLogs(integrations.IntegrationLog{Log: "123456789", IntegrationID: "perm_evict:2"})
+
+		suite.Equal(int64(0), evicted.size)
+		assertPerm(evicted.fileWithPath)
+	})
+}
+
 func (suite *LauncherTestSuite) TestSendLog() {
 	mockConf := &integration.Config{}
 	mockConf.Provider = "container"
@@ -774,6 +825,69 @@ func TestReadOnlyFileSystem(t *testing.T) {
 
 	// send a second log to make sure the launcher isn't blocking
 	integrationsComp.SendLog(logSample, id)
+}
+
+func TestRunPathPermissions(t *testing.T) {
+	tests := []struct {
+		name     string
+		existing os.FileMode
+		file     bool
+		readOnly bool
+		want     os.FileMode
+	}{
+		{name: "created", want: 0750},
+		{name: "existing open to others", existing: 0755, want: 0750},
+		{name: "existing restricted", existing: 0700, want: 0700},
+		{name: "existing setgid", existing: os.ModeSetgid | 0755, want: os.ModeSetgid | 0750},
+		{name: "existing regular file", existing: 0644, file: true, want: 0644},
+		{name: "existing on read-only fs", existing: 0755, readOnly: true, want: 0755},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			runPath := t.TempDir()
+			cfg.SetInTest("logs_config.run_path", runPath)
+			dir := filepath.Join(runPath, "integrations")
+
+			fs := afero.NewMemMapFs()
+			switch {
+			case tt.file:
+				require.NoError(t, afero.WriteFile(fs, dir, nil, tt.existing))
+			case tt.existing != 0:
+				require.NoError(t, fs.MkdirAll(dir, tt.existing))
+			}
+			if tt.readOnly {
+				fs = afero.NewReadOnlyFs(fs)
+			}
+
+			NewLauncher(fs, sources.NewLogSources(), integrationsmock.Mock())
+
+			info, err := fs.Stat(dir)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, info.Mode()&^os.ModeDir)
+		})
+	}
+}
+
+func TestRunPathPermissionsSymlink(t *testing.T) {
+	cfg := configmock.New(t)
+	runPath := t.TempDir()
+	cfg.SetInTest("logs_config.run_path", runPath)
+
+	target := filepath.Join(t.TempDir(), "shared")
+	require.NoError(t, os.Mkdir(target, 0755))
+	require.NoError(t, os.Chmod(target, 0755))
+	if err := os.Symlink(target, filepath.Join(runPath, "integrations")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	before, err := os.Stat(target)
+	require.NoError(t, err)
+
+	NewLauncher(afero.NewOsFs(), sources.NewLogSources(), integrationsmock.Mock())
+
+	after, err := os.Stat(target)
+	require.NoError(t, err)
+	assert.Equal(t, before.Mode(), after.Mode())
 }
 
 // TestCombinedDiskUsageFallback ensures the launcher falls back to the
