@@ -141,8 +141,8 @@ must already exist. Assigning objects or arrays is unsupported.
 On a source that emits JSON objects, use `where attributes["credentials"] != nil`
 when an absent or null `credentials` parent means there is nothing to redact.
 If `credentials` is present with the wrong type, the assignment fails and the
-Agent drops the log. The guard reads `attributes`, so it also errors on plain
-text or malformed JSON.
+Agent drops the log by default. The guard reads `attributes`, so it also errors
+on plain text or malformed JSON.
 
 **Setup rejects writes that can never succeed.** A rule fails to compile if its
 target is the whole `attributes` object, an integer as the first `attributes`
@@ -156,29 +156,56 @@ support. Reading `attributes` as a whole, for example `IsMap(attributes)`,
 remains valid. Checks that depend on the record, such as a missing parent or an
 array index past the end, are runtime errors.
 
-**Masking errors drop the message.** This follows the original OTTL masking rule
-and differs from filtering's pass-through behavior. Errors include malformed
-JSON (including unpaired surrogate escapes) when a JSON field is accessed, a
-directly read number outside the double range, invalid parent types or array indexes, and
-unsupported computed assignment types. Missing or non-string targets for
-`replace_pattern` and `replace_match` are no-ops. `replace_match` only evaluates
-a dynamic glob when the target is a string. A false `where` condition leaves
-the message unchanged. Body-only statements can mask plain text
-without parsing it as JSON. Verbose Agent status and the Agent log report each
-drop; see [Global rules and non-JSON logs](#global-rules-and-non-json-logs).
+### Mask evaluation errors
 
-One exception to a false `where` leaving the message unchanged: a statement that
-targets a JSON field normalizes duplicate object keys to their last value
-whenever the record parsed as JSON, even if the `where` condition is false or
-the selected field needs no replacement. A condition reads the last value, so
-without this a shadowed copy of a secret would survive behind it. With
+Set `on_error` on an individual OTTL `mask_sequences` rule to control what
+happens when its statement or `where` condition fails to evaluate.
+
+| Setting | Behavior |
+| --- | --- |
+| `drop` (default when `on_error` is omitted or empty) | Drop the message and stop processing. |
+| `continue` | Record the failure as `continued`, log a rate-limited warning, and let later rules process the message. |
+
+**Use `continue` only if the log can be sent after masking fails.** A later rule
+can still redact or drop the message. If the message is sent, it may contain
+unredacted data. For example, the following rule continues processing after an
+error in optional debug-ID masking.
+
+```yaml
+log_processing_rules:
+  - type: mask_sequences
+    name: mask_debug_id
+    ottl: 'replace_pattern(attributes["message"], "debug-id=[0-9]+", "debug-id=[ID]")'
+    on_error: continue
+```
+
+Evaluation errors include malformed JSON (including unpaired surrogate escapes)
+when a JSON field is accessed, a directly read number outside the double range,
+invalid parent types or array indexes, and unsupported computed assignment
+types. Missing or non-string targets for `replace_pattern` and `replace_match`
+are no-ops. `replace_match` only evaluates a dynamic glob when the target is a
+string. A false `where` condition skips the edit. Body-only statements can mask
+plain text without parsing it as JSON. See
+[Global rules and non-JSON logs](#global-rules-and-non-json-logs) for how the Agent
+reports failures.
+
+A statement that targets a JSON field normalizes duplicate object keys to their
+last value whenever the record parsed as a JSON object, even if the `where`
+condition is false or the selected field needs no replacement. A condition reads
+the last value, so without normalization a shadowed copy of a secret could
+survive. With
 `{"password":"hunter2","password":null}`, the statement
 `set(attributes["password"], "***") where IsString(attributes["password"])`
-does not run, and the output is still `{"password":null}`. Shadowed copies are
-omitted from output. Body-only statements never normalize, even if an earlier
-rule parsed the record, and a field statement whose `where` only reads `body`
-leaves a record that nothing parsed untouched. Untouched integer tokens retain
-their precision, including values larger than the OTTL `int64` range.
+does not run, and the output is `{"password":null}`.
+
+On a continued error, the Agent also normalizes duplicate keys if the message
+has already been parsed as a JSON object. Later rules and any emitted output
+see the last value for each key. The Agent can normalize only messages it
+successfully parses as a JSON object. For messages processed without errors, a
+body-only statement does not normalize JSON, and a field statement whose
+`where` only reads `body` leaves an unparsed message untouched. Untouched
+integer tokens retain their precision, including values larger than the OTTL
+`int64` range.
 
 ## Processing behavior
 
@@ -213,16 +240,16 @@ drops a message stops processing. Keep these interactions in mind:
 - **A regex mask can turn JSON into non-JSON.** A placeholder such as
   `token=[MASKED]` replacing `"token":"abc"` makes OTTL field access fail for
   every OTTL rule, since they all run afterwards: an OTTL filter keeps the
-  message, and an OTTL mask drops it. On JSON
-  logs, prefer `replace_pattern(attributes["token"], ...)` to whole-message
-  regex, or keep placeholders valid JSON (`"token":"[MASKED]"`).
+  message, and an OTTL mask drops it by default. On JSON logs, prefer
+  `replace_pattern(attributes["token"], ...)` to whole-message regex, or keep
+  placeholders valid JSON (`"token":"[MASKED]"`).
 - **A source's regex rules run before the global OTTL rules.** Stage 1 covers
   the source's own rules too, so a regex mask configured on one integration
   changes what the global OTTL rules see for that integration's logs, and only
   those. If its placeholder breaks the JSON, a global OTTL filter skips those
   messages (they pass through it), and a global OTTL mask on a JSON field drops
-  them, while other sources are unaffected. Check global OTTL rules against the
-  regex masks of every source, or keep those placeholders valid JSON.
+  them by default. Check global OTTL rules against the regex masks of every
+  source, or keep those placeholders valid JSON.
 - **Masks change what later filters see.** Regex masks always run before OTTL
   filters, so an OTTL filter compares against the regex-masked value; a regex
   filter never sees OTTL edits. Within a kind, a filter placed after a mask sees
@@ -238,8 +265,10 @@ drops a message stops processing. Keep these interactions in mind:
 A global rule runs on every source, including sources that don't write JSON. A
 rule that reads `attributes` can't run on a log that isn't a JSON object, such
 as `failed login bob`, a line truncated at the size limit, or a bare array. An
-OTTL filter skips that log, and an OTTL mask drops it. To keep a global mask from
-dropping plain text:
+OTTL filter passes the log through that rule, and an OTTL mask drops it by
+default. With `on_error: continue`, later rules still process the log, which may
+be sent unredacted. To keep a global mask from dropping plain text while still
+masking it where needed:
 
 - **Put JSON-field rules on the sources that emit JSON objects**, in their
   `log_processing_rules`, instead of in `logs_config.processing_rules`.
@@ -253,6 +282,7 @@ doesn't show per-source rules:
 
 ```text
 Rule [mask_sequences:redact_password] could not run on 45 log(s): not JSON (dropped)
+Rule [mask_sequences:mask_debug_id] could not run on 5 log(s): not JSON (continued)
 ```
 
 The reason is one of the following.
@@ -263,14 +293,18 @@ The reason is one of the following.
 - `evaluation error` for other errors, such as an invalid parent type or an
   array index past the end.
 
-The outcome is `dropped` for masks and `skipped` for filters. The Agent log
-warns on the first drop for a mask rule and at most once every 10 minutes
+Mask failures have outcome `dropped` or `continued` according to the rule's
+`on_error` setting. Filter failures have outcome `skipped`. The Agent log warns
+on the first failure for a mask rule and at most once every 10 minutes
 thereafter, using the same reason as status. A filter that can't run is only
 counted. Neither the warning nor the status entry includes log content.
 
 ### Validation and compilation
 
 Shared configuration parsing checks names, rule types, required fields, and regular expressions. The logs runtime compiles OTTL separately: global rules are checked when the logs agent or synchronous sender starts, and source rules are checked before the source is delivered to a launcher. `agent analyze-logs` uses the same full validation. Invalid global OTTL prevents logs startup; an invalid source remains visible with its rule name and parser error in Agent status and is not tailed. A structural config check alone does not validate OTTL syntax.
+
+`on_error` applies only to runtime evaluation failures. Invalid configuration,
+including unsupported `on_error` values, still fails validation.
 
 Compilation happens during setup, once for each rule definition. Compiled rules are shared by processing pipelines and inherited container sources. Global and source rules still share a pooled context and a lazy JSON parse per message. The shared config package only knows a small execution interface; it does not import OTTL, its parser, or its supported functions. This keeps those dependencies out of binaries that only consume logs configuration.
 
@@ -296,7 +330,8 @@ filters don't affect the action.
 **Rule types.** `ottl` is accepted on `include_at_match`, `exclude_at_match`, and
 `mask_sequences`. It is a configuration error on `multi_line`,
 `exclude_truncated`, and `remap_source`, together with `pattern`, or together
-with `replace_placeholder`.
+with `replace_placeholder`. `on_error` is available only on OTTL
+`mask_sequences` rules.
 
 **Log sources.** Rules see the log content after decoding and multiline
 aggregation: a file or socket line, a container's log line without the runtime's
@@ -307,7 +342,7 @@ not part of `attributes`.
 | Content | Filters on `attributes` | Masks on `attributes` | Rules on `body` |
 | --- | --- | --- | --- |
 | JSON object | Evaluated | Applied | Evaluated or applied |
-| JSON array or scalar, plain text, broken JSON | Skipped; the log is kept | The log is dropped | Evaluated or applied |
+| JSON array or scalar, plain text, broken JSON | Skipped; the log is kept | Dropped by default or passed to later rules with `on_error: continue` | Evaluated or applied |
 | Invalid UTF-8 bytes | Evaluated as if they were U+FFFD | Applied as if they were U+FFFD; an edited record is written with U+FFFD | Evaluated or applied on the original bytes |
 | Raw control characters, such as a tab, inside a string | Evaluated as if escaped | Applied as if escaped; an edited record is written with the escape | Evaluated or applied on the original bytes |
 
@@ -325,6 +360,4 @@ Not supported:
 - assigning objects or arrays, creating missing parents, or deleting fields;
 - computed replacements, and the optional function and format arguments of
   `replace_pattern` and `replace_match`;
-- more than one statement per rule;
-- a configurable error mode. Filters always pass a log through on an error, and
-  masks always drop it.
+- more than one statement per rule.

@@ -158,6 +158,35 @@ func (suite *ConfigTestSuite) TestGlobalProcessingRulesShouldReturnRulesWithVali
 	suite.NotNil(rule.Regex)
 }
 
+func (suite *ConfigTestSuite) TestGlobalOTTLMaskOnError() {
+	for _, configForm := range []struct {
+		name  string
+		value any
+	}{
+		{
+			name: "YAML map form",
+			value: []map[string]any{{
+				"type":     "mask_sequences",
+				"name":     "redact",
+				"ottl":     `set(attributes["password"], "***")`,
+				"on_error": "continue",
+			}},
+		},
+		{
+			name:  "JSON environment variable form",
+			value: `[{"type":"mask_sequences","name":"redact","ottl":"set(attributes[\"password\"], \"***\")","on_error":"continue"}]`,
+		},
+	} {
+		suite.Run(configForm.name, func() {
+			suite.config.SetInTest("logs_config.processing_rules", configForm.value)
+			rules, err := GlobalProcessingRules(suite.config)
+			suite.Require().NoError(err)
+			suite.Require().Len(rules, 1)
+			suite.Equal(OTTLMaskOnErrorContinue, rules[0].OnError)
+		})
+	}
+}
+
 func (suite *ConfigTestSuite) TestGlobalTagFiltersYAMLMapForm() {
 	suite.config.SetInTest("logs_config.tag_filters", map[string]interface{}{
 		"exclude": []string{"container_id:*"},

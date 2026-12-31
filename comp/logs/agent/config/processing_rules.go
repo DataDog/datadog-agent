@@ -22,6 +22,12 @@ const (
 	RemapSource      = "remap_source"
 )
 
+// OTTL mask error handling modes.
+const (
+	OTTLMaskOnErrorDrop     = "drop"
+	OTTLMaskOnErrorContinue = "continue"
+)
+
 // SourceMatchEntry defines a single attribute-value-to-source match
 // used by the RemapSource processing rule type.
 type SourceMatchEntry struct {
@@ -38,6 +44,7 @@ type ProcessingRule struct {
 	ReplacePlaceholder string `mapstructure:"replace_placeholder" json:"replace_placeholder" yaml:"replace_placeholder"`
 	Pattern            string
 	OTTL               string           `mapstructure:"ottl" json:"ottl,omitempty" yaml:"ottl,omitempty"`
+	OnError            string           `mapstructure:"on_error" json:"on_error,omitempty" yaml:"on_error,omitempty"`
 	OTTLProgram        CompiledOTTLRule `mapstructure:"-" json:"-" yaml:"-"`
 	Regex              *regexp.Regexp
 	Placeholder        []byte
@@ -54,6 +61,17 @@ func ValidateProcessingRules(rules []*ProcessingRule) error {
 	for _, rule := range rules {
 		if rule.Name == "" {
 			return errors.New("all processing rules must have a name")
+		}
+
+		if rule.OnError != "" {
+			if rule.OTTL == "" || rule.Type != MaskSequences {
+				return fmt.Errorf("on_error is only supported for OTTL mask_sequences rules: %s", rule.Name)
+			}
+			switch rule.OnError {
+			case OTTLMaskOnErrorDrop, OTTLMaskOnErrorContinue:
+			default:
+				return fmt.Errorf("on_error must be drop or continue in processing rule %s", rule.Name)
+			}
 		}
 
 		if rule.OTTL != "" {

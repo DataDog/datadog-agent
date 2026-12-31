@@ -318,6 +318,136 @@ func TestOTTLMaskProcessingErrors(t *testing.T) {
 	}
 }
 
+func TestOTTLMaskContinueOnErrorRunsLaterRules(t *testing.T) {
+	global := []*config.ProcessingRule{
+		{Type: config.MaskSequences, Name: "before", OTTL: `set(attributes["first"], "***")`},
+		{Type: config.MaskSequences, Name: "failed", OTTL: `set(attributes["credentials"]["password"], "***")`, OnError: "continue"},
+	}
+	local := []*config.ProcessingRule{
+		{Type: config.MaskSequences, Name: "after", OTTL: `set(attributes["second"], "***")`},
+		{Type: config.IncludeAtMatch, Name: "check_edits", OTTL: `attributes["first"] == "***" and attributes["second"] == "***" and attributes["level"] == "info"`},
+	}
+	require.NoError(t, ottl.CompileProcessingRules(global))
+	require.NoError(t, ottl.CompileProcessingRules(local))
+
+	for _, mode := range []string{"asynchronous", "synchronous"} {
+		t.Run(mode, func(t *testing.T) {
+			for _, level := range []string{"info", "debug"} {
+				t.Run(level, func(t *testing.T) {
+					source := sources.NewLogSource("test", &config.LogsConfig{ProcessingRules: local})
+					input := fmt.Sprintf(`{"first":"example-one","second":"example-two","level":%q}`, level)
+					msg := newMessage([]byte(input), source, "")
+					var keep bool
+					var output string
+					if mode == "synchronous" {
+						var err error
+						keep, err = NewSyncProcessor(global, JSONEncoder, nil).Process(msg)
+						require.NoError(t, err)
+						if keep {
+							var encoded encodedLog
+							require.NoError(t, json.Unmarshal(msg.GetContent(), &encoded))
+							output = encoded.Message
+						}
+					} else {
+						keep = (&Processor{processingRules: global}).applyRedactingRules(msg)
+						output = string(msg.GetContent())
+					}
+
+					require.Equal(t, level == "info", keep)
+					if keep {
+						require.Equal(t, `{"first":"***","second":"***","level":"info"}`, output)
+						require.EqualValues(t, 1, source.ProcessingInfo.GetCount("include_at_match:check_edits"))
+					}
+					require.EqualValues(t, 1, source.ProcessingInfo.GetCount("mask_sequences:before"))
+					require.EqualValues(t, 1, source.ProcessingInfo.GetCount("mask_sequences:after"))
+					require.Zero(t, source.ProcessingInfo.GetCount("mask_sequences:failed"))
+					require.EqualValues(t, 1, source.ProcessingInfo.GetFailureCount("mask_sequences:failed", "missing parent", "continued"))
+					require.Zero(t, source.ProcessingInfo.GetFailureCount("mask_sequences:failed", "missing parent", "dropped"))
+				})
+			}
+		})
+	}
+}
+
+func TestOTTLMaskOnErrorWithDuplicateKeys(t *testing.T) {
+	const nestedMask = `set(attributes["credentials"]["password"], "***")`
+	const duplicateParent = `{"credentials":{"password":"example"},"credentials":null}`
+	for _, test := range []struct {
+		name, policy, statement, input, output, reason, outcome string
+	}{
+		{"default drops", "", nestedMask, duplicateParent, "", "missing parent", "dropped"},
+		{"explicit drop drops", "drop", nestedMask, duplicateParent, "", "missing parent", "dropped"},
+		{"continue removes shadowed parent", "continue", nestedMask, duplicateParent, `{"credentials":null}`, "missing parent", "continued"},
+		{
+			"continue after failed body guard removes shadowed value",
+			"continue",
+			`set(body, "***") where attributes["items"][0] == 1`,
+			`{"token":"example","token":null,"items":[]}`,
+			`{"token":null,"items":[]}`,
+			"evaluation error",
+			"continued",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rules := []*config.ProcessingRule{{Type: config.MaskSequences, Name: "nested", OTTL: test.statement, OnError: test.policy}}
+			require.NoError(t, ottl.CompileProcessingRules(rules))
+			wantKeep := test.outcome == "continued"
+			for _, mode := range []string{"asynchronous", "synchronous"} {
+				t.Run(mode, func(t *testing.T) {
+					source := sources.NewLogSource("test", &config.LogsConfig{ProcessingRules: rules})
+					msg := newMessage([]byte(test.input), source, "")
+					if mode == "synchronous" {
+						keep, err := NewSyncProcessor(nil, JSONEncoder, nil).Process(msg)
+						require.NoError(t, err)
+						require.Equal(t, wantKeep, keep)
+						if keep {
+							var encoded encodedLog
+							require.NoError(t, json.Unmarshal(msg.GetContent(), &encoded))
+							require.Equal(t, test.output, encoded.Message)
+						}
+					} else {
+						require.Equal(t, wantKeep, (&Processor{}).applyRedactingRules(msg))
+						if wantKeep {
+							require.Equal(t, test.output, string(msg.GetContent()))
+						}
+					}
+					require.Zero(t, source.ProcessingInfo.GetCount("mask_sequences:nested"))
+					require.EqualValues(t, 1, source.ProcessingInfo.GetFailureCount("mask_sequences:nested", test.reason, test.outcome))
+				})
+			}
+		})
+	}
+}
+
+func TestOTTLMaskContinueOnErrorWarnsWithoutPayload(t *testing.T) {
+	rules := []*config.ProcessingRule{{
+		Type:    config.MaskSequences,
+		Name:    "mask_token",
+		OTTL:    `set(attributes["token"], "***")`,
+		OnError: "continue",
+	}}
+	require.NoError(t, ottl.CompileProcessingRules(rules))
+	source := sources.NewLogSource("warn_source", &config.LogsConfig{ProcessingRules: rules})
+	processor := &Processor{}
+	input := "failed login token=example-payload"
+
+	logs := captureAgentLog(t, func() {
+		for range 3 {
+			msg := newMessage([]byte(input), source, "")
+			require.True(t, processor.applyRedactingRules(msg))
+			require.Equal(t, input, string(msg.GetContent()))
+		}
+	})
+
+	require.Equal(t, []string{
+		`logs source "warn_source": OTTL mask_sequences rule "mask_token" could not run (not JSON); processing continued without this mask; 1 log(s) affected so far`,
+	}, warnings(logs))
+	require.NotContains(t, logs, "example-payload")
+	require.Equal(t, []string{
+		"Rule [mask_sequences:mask_token] could not run on 3 log(s): not JSON (continued)",
+	}, source.ProcessingInfo.Info())
+}
+
 // Status reports why a global mask dropped a log without counting it as applied.
 func TestOTTLMaskFailureIsReportedInStatus(t *testing.T) {
 	global := []*config.ProcessingRule{{Type: config.MaskSequences, Name: "mask_secret", OTTL: `set(attributes["credentials"]["secret"], "***")`}}

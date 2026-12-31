@@ -19,22 +19,22 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
-// dropWarningInterval spaces out the Agent-log warning about a mask that drops
-// logs: the first drop is reported, then at most one per interval.
-const dropWarningInterval = 10 * time.Minute
+// maskFailureWarningInterval spaces out Agent-log warnings from a failed mask.
+// The first failure is reported, then at most one per interval.
+const maskFailureWarningInterval = 10 * time.Minute
 
 type compiledRule struct {
 	condition *OTTLCondition
 	statement *OTTLStatement
-	// dropWarning rate-limits the Agent-log warning when this mask drops a log.
+	// maskFailureWarning rate-limits the Agent-log warning when this mask errors.
 	// It belongs to the compiled rule, so a global rule warns as one rule across
 	// every source, and a source's rules go away with the source.
-	dropWarning *log.Limit
+	maskFailureWarning *log.Limit
 }
 
-// ShouldWarnDrop reports whether a log this mask dropped is due in the Agent log.
-func (r *compiledRule) ShouldWarnDrop() bool {
-	return r.dropWarning != nil && r.dropWarning.ShouldLog()
+// ShouldWarnMaskFailure reports whether the failure is due for an Agent-log warning.
+func (r *compiledRule) ShouldWarnMaskFailure() bool {
+	return r.maskFailureWarning != nil && r.maskFailureWarning.ShouldLog()
 }
 
 func (*compiledRule) NewContext(content []byte) config.OTTLContext {
@@ -81,7 +81,11 @@ func compileOTTLRules(rules []*config.ProcessingRule) error {
 			if err != nil {
 				return fmt.Errorf("invalid OTTL masking statement for processing rule %q: %w", rule.Name, err)
 			}
-			rule.OTTLProgram = &compiledRule{statement: statement, dropWarning: log.NewLogLimit(1, dropWarningInterval)}
+			statement.continueOnError = rule.OnError == config.OTTLMaskOnErrorContinue
+			rule.OTTLProgram = &compiledRule{
+				statement:          statement,
+				maskFailureWarning: log.NewLogLimit(1, maskFailureWarningInterval),
+			}
 		default:
 			return fmt.Errorf("ottl is not supported for processing rule type %s: %s", rule.Type, rule.Name)
 		}

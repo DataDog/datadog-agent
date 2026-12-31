@@ -2,5 +2,9 @@
 enhancements:
   - |
     Report a specific reason in verbose Agent status and Agent logs when an
-    OpenTelemetry Transformation Language (OTTL) mask drops a log because its
-    target field has a missing or null parent.
+    OpenTelemetry Transformation Language (OTTL) mask cannot assign to a field
+    because its parent is missing or null.
+  - |
+    Set ``on_error: continue`` on an OTTL masking rule to record an evaluation
+    failure and continue to later rules. By default, masking failures still drop
+    the log. With this option, a log may be sent with unredacted data.
