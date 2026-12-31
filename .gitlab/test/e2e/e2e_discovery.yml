@@ -1,6 +1,6 @@
 ---
-# e2e stage - agent-discovery owned jobs
-# Owned by: agent-discovery, agent-devx
+# e2e stage - discovery jobs
+# Owned by: ebpf-platform, agent-log-pipelines, container-experiences, container-platform, agent-devx
 
 .on_discovery_or_e2e_changes:
   - !reference [.except_e2e_disabled]
@@ -32,5 +32,5 @@ new-e2e-discovery:
     - !reference [.manual]
   variables:
     TARGETS: ./tests/discovery
-    TEAM: agent-discovery
+    TEAM: ebpf-platform
     ON_NIGHTLY_FIPS: "true"
