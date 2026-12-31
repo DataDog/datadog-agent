@@ -209,8 +209,8 @@ func (w *noAggregationStreamWorker) run() {
 
 							// enrich metric sample tags
 							sample.GetTags(w.taggerBuffer, w.metricBuffer, w.tagger)
-							w.metricBuffer.AppendHashlessAccumulator(w.taggerBuffer)
-							tags := tagset.CompositeTagsFromSlice(w.metricBuffer.Copy())
+							// Keep tagger tags separate so that the serializer can share them between series.
+							tags := tagset.NewCompositeTags(w.taggerBuffer.Copy(), w.metricBuffer.Copy())
 							if w.observerHandle != nil {
 								// The observer derives the key from these resolved tags.
 								w.observerHandle.ObserveMetric(resolvedMetricView{
