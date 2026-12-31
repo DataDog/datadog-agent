@@ -9,7 +9,8 @@
 enhancements:
   - |
     Add the ``node_tags_from_cluster_agent`` option to the ``kubernetes_state_core``
-    check. When pods are collected by node Agents (``pod_collection_mode: node_kubelet``),
+    check. When pods are collected without nodes, by node Agents
+    (``pod_collection_mode: node_kubelet``) or by a cluster check runner with KSM sharding,
     it adds the tags of the node (``kube_region``, ``kube_zone``, ``kernel_version``,
     ``os_image``, ``container_runtime_version``, ``kubelet_version``, and node labels and
     annotations as tags) to the pod metrics that have a ``node`` tag. The node is read from
