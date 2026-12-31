@@ -14,6 +14,8 @@ import (
 
 	v1 "k8s.io/api/core/v1"
 
+	"github.com/DataDog/datadog-agent/pkg/config/helper"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -23,7 +25,11 @@ const kubeletTimeout = 30 * time.Second
 
 var getKubeUtil = kubelet.GetKubeUtil
 
-func getKubeletConfig() (data []byte, err error) {
+func getKubeletConfig(cfg model.Reader) (data []byte, err error) {
+	if helper.IsCLCRunner(cfg) {
+		return nil, nil
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), kubeletTimeout)
 	defer cancel()
 
@@ -37,7 +43,11 @@ func getKubeletConfig() (data []byte, err error) {
 	return redact.ScrubKubeletConfig(data), err
 }
 
-func getKubeletPods() (data []byte, err error) {
+func getKubeletPods(cfg model.Reader) (data []byte, err error) {
+	if helper.IsCLCRunner(cfg) {
+		return nil, nil
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), kubeletTimeout)
 	defer cancel()
 

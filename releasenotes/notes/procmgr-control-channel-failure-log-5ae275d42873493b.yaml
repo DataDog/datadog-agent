@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    **dd-procmgrd** now logs an error, with the underlying cause, as soon as it cannot
+    open its control channel (a named pipe on Windows, a Unix socket elsewhere). The
+    daemon keeps running its processes in that state, but ``dd-procmgr`` cannot reach it.
+    Previously the failure was logged only when the daemon shut down, and without the
+    underlying cause.

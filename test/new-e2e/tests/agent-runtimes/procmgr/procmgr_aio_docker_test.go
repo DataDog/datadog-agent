@@ -13,20 +13,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/dockeragentparams"
-	scendocker "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2docker"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	awsdocker "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/docker"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-metric-pipelines/common"
 )
 
 const (
 	aioAgentContainer = "datadog-agent"
 	// Pin the CLI to the expected default socket path so a fallback cannot mask a wrong bind path.
+	// Most helpers pass the socket explicitly, because docker exec does not see the entrypoint's
+	// socket export.
 	aioSocket = "/var/run/datadog-procmgrd/dd-procmgrd.sock"
 	// Above the 90s default stop_timeout, so a SIGKILL means a hung shutdown.
 	aioStopTimeoutSec = "120"
@@ -107,18 +107,13 @@ type procmgrAIODockerSuite struct {
 	e2e.BaseSuite[environments.DockerHost]
 }
 
-// TestProcmgrAIODockerSuite runs the image with ENTRYPOINT=procmgr-all-in-one, so dd-procmgrd
-// supervises the Agent instead of s6.
+// TestProcmgrAIODockerSuite runs the image without ENTRYPOINT, so _default starts dd-procmgrd.
 func TestProcmgrAIODockerSuite(t *testing.T) {
 	t.Parallel()
-	e2e.Run(t, &procmgrAIODockerSuite{}, e2e.WithProvisioner(awsdocker.Provisioner(
-		awsdocker.WithRunOptions(scendocker.WithAgentOptions(
-			dockeragentparams.WithAgentServiceEnvVariable("ENTRYPOINT", pulumi.String("procmgr-all-in-one")),
-		)),
-	)))
+	e2e.Run(t, &procmgrAIODockerSuite{}, e2e.WithProvisioner(awsdocker.Provisioner()))
 }
 
-// BeforeTest starts the opt-in container again when an earlier test stopped it.
+// BeforeTest starts the suite container again when an earlier test stopped it.
 func (s *procmgrAIODockerSuite) BeforeTest(suiteName, testName string) {
 	s.BaseSuite.BeforeTest(suiteName, testName)
 	if s.containerStatus(s.T()) == "running" {
@@ -224,16 +219,71 @@ func (s *procmgrAIODockerSuite) TestTraceCrashRestarts() {
 func (s *procmgrAIODockerSuite) TestDisabledAuxStaysSkipped() {
 	s.waitForAgentRunning(s.T(), 3*time.Minute)
 
-	dataPlane := s.describeProcess(s.T(), "datadog-agent-data-plane")
-	assertField(s.T(), dataPlane, "State", "Skipped")
-	assertField(s.T(), dataPlane, "Skip Reasons", "config_gate")
-
 	otel := s.describeProcess(s.T(), "datadog-agent-otel")
 	assertField(s.T(), otel, "State", "Skipped")
-	assertField(s.T(), otel, "Skip Reasons", "path_missing, config_gate")
+	assertField(s.T(), otel, "Skip Reasons", "path_missing")
 
 	s.Equal("running", s.containerStatus(s.T()))
 	assertField(s.T(), s.describeProcess(s.T(), "datadog-agent"), "State", "Running")
+}
+
+// Stock image: the entrypoint marks ADP as supervised, so ADP serves DogStatsD without any setting.
+func (s *procmgrAIODockerSuite) TestDataPlaneServesDogStatsDByDefault() {
+	s.waitForAgentRunning(s.T(), 3*time.Minute)
+
+	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
+		assertField(c, s.describeProcess(c, "datadog-agent-data-plane"), "State", "Running")
+	}, 2*time.Minute, 2*time.Second)
+	common.AssertADPRunningDocker(s.T(), s.Env().RemoteHost, aioAgentContainer)
+}
+
+// When ADP does not start, the core Agent has to keep DogStatsD, or nothing serves UDP 8125.
+func (s *procmgrAIODockerSuite) TestCoreAgentKeepsDogStatsDWithoutDataPlane() {
+	image := s.agentImage(s.T())
+	for _, tc := range []struct {
+		name       string
+		args       string
+		skipReason string
+	}{
+		{"disabled", "-e DD_DATA_PLANE_ENABLED=false", "config_gate"},
+		// The entrypoint must clear the marker the caller sets, because the down file holds ADP.
+		// Without the marker the config gate closes too, so both reasons apply.
+		{"down", "-e DOCKER_DD_DATA_PLANE_SUPERVISED=true -v /dev/null:/etc/services.d/data-plane/down:ro", "auto_start_false, config_gate"},
+	} {
+		s.Run(tc.name, func() {
+			t := s.T()
+			name := "aio-no-data-plane-" + tc.name
+			s.removeContainerNowAndOnCleanup(t, name)
+			t.Cleanup(func() {
+				if t.Failed() {
+					logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+					t.Logf("container %s logs (err=%v):\n%s", name, err, logs)
+				}
+			})
+			s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+				"docker run -d --name %s -e DD_API_KEY=%s -e DD_HOSTNAME=%s %s %s",
+				shSingleQuote(name),
+				shSingleQuote(aioThrowawayAPIKey),
+				shSingleQuote(aioBareHostname),
+				tc.args,
+				shSingleQuote(image),
+			))
+
+			require.EventuallyWithT(t, func(c *assert.CollectT) {
+				stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+					name,
+					"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", "datadog-agent-data-plane",
+				)
+				require.NoError(c, err, stderr)
+				assertField(c, stdout, "State", "Skipped")
+				assertField(c, stdout, "Skip Reasons", tc.skipReason)
+
+				sockets := s.Env().RemoteHost.MustExecuteOn(c,
+					"docker exec "+shSingleQuote(name)+" ss -lnup 'sport = :8125'")
+				assert.Contains(c, sockets, `(("agent",`, "the core Agent should own UDP 8125")
+			}, 3*time.Minute, 2*time.Second)
+		})
+	}
 }
 
 // The image HEALTHCHECK interval is 30s, so a restart stays starting for at
@@ -260,7 +310,7 @@ func (s *procmgrAIODockerSuite) TestCoreAgentInheritsDDEnv() {
 		aioAgentContainer, "cat", "/proc/"+pid+"/environ")
 	s.Require().NoError(err, stderr)
 	s.True(environHas(environ, "DD_DD_URL"))
-	s.True(environHas(environ, "DD_PM_SOCKET_PATH"))
+	s.Equal(aioSocket, environValue(environ, "DD_PM_SOCKET_PATH"))
 	s.False(environHas(environ, "DD_PM_CONFIG_DIR"))
 
 	// No shipped YAML pins PATH for the core Agent, so it must see the container PATH.
@@ -287,7 +337,7 @@ func (s *procmgrAIODockerSuite) TestCoreAgentInheritsCustomPATH() {
 	// DD_HOSTNAME is required so agent run does not exit immediately when neither
 	// /var/run/docker.sock nor EC2 IMDS is reachable from the bridge container.
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker create --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=aio-custom-path-e2e -e PATH=%s %s",
+		"docker create --name %s -e DD_API_KEY=%s -e DD_HOSTNAME=aio-custom-path-e2e -e PATH=%s %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(customPath),
@@ -335,7 +385,7 @@ func (s *procmgrAIODockerSuite) TestCustomContInitRunsNonShAndSymlink() {
 	})
 
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker create --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -v %s:/etc/cont-init.d/90-custom.sh:ro -v %s:/etc/cont-init.d/91-custom:ro -v %s:/mnt/ro/92-target:ro -v %s:/etc/cont-init.d/93-a=b:ro %s",
+		"docker create --name %s -e DD_API_KEY=%s -v %s:/etc/cont-init.d/90-custom.sh:ro -v %s:/etc/cont-init.d/91-custom:ro -v %s:/mnt/ro/92-target:ro -v %s:/etc/cont-init.d/93-a=b:ro %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(dir+"/90-custom.sh"),
@@ -398,7 +448,7 @@ EOS
 	})
 	s.removeContainerNowAndOnCleanup(t, name)
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -e S6_KEEP_ENV=0 -e AIO_CONTENV_VALUE=from-container -v %s:/etc/cont-init.d/90-with-contenv:ro -v %s:/fork-marker %s",
+		"docker run -d --name %s -e DD_API_KEY=%s -e DD_HOSTNAME=%s -e S6_KEEP_ENV=0 -e AIO_CONTENV_VALUE=from-container -v %s:/etc/cont-init.d/90-with-contenv:ro -v %s:/fork-marker %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -445,7 +495,7 @@ EOS
 	})
 	s.removeContainerNowAndOnCleanup(t, name)
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		"docker run -d --name %s -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -503,7 +553,7 @@ EOS
 	})
 	s.removeContainerNowAndOnCleanup(t, name)
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		"docker run -d --name %s -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -554,7 +604,7 @@ EOS
 	})
 	s.removeContainerNowAndOnCleanup(t, name)
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		"docker run -d --name %s -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -619,7 +669,7 @@ EOS
 	s.removeContainerNowAndOnCleanup(t, second)
 
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
 		shSingleQuote(first),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -642,7 +692,7 @@ EOS
 	s.Require().Len(firstDirs, 1, "the first container stages one directory while its script runs")
 
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging %s",
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging %s",
 		shSingleQuote(second),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -696,7 +746,7 @@ EOS
 	})
 	s.removeContainerNowAndOnCleanup(t, name)
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/cont-init.d/90-fail:ro %s",
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/cont-init.d/90-fail:ro %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -752,7 +802,7 @@ EOS
 	})
 	s.removeContainerNowAndOnCleanup(t, name)
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -784,7 +834,7 @@ EOS
 func (s *procmgrAIODockerSuite) TestContInitFailsFastWithoutAPIKey() {
 	image := s.agentImage(s.T())
 	_, err := s.Env().RemoteHost.Execute(
-		"timeout 30 docker run --rm -e ENTRYPOINT=procmgr-all-in-one " + shSingleQuote(image))
+		"timeout 30 docker run --rm " + shSingleQuote(image))
 	s.Require().Error(err)
 	s.NotContains(err.Error(), "status 124", "timeout means the entrypoint did not abort")
 	s.Contains(err.Error(), "You must set either a DD_API_KEY or DD_DELEGATED_AUTH_ORG_UUID environment")
@@ -818,7 +868,7 @@ EOS
 		}
 	})
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/services.d/trace:ro %s",
+		"docker run -d --name %s -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/services.d/trace:ro %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -891,7 +941,7 @@ func (s *procmgrAIODockerSuite) TestCustomServiceStarts() {
 		}
 	})
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/services.d/%s:ro %s",
+		"docker run -d --name %s -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/services.d/%s:ro %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -961,7 +1011,7 @@ EOS
 		}
 	})
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -e S6_KEEP_ENV=0 -e AIO_CONTENV_VALUE=from-container -v %s:/etc/services.d/%s:ro -v %s:/marker %s",
+		"docker run -d --name %s -e DD_API_KEY=%s -e DD_HOSTNAME=%s -e S6_KEEP_ENV=0 -e AIO_CONTENV_VALUE=from-container -v %s:/etc/services.d/%s:ro -v %s:/marker %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -1043,7 +1093,7 @@ func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
 
 	run := func(name string) {
 		s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-			"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/services.d/%s:ro %s",
+			"docker run -d --name %s --tmpfs /tmp:rw,noexec -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/services.d/%s:ro %s",
 			shSingleQuote(name),
 			shSingleQuote(aioThrowawayAPIKey),
 			shSingleQuote(aioBareHostname),
@@ -1143,7 +1193,7 @@ EOS
 	s.Equal(uint64(0o1777), parsedMode&0o1777, "the image VOLUME must be sticky and world-writable (got %s)", statFields[1])
 
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --read-only -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/datadog-agent/datadog.yaml:ro -v %s:/host/proc:ro -v %s:/etc/cont-init.d/90-ok:ro %s",
+		"docker run -d --name %s --read-only -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/datadog-agent/datadog.yaml:ro -v %s:/host/proc:ro -v %s:/etc/cont-init.d/90-ok:ro %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -1189,8 +1239,14 @@ func (s *procmgrAIODockerSuite) TestNonRootUserRunsProcmgr() {
 
 	t := s.T()
 	s.removeContainerNowAndOnCleanup(t, name)
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+			t.Logf("logs for %s (err=%v):\n%s", name, err, logs)
+		}
+	})
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --user 100:0 -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s %s",
+		"docker run -d --name %s --user 100:0 -e DD_API_KEY=%s -e DD_HOSTNAME=%s %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -1202,7 +1258,7 @@ func (s *procmgrAIODockerSuite) TestNonRootUserRunsProcmgr() {
 			"docker inspect -f '{{.State.Pid}}' "+shSingleQuote(name)))
 		requireHostPID(c, pid)
 		comm := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c, "cat /proc/"+pid+"/comm"))
-		assert.Equal(c, "dd-procmgrd", comm, "a non-root container should run dd-procmgrd")
+		require.Equal(c, "dd-procmgrd", comm, "a non-root container should run dd-procmgrd")
 		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
 			name,
 			"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", "datadog-agent",
@@ -1210,6 +1266,80 @@ func (s *procmgrAIODockerSuite) TestNonRootUserRunsProcmgr() {
 		require.NoError(c, err, stderr)
 		assertField(c, stdout, "State", "Running")
 	}, 3*time.Minute, 2*time.Second)
+}
+
+func (s *procmgrAIODockerSuite) TestExplicitProcmgrEntrypointRunsProcmgrd() {
+	image := s.agentImage(s.T())
+	name := "aio-explicit-procmgr-entrypoint"
+
+	t := s.T()
+	s.removeContainerNowAndOnCleanup(t, name)
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+			t.Logf("logs for %s (err=%v):\n%s", name, err, logs)
+		}
+	})
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(image),
+	))
+
+	// The main process is bash until cont-init finishes and the entrypoint execs dd-procmgrd.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		pid := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c,
+			"docker inspect -f '{{.State.Pid}}' "+shSingleQuote(name)))
+		requireHostPID(c, pid)
+		comm := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c, "cat /proc/"+pid+"/comm"))
+		require.Equal(c, "dd-procmgrd", comm, "ENTRYPOINT=procmgr-all-in-one should exec dd-procmgrd")
+		// Keep this call unpinned to exercise default CLI socket discovery.
+		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+			name,
+			linuxCLIBin, "describe", "datadog-agent",
+		)
+		require.NoError(c, err, stderr)
+		assertField(c, stdout, "State", "Running")
+	}, 3*time.Minute, 2*time.Second)
+}
+
+// The rollback path: ENTRYPOINT=s6-all-in-one must keep s6 as the supervisor.
+func (s *procmgrAIODockerSuite) TestRollbackEntrypointRunsS6() {
+	image := s.agentImage(s.T())
+	name := "aio-rollback-entrypoint"
+
+	t := s.T()
+	s.removeContainerNowAndOnCleanup(t, name)
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+			t.Logf("logs for %s (err=%v):\n%s", name, err, logs)
+		}
+	})
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s -e ENTRYPOINT=s6-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(image),
+	))
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		pid := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c,
+			"docker inspect -f '{{.State.Pid}}' "+shSingleQuote(name)))
+		requireHostPID(c, pid)
+		comm := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c, "cat /proc/"+pid+"/comm"))
+		require.Equal(c, "s6-svscan", comm, "ENTRYPOINT=s6-all-in-one should keep s6-svscan as the main process")
+		procmgr := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c,
+			"docker exec "+shSingleQuote(name)+" sh -c 'grep -lx dd-procmgrd /proc/[0-9]*/comm 2>/dev/null | head -n 1'"))
+		assert.Empty(c, procmgr, "ENTRYPOINT=s6-all-in-one should not run dd-procmgrd")
+		agent := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c,
+			"docker exec "+shSingleQuote(name)+" sh -c 'grep -lx agent /proc/[0-9]*/comm 2>/dev/null | head -n 1'"))
+		assert.NotEmpty(c, agent, "the core Agent should run under s6")
+	}, 2*time.Minute, 2*time.Second)
+	common.AssertADPRunningDocker(t, s.Env().RemoteHost, name)
 }
 
 func (s *procmgrAIODockerSuite) waitForAgentRunning(t require.TestingT, timeout time.Duration) {

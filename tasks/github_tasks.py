@@ -375,7 +375,12 @@ def pr_commenter(
 
     Inspired by the pr-commenter binary from <https://github.com/DataDog/devtools>
     See tasks.libs.ciproviders.pr_comment_layout for the layout shared by the comments of CI results.
+
+    The comment is the latest one with the `## <title>` line. When the token can't update it (HTTP 403), e.g. because
+    another GitHub app posted it, a new comment is created. A deletion that fails still raises.
     """
+
+    from github import GithubException, RateLimitExceededException
 
     from tasks.libs.ciproviders.github_api import GithubAPI
 
@@ -420,8 +425,21 @@ def pr_commenter(
             comment.delete()
             action = 'Deleted'
         else:
-            comment.edit(content)
-            action = 'Updated'
+            try:
+                comment.edit(content)
+                action = 'Updated'
+            except GithubException as e:
+                # The token can't edit the comment of another author, e.g. one posted by another GitHub app: post a new
+                # one. A 403 for any other reason, e.g. a lost repository access, makes the new comment fail too.
+                # GitHub also answers 403 to secondary rate limits, which aren't about the author.
+                if e.status != 403 or isinstance(e, RateLimitExceededException):
+                    raise
+                author = comment.user.login if comment.user else 'unknown'
+                print(
+                    f'{color_message("Warning", Color.ORANGE)}: Can\'t update the comment of {author} on PR #{pr.number}, posting a new one: {e}'
+                )
+                github.publish_comment(pr, content)
+                action = 'Created'
     else:
         if delete and force_delete:
             if verbose:

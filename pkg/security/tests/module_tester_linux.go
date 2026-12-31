@@ -91,6 +91,9 @@ event_monitoring_config:
   event_stream:
     use_fentry: true
     use_kprobe_fallback: false
+{{if gt .EventStreamBufferSize 0}}
+    buffer_size: {{ .EventStreamBufferSize }}
+{{end}}
 {{if .DisableFilters}}
   enable_kernel_filters: false
 {{end}}
@@ -183,10 +186,37 @@ runtime_security_config:
       enabled: false
     connect:
       enabled: false
-{{else if .EventSamplingOpenRateUnlimited}}
+{{else if .HasEventSamplingOverrides}}
   event_sampling:
+{{if or .EventSamplingOpenRateUnlimited .EventSamplingOpenEnabled}}
     open:
+{{if .EventSamplingOpenEnabled}}
+      enabled: {{ .EventSamplingOpenEnabled }}
+{{end}}
+{{if .EventSamplingOpenRateUnlimited}}
       rate: 0
+{{end}}
+{{end}}
+{{if .EventSamplingConnectEnabled}}
+    connect:
+      enabled: {{ .EventSamplingConnectEnabled }}
+{{end}}
+{{if or .EventSamplingBindEnabled .EventSamplingBindRate .EventSamplingBindThreshold}}
+    bind:
+{{if .EventSamplingBindEnabled}}
+      enabled: {{ .EventSamplingBindEnabled }}
+{{end}}
+{{if .EventSamplingBindRate}}
+      rate: {{ .EventSamplingBindRate }}
+{{end}}
+{{if .EventSamplingBindThreshold}}
+      threshold: {{ .EventSamplingBindThreshold }}
+{{end}}
+{{end}}
+{{if .EventSamplingDynamicEnabled}}
+    dynamic:
+      enabled: {{ .EventSamplingDynamicEnabled }}
+{{end}}
 {{end}}
 
   self_test:

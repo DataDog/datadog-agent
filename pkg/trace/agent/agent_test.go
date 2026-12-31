@@ -4044,6 +4044,40 @@ func TestProcessStatsLongSQLResource(t *testing.T) {
 	assert.True(t, strings.HasPrefix(got, "INSERT INTO"), "obfuscated resource should start with INSERT INTO, got: %q", got)
 }
 
+func TestProcessStatsObfuscationVersion(t *testing.T) {
+	const rawSQL = "SELECT * FROM users WHERE password = 'hunter2'"
+	const obfuscatedSQL = "SELECT * FROM users WHERE password = ?"
+	for _, tc := range []struct {
+		name       string
+		obfVersion string
+		want       string
+	}{
+		{name: "no header", obfVersion: "", want: obfuscatedSQL},
+		{name: "current version", obfVersion: strconv.Itoa(obfuscate.Version), want: rawSQL},
+		{name: "newer version", obfVersion: strconv.Itoa(obfuscate.Version + 1), want: rawSQL},
+		{name: "older version", obfVersion: strconv.Itoa(obfuscate.Version - 1), want: rawSQL},
+		{name: "not a number", obfVersion: "junk", want: obfuscatedSQL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.New()
+			cfg.MaxResourceLen = 5000
+			a := Agent{
+				Blacklister:    filters.NewBlacklister(nil),
+				obfuscatorConf: &obfuscate.Config{},
+				Replacer:       filters.NewReplacer(nil),
+				conf:           cfg,
+			}
+			in := &pb.ClientStatsPayload{
+				Stats: []*pb.ClientStatsBucket{{
+					Stats: []*pb.ClientGroupedStats{{Type: "sql", Resource: rawSQL}},
+				}},
+			}
+			out := a.processStats(in, "go", "v1", "", tc.obfVersion)
+			assert.Equal(t, tc.want, out.Stats[0].Stats[0].Resource)
+		})
+	}
+}
+
 func TestMergeDuplicates(t *testing.T) {
 	in := &pb.ClientStatsBucket{
 		Stats: []*pb.ClientGroupedStats{

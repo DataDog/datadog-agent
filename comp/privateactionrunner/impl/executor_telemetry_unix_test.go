@@ -53,8 +53,8 @@ func TestExecutorTelemetryLifecycle(t *testing.T) {
 			require.NoError(t, err)
 			ipc := ipcmock.New(t)
 			cfg := coreconfig.NewMockWithOverrides(t, map[string]interface{}{
-				// GovCloud suppresses HTTP sends; these tests exercise ownership, not delivery.
-				"site":                                       "ddog-gov.com",
+				// Reserved .invalid site never resolves; these tests exercise ownership, not delivery.
+				"site":                                       "par-test.invalid",
 				"private_action_runner.enabled":              tt.enabled,
 				"private_action_runner.split_enabled":        true,
 				"private_action_runner.self_enroll":          false,
