@@ -64,6 +64,7 @@ logs_tokenizer_benchmark:
 # allow_failure => a regression blocks the merge.
 logs_tokenizer_benchmark_check:
   stage: benchmarks
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   extends: .dd_octo_sts

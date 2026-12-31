@@ -55,6 +55,7 @@ deploy_deb_testing-a7_x64:
     - when: on_success
   extends:
     - .deploy_deb_testing-a7
+  retry: 1
   needs:
     - "agent_deb-x64-a7"
     - "agent_deb-x64-a7-fips"
@@ -89,6 +90,7 @@ deploy_deb_testing-a7_arm64:
     - !reference [.manual]
   extends:
     - .deploy_deb_testing-a7
+  retry: 1
   needs: ["agent_deb-arm64-a7", "agent_deb-arm64-a7-fips", "ddot_deb-arm64"]
   script:
     # setup_signing_keys_package must be done *before* setup_signing
@@ -119,6 +121,7 @@ deploy_rpm_testing-a7_x64:
     - when: on_success
   extends:
     - .deploy_rpm_testing-a7
+  retry: 1
   needs:
     - "agent_rpm-x64-a7"
     - "agent_rpm-x64-a7-fips"
@@ -144,6 +147,7 @@ deploy_rpm_testing-a7_arm64:
     - !reference [.manual]
   extends:
     - .deploy_rpm_testing-a7
+  retry: 1
   needs: ["agent_rpm-arm64-a7", "agent_rpm-arm64-a7-fips", "ddot_rpm-arm64"]
   script:
     - *setup_signing
@@ -159,6 +163,7 @@ deploy_suse_rpm_testing_x64-a7:
     - !reference [.except_light_pipeline]
     - when: on_success
   stage: e2e_deploy
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
   needs:
@@ -187,6 +192,7 @@ deploy_suse_rpm_testing_arm64-a7:
     - !reference [.on_installer_or_e2e_changes]
     - !reference [.manual]
   stage: e2e_deploy
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
   needs: ["agent_suse-arm64-a7", "agent_suse-arm64-a7-fips", "ddot_suse_rpm-arm64"]
@@ -219,6 +225,7 @@ deploy_fips_proxy_testing-a7_x64:
           - .gitlab/deploy/e2e_testing_deploy/e2e_deploy.yml
         compare_to: $COMPARE_TO_BRANCH
   stage: e2e_deploy
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
   # Nothing to wait for: the package comes from the public repositories.
@@ -246,6 +253,7 @@ export_testing_public_key:
     - !reference [.manual]
   needs: []
   stage: e2e_deploy
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
   script:
@@ -295,6 +303,7 @@ export_testing_public_key:
 
 deploy_dmg_testing-a7_arm64:
   extends: .deploy_dmg_testing-a7
+  retry: 1
   needs: ["agent_dmg-arm64-a7"]
   variables:
     ARCH: "arm64"
@@ -302,6 +311,7 @@ deploy_dmg_testing-a7_arm64:
 
 deploy_dmg_testing-a7_x64:
   extends: .deploy_dmg_testing-a7
+  retry: 1
   rules:
     - !reference [.deploy_dmg_testing-a7_rules]
     # Needed by new-e2e-fleet-config-macos.

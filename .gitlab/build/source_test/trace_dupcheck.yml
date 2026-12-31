@@ -16,6 +16,7 @@
 trace_dupcheck_diff:
   extends: .bazel:runner:linux-amd64
   stage: source_test
+  retry: 1
   rules: !reference [.trace_dupcheck_rules]
   allow_failure: true
   interruptible: true
@@ -31,6 +32,7 @@ trace_dupcheck_diff:
 
 trace_dupcheck_commenter:
   stage: source_test
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   extends: .dd_octo_sts

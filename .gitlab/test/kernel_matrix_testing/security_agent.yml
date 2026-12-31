@@ -4,6 +4,7 @@ upload_dependencies_secagent_x64:
     - pull_test_dockers_x64
   extends:
     - .package_dependencies
+  retry: 1
   rules: !reference [.on_security_agent_changes_or_manual]
   variables:
     ARCHIVE_NAME: dependencies-x86_64.tar.gz
@@ -16,6 +17,7 @@ upload_dependencies_secagent_arm64:
     - pull_test_dockers_arm64
   extends:
     - .package_dependencies
+  retry: 1
   rules: !reference [.on_security_agent_changes_or_manual]
   variables:
     ARCHIVE_NAME: dependencies-arm64.tar.gz
@@ -93,6 +95,7 @@ kmt_setup_env_secagent_x64:
 upload_secagent_tests_x64:
   extends:
     - .upload_secagent_tests
+  retry: 1
   needs:
     - prepare_secagent_ebpf_functional_tests_x64
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
@@ -104,6 +107,7 @@ upload_secagent_tests_x64:
 upload_secagent_tests_arm64:
   extends:
     - .upload_secagent_tests
+  retry: 1
   needs:
     - prepare_secagent_ebpf_functional_tests_arm64
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
@@ -325,6 +329,7 @@ kmt_run_secagent_tests_arm64_docker:
 kmt_secagent_tests_join1_arm64:
   extends:
     - .kmt_secagent_tests_join
+  retry: 1
   needs:
     - kmt_run_secagent_tests_arm64
     - kmt_run_secagent_tests_arm64_wprofiles
@@ -332,6 +337,7 @@ kmt_secagent_tests_join1_arm64:
 kmt_secagent_tests_join2_arm64:
   extends:
     - .kmt_secagent_tests_join
+  retry: 1
   needs:
     - kmt_run_secagent_tests_arm64_ebpfless
     - kmt_run_secagent_tests_arm64_docker
@@ -340,6 +346,7 @@ kmt_secagent_cleanup_arm64:
   when: always
   extends:
     - .kmt_secagent_cleanup
+  retry: 1
   needs:
     - kmt_setup_env_secagent_arm64
     - kmt_secagent_tests_join1_arm64
@@ -352,6 +359,7 @@ kmt_secagent_cleanup_arm64:
 kmt_secagent_tests_join1_x64:
   extends:
     - .kmt_secagent_tests_join
+  retry: 1
   needs:
     - kmt_run_secagent_tests_x64
     - kmt_run_secagent_tests_x64_wprofiles
@@ -359,6 +367,7 @@ kmt_secagent_tests_join1_x64:
 kmt_secagent_tests_join2_x64:
   extends:
     - .kmt_secagent_tests_join
+  retry: 1
   needs:
     - kmt_run_secagent_tests_x64_ebpfless
     - kmt_run_secagent_tests_x64_docker
@@ -367,6 +376,7 @@ kmt_secagent_cleanup_x64:
   when: always
   extends:
     - .kmt_secagent_cleanup
+  retry: 1
   needs:
     - kmt_setup_env_secagent_x64
     - kmt_secagent_tests_join1_x64
@@ -384,6 +394,7 @@ kmt_secagent_cleanup_arm64_manual:
   extends:
     - .kmt_secagent_cleanup
     - .kmt_cleanup_manual
+  retry: 1
   variables:
     ARCH: arm64
     INSTANCE_TYPE: "m6gd.metal"
@@ -392,6 +403,7 @@ kmt_secagent_cleanup_x64_manual:
   extends:
     - .kmt_secagent_cleanup
     - .kmt_cleanup_manual
+  retry: 1
   variables:
     ARCH: x86_64
     INSTANCE_TYPE: "m5d.metal"

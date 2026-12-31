@@ -2,6 +2,7 @@
 # A PR context failure changes the preview, but it does not skip validation.
 single_machine_performance-experiments-resolve:
   stage: lint
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
   tags: ["arch:amd64", "specific:true"]
   needs: []
@@ -50,6 +51,7 @@ single_machine_performance-experiments-resolve:
 
 single_machine_performance-regression_detector-merge_base_check:
   stage: functional_test
+  retry: 1
   timeout: 10m
   rules:
     - !reference [.except_coverage_pipeline]

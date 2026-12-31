@@ -1,5 +1,6 @@
 test_and_lint_gitlab_configuration:
   stage: .pre
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   needs: [compute_gitlab_ci_config]
@@ -12,6 +13,7 @@ test_and_lint_gitlab_configuration:
 
 test_gitlab_compare_to:
   stage: .pre
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   extends: .dd_octo_sts
@@ -30,6 +32,7 @@ test_gitlab_compare_to:
 compute_gitlab_ci_config:
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   stage: .pre
+  retry: 1
   needs: []
   tags: ["arch:arm64", "specific:true"]
   variables:
@@ -50,6 +53,7 @@ compute_gitlab_ci_config:
 
 lint_github_actions_shellcheck:
   stage: .pre
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:arm64", "specific:true"]
   needs: []

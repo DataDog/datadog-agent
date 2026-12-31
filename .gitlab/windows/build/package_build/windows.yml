@@ -71,6 +71,7 @@
 
 windows_msi_and_bosh_zip_x64-a7:
   extends: .windows_main_agent_base
+  retry: 1
   rules:
     - when: on_success
   variables:
@@ -79,6 +80,7 @@ windows_msi_and_bosh_zip_x64-a7:
 
 windows_msi_and_bosh_zip_x64-a7-fips:
   extends: .windows_main_agent_base
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - when: on_success
@@ -151,11 +153,13 @@ windows_msi_and_bosh_zip_x64-a7-fips:
 # azure-app-services build for Windows
 windows_zip_agent_binaries_x64-a7:
   extends: .windows_zip_base
+  retry: 1
   variables:
     OMNIBUS_TARGET: agent-binaries
 
 windows_zip_ddot_x64:
   extends: .windows_zip_base
+  retry: 1
   variables:
     OMNIBUS_TARGET: ddot
 
@@ -224,5 +228,6 @@ windows_zip_ddot_x64:
 
 windows_zip_eudm_x64:
   extends: .windows_zip_bazel_base
+  retry: 1
   variables:
     OMNIBUS_TARGET: eudm

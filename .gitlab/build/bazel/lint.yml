@@ -1,5 +1,6 @@
 bazel:lint:
   stage: lint
+  retry: 1
   extends: [ .bazel:runner:linux-amd64 ]
   script:
     - python3 tools/ci/bazel_lint.py

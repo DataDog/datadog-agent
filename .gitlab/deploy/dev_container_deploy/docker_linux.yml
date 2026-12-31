@@ -2,6 +2,7 @@
 dev_branch-dogstatsd:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.manual]
   needs:
     - docker_build_dogstatsd_amd64
@@ -14,6 +15,7 @@ dev_branch-dogstatsd:
 dev_branch_multiarch-a7:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.manual]
   needs:
     - docker_build_agent7
@@ -34,6 +36,7 @@ dev_branch_multiarch-a7:
 dev_branch_multiarch-fips:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.manual]
   needs:
     - docker_build_fips_agent7
@@ -52,6 +55,7 @@ dev_branch_multiarch-fips:
 dev_branch_multiarch-dogstatsd:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.manual]
   needs:
     - docker_build_dogstatsd_amd64
@@ -64,6 +68,7 @@ dev_branch_multiarch-dogstatsd:
 dev_master-a7:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.on_main]
   needs:
     - docker_build_agent7
@@ -86,6 +91,7 @@ dev_master-a7:
 dev_master-fips:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.on_main]
   needs:
     - docker_build_fips_agent7
@@ -104,6 +110,7 @@ dev_master-fips:
 dev_master-dogstatsd:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.on_main]
   needs:
     - docker_build_dogstatsd_amd64
@@ -116,6 +123,7 @@ dev_master-dogstatsd:
 dca_dev_branch:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.manual]
   needs:
     - docker_build_cluster_agent_amd64
@@ -128,6 +136,7 @@ dca_dev_branch:
 dca_dev_master:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.on_main]
   needs:
     - docker_build_cluster_agent_amd64
@@ -140,6 +149,7 @@ dca_dev_master:
 cws_instrumentation_dev_branch_multiarch:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.manual]
   needs:
     - docker_build_cws_instrumentation_amd64
@@ -153,6 +163,7 @@ cws_instrumentation_dev_branch_multiarch:
 dev_nightly-a7:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.on_deploy_nightly_repo_branch]
   needs:
     - docker_build_agent7
@@ -171,6 +182,7 @@ dev_nightly-a7:
 dev_nightly-a7-full:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.on_deploy_nightly_repo_branch]
   needs:
     - docker_build_agent7_full
@@ -184,6 +196,7 @@ dev_nightly-a7-full:
 dev_nightly-dogstatsd:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [.on_deploy_nightly_repo_branch]
   needs:
     - docker_build_dogstatsd_amd64
@@ -196,6 +209,7 @@ dev_nightly-dogstatsd:
 dev_branch-full:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.manual]
   needs:
@@ -209,6 +223,7 @@ dev_branch-full:
 dev_branch-recorder-full:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - if: '$CI_COMMIT_BRANCH && $ANOMALY_DETECTION_RECORDER != null'
       when: on_success
@@ -227,6 +242,7 @@ dev_branch-recorder-full:
 dev_branch_multiarch-recorder-a7:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules: !reference [dev_branch-recorder-full, rules]
   needs:
     - docker_build_agent7_recorder_full
@@ -243,6 +259,7 @@ dev_branch_multiarch-recorder-a7:
 dev_branch-ot-standalone:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.manual]
   needs:
@@ -256,6 +273,7 @@ dev_branch-ot-standalone:
 dev_nightly-host-profiler-standalone:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
+  retry: 1
   rules:
     - !reference [.on_deploy_nightly_repo_branch]
   needs:
@@ -285,6 +303,7 @@ dev_nightly-host-profiler-standalone:
 
 dev_branch-host-profiler-standalone:
   extends: .publish_host_profiler_base
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - when: manual
@@ -292,6 +311,7 @@ dev_branch-host-profiler-standalone:
 
 start_host_profiler_devtest:
   stage: dev_container_deploy
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:arm64", "specific:true"]
   needs: []
@@ -309,6 +329,7 @@ start_host_profiler_devtest:
 
 dev_deploy-host-profiler-devtest:
   extends: .publish_host_profiler_base
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     # Not manual: without allow_failure it blocks the pipeline, with it a failed publish still triggers the reliability env.

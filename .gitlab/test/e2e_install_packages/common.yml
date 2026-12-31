@@ -83,6 +83,7 @@ new-e2e-agent-platform-install-script-docker:
 qa_installer_script_main:
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   stage: e2e_install_packages
+  retry: 1
   tags: ["arch:amd64", "specific:true"]
   rules:
     - !reference [.only_main] # Disable non-main branch. Must be first.

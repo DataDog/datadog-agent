@@ -4,6 +4,7 @@
 
 integration_tests_otel:
   stage: integration_test
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   needs: ["go_deps"]
@@ -200,6 +201,7 @@ docker_image_build_otel:
 
 ddot_byoc_package_build_test_linux_oci:
   extends: .ddot_byoc_oci_build_test
+  retry: 1
   timeout: 1h 15m
   variables:
     DDOT_BYOC_PACKAGE_TYPE: linux
@@ -208,6 +210,7 @@ ddot_byoc_package_build_test_linux_oci:
 
 ddot_byoc_package_build_test_windows_oci:
   extends: .ddot_byoc_oci_build_test
+  retry: 1
   timeout: 1h 40m
   variables:
     DDOT_BYOC_PACKAGE_TYPE: windows
@@ -216,6 +219,7 @@ ddot_byoc_package_build_test_windows_oci:
 
 ddot_byoc_binary_build_test_ubuntu2004:
   stage: integration_test
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
   needs: ["setup_agent_version", "integration_tests_otel"]
   tags: ["docker-in-docker:amd64"]

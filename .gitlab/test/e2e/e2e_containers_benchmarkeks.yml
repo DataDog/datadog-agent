@@ -75,6 +75,7 @@
 # new-e2e-containers-benchmarkeks-baseline.
 new-e2e-containers-benchmarkeks-instructions:
   stage: e2e_init
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   extends: .dd_octo_sts
@@ -105,6 +106,7 @@ new-e2e-containers-benchmarkeks-baseline:
     - .dd_octo_sts
     - .bazel:defs:cache:progressive
   stage: e2e_init
+  retry: 1
   rules:
     - !reference [.except_benchmarkeks_unsupported]
     # Like a manual run, the automatic one is allowed to fail: the benchmark job then fails, pointing to this one
@@ -203,6 +205,7 @@ new-e2e-containers-benchmarkeks:
 # own as the GitHub token only lives an hour.
 new-e2e-containers-benchmarkeks-pr-comment:
   stage: e2e
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   extends: .dd_octo_sts
@@ -231,6 +234,7 @@ new-e2e-containers-benchmarkeks-pr-comment:
 # The same, after the benchmark of a manual run failed
 new-e2e-containers-benchmarkeks-pr-comment-on-failure:
   extends: new-e2e-containers-benchmarkeks-pr-comment
+  retry: 1
   rules:
     - !reference [.except_benchmarkeks_unsupported]
     - <<: *if_benchmarkeks_automatic_run

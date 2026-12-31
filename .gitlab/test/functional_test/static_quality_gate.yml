@@ -88,6 +88,7 @@ static_quality_gates:
 
 manual_gate_threshold_update:
   stage: functional_test
+  retry: 1
   rules:
     - !reference [.except_release_branch]
     - !reference [.except_pr_targeting_release_branch]

@@ -7,6 +7,7 @@
 scan_nightly-dogstatsd:
   extends: .docker_publish_job_definition
   stage: container_scan
+  retry: 1
   rules:
     !reference [.on_deploy_nightly_repo_branch]
   needs:
@@ -20,6 +21,7 @@ scan_nightly-dogstatsd:
 scan_nightly-a7:
   extends: .docker_publish_job_definition
   stage: container_scan
+  retry: 1
   rules:
     !reference [.on_deploy_nightly_repo_branch]
   needs:
@@ -37,6 +39,7 @@ scan_nightly-a7:
 dca_scan_nightly:
   extends: .docker_publish_job_definition
   stage: container_scan
+  retry: 1
   rules:
     !reference [.on_deploy_nightly_repo_branch]
   needs: ["docker_build_cluster_agent_amd64"]
@@ -49,6 +52,7 @@ dca_scan_nightly:
 scan_master-dogstatsd:
   extends: .docker_publish_job_definition
   stage: container_scan
+  retry: 1
   rules:
     !reference [.on_main]
   needs:
@@ -61,6 +65,7 @@ scan_master-dogstatsd:
 scan_master-a7:
   extends: .docker_publish_job_definition
   stage: container_scan
+  retry: 1
   rules:
     !reference [.on_main]
   needs:
@@ -78,6 +83,7 @@ scan_master-a7:
 dca_scan_master:
   extends: .docker_publish_job_definition
   stage: container_scan
+  retry: 1
   rules:
     !reference [.on_main]
   needs: ["docker_build_cluster_agent_amd64"]

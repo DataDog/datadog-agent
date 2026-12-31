@@ -31,6 +31,7 @@
 
 agenttelemetry_metric_vm_reminder_pending:
   stage: source_test
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   extends:
@@ -46,6 +47,7 @@ agenttelemetry_metric_vm_reminder_pending:
 
 agenttelemetry_metric_vm_reminder_linux:
   stage: e2e_deploy
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   extends:

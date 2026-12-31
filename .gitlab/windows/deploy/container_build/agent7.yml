@@ -142,10 +142,12 @@ docker_build_fips_agent7_windows:
 
 docker_sign_agent7_windows:
   extends: .docker_sign_windows
+  retry: 1
   needs:
     - docker_build_agent7_windows
 
 docker_sign_fips_agent7_windows:
   extends: .docker_sign_windows
+  retry: 1
   needs:
     - docker_build_fips_agent7_windows

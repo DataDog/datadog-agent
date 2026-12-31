@@ -3,6 +3,7 @@
 # Contains the step to generate diff of go imports for each binary/build
 golang_deps_diff:
   stage: source_test
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   extends: .dd_octo_sts
@@ -31,6 +32,7 @@ golang_deps_diff:
 
 golang_deps_commenter:
   stage: source_test
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   rules:
@@ -49,6 +51,7 @@ golang_deps_commenter:
 
 golang_deps_send_count_metrics:
   stage: source_test
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   needs: ["go_deps"]

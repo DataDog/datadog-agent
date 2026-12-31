@@ -3,6 +3,7 @@
 invoke_unit_tests:
   extends: .bazel:defs:cache:progressive
   stage: source_test
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   needs: []
@@ -17,6 +18,7 @@ invoke_unit_tests:
 # Check that each team in CODEOWNERS has its slack notification channel filled in the GITHUB_SLACK_MAP
 slack_teams_channels_check:
   stage: source_test
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   needs: []
@@ -28,6 +30,7 @@ slack_teams_channels_check:
 
 unit_tests_notify:
   stage: source_test
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   extends: .dd_octo_sts
@@ -55,6 +58,7 @@ unit_tests_notify:
 # break unwinding at runtime.
 profiler_deps_check:
   stage: source_test
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   rules:

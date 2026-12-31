@@ -6,6 +6,7 @@ build_windows_container_entrypoint:
     - when: on_success
   needs: []
   stage: binary_build
+  retry: 1
   extends: .windows_docker_default
   variables:
     ARCH: "x64"

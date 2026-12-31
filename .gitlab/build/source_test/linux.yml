@@ -54,6 +54,7 @@
 
 tests_linux-x64-py3:
   extends: [.bazel:runner:linux-amd64, .bazel:coverage:linux, .conduit_on_coverage]
+  retry: 1
   artifacts:
     paths:
       - $RESULT_JSON
@@ -67,10 +68,12 @@ tests_linux-x64-py3:
 
 tests_linux-arm64-py3:
   extends: [.bazel:runner:linux-arm64, .bazel:coverage:linux]
+  retry: 1
 
 
 tests_serverless-init:
   extends: [.linux_x64, .linux_tests]
+  retry: 1
   needs: ["go_deps"]
   rules:
     - !reference [.except_disable_unit_tests]
@@ -85,6 +88,7 @@ tests_serverless-init:
 
 tests_serverless-init-logs:
   extends: [.linux_x64, .linux_tests]
+  retry: 1
   needs: ["go_deps"]
   rules:
     - !reference [.except_disable_unit_tests]
@@ -100,6 +104,7 @@ tests_serverless-init-logs:
 # Check consistency of go.mod file with project imports
 go_mod_tidy_check:
   stage: source_test
+  retry: 1
   extends: .linux_x64
   needs: ["go_deps"]
   before_script:
@@ -114,6 +119,7 @@ go_mod_tidy_check:
 
 tests_gpu:
   stage: source_test
+  retry: 1
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   extends: .linux_tests
   tags: ["gpu:a10-amd64"]

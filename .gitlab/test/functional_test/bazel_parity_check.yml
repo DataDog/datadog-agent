@@ -1,5 +1,6 @@
 bazel_parity_check:
   stage: functional_test
+  retry: 1
   rules:
     - !reference [.except_light_pipeline]
     - when: on_success

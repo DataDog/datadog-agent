@@ -211,6 +211,7 @@ docker_build_agent7:
 single_machine_performance-full-amd64-a7:
   extends: .docker_publish_job_definition
   stage: container_build
+  retry: 1
   rules:
     # Always publish SMP images on main (needed for baseline comparisons)
     - !reference [.on_main_or_release_branch]
@@ -257,6 +258,7 @@ single_machine_performance-full-amd64-a7:
 single_machine_performance-cluster-agent-amd64:
   extends: .docker_publish_job_definition
   stage: container_build
+  retry: 1
   rules:
     - !reference [.on_dev_branches]
     - when: on_success

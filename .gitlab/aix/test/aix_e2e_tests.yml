@@ -31,6 +31,7 @@ new-e2e-agent-platform-aix-ppc64:
   # like the docker integration tests
   tags: ["docker-in-docker:amd64"]
   stage: e2e
+  retry: 1
   timeout: 30m
   allow_failure: true
   rules:

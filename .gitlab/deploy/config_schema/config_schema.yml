@@ -15,6 +15,7 @@
 
 generate_config_templates:
   extends: .config_schema_artifacts
+  retry: 1
   script:
     - dda inv -- -e schema.template-all
   artifacts:
@@ -28,6 +29,7 @@ generate_config_templates:
 
 generate_config_json_schema:
   extends: .config_schema_artifacts
+  retry: 1
   # agent.version reads the cache uploaded by setup_agent_version.
   needs: ["setup_agent_version"]
   variables:
