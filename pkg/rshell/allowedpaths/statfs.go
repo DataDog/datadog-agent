@@ -165,6 +165,9 @@ func (r *statFSPathResolver) resolveRootFollowingSymlinks(
 			if err != nil {
 				return nil, "", false, os.ErrPermission
 			}
+			if isProcFSMagicLink(ar, partial, info, target) {
+				return nil, "", false, os.ErrPermission
+			}
 
 			targetCanonical := false
 			if filepath.IsAbs(target) {

@@ -26,6 +26,7 @@ dd_agent_go_test(
         "expr_test.go",
         "find_exec_bound_test.go",
         "find_glob_deadline_test.go",
+        "find_proc_linux_test.go",
         "find_test.go",
         "match_test.go",
         "now_test.go",

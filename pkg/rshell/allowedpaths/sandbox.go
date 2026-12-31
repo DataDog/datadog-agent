@@ -43,6 +43,16 @@ const (
 // exceed this limit to prevent memory exhaustion during pattern matching.
 const MaxGlobEntries = 10_000
 
+// procFSStatus caches whether a root's own mount is Linux procfs so
+// isProcFSMagicLink can avoid fstatfs syscalls on same-mount symlinks.
+type procFSStatus uint8
+
+const (
+	procFSUnknown procFSStatus = iota
+	procFSNo
+	procFSYes
+)
+
 // root pairs an absolute directory path with its opened os.Root handle.
 //
 // canonicalAbsPath is the symlink-resolved form of absPath after verifying
@@ -64,6 +74,7 @@ type root struct {
 	root             *os.Root
 	writeRoot        *os.File
 	identity         fs.FileInfo
+	procFS           procFSStatus
 }
 
 // Sandbox restricts filesystem access to a set of allowed directories.
@@ -134,7 +145,15 @@ func New(paths []string) (sb *Sandbox, warnings []byte, err error) {
 				continue
 			}
 		}
-		roots = append(roots, root{absPath: abs, canonicalAbsPath: canonical, mode: mode, root: r, writeRoot: writeRoot, identity: identity})
+		roots = append(roots, root{
+			absPath:          abs,
+			canonicalAbsPath: canonical,
+			mode:             mode,
+			root:             r,
+			writeRoot:        writeRoot,
+			identity:         identity,
+			procFS:           rootProcFSStatus(r),
+		})
 	}
 	return &Sandbox{roots: roots, readOnly: true}, buf.Bytes(), nil
 }
@@ -291,6 +310,12 @@ func (s *Sandbox) resolveRootFollowingSymlinks(absPath string, preserveLast bool
 			// Found a symlink — read its target.
 			target, err := ar.root.Readlink(partial)
 			if err != nil {
+				return nil, "", false
+			}
+			// Do not dereference Linux procfs magic links (/proc/<pid>/root,
+			// cwd, exe, fd/*, map_files/*): their readlink string belongs to
+			// the target process's mount namespace, not the sandbox's roots.
+			if isProcFSMagicLink(ar, partial, info, target) {
 				return nil, "", false
 			}
 			// Resolve target to absolute path.

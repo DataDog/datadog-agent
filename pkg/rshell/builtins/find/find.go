@@ -16,7 +16,9 @@
 // Global options:
 //
 //	--help  Print usage information and exit.
-//	-L      Follow symbolic links.
+//	-L      Follow symbolic links. Linux procfs magic links
+//	        (/proc/<pid>/root, /proc/<pid>/cwd, etc.) are intentionally not
+//	        traversed by the sandbox.
 //
 // Supported predicates:
 //

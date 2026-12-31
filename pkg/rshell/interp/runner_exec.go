@@ -995,6 +995,9 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string, setup 
 				ReadlinkFile: func(_ context.Context, path string) (string, error) {
 					return r.sandbox.Readlink(path, dir)
 				},
+				IsProcFSMagicLink: func(_ context.Context, path string) bool {
+					return r.sandbox.IsProcFSMagicLink(path, dir)
+				},
 				AccessFile: func(_ context.Context, path string, mode uint32) error {
 					return r.sandbox.Access(path, dir, mode)
 				},
@@ -1158,6 +1161,9 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string, setup 
 			},
 			ReadlinkFile: func(ctx context.Context, path string) (string, error) {
 				return r.sandbox.Readlink(path, HandlerCtx(r.handlerCtx(ctx, todoPos)).Dir)
+			},
+			IsProcFSMagicLink: func(ctx context.Context, path string) bool {
+				return r.sandbox.IsProcFSMagicLink(path, HandlerCtx(r.handlerCtx(ctx, todoPos)).Dir)
 			},
 			AccessFile: func(ctx context.Context, path string, mode uint32) error {
 				return r.sandbox.Access(path, HandlerCtx(r.handlerCtx(ctx, todoPos)).Dir, mode)
