@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "fxutil",
     srcs = [
+        "app.go",
         "args.go",
         "createcomponent.go",
         "doc.go",
@@ -26,6 +27,7 @@ go_library(
         "@com_github_spf13_cobra//:cobra",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_fx//:fx",
+        "@org_uber_go_fx//fxevent",
         "@org_uber_go_fx//fxtest",
     ],
 )
@@ -33,6 +35,7 @@ go_library(
 dd_agent_go_test(
     name = "fxutil_test",
     srcs = [
+        "app_test.go",
         "args_test.go",
         "errorunwrapper_test.go",
         "group_test.go",
@@ -45,6 +48,7 @@ dd_agent_go_test(
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_fx//:fx",
+        "@org_uber_go_fx//fxevent",
         "@org_uber_go_fx//fxtest",
     ],
 )

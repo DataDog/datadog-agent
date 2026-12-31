@@ -28,7 +28,7 @@ func Run(opts ...fx.Option) error {
 		[]fx.Option{TemporaryAppTimeouts()},
 		opts...,
 	)
-	app := fx.New(opts...)
+	app := NewApp(opts...)
 
 	if err := app.Err(); err != nil {
 		return err

@@ -109,7 +109,7 @@ func runApp(ctx context.Context, globalParams *GlobalParams) error {
 		RCClient     rcclient.Component
 		WorkloadMeta workloadmeta.Component
 	}
-	app := fx.New(
+	app := fxutil.NewApp(
 		fx.Supply(
 			core.BundleParams{
 				SysprobeConfigParams: sysprobeconfigimpl.NewParams(
