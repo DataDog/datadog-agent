@@ -50,8 +50,7 @@ func (t *TaskCollector) Run(rcfg *CollectorRunConfig) (*CollectorRunResult, erro
 	list := rcfg.WorkloadmetaStore.ListECSTasks()
 	tasks := make([]transformers.TaskWithContainers, 0, len(list))
 	for _, task := range list {
-		newTask := task
-		tasks = append(tasks, t.fetchContainers(rcfg, newTask))
+		tasks = append(tasks, t.fetchContainers(rcfg, task))
 	}
 
 	return t.Process(rcfg, tasks)
@@ -60,14 +59,11 @@ func (t *TaskCollector) Run(rcfg *CollectorRunConfig) (*CollectorRunResult, erro
 // Process is used to process the resources.
 func (t *TaskCollector) Process(rcfg *CollectorRunConfig, list interface{}) (*CollectorRunResult, error) {
 	ctx := &processors.ECSProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:           rcfg.Config,
-			MsgGroupID:    rcfg.MsgGroupRef.Inc(),
-			NodeType:      t.metadata.NodeType,
-			ClusterID:     rcfg.ClusterID,
-			CollectorTags: nil,
-			AgentVersion:  rcfg.AgentVersion,
-		},
+		Cfg:          rcfg.Config,
+		MsgGroupID:   rcfg.MsgGroupRef.Inc(),
+		NodeType:     t.metadata.NodeType,
+		ClusterID:    rcfg.ClusterID,
+		AgentVersion: rcfg.AgentVersion,
 		AWSAccountID: rcfg.AWSAccountID,
 		ClusterName:  rcfg.ClusterName,
 		Region:       rcfg.Region,

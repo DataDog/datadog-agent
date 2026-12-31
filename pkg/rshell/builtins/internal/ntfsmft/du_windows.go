@@ -1135,9 +1135,8 @@ func (s *scanState) buildTreeFastDepth1(ctx context.Context) error {
 		if s.bucketTotals[i] < s.opts.TreeMinSize {
 			continue
 		}
-		dirs := max(
-			// exclude the child directory itself
-			s.bucketDirs[i]-1, 0)
+		// Exclude the child directory itself.
+		dirs := max(s.bucketDirs[i]-1, 0)
 		root.Children = append(root.Children, &TreeNode{
 			Idx:     c.idx,
 			Depth:   1,

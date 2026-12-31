@@ -12,7 +12,7 @@ package lockcontention
 import (
 	"errors"
 	"fmt"
-	maps0 "maps"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -292,7 +292,7 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 	}
 
 	l.trackedLockMemRanges = make(map[LockRange]*mapStats)
-	maps := make(map[uint32]*targetMap)
+	targetMaps := make(map[uint32]*targetMap)
 
 	mapid := ebpf.MapID(0)
 	for mapid, err = ebpf.MapGetNextID(mapid); err == nil; mapid, err = ebpf.MapGetNextID(mapid) {
@@ -318,7 +318,7 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 			name = info.Name
 		}
 
-		maps[uint32(mapid)] = &targetMap{mp.FD(), uint32(mapid), name, mp, info}
+		targetMaps[uint32(mapid)] = &targetMap{mp.FD(), uint32(mapid), name, mp, info}
 	}
 
 	constants := make(map[string]uint64)
@@ -349,7 +349,7 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 		cpus = uint32(c)
 		l.cpus = cpus
 
-		ranges = constrainMaxRanges(estimateNumOfLockRanges(maps, cpus))
+		ranges = constrainMaxRanges(estimateNumOfLockRanges(targetMaps, cpus))
 		l.ranges = ranges
 		collectionSpec.Maps["map_addr_fd"].MaxEntries = ranges
 		collectionSpec.Maps["lock_stat"].MaxEntries = ranges
@@ -361,9 +361,9 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 		collectionSpec.Maps["tstamp"].MaxEntries = 16384
 
 		constants["num_cpus"] = uint64(cpus)
-		maps0.Copy(constants, kaddrs)
+		maps.Copy(constants, kaddrs)
 
-		maps0.Copy(constants, enablePreemptCount)
+		maps.Copy(constants, enablePreemptCount)
 
 		constants["num_of_ranges"] = uint64(ranges)
 		constants["log2_num_of_ranges"] = uint64(math.Log2(float64(ranges)))
@@ -422,7 +422,7 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 	}
 	l.links = append(l.links, tpContentionEnd)
 
-	for _, tm := range maps {
+	for _, tm := range targetMaps {
 		mapidPtr := unsafe.Pointer(&tm.id)
 		_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, uintptr(tm.fd), ioctlCollectLocksCmd, uintptr(mapidPtr))
 
@@ -450,7 +450,7 @@ func (l *LockContentionCollector) Initialize(trackAllResources bool) error {
 		if id == 0 {
 			continue
 		}
-		tm, ok := maps[id]
+		tm, ok := targetMaps[id]
 		if !ok {
 			return fmt.Errorf("map with id %d not tracked", id)
 		}

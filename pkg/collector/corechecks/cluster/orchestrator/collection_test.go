@@ -918,7 +918,7 @@ func TestManifestCollectionSendsDeletedPodsWhileLoading(t *testing.T) {
 			apiResources("v1", metav1.APIResource{Name: "pods", Kind: "Pod", Namespaced: true}))
 		// The deletion watch starts from the resource version of a list, which the fake API server does not set.
 		server.typed.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
-			return true, &corev1.PodList{ListMeta: metav1.ListMeta{ResourceVersion: "1"}}, nil
+			return true, &corev1.PodList{ResourceVersion: "1"}, nil
 		})
 		loaded := make(chan struct{})
 		server.dynamic.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {

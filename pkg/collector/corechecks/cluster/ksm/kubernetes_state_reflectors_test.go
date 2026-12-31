@@ -57,7 +57,11 @@ func reflectorTestObjects() []runtime.Object {
 
 	return []runtime.Object{
 		&corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "web-abc-1", Namespace: "default", UID: "pod-uid", Labels: labels, OwnerReferences: rsOwner},
+			Name:            "web-abc-1",
+			Namespace:       "default",
+			UID:             "pod-uid",
+			Labels:          labels,
+			OwnerReferences: rsOwner,
 			Spec: corev1.PodSpec{
 				NodeName:       "node-1",
 				InitContainers: []corev1.Container{{Name: "sidecar", Image: "busybox", Resources: resources, RestartPolicy: new(corev1.ContainerRestartPolicyAlways)}},
@@ -66,14 +70,19 @@ func reflectorTestObjects() []runtime.Object {
 			Status: corev1.PodStatus{Phase: corev1.PodRunning},
 		},
 		&corev1.Node{
-			ObjectMeta: metav1.ObjectMeta{Name: "node-1", UID: "node-uid", Labels: labels},
+			Name:   "node-1",
+			UID:    "node-uid",
+			Labels: labels,
 			Status: corev1.NodeStatus{
 				Capacity:    corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), "kubernetes.io/network-bandwidth": resource.MustParse("1G")},
 				Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("3"), "kubernetes.io/network-bandwidth": resource.MustParse("1G")},
 			},
 		},
 		&batchv1.Job{
-			ObjectMeta: metav1.ObjectMeta{Name: "job", Namespace: "default", UID: "job-uid", Labels: labels},
+			Name:      "job",
+			Namespace: "default",
+			UID:       "job-uid",
+			Labels:    labels,
 			Status: batchv1.JobStatus{
 				StartTime:      &start,
 				CompletionTime: &end,
@@ -81,28 +90,50 @@ func reflectorTestObjects() []runtime.Object {
 			},
 		},
 		&appsv1.Deployment{
-			ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "deploy-uid", Labels: labels, Generation: 2, Annotations: rolloutAnnotations},
-			Spec:       appsv1.DeploymentSpec{Replicas: new(int32(3))},
+			Name:        "web",
+			Namespace:   "default",
+			UID:         "deploy-uid",
+			Labels:      labels,
+			Generation:  2,
+			Annotations: rolloutAnnotations,
+			Spec:        appsv1.DeploymentSpec{Replicas: new(int32(3))},
 			Status: appsv1.DeploymentStatus{
 				ObservedGeneration: 1,
 				Conditions:         []appsv1.DeploymentCondition{{Type: appsv1.DeploymentProgressing, Status: corev1.ConditionTrue, Reason: "ReplicaSetUpdated"}},
 			},
 		},
 		&appsv1.ReplicaSet{
-			ObjectMeta: metav1.ObjectMeta{Name: "web-abc", Namespace: "default", UID: "rs-uid", Labels: labels, OwnerReferences: deployOwner, Annotations: rolloutAnnotations},
-			Spec:       appsv1.ReplicaSetSpec{Replicas: new(int32(3))},
+			Name:            "web-abc",
+			Namespace:       "default",
+			UID:             "rs-uid",
+			Labels:          labels,
+			OwnerReferences: deployOwner,
+			Annotations:     rolloutAnnotations,
+			Spec:            appsv1.ReplicaSetSpec{Replicas: new(int32(3))},
 		},
 		&appsv1.StatefulSet{
-			ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", UID: "sts-uid", Labels: labels, Generation: 2},
+			Name:       "db",
+			Namespace:  "default",
+			UID:        "sts-uid",
+			Labels:     labels,
+			Generation: 2,
 			Spec:       appsv1.StatefulSetSpec{Replicas: new(int32(3))},
 			Status:     appsv1.StatefulSetStatus{ObservedGeneration: 1, CurrentRevision: "db-1", UpdateRevision: "db-2"},
 		},
 		&appsv1.DaemonSet{
-			ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-uid", Labels: labels, Generation: 2},
+			Name:       "agent",
+			Namespace:  "default",
+			UID:        "ds-uid",
+			Labels:     labels,
+			Generation: 2,
 			Status:     appsv1.DaemonSetStatus{ObservedGeneration: 1, DesiredNumberScheduled: 3, UpdatedNumberScheduled: 1},
 		},
 		&autoscalingv2.HorizontalPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "hpa-uid", Labels: labels, OwnerReferences: deployOwner},
+			Name:            "web",
+			Namespace:       "default",
+			UID:             "hpa-uid",
+			Labels:          labels,
+			OwnerReferences: deployOwner,
 			Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 				ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{APIVersion: "apps/v1", Kind: "Deployment", Name: "web"},
 				MinReplicas:    new(int32(1)),
