@@ -8,3 +8,5 @@ require (
 )
 
 require go.yaml.in/yaml/v3 v3.0.6 // indirect
+
+replace github.com/DataDog/datadog-agent/pkg/config/initialize => ../../../pkg/config/initialize

@@ -35,16 +35,15 @@ go_library(
         "//comp/core/secrets/def",
         "//pkg/config/create",
         "//pkg/config/env",
+        "//pkg/config/initialize",
         "//pkg/config/model",
         "//pkg/config/setup/constants",
         "//pkg/config/setup/generatedsettings_local:generatedsettings",
-        "//pkg/config/structure",
         "//pkg/fips",
         "//pkg/util/defaultpaths",
         "//pkg/util/log",
         "//pkg/util/scrubber",
         "//pkg/util/system",
-        "@in_yaml_go_yaml_v3//:yaml",
     ] + select({
         "@rules_go//go/platform:windows": [
             "//pkg/util/winutil",

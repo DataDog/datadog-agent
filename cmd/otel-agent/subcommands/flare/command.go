@@ -53,8 +53,8 @@ import (
 	noopsimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl/noops"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	extensiontypes "github.com/DataDog/datadog-agent/comp/otelcol/ddflareextension/types"
+	configinitialize "github.com/DataDog/datadog-agent/pkg/config/initialize"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	flarecommon "github.com/DataDog/datadog-agent/pkg/flare/common"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/input"
@@ -174,7 +174,7 @@ func flareConfigModule(params *subcommands.GlobalParams) fx.Option {
 // scrubber must hide.
 func applyEnvironmentSettings(cfg config.Component) {
 	// The proxy comes first, so that a secret handle can be given by a proxy variable
-	pkgconfigsetup.LoadProxyFromEnv(cfg)
+	configinitialize.LoadProxyFromEnv(cfg)
 	resolveSecrets(cfg)
 	scrubber.AddStrippedKeys(cfg.GetStringSlice("flare_stripped_keys"))
 	scrubber.AddStrippedKeys(cfg.GetStringSlice("scrubber.additional_keys"))
@@ -191,7 +191,7 @@ func resolveSecrets(cfg config.Component) {
 		return
 	}
 	resolver := secretsimpl.NewEnabledResolver(noopsimpl.GetCompatComponent())
-	if err := pkgconfigsetup.ResolveSecrets(c, resolver, "datadog.yaml"); err != nil {
+	if err := configinitialize.ResolveSecrets(c, resolver, "datadog.yaml"); err != nil {
 		warnf("could not resolve the secrets of the configuration: %v", err)
 	}
 }
