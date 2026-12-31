@@ -23,9 +23,10 @@ func TestEmptyCatalog(t *testing.T) {
 
 func TestCatalogStartsHealthy(t *testing.T) {
 	cat := newCatalog()
-	// Register a fake compoment
-	// because without any registered component, the `healthcheck` component would be disabled
-	_ = cat.register("test1")
+	// A catalog can sit idle longer than the watchdog timeout before registration.
+	cat.latestRun = time.Now().Add(-time.Hour)
+	token := cat.register("test1")
+	defer cat.deregister(token)
 
 	status := cat.getStatus()
 	assert.Len(t, status.Healthy, 1)
@@ -98,6 +99,34 @@ func TestDeregisterBadToken(t *testing.T) {
 	assert.Contains(t, cat.components, token1)
 }
 
+func TestFirstReadBeforeNextPing(t *testing.T) {
+	cat := newCatalog()
+	token := cat.register("first")
+	defer cat.deregister(token)
+	other := cat.register("other")
+	defer cat.deregister(other)
+
+	<-token.C
+	for range 2 {
+		status := cat.getStatus()
+		assert.ElementsMatch(t, []string{"healthcheck", "first"}, status.Healthy)
+		assert.Equal(t, []string{"other"}, status.Unhealthy)
+	}
+
+	// A late starter can also become healthy between ticks.
+	cat.pingComponents(time.Time{})
+	<-other.C
+	assert.Empty(t, cat.getStatus().Unhealthy)
+
+	// The first component stopped reading. Its recovery still takes a ping.
+	cat.pingComponents(time.Time{})
+	assert.Contains(t, cat.getStatus().Unhealthy, "first")
+	<-token.C
+	assert.Contains(t, cat.getStatus().Unhealthy, "first")
+	cat.pingComponents(time.Time{})
+	assert.Contains(t, cat.getStatus().Healthy, "first")
+}
+
 func TestGetHealthy(t *testing.T) {
 	cat := newCatalog()
 	token := cat.register("test1")
@@ -127,6 +156,7 @@ func TestGetHealthy(t *testing.T) {
 func TestCatalogWithOnceComponent(t *testing.T) {
 	cat := newCatalog()
 	token := cat.register("test1", Once)
+	defer cat.deregister(token)
 
 	// Start unhealthy
 	status := cat.getStatus()
@@ -137,12 +167,13 @@ func TestCatalogWithOnceComponent(t *testing.T) {
 
 	// Get healthy
 	<-token.C
-	cat.pingComponents(time.Time{}) // First ping will make component healthy and fill the channel again.
+	assert.Contains(t, cat.getStatus().Healthy, "test1")
+	cat.pingComponents(time.Time{})
 	status = cat.getStatus()
 	assert.Len(t, status.Healthy, 2)
 	assert.Contains(t, status.Healthy, "test1")
 
-	// Make sure that we stay health even if we don't ping.
+	// A one-shot check stays healthy even if the component stops reading.
 	cat.pingComponents(time.Time{})
 	status = cat.getStatus()
 	assert.Len(t, status.Healthy, 2)

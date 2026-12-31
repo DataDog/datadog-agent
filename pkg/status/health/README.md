@@ -7,9 +7,10 @@ For more information on the context, see the `agent-healthcheck.md` proposal.
 
 ### How to add a component?
 
-- First, you need to register, by calling `health.Register` with a user-visible name. You will
-receive a `*health.Handle` to keep. As soon as `Register` is called, you need to start reading
-the channel to be considered healthy.
+- Call `health.RegisterLiveness` or `health.RegisterReadiness` with a user-visible name.
+Keep the returned `*health.Handle` and start reading from `handle.C`. Health probes
+see the first read immediately. After the first successful periodic check, the
+watchdog updates health every 15 seconds, including recovery from a stall.
 
 - If you want to register a component for the `Startup` probe, you need to call `RegisterStartup()`.
 This is useful for components that need to perform some initialization before being considered healthy.
