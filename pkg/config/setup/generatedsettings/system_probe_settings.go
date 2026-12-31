@@ -292,7 +292,7 @@ func InitMainSystemProbeConfig(config pkgconfigmodel.Setup) {
 	config.BindEnvAndSetDefault("runtime_security_config.event_sampling.connect.enabled", true)
 	config.BindEnvAndSetDefault("runtime_security_config.event_sampling.connect.rate", 500)
 	config.BindEnvAndSetDefault("runtime_security_config.event_sampling.connect.threshold", 40)
-	config.BindEnvAndSetDefault("runtime_security_config.event_sampling.dynamic.enabled", true)
+	config.BindEnvAndSetDefault("runtime_security_config.event_sampling.dynamic.enabled", false)
 	config.BindEnvAndSetDefault("runtime_security_config.event_sampling.open.enabled", true)
 	config.BindEnvAndSetDefault("runtime_security_config.event_sampling.open.rate", 500)
 	config.BindEnvAndSetDefault("runtime_security_config.event_sampling.open.threshold", 80)
