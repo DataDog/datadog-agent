@@ -10,5 +10,5 @@ expect:
   # that follows the warning is platform-variable (resolver error text differs
   # across Linux, macOS, and Windows).
   stderr_contains: ["ping: warning: -W 1m0s out of range"]
-  exit_code: 1
+  exit_code: 2
 skip_assert_against_bash: true

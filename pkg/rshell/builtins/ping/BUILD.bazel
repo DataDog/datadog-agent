@@ -22,8 +22,10 @@ dd_agent_go_test(
     ],
     embed = [":ping"],
     deps = [
+        "//pkg/rshell/builtins",
         "//pkg/rshell/builtins/testutil",
         "//pkg/rshell/interp",
+        "@com_github_prometheus_community_pro_bing//:pro-bing",
         "@com_github_stretchr_testify//assert",
     ],
 )

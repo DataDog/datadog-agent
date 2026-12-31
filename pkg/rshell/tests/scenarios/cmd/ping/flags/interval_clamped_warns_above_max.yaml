@@ -7,5 +7,5 @@ input:
 expect:
   stdout: ""
   stderr_contains: ["ping: warning: -i 2m0s out of range"]
-  exit_code: 1
+  exit_code: 2
 skip_assert_against_bash: true
