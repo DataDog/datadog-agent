@@ -47,7 +47,7 @@ fn test_cli_config_with_runtime_processes() {
         .with_config("loaded", test_helpers::sleep_config_yaml())
         .start();
 
-    env.assert_daemon_log_line_contains(&["[loaded] spawned"]);
+    env.assert_process_running("loaded");
 
     env.cli_config()
         .assert_success()
@@ -68,7 +68,7 @@ fn test_cli_status_basic() {
         .with_config("sleeper", test_helpers::sleep_config_yaml())
         .start();
 
-    env.assert_daemon_log_line_contains(&["[sleeper] spawned"]);
+    env.assert_process_running("sleeper");
 
     env.cli_status()
         .assert_success()
@@ -96,8 +96,8 @@ fn test_cli_status_counts() {
         )
         .start();
 
-    env.assert_daemon_log_line_contains(&["[runner-a] spawned"]);
-    env.assert_daemon_log_line_contains(&["[runner-b] spawned"]);
+    env.assert_process_running("runner-a");
+    env.assert_process_running("runner-b");
 
     env.cli_status()
         .assert_success()
@@ -120,7 +120,7 @@ fn test_cli_status_json() {
         )
         .start();
 
-    env.assert_daemon_log_line_contains(&["[sleeper] spawned"]);
+    env.assert_process_running("sleeper");
 
     let out = env.cli_status_json();
     out.assert_success();
@@ -149,8 +149,8 @@ fn test_cli_status_after_stop() {
         .with_config("svc-b", test_helpers::sleep_config_yaml())
         .start();
 
-    env.assert_daemon_log_line_contains(&["[svc-a] spawned"]);
-    env.assert_daemon_log_line_contains(&["[svc-b] spawned"]);
+    env.assert_process_running("svc-a");
+    env.assert_process_running("svc-b");
 
     env.cli_status()
         .assert_success()
@@ -182,9 +182,9 @@ fn test_cli_status_mixed_states() {
         )
         .start();
 
-    env.assert_daemon_log_line_contains(&["[runner] spawned"]);
+    env.assert_process_running("runner");
     env.assert_process_state_within("bad", ProcessExpect::Failed);
-    env.assert_daemon_log_line_contains(&["[quick] exited with"]);
+    env.assert_process_state_within("quick", ProcessExpect::Exited);
 
     let out = env.cli_status();
     out.assert_success()
@@ -215,8 +215,8 @@ fn test_cli_status_reflects_operations() {
         .with_config("svc-b", test_helpers::sleep_config_yaml())
         .start();
 
-    env.assert_daemon_log_line_contains(&["[svc-a] spawned"]);
-    env.assert_daemon_log_line_contains(&["[svc-b] spawned"]);
+    env.assert_process_running("svc-a");
+    env.assert_process_running("svc-b");
 
     env.cli_status()
         .assert_success()
@@ -239,7 +239,7 @@ fn test_cli_status_reflects_operations() {
         .assert_field("Exited", "0");
 
     env.create_sleep("svc-c", &[]).assert_success();
-    env.assert_daemon_log_line_contains(&["[svc-c] spawned"]);
+    env.assert_process_running("svc-c");
 
     env.cli_status()
         .assert_success()

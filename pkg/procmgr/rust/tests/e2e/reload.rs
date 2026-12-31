@@ -205,7 +205,7 @@ fn test_cli_reload_json() {
         .with_config("existing", test_helpers::sleep_config_yaml())
         .start();
 
-    env.assert_daemon_log_line_contains(&["[existing] spawned"]);
+    env.assert_process_running("existing");
 
     write_config(env.config_dir(), "added", test_helpers::sleep_config_yaml());
 

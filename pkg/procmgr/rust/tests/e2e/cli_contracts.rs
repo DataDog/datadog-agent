@@ -12,7 +12,7 @@ fn test_cli_all_commands_json_parseable() {
         .with_config("svc", test_helpers::sleep_config_yaml())
         .start();
 
-    env.assert_daemon_log_line_contains(&["[svc] spawned"]);
+    env.assert_process_running("svc");
 
     let commands: Vec<&[&str]> = vec![
         &["status", "--json"],
@@ -70,7 +70,7 @@ fn test_cli_exit_codes() {
         .with_config("svc", test_helpers::sleep_config_yaml())
         .start();
 
-    env.assert_daemon_log_line_contains(&["[svc] spawned"]);
+    env.assert_process_running("svc");
 
     let success_cmds: Vec<&[&str]> =
         vec![&["status"], &["list"], &["describe", "svc"], &["config"]];
