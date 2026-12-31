@@ -1185,3 +1185,10 @@ func captureTransformWarnings(t *testing.T, fn func()) string {
 	require.NoError(t, logWriter.Flush())
 	return logBuffer.String()
 }
+
+func TestValidateRejectsMixedGovSites(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("site", "ddog-gov.com")
+	cfg.SetInTest(par.RunnerSite, "datadoghq.com")
+	require.ErrorContains(t, Validate(cfg), "on Datadog Government sites")
+}
