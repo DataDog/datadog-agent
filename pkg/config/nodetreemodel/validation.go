@@ -148,6 +148,9 @@ func (c *ntmConfig) revertToDefault(key string) bool {
 		// a new node was allocated, merge it into root
 		c.root, _ = c.root.Merge(newTree)
 	}
+	if isProxyKey(strings.ToLower(key)) {
+		c.proxies = nil
+	}
 	return true
 }
 

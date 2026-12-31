@@ -7,6 +7,7 @@ package nodetreemodel
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -380,4 +381,94 @@ func TestSensitive(t *testing.T) {
 
 	assert.Panics(t, func() { cfg.SetSensitive("site") })
 	assert.False(t, cfg.IsSensitive("site"))
+}
+
+func TestGetProxiesInvalidation(t *testing.T) {
+	cfg := NewNodeTreeConfig("test", model.CoreSchema)
+	cfg.SetEnvPrefix("")
+	cfg.SetDefault("fips.enabled", false)
+	cfg.SetDefault("proxy.http", "")
+	cfg.SetDefault("proxy.https", "")
+	cfg.SetDefault("proxy.no_proxy", []string{})
+	cfg.BuildSchema()
+
+	require.Nil(t, cfg.GetProxies())
+
+	cfg.Set("proxy.http", "http://proxy1:8080", model.SourceAgentRuntime)
+	require.Equal(t, &model.Proxy{HTTP: "http://proxy1:8080", NoProxy: []string{}}, cfg.GetProxies())
+
+	cfg.Set("proxy.http", "http://proxy2:8080", model.SourceAgentRuntime)
+	require.Equal(t, &model.Proxy{HTTP: "http://proxy2:8080", NoProxy: []string{}}, cfg.GetProxies())
+
+	cfg.Set("proxy.https", "https://proxy2:8443", model.SourceAgentRuntime)
+	cfg.Set("proxy.no_proxy", []string{"localhost"}, model.SourceAgentRuntime)
+	require.Equal(t, &model.Proxy{
+		HTTP:    "http://proxy2:8080",
+		HTTPS:   "https://proxy2:8443",
+		NoProxy: []string{"localhost"},
+	}, cfg.GetProxies())
+
+	cfg.Set("fips.enabled", true, model.SourceAgentRuntime)
+	require.Nil(t, cfg.GetProxies())
+
+	cfg.UnsetForSource("fips.enabled", model.SourceAgentRuntime)
+	require.Equal(t, &model.Proxy{
+		HTTP:    "http://proxy2:8080",
+		HTTPS:   "https://proxy2:8443",
+		NoProxy: []string{"localhost"},
+	}, cfg.GetProxies())
+
+	cfg.UnsetForSource("proxy.http", model.SourceAgentRuntime)
+	cfg.UnsetForSource("proxy.https", model.SourceAgentRuntime)
+	cfg.UnsetForSource("proxy.no_proxy", model.SourceAgentRuntime)
+	require.Nil(t, cfg.GetProxies())
+
+	require.NoError(t, cfg.MergeConfig(strings.NewReader("proxy:\n  http: http://merged:8080\n")))
+	require.Equal(t, &model.Proxy{HTTP: "http://merged:8080", NoProxy: []string{}}, cfg.GetProxies())
+
+	require.NoError(t, cfg.ReadConfig(strings.NewReader("proxy:\n  http: http://read:8080\n")))
+	require.Equal(t, &model.Proxy{HTTP: "http://read:8080", NoProxy: []string{}}, cfg.GetProxies())
+}
+
+func TestGetProxiesConcurrent(t *testing.T) {
+	cfg := NewNodeTreeConfig("test", model.CoreSchema)
+	cfg.SetEnvPrefix("")
+	cfg.SetDefault("fips.enabled", false)
+	cfg.SetDefault("proxy.http", "")
+	cfg.SetDefault("proxy.https", "")
+	cfg.SetDefault("proxy.no_proxy", []string{})
+	cfg.BuildSchema()
+
+	var wg sync.WaitGroup
+	const iterations = 200
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < iterations; i++ {
+			if i%2 == 0 {
+				cfg.Set("proxy.http", "http://proxy1:8080", model.SourceAgentRuntime)
+			} else {
+				cfg.Set("proxy.http", "http://proxy2:8080", model.SourceAgentRuntime)
+			}
+			cfg.Set("fips.enabled", i%3 == 0, model.SourceAgentRuntime)
+			cfg.UnsetForSource("fips.enabled", model.SourceAgentRuntime)
+		}
+	}()
+
+	for r := 0; r < 4; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < iterations; i++ {
+				p := cfg.GetProxies()
+				if p != nil {
+					_ = p.HTTP
+				}
+			}
+		}()
+	}
+
+	wg.Wait()
+	require.Equal(t, &model.Proxy{HTTP: "http://proxy2:8080", NoProxy: []string{}}, cfg.GetProxies())
 }
