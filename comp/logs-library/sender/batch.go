@@ -7,6 +7,7 @@
 package sender
 
 import (
+	"bufio"
 	"bytes"
 	"io"
 
@@ -175,7 +176,10 @@ func (b *batch) flushBuffer(outputChan chan *message.Payload, reason string) {
 func (b *batch) sendMessages(messagesMetadata []*message.MessageMetadata, outputChan chan *message.Payload, reason string) {
 	defer b.resetBatch()
 
-	err := b.compressor.Close()
+	err := b.writeCounter.flush()
+	if closeErr := b.compressor.Close(); err == nil {
+		err = closeErr
+	}
 	b.compressor = nil // prevent double-free from defer resetBatch
 	if err != nil {
 		log.Warn("Encoding failed - dropping payload", err)
@@ -202,21 +206,27 @@ func (b *batch) sendMessages(messagesMetadata []*message.MessageMetadata, output
 	b.pipelineMonitor.ReportComponentIngress(p, metrics.SenderTlmName, metrics.SenderTlmInstanceID)
 }
 
-// writerCounter is a simple io.Writer that counts the number of bytes written to it
+// writerCounter is an io.Writer that counts the number of bytes written to it. It buffers them because each write to
+// the zstd compressor is a CGO call, and the serializer writes every message and separator on its own.
 type writerCounter struct {
-	io.Writer
+	buffer  *bufio.Writer
 	counter int
 }
 
 func newWriterWithCounter(w io.Writer) *writerCounter {
-	return &writerCounter{Writer: w}
+	return &writerCounter{buffer: bufio.NewWriter(w)}
 }
 
 // Write writes the given bytes and increments the counter
 func (wc *writerCounter) Write(b []byte) (int, error) {
-	n, err := wc.Writer.Write(b)
+	n, err := wc.buffer.Write(b)
 	wc.counter += n
 	return n, err
+}
+
+// flush passes the buffered bytes on. It returns the first error of any earlier write.
+func (wc *writerCounter) flush() error {
+	return wc.buffer.Flush()
 }
 
 // getWrittenBytes returns the number of bytes written to the writer

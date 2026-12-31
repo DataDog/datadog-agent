@@ -8,12 +8,14 @@ package processor
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/agent-payload/v5/pb"
 
@@ -851,6 +853,47 @@ func TestJSONServerlessInitEncoder_ConcurrentSafety(t *testing.T) {
 	}
 
 	wg.Wait()
+}
+
+// FuzzJSONEncoderMatchesMarshal asserts that Encode writes the bytes of json.Marshal(jsonPayload).
+func FuzzJSONEncoderMatchesMarshal(f *testing.F) {
+	allBytes := make([]byte, 256)
+	for i := range allBytes {
+		allBytes[i] = byte(i)
+	}
+	const mixed = "\u2027\u2028\u2029\u202a \ufffd 世界 🚀 <a href=\"x\">&amp;</a>\\"
+	const invalid = "\xff a\xc0\xaf \xed\xa0\x80 \xf0\x9f\x9a \xe2\x80"
+	f.Add([]byte(nil), "", "", "", "", "", "", "", int64(0))
+	f.Add(allBytes, string(allBytes), string(allBytes), string(allBytes), string(allBytes), string(allBytes), string(allBytes), string(allBytes), int64(1767175200000000000))
+	f.Add([]byte(mixed), mixed, mixed, mixed, mixed, mixed, mixed, mixed, int64(math.MinInt64))
+	f.Add([]byte(invalid), invalid, invalid, invalid, invalid, invalid, invalid, invalid, int64(math.MaxInt64))
+
+	f.Fuzz(func(t *testing.T, content []byte, status, hostname, service, source, sourceCategory, tag, configTag string, timestamp int64) {
+		cfg := &config.LogsConfig{Service: service, Source: source, SourceCategory: sourceCategory}
+		if configTag != "" {
+			cfg.Tags = []string{configTag}
+		}
+		src := sources.NewLogSource("", cfg)
+		msg := message.NewMessageWithSource(content, status, src, 0)
+		msg.ServerlessExtra.Timestamp = time.Unix(0, timestamp) // used as is, unlike the ingestion timestamp
+		msg.State = message.StateRendered
+		if tag != "" {
+			msg.Origin.SetTags([]string{tag, "b:c"})
+		}
+
+		want, err := json.Marshal(jsonPayload{
+			Message:   ValidUtf8Bytes(msg.GetContent()),
+			Status:    msg.GetStatus(),
+			Timestamp: msg.LogTimestamp(false).UnixNano() / nanoToMillis,
+			Hostname:  hostname,
+			Service:   msg.Origin.Service(),
+			Source:    msg.Origin.Source(),
+			Tags:      strings.Join(msg.Origin.TransportTags(), ","),
+		})
+		require.NoError(t, err)
+		require.NoError(t, JSONEncoder.Encode(msg, hostname))
+		require.Equal(t, string(want), string(msg.GetContent()))
+	})
 }
 
 func BenchmarkJSONEncoder_Encode(b *testing.B) {
