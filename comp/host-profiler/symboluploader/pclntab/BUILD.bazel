@@ -25,6 +25,17 @@ dd_agent_go_test(
     name = "pclntab_internal_test",
     srcs = ["pclntab_internal_test.go"],
     embed = [":pclntab"],
+    deps = select({
+        "@rules_go//go/platform:android": [
+            "@io_opentelemetry_go_ebpf_profiler//libpf",
+            "@io_opentelemetry_go_ebpf_profiler//libpf/pfelf",
+        ],
+        "@rules_go//go/platform:linux": [
+            "@io_opentelemetry_go_ebpf_profiler//libpf",
+            "@io_opentelemetry_go_ebpf_profiler//libpf/pfelf",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 # This test still invokes `go build` and may use GOTOOLCHAIN to download

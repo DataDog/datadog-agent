@@ -79,12 +79,12 @@ go.opentelemetry.io/collector/internal/testutil v0.167.0 h1:64YIo3L4DoSIWWlQ29z0
 go.opentelemetry.io/collector/internal/testutil v0.167.0/go.mod h1:zfT9/ePD6eZupKT8wl7btv87rCkmmIAcbtmNfnEohJM=
 go.opentelemetry.io/collector/pdata v1.73.0 h1:A+1U9nzwjziWXbSJvzO21y6du3MDtR6tM0ybxZ+TICQ=
 go.opentelemetry.io/collector/pdata v1.73.0/go.mod h1:SGfc8ZtfIabNB7d5B6kYBZiC1A8aWKdNE9Gz0E6ojIE=
-go.opentelemetry.io/proto/slim/otlp v1.11.1 h1:qf2OA3kQcIDXh3q7b6kc0IzRe8BFXlVIlH5uaOACrVQ=
-go.opentelemetry.io/proto/slim/otlp v1.11.1/go.mod h1:15pWfj6/rYjQzyrC3ZGQoZ0rNgLqI/Lk+jFgYgV4UIE=
+go.opentelemetry.io/proto/slim/otlp v1.12.0 h1:x+MkCnDZG0KYEA/RHtPUH8IizN9E/7OVN6ueFiOnYqU=
+go.opentelemetry.io/proto/slim/otlp v1.12.0/go.mod h1:15pWfj6/rYjQzyrC3ZGQoZ0rNgLqI/Lk+jFgYgV4UIE=
 go.opentelemetry.io/proto/slim/otlp/collector/profiles/v1development v0.4.1 h1:pgPIbi29ViNY/gE//bHlHuLyqHE+PDhhw7jAhItWIaM=
 go.opentelemetry.io/proto/slim/otlp/collector/profiles/v1development v0.4.1/go.mod h1:MSbd82YGFGySHE+GsR2J7+RvMf7mgnknr7IFjsxfoTs=
-go.opentelemetry.io/proto/slim/otlp/profiles/v1development v0.4.1 h1:pso/53PWXaoGeW+/ww9WHKxoWTbTJBSmUH1VsiEmelU=
-go.opentelemetry.io/proto/slim/otlp/profiles/v1development v0.4.1/go.mod h1:axuN0N02xZ3l+3zFqWXXRBTC6766vGQ0PbeCh46kuXA=
+go.opentelemetry.io/proto/slim/otlp/profiles/v1development v0.5.0 h1:0gFbgG75EcIdOzh1bG/XvNPjHGQ+eb5ZEyoFhqCtjcw=
+go.opentelemetry.io/proto/slim/otlp/profiles/v1development v0.5.0/go.mod h1:XsKagApvIbzaUkS0b6PFERWzgZQZF0m2BlLfhq53deY=
 go.uber.org/atomic v1.12.0 h1:BvcXdFKuviU4fTL/f+SxdQ5qJX/Jix8pAkgdUcb3XOE=
 go.uber.org/atomic v1.12.0/go.mod h1:I6c4cg+6HCxRjfjSsYtApoFILnpc0CGUdGkXVqbYVNk=
 go.uber.org/goleak v1.3.0 h1:2K3zAYmnTNqV73imy9J1T3WC+gmCePx2hEGkimedGto=

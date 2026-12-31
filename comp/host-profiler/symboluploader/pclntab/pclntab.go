@@ -198,11 +198,51 @@ func sectionContaining(elfFile *pfelf.File, addr uint64) *pfelf.Section {
 	return nil
 }
 
+// sectionData reads all the file data of a section.
+// pfelf removed Section.Data, so this replaces it.
+func sectionData(sh *pfelf.Section, maxSize uint64) ([]byte, error) {
+	if sh.Flags&elf.SHF_COMPRESSED != 0 {
+		return nil, errors.New("compressed sections not supported")
+	}
+	if sh.FileSize > maxSize {
+		return nil, fmt.Errorf("section size %d is too large", sh.FileSize)
+	}
+	p := make([]byte, sh.FileSize)
+	if _, err := sh.ReadAt(p, 0); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// progData reads all the file data of a program header.
+// pfelf removed Prog.Data, so this replaces it.
+func progData(ph *pfelf.Prog, maxSize uint64) ([]byte, error) {
+	if ph.Filesz > maxSize {
+		return nil, fmt.Errorf("segment size %d is too large", ph.Filesz)
+	}
+	p := make([]byte, ph.Filesz)
+	if _, err := ph.ReadAt(p, 0); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// virtualMemory reads sz bytes at a virtual address.
+// pfelf removed File.VirtualMemory, so this replaces it.
+func virtualMemory(ef *pfelf.File, addr int64, sz, maxSize int) ([]byte, error) {
+	if sz > maxSize {
+		return nil, fmt.Errorf("virtual memory area too large (%d) to copy", sz)
+	}
+	buf := make([]byte, sz)
+	n, err := ef.ReadAt(buf, addr)
+	return buf[:n], err
+}
+
 func FindModuleData(ef *pfelf.File, goPCLnTabInfo *GoPCLnTabInfo, runtimeFirstModuleDataSymbolValue libpf.SymbolValue) (data []byte, address uint64, returnedErr error) {
 	// First: try to use the 'go.module' section introduced in Go 1.26.
 	moduleSection := ef.Section(".go.module")
 	if moduleSection != nil {
-		data, err := moduleSection.Data(maxBytesGoPclntab)
+		data, err := sectionData(moduleSection, maxBytesGoPclntab)
 		if err != nil {
 			return nil, 0, fmt.Errorf("could not read .go.module section: %w", err)
 		}
@@ -216,7 +256,7 @@ func FindModuleData(ef *pfelf.File, goPCLnTabInfo *GoPCLnTabInfo, runtimeFirstMo
 		if section == nil {
 			return nil, 0, errors.New("could not find section containing runtime.firstmoduledata")
 		}
-		data, err := section.Data(maxBytesGoPclntab)
+		data, err := sectionData(section, maxBytesGoPclntab)
 		if err != nil {
 			return nil, 0, fmt.Errorf("could not read section containing runtime.firstmoduledata: %w", err)
 		}
@@ -226,7 +266,7 @@ func FindModuleData(ef *pfelf.File, goPCLnTabInfo *GoPCLnTabInfo, runtimeFirstMo
 	// If runtime.firstmoduledata is missing, heuristically search for gopclntab address in .noptrdata section.
 	// https://www.mandiant.com/resources/blog/golang-internals-symbol-recovery
 	noPtrSection := ef.Section(".noptrdata")
-	noPtrSectionData, err := noPtrSection.Data(maxBytesGoPclntab)
+	noPtrSectionData, err := sectionData(noPtrSection, maxBytesGoPclntab)
 	if err != nil {
 		return nil, 0, fmt.Errorf("could not read .noptrdata section: %w", err)
 	}
@@ -361,11 +401,15 @@ func FindGoFunc(ef *pfelf.File, goPCLnTabInfo *GoPCLnTabInfo, runtimeFirstModule
 		// Symbol go:func.* or go.func.* is present, use it to get the goFunc value.
 		goFuncVal = uint64(goFuncSymbolValue)
 	}
+	// Since Go 1.26, gofunc is inside pclntab. Reuse the loaded data. Do not read the section again.
+	if off := goFuncVal - goPCLnTabInfo.Address; goFuncVal >= goPCLnTabInfo.Address && off < uint64(len(goPCLnTabInfo.Data)) {
+		return goPCLnTabInfo.Data[off:], goFuncVal, nil
+	}
 	sec := sectionContaining(ef, goFuncVal)
 	if sec == nil {
 		return nil, 0, errors.New("could not find section containing gofunc")
 	}
-	secData, err := sec.Data(maxBytesGoPclntab)
+	secData, err := sectionData(sec, maxBytesGoPclntab)
 	if err != nil {
 		return nil, 0, fmt.Errorf("could not read section containing gofunc: %w", err)
 	}
@@ -408,7 +452,7 @@ func SearchGoPclntab(ef *pfelf.File) (data []byte, address uint64, err error) {
 			continue
 		}
 
-		data, err = p.Data(maxBytesGoPclntab)
+		data, err = progData(&p, maxBytesGoPclntab)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -697,12 +741,12 @@ func findGoPCLnTab(ef *pfelf.File, additionalChecks bool) (goPCLnTabInfo *GoPCLn
 
 	goPCLnTabEndKnown := true
 	if s := ef.Section(".gopclntab"); s != nil {
-		if data, err = s.Data(maxBytesGoPclntab); err != nil {
+		if data, err = sectionData(s, maxBytesGoPclntab); err != nil {
 			return nil, fmt.Errorf("failed to load .gopclntab: %w", err)
 		}
 		goPCLnTabAddr = s.Addr
 	} else if s := ef.Section(".data.rel.ro.gopclntab"); s != nil {
-		if data, err = s.Data(maxBytesGoPclntab); err != nil {
+		if data, err = sectionData(s, maxBytesGoPclntab); err != nil {
 			return nil, fmt.Errorf("failed to load .data.rel.ro.gopclntab: %w", err)
 		}
 		goPCLnTabAddr = s.Addr
@@ -734,7 +778,7 @@ func findGoPCLnTab(ef *pfelf.File, additionalChecks bool) (goPCLnTabInfo *GoPCLn
 			if start >= end {
 				return nil, fmt.Errorf("invalid .gopclntab symbols: %v-%v", start, end)
 			}
-			data, err = ef.VirtualMemory(int64(start), int(end-start), maxBytesGoPclntab)
+			data, err = virtualMemory(ef, int64(start), int(end-start), maxBytesGoPclntab)
 			if err != nil {
 				return nil, fmt.Errorf("failed to load .gopclntab via symbols: %w", err)
 			}
