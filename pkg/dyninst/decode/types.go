@@ -1249,11 +1249,24 @@ func (*goHMapBucketType) formatValueFields(
 }
 
 func (s *goSwissMapHeaderType) irType() ir.Type { return s.GoSwissMapHeaderType }
+
+// headerFieldsEnd returns the end offset of the header fields the decoder
+// reads. The capture can truncate a header that does not fit in its buffer.
+func (s *goSwissMapHeaderType) headerFieldsEnd() uint32 {
+	return max(
+		s.usedOffset+uint32(s.usedSize),
+		s.dirLenOffset+uint32(s.dirLenSize),
+		s.dirPtrOffset+uint32(s.dirPtrSize),
+	)
+}
 func (s *goSwissMapHeaderType) encodeValueFields(
 	c *encodingContext,
 	enc *jsontext.Encoder,
 	data []byte,
 ) error {
+	if s.headerFieldsEnd() > uint32(len(data)) {
+		return errors.New("data is too short to contain all fields")
+	}
 	used := binary.NativeEndian.Uint64(data[s.usedOffset : s.usedOffset+uint32(s.usedSize)])
 	dirLen := int64(binary.NativeEndian.Uint64(data[s.dirLenOffset : s.dirLenOffset+uint32(s.dirLenSize)]))
 	dirPtr := binary.NativeEndian.Uint64(data[s.dirPtrOffset : s.dirPtrOffset+uint32(s.dirPtrSize)])
@@ -1317,11 +1330,11 @@ func (s *goSwissMapHeaderType) formatValueFields(
 	data []byte,
 	limits *formatLimits,
 ) error {
-	maxOffset := max(
-		s.usedOffset+uint32(s.usedSize),
-		s.dirLenOffset+uint32(s.dirLenSize),
-		s.dirPtrOffset+uint32(s.dirPtrSize),
-	)
+	maxOffset := s.headerFieldsEnd()
+	if maxOffset > uint32(len(data)) {
+		writeBoundedError(buf, limits, "swiss map", "data too short")
+		return nil
+	}
 	used := binary.NativeEndian.Uint64(
 		data[s.usedOffset : s.usedOffset+uint32(s.usedSize)],
 	)

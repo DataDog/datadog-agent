@@ -60,6 +60,7 @@ dd_agent_go_test(
         "go_context_trace_test.go",
         "redaction_test.go",
         "return_marshal_test.go",
+        "swiss_maps_test.go",
         "template_test.go",
         "time_test.go",
         "trace_context_test.go",
