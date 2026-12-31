@@ -82,6 +82,12 @@ silently diverge. Verifying the other platform is cheap — prefix the linter wi
 `GOOS`/`GOARCH` to typecheck it locally (`GOOS=windows GOARCH=amd64 dda inv linter.go
 --module=<module path>`) — so ask for it rather than assuming CI will catch it.
 
+### Agent file paths resolve through `pkg/util/defaultpaths`
+Flag Agent writes at a hard-coded default path (`/etc/datadog-agent`,
+`/var/log/datadog`, `/opt/datadog-agent/run`, ...). Use a `defaultpaths` getter or
+the `${conf_path}`/`${log_path}`/`${run_path}` schema macros, so the path follows
+`DD_COMMON_ROOT` (read-only root filesystem in containers).
+
 ### Concurrency and component lifecycle
 The agent runs many concurrent goroutines with explicit `Start()`/`Stop()`
 lifecycles. The most common bugs are send-on-closed-channel during shutdown and
