@@ -87,8 +87,11 @@ var readOnlyRootFilesystemVolumeMounts = []corev1.VolumeMount{
 		MountPath: "/opt/datadog-agent/run",
 	},
 	{
+		// /tmp and /var/run/s6 use sibling subdirectories, so clearing /tmp cannot delete s6 state.
+		// The kubelet creates each one with the volume root's mode, so non-root users can write to it.
 		Name:      agentTmpVolumeName,
 		MountPath: "/tmp",
+		SubPath:   "tmp",
 	},
 	{
 		Name:      agentLogsVolumeName,
@@ -99,8 +102,7 @@ var readOnlyRootFilesystemVolumeMounts = []corev1.VolumeMount{
 		MountPath: "/var/run/datadog-procmgr-staging",
 	},
 	{
-		// s6-all-in-one (ENTRYPOINT=s6-all-in-one) writes its service state here. The kubelet creates
-		// the subPath directory with the volume root's mode, so non-root users can write to it.
+		// s6-all-in-one (ENTRYPOINT=s6-all-in-one) writes its service state here.
 		Name:      agentTmpVolumeName,
 		MountPath: "/var/run/s6",
 		SubPath:   "s6",

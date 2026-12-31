@@ -1332,6 +1332,8 @@ func TestReadOnlyRootFilesystemMountsSupervisorVolumes(t *testing.T) {
 		medium     corev1.StorageMedium
 	}{
 		{agentProcmgrStagingVolumeName, "/var/run/datadog-procmgr-staging", "", corev1.StorageMediumMemory},
+		// Sibling subPaths of one volume: clearing /tmp must not reach the s6 state.
+		{agentTmpVolumeName, "/tmp", "tmp", corev1.StorageMediumDefault},
 		{agentTmpVolumeName, "/var/run/s6", "s6", corev1.StorageMediumDefault},
 	} {
 		t.Run(tt.mountPath, func(t *testing.T) {
