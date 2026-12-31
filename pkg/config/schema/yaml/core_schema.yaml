@@ -1517,13 +1517,14 @@ properties:
     comment: Agent GUI access port
   GUI_session_expiration:
     node_type: setting
-    type: integer
-    default: 0
+    type: string
+    default: 8h
+    format: duration
     visibility: public
     description: |-
       The duration after which a GUI session will expire.
-      Setting 'GUI_SESSION_EXPIRATION: 0' disable session expiration.
-      Default is "0s" (sessions do not expire).
+      Setting 'GUI_session_expiration: 0s' disables session expiration.
+      Default is "8h".
     example: <SESSION_EXPIRATION_DURATION>
     tags:
     - template_section:Agent

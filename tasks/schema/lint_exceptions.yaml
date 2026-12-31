@@ -230,7 +230,6 @@ duration_unit:
   - genresources.batch_wait
   - sds_result.forwarder.batch_wait
   # Read with GetDuration and no multiplier: a bare integer is a number of nanoseconds, likely a bug to fix first.
-  - GUI_session_expiration
   - anomaly_detection.debug.dump_interval
   # Read in seconds in comp/logs/agent/impl/agent.go, but in nanoseconds in agent_restart.go.
   - logs_config.stop_grace_period

@@ -1,0 +1,11 @@
+---
+security:
+  - |
+    Agent GUI sessions now expire after 8 hours by default. All GUI responses
+    include Content-Security-Policy and X-Frame-Options headers that prevent
+    framing to protect against clickjacking.
+upgrade:
+  - |
+    If you use the Agent GUI without configuring session expiration, sessions
+    now expire after 8 hours by default. To restore sessions that never expire,
+    set ``GUI_session_expiration: 0s`` in ``datadog.yaml``.
