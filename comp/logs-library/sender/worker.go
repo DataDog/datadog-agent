@@ -106,6 +106,8 @@ func (s *worker) run() {
 	reliableDestinations := buildDestinationSenders(s.config, s.destinations.Reliable, reliableOutputChan, s.bufferSize)
 	unreliableDestinations := buildDestinationSenders(s.config, s.destinations.Unreliable, noopSink, s.bufferSize)
 	_, routedOutcomes := s.sink.(OutcomeSink)
+	reliableDropTargets := workerDropTargets(s.destinations.Reliable)
+	unreliableDropTargets := workerDropTargets(s.destinations.Unreliable)
 	continueLoop := true
 	for continueLoop {
 		select {
@@ -179,6 +181,7 @@ func (s *worker) run() {
 					if !destSender.NonBlockingSend(payload) {
 						tlmPayloadsDropped.Inc("true", strconv.Itoa(i))
 						tlmMessagesDropped.Add(float64(payload.Count()), "true", strconv.Itoa(i))
+						recordBufferFull(payload, reliableDropTargets[i])
 					}
 				}
 			}
@@ -192,6 +195,7 @@ func (s *worker) run() {
 				if !destSender.NonBlockingSend(payload) {
 					tlmPayloadsDropped.Inc("false", strconv.Itoa(i))
 					tlmMessagesDropped.Add(float64(payload.Count()), "false", strconv.Itoa(i))
+					recordBufferFull(payload, unreliableDropTargets[i])
 					if s.senderDoneChan != nil {
 						senderDoneWg.Add(1)
 						s.senderDoneChan <- senderDoneWg
