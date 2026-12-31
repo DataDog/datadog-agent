@@ -6,12 +6,14 @@
 package transform
 
 import (
+	"encoding/hex"
 	"math"
 	"strconv"
 	"strings"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.17.0"
 
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace/idx"
 	"github.com/DataDog/datadog-agent/pkg/trace/config"
@@ -28,6 +30,8 @@ type IdxSpanSamplingTags struct {
 	DecisionMaker string
 	// Tracestate is the w3c.tracestate tag.
 	Tracestate string
+	// HasSamplingPriority reports whether the span carried a numeric _sampling_priority_v1 metric.
+	HasSamplingPriority bool
 }
 
 // OtelSpanToIdxSpanWithConvertedFields converts an OTel span to a Datadog idx span whose strings are
@@ -59,10 +63,8 @@ func OtelSpanToIdxSpanWithConvertedFields(
 	traceIDHex string,
 ) (*idx.InternalSpan, IdxSpanSamplingTags) {
 	isTopLevel, topLevelByKind := otelSpanTopLevel(otelspan, conf)
-	// Converted to the interface once, rather than at each of the calls below.
-	var spanAccessor semantics.Accessor = semantics.NewOTelSpanAccessor(otelspan.Attributes(), otelres.Attributes())
-	// The conversion adds up to about 10 attributes to those of the span and resource.
-	numAttrs := otelspan.Attributes().Len() + otelres.Attributes().Len() + lib.Attributes().Len() + 10
+	spanAccessor := semantics.NewOTelSpanAccessor(otelspan.Attributes(), otelres.Attributes())
+	numAttrs := otelspan.Attributes().Len() + otelres.Attributes().Len() + lib.Attributes().Len() + extraAttrEstimate(lib)
 	sink := idxSpanSink{
 		strings: strings,
 		span: &idx.Span{
@@ -75,14 +77,185 @@ func OtelSpanToIdxSpanWithConvertedFields(
 	start, duration := convertOTelSpanMinimal(&sink, otelspan, otelres, lib, isTopLevel, topLevelByKind, conf, spanAccessor, OTelSpanTagKeys{})
 	sink.span.Start = uint64(start)
 	sink.span.Duration = uint64(duration)
-	convertOTelSpanFull(&sink, otelspan, otelres, lib, conf, spanAccessor, traceIDHex)
-	if fields != nil {
-		sink.convertedFields(fields)
+	convertOTelSpanFull(&sink, otelspan, otelres, lib, conf, spanAccessor, traceIDHex, &sink)
+	return sink.finish(fields)
+}
+
+// Bound for shared value slab chunks in IdxSpanConverter. Keeping chunks small limits memory
+// pinned if a single trace from a large ResourceSpans is retained after other traces are dropped.
+const maxValueSlabChunk = 128
+
+// IdxSpanConverter converts the spans of a single OTLP ResourceSpans into idx spans, reusing
+// the sink, bounded value slabs, and pre-resolved resource/scope attribute metadata across
+// spans. It is not safe for concurrent use.
+type IdxSpanConverter struct {
+	otelres        pcommon.Resource
+	lib            pcommon.InstrumentationScope
+	conf           *config.AgentConfig
+	batchMode      bool
+	topLevelByKind bool
+
+	sink     idxSpanSink
+	resCache idxResourceCache
+	scCache  idxScopeCache
+}
+
+// NewIdxSpanConverter prepares a converter for numSpans spans belonging to otelres.
+func NewIdxSpanConverter(
+	otelres pcommon.Resource,
+	conf *config.AgentConfig,
+	strings *idx.StringTable,
+	numSpans int,
+) *IdxSpanConverter {
+	c := &IdxSpanConverter{
+		otelres:        otelres,
+		lib:            pcommon.NewInstrumentationScope(),
+		conf:           conf,
+		batchMode:      numSpans > 1,
+		topLevelByKind: conf.HasFeature("enable_otlp_compute_top_level_by_span_kind"),
+		sink: idxSpanSink{
+			strings: strings,
+		},
 	}
-	var tags IdxSpanSamplingTags
-	tags.DecisionMaker, _ = sink.meta("_dd.p.dm")
-	tags.Tracestate, _ = sink.meta("w3c.tracestate")
-	return sink.finish(), tags
+	// Only pre-resolve resource attributes when more than one span will reuse them.
+	if c.batchMode && otelres.Attributes().Len() > 0 {
+		c.resCache.init(otelres)
+		c.sink.resCache = &c.resCache
+	}
+	return c
+}
+
+// SetScope sets the current InstrumentationScope for subsequent ConvertSpan calls.
+// scopeSpansLen is the number of spans in this ScopeSpans.
+func (c *IdxSpanConverter) SetScope(lib pcommon.InstrumentationScope, scopeSpansLen int) {
+	c.lib = lib
+	if scopeSpansLen > 1 {
+		c.scCache.init(lib, !c.conf.HasFeature("disable_otel_scope_convention"))
+		c.sink.scopeCache = &c.scCache
+	} else {
+		c.sink.scopeCache = nil
+	}
+}
+
+// ConvertSpan converts otelspan into an idx span and updates fields (if non-nil).
+func (c *IdxSpanConverter) ConvertSpan(
+	otelspan ptrace.Span,
+	fields *idx.SpanConvertedFields,
+	traceIDHex string,
+) (*idx.InternalSpan, IdxSpanSamplingTags) {
+	isTopLevel := false
+	if c.topLevelByKind {
+		spanKind := otelspan.Kind()
+		isTopLevel = otelspan.ParentSpanID() == pcommon.NewSpanIDEmpty() || spanKind == ptrace.SpanKindServer || spanKind == ptrace.SpanKindConsumer
+	}
+	spanAccessor := semantics.NewOTelSpanAccessor(otelspan.Attributes(), c.otelres.Attributes())
+	numAttrs := otelspan.Attributes().Len() + c.otelres.Attributes().Len() + c.lib.Attributes().Len() + extraAttrEstimate(c.lib)
+
+	// Allocate each idx.Span independently so a kept span never pins dropped spans'
+	// Attributes/Events/Links graphs across sampling decisions.
+	sp := &idx.Span{
+		SpanID:     OTelSpanIDToUint64(otelspan.SpanID()),
+		ParentID:   OTelSpanIDToUint64(otelspan.ParentSpanID()),
+		Attributes: make(map[uint32]*idx.AnyValue, numAttrs),
+	}
+
+	c.sink.resetForSpan(sp, numAttrs, c.batchMode)
+	start, duration := convertOTelSpanMinimal(&c.sink, otelspan, c.otelres, c.lib, isTopLevel, c.topLevelByKind, c.conf, spanAccessor, OTelSpanTagKeys{})
+	sp.Start = uint64(start)
+	sp.Duration = uint64(duration)
+	convertOTelSpanFull(&c.sink, otelspan, c.otelres, c.lib, c.conf, spanAccessor, traceIDHex, &c.sink)
+	return c.sink.finish(fields)
+}
+
+type idxPreResolvedAttr struct {
+	key          string
+	val          string
+	rawVal       pcommon.Value
+	valFormatted bool
+	keyRef       uint32
+	valRef       uint32
+	interned     bool
+	promotedIdx  int8
+	isSpecial    bool
+}
+
+func (a *idxPreResolvedAttr) stringVal() string {
+	if !a.valFormatted {
+		a.val = a.rawVal.AsString()
+		a.valFormatted = true
+	}
+	return a.val
+}
+
+type idxResourceCache struct {
+	attrs []idxPreResolvedAttr
+}
+
+func (rc *idxResourceCache) init(otelres pcommon.Resource) {
+	rc.attrs = make([]idxPreResolvedAttr, 0, otelres.Attributes().Len())
+	otelres.Attributes().Range(func(k string, v pcommon.Value) bool {
+		mappedKey := GetDDKeyForOTLPAttribute(k)
+		if mappedKey == "" {
+			return true
+		}
+		entry := idxPreResolvedAttr{
+			key:         mappedKey,
+			promotedIdx: int8(promotedIndex(mappedKey)),
+			isSpecial:   mappedKey == "analytics.event",
+		}
+		if v.Type() == pcommon.ValueTypeStr {
+			entry.val = v.Str()
+			entry.valFormatted = true
+		} else {
+			// Defer formatting non-string values (e.g. maps/slices) until a span actually uses them.
+			entry.rawVal = v
+		}
+		rc.attrs = append(rc.attrs, entry)
+		return true
+	})
+}
+
+type idxScopeCache struct {
+	scopeConventionGateEnabled bool
+	name                       string
+	version                    string
+	nameInterned               bool
+	nameRef                    uint32
+	scopeNameKeyRef            uint32
+	libNameKeyRef              uint32
+	verInterned                bool
+	verRef                     uint32
+	scopeVerKeyRef             uint32
+	libVerKeyRef               uint32
+	attrs                      []idxPreResolvedAttr
+}
+
+func (sc *idxScopeCache) init(lib pcommon.InstrumentationScope, scopeConventionGateEnabled bool) {
+	sc.scopeConventionGateEnabled = scopeConventionGateEnabled
+	sc.name = lib.Name()
+	sc.version = lib.Version()
+	sc.nameInterned = false
+	sc.verInterned = false
+	sc.attrs = sc.attrs[:0]
+	if lib.Attributes().Len() > 0 {
+		if cap(sc.attrs) < lib.Attributes().Len() {
+			sc.attrs = make([]idxPreResolvedAttr, 0, lib.Attributes().Len())
+		}
+		lib.Attributes().Range(func(k string, v pcommon.Value) bool {
+			var val string
+			if v.Type() == pcommon.ValueTypeStr {
+				val = v.Str()
+			} else {
+				val = v.AsString()
+			}
+			sc.attrs = append(sc.attrs, idxPreResolvedAttr{
+				key:         k,
+				val:         val,
+				promotedIdx: int8(promotedIndex(k)),
+			})
+			return true
+		})
+	}
 }
 
 // Indexes of the promoted tags in idxSpanSink.
@@ -143,17 +316,61 @@ type idxSpanSink struct {
 	lastKey string
 	lastRef uint32
 
+	// otelTraceIDRef caches the string-table ref of "otel.trace_id" on first use.
+	otelTraceIDRef uint32
+
 	promoted        [numPromoted]promotedMeta
 	promotedMetrics [numPromoted]bool
 	shadowMeta      map[string]string
 	metaStruct      map[string][]byte
 
+	resCache   *idxResourceCache
+	scopeCache *idxScopeCache
+
 	// The attribute values are allocated from these slabs, rather than one by
 	// one, to save two allocations per attribute.
-	slabSize   int
-	values     []idx.AnyValue
-	stringRefs []idx.AnyValue_StringValueRef
-	doubles    []idx.AnyValue_DoubleValue
+	batchMode   bool
+	slabSize    int
+	values      []idx.AnyValue
+	stringRefs  []idx.AnyValue_StringValueRef
+	doubles     []idx.AnyValue_DoubleValue
+	bools       []idx.AnyValue_BoolValue
+	ints        []idx.AnyValue_IntValue
+	arrays      []idx.AnyValue_ArrayValue
+	arrayValues []idx.ArrayValue
+}
+
+// extraAttrEstimate returns the approximate number of attributes the conversion adds beyond the
+// span, resource, and scope attributes (otel.trace_id, otel.status_code, top-level/measured, and
+// scope/library name and version).
+func extraAttrEstimate(lib pcommon.InstrumentationScope) int {
+	extra := 4
+	if lib.Name() != "" {
+		extra += 2
+	}
+	if lib.Version() != "" {
+		extra += 2
+	}
+	return extra
+}
+
+func (s *idxSpanSink) resetForSpan(sp *idx.Span, numAttrs int, batchMode bool) {
+	s.span = sp
+	s.batchMode = batchMode
+	s.svcVal = ""
+	s.nameVal = ""
+	s.resourceVal = ""
+	s.typeVal = ""
+	s.err = 0
+	s.promoted = [numPromoted]promotedMeta{}
+	s.promotedMetrics = [numPromoted]bool{}
+	s.shadowMeta = nil
+	s.metaStruct = nil
+	if batchMode {
+		s.slabSize = min(max(numAttrs, 64), maxValueSlabChunk)
+	} else {
+		s.slabSize = numAttrs
+	}
 }
 
 // keyRef adds the key k to the string table and returns its ref.
@@ -186,6 +403,64 @@ func (s *idxSpanSink) newDoubleValue(v float64) *idx.AnyValue {
 	value := s.newValue()
 	value.Value = &s.doubles[len(s.doubles)-1]
 	return value
+}
+
+// newBoolValue returns a new bool attribute value of v.
+func (s *idxSpanSink) newBoolValue(v bool) *idx.AnyValue {
+	if len(s.bools) == cap(s.bools) {
+		n := 4
+		if s.batchMode {
+			n = 16
+		}
+		s.bools = make([]idx.AnyValue_BoolValue, 0, n)
+	}
+	s.bools = append(s.bools, idx.AnyValue_BoolValue{BoolValue: v})
+	value := s.newValue()
+	value.Value = &s.bools[len(s.bools)-1]
+	return value
+}
+
+// newIntValue returns a new int attribute value of v.
+func (s *idxSpanSink) newIntValue(v int64) *idx.AnyValue {
+	if len(s.ints) == cap(s.ints) {
+		n := 4
+		if s.batchMode {
+			n = 16
+		}
+		s.ints = make([]idx.AnyValue_IntValue, 0, n)
+	}
+	s.ints = append(s.ints, idx.AnyValue_IntValue{IntValue: v})
+	value := s.newValue()
+	value.Value = &s.ints[len(s.ints)-1]
+	return value
+}
+
+// newArrayValue returns a new array attribute value of arr.
+func (s *idxSpanSink) newArrayValue(arr *idx.ArrayValue) *idx.AnyValue {
+	if len(s.arrays) == cap(s.arrays) {
+		n := 4
+		if s.batchMode {
+			n = 8
+		}
+		s.arrays = make([]idx.AnyValue_ArrayValue, 0, n)
+	}
+	s.arrays = append(s.arrays, idx.AnyValue_ArrayValue{ArrayValue: arr})
+	value := s.newValue()
+	value.Value = &s.arrays[len(s.arrays)-1]
+	return value
+}
+
+// newArrayVal returns a new idx.ArrayValue from the slab.
+func (s *idxSpanSink) newArrayVal(values []*idx.AnyValue) *idx.ArrayValue {
+	if len(s.arrayValues) == cap(s.arrayValues) {
+		n := 4
+		if s.batchMode {
+			n = 8
+		}
+		s.arrayValues = make([]idx.ArrayValue, 0, n)
+	}
+	s.arrayValues = append(s.arrayValues, idx.ArrayValue{Values: values})
+	return &s.arrayValues[len(s.arrayValues)-1]
 }
 
 // newValue returns a new empty attribute value.
@@ -246,7 +521,11 @@ func (s *idxSpanSink) setMeta(k, v string) {
 	}
 	ref := s.keyRef(k)
 	if cur, ok := s.span.Attributes[ref]; ok {
-		if _, isMetric := cur.Value.(*idx.AnyValue_DoubleValue); isMetric {
+		switch cur := cur.Value.(type) {
+		case *idx.AnyValue_StringValueRef:
+			cur.StringValueRef = s.strings.Add(v)
+			return
+		case *idx.AnyValue_DoubleValue:
 			// The Metrics value takes precedence in the idx span.
 			if s.shadowMeta == nil {
 				s.shadowMeta = make(map[string]string, 1)
@@ -256,6 +535,182 @@ func (s *idxSpanSink) setMeta(k, v string) {
 		}
 	}
 	s.span.Attributes[ref] = s.newStringValue(s.strings.Add(v))
+}
+
+func (s *idxSpanSink) setMetaIfEmpty(k, v string) {
+	if i := promotedIndex(k); i >= 0 {
+		if s.metaStruct != nil {
+			if _, ok := s.metaStruct[k]; ok {
+				return
+			}
+		}
+		if s.promoted[i].value == "" {
+			s.promoted[i] = promotedMeta{value: v, ok: true}
+		}
+		return
+	}
+	if s.metaStruct != nil {
+		if _, ok := s.metaStruct[k]; ok {
+			return
+		}
+	}
+	ref := s.keyRef(k)
+	if cur, ok := s.span.Attributes[ref]; ok {
+		switch cur := cur.Value.(type) {
+		case *idx.AnyValue_StringValueRef:
+			if cur.StringValueRef == 0 {
+				cur.StringValueRef = s.strings.Add(v)
+			}
+			return
+		case *idx.AnyValue_DoubleValue:
+			if s.shadowMeta == nil {
+				s.shadowMeta = make(map[string]string, 1)
+				s.shadowMeta[k] = v
+			} else if s.shadowMeta[k] == "" {
+				s.shadowMeta[k] = v
+			}
+			return
+		}
+	}
+	s.span.Attributes[ref] = s.newStringValue(s.strings.Add(v))
+}
+
+func (s *idxSpanSink) setMetaRef(k string, keyRef, valRef uint32) {
+	if cur, ok := s.span.Attributes[keyRef]; ok {
+		switch cur := cur.Value.(type) {
+		case *idx.AnyValue_StringValueRef:
+			cur.StringValueRef = valRef
+			return
+		case *idx.AnyValue_DoubleValue:
+			if s.shadowMeta == nil {
+				s.shadowMeta = make(map[string]string, 1)
+			}
+			s.shadowMeta[k] = s.strings.Get(valRef)
+			return
+		}
+	}
+	s.span.Attributes[keyRef] = s.newStringValue(valRef)
+}
+
+func (s *idxSpanSink) setTraceIDAttr(traceID pcommon.TraceID) {
+	if s.otelTraceIDRef == 0 {
+		s.otelTraceIDRef = s.strings.Add("otel.trace_id")
+	}
+	var buf [32]byte
+	hex.Encode(buf[:], traceID[:])
+	valRef := s.strings.AddBytes(buf[:])
+	s.setMetaRef("otel.trace_id", s.otelTraceIDRef, valRef)
+}
+
+func (s *idxSpanSink) applyScopeMeta() {
+	sc := s.scopeCache
+	if sc.name != "" {
+		if !sc.nameInterned {
+			sc.nameRef = s.strings.Add(sc.name)
+			if sc.scopeConventionGateEnabled {
+				sc.scopeNameKeyRef = s.strings.Add(string(semconv.OtelScopeNameKey))
+			}
+			sc.libNameKeyRef = s.strings.Add(string(semconv.OtelLibraryNameKey))
+			sc.nameInterned = true
+		}
+		if sc.scopeConventionGateEnabled {
+			s.setMetaRef(string(semconv.OtelScopeNameKey), sc.scopeNameKeyRef, sc.nameRef)
+		}
+		s.setMetaRef(string(semconv.OtelLibraryNameKey), sc.libNameKeyRef, sc.nameRef)
+	}
+	if sc.version != "" {
+		if !sc.verInterned {
+			sc.verRef = s.strings.Add(sc.version)
+			if sc.scopeConventionGateEnabled {
+				sc.scopeVerKeyRef = s.strings.Add(string(semconv.OtelScopeVersionKey))
+			}
+			sc.libVerKeyRef = s.strings.Add(string(semconv.OtelLibraryVersionKey))
+			sc.verInterned = true
+		}
+		if sc.scopeConventionGateEnabled {
+			s.setMetaRef(string(semconv.OtelScopeVersionKey), sc.scopeVerKeyRef, sc.verRef)
+		}
+		s.setMetaRef(string(semconv.OtelLibraryVersionKey), sc.libVerKeyRef, sc.verRef)
+	}
+}
+
+func (s *idxSpanSink) applyScopeAttrs() {
+	attrs := s.scopeCache.attrs
+	for i := range attrs {
+		sa := &attrs[i]
+		if sa.promotedIdx >= 0 {
+			s.promoted[sa.promotedIdx] = promotedMeta{value: sa.val, ok: true}
+			continue
+		}
+		if !sa.interned {
+			sa.keyRef = s.strings.Add(sa.key)
+			sa.valRef = s.strings.Add(sa.val)
+			sa.interned = true
+		}
+		s.setMetaRef(sa.key, sa.keyRef, sa.valRef)
+	}
+}
+
+func (s *idxSpanSink) applyResourceAttrs() {
+	attrs := s.span.Attributes
+	resAttrs := s.resCache.attrs
+	for i := range resAttrs {
+		ra := &resAttrs[i]
+		if ra.isSpecial {
+			if _, ok := s.metric(ra.key); ok {
+				continue
+			}
+			if s.hasMetaStruct(ra.key) {
+				continue
+			}
+			if cur, _ := s.meta(ra.key); cur != "" {
+				continue
+			}
+			setMetaOTLPIfEmpty(s, ra.key, ra.stringVal())
+			continue
+		}
+		if ra.promotedIdx >= 0 {
+			if s.promotedMetrics[ra.promotedIdx] {
+				continue
+			}
+			if s.metaStruct != nil {
+				if _, ok := s.metaStruct[ra.key]; ok {
+					continue
+				}
+			}
+			if s.promoted[ra.promotedIdx].value == "" {
+				s.promoted[ra.promotedIdx] = promotedMeta{value: ra.stringVal(), ok: true}
+			}
+			continue
+		}
+		if s.metaStruct != nil {
+			if _, ok := s.metaStruct[ra.key]; ok {
+				continue
+			}
+		}
+		if !ra.interned {
+			ra.keyRef = s.strings.Add(ra.key)
+			if cur, ok := attrs[ra.keyRef]; ok {
+				if sv, isStr := cur.Value.(*idx.AnyValue_StringValueRef); isStr && sv.StringValueRef == 0 {
+					ra.valRef = s.strings.Add(ra.stringVal())
+					ra.interned = true
+					sv.StringValueRef = ra.valRef
+				}
+				continue
+			}
+			ra.valRef = s.strings.Add(ra.stringVal())
+			ra.interned = true
+			attrs[ra.keyRef] = s.newStringValue(ra.valRef)
+			continue
+		}
+		if cur, ok := attrs[ra.keyRef]; ok {
+			if sv, isStr := cur.Value.(*idx.AnyValue_StringValueRef); isStr && sv.StringValueRef == 0 {
+				sv.StringValueRef = ra.valRef
+			}
+			continue
+		}
+		attrs[ra.keyRef] = s.newStringValue(ra.valRef)
+	}
 }
 
 func (s *idxSpanSink) metric(k string) (float64, bool) {
@@ -295,6 +750,9 @@ func (s *idxSpanSink) setMetric(k string, v float64) {
 }
 
 func (s *idxSpanSink) hasMetaStruct(k string) bool {
+	if s.metaStruct == nil {
+		return false
+	}
 	_, ok := s.metaStruct[k]
 	return ok
 }
@@ -320,57 +778,29 @@ func (s *idxSpanSink) setMetaStruct(k string, v []byte) {
 }
 
 func (s *idxSpanSink) setEvents(events ptrace.SpanEventSlice) {
-	s.span.Events = otelSpanEventsToIdx(events, s.strings)
+	s.span.Events = s.otelSpanEventsToIdx(events)
 }
 
 func (s *idxSpanSink) setLinks(links ptrace.SpanLinkSlice) {
-	s.span.Links = otelSpanLinksToIdx(links, s.strings)
+	s.span.Links = s.otelSpanLinksToIdx(links)
 }
 
-// convertedFields records the promoted chunk and payload values of the span in fields, with the
-// same lookups as the pb-to-idx conversion over the pb span Meta and Metrics.
-func (s *idxSpanSink) convertedFields(fields *idx.SpanConvertedFields) {
-	reg := semantics.DefaultRegistry()
-	meta := metaAccessor{s}
-	if p, ok := semantics.LookupFloat64(reg, metricsAccessor{s}, semantics.ConceptSamplingPriority); ok {
-		fields.SamplingPriority = int32(p)
-	}
-	metaRef := func(k semantics.Concept, ref *uint32) {
-		if *ref != 0 {
-			return
-		}
-		if v := semantics.LookupString(reg, meta, k); v != "" {
-			*ref = s.strings.Add(v)
-		}
-	}
-	metaRef(semantics.ConceptDDEnv, &fields.EnvRef)
-	metaRef(semantics.ConceptDDHostname, &fields.HostnameRef)
-	metaRef(semantics.ConceptDDVersion, &fields.AppVersionRef)
-	metaRef(semantics.ConceptDDGitCommitSHA, &fields.GitCommitShaRef)
-	// The first non-zero decision maker of the chunk wins. Mechanism 0 ("-0") is the tracer's
-	// startup fallback and is indistinguishable from unset, so a later real decision replaces it.
-	if dm := semantics.LookupString(reg, meta, semantics.ConceptDDDecisionMaker); dm != "" && fields.SamplingMechanism == 0 {
-		dm, _ = strings.CutPrefix(dm, "-")
-		if samplingMechanism, err := strconv.ParseUint(dm, 10, 32); err != nil {
-			log.Debugf("Found invalid sampling mechanism %s: %v, Decision maker will be ignored", dm, err)
-		} else {
-			fields.SamplingMechanism = uint32(samplingMechanism)
-		}
-	}
-	metaRef(semantics.ConceptDDAPMMode, &fields.APMModeRef)
-	metaRef(semantics.ConceptDDOrigin, &fields.OriginRef)
+// idxMetaAccessor adapts the Meta of an idxSpanSink to a semantics.Accessor without interface dispatch.
+type idxMetaAccessor struct{ s *idxSpanSink }
+
+func (a idxMetaAccessor) GetString(key string) string {
+	v, _ := a.s.meta(key)
+	return v
 }
+func (a idxMetaAccessor) GetInt64(string) (int64, bool)     { return 0, false }
+func (a idxMetaAccessor) GetFloat64(string) (float64, bool) { return 0, false }
 
-// metricsAccessor adapts the Metrics of a spanSink to a semantics.Accessor, with the same behavior
-// as semantics.MetricsMapAccessor over the pb span Metrics map.
-type metricsAccessor struct{ s spanSink }
+// idxMetricsAccessor adapts the Metrics of an idxSpanSink to a semantics.Accessor without interface dispatch.
+type idxMetricsAccessor struct{ s *idxSpanSink }
 
-// GetString always returns "": Metrics holds only numbers, as in semantics.MetricsMapAccessor.
-func (a metricsAccessor) GetString(string) string { return "" }
-
-func (a metricsAccessor) GetFloat64(key string) (float64, bool) { return a.s.metric(key) }
-
-func (a metricsAccessor) GetInt64(key string) (int64, bool) {
+func (a idxMetricsAccessor) GetString(string) string               { return "" }
+func (a idxMetricsAccessor) GetFloat64(key string) (float64, bool) { return a.s.metric(key) }
+func (a idxMetricsAccessor) GetInt64(key string) (int64, bool) {
 	v, ok := a.s.metric(key)
 	if !ok {
 		return 0, false
@@ -382,21 +812,75 @@ func (a metricsAccessor) GetInt64(key string) (int64, bool) {
 	return i, true
 }
 
-// finish sets the remaining idx span fields and returns the idx span.
-func (s *idxSpanSink) finish() *idx.InternalSpan {
+// finish sets the remaining idx span fields, updates fields (when non-nil) with the promoted
+// chunk/payload values, and returns the idx span and its sampling tags.
+func (s *idxSpanSink) finish(fields *idx.SpanConvertedFields) (*idx.InternalSpan, IdxSpanSamplingTags) {
 	sp := s.span
 	sp.ServiceRef = s.strings.Add(s.svcVal)
 	sp.NameRef = s.strings.Add(s.nameVal)
 	sp.ResourceRef = s.strings.Add(s.resourceVal)
 	sp.TypeRef = s.strings.Add(s.typeVal)
 	sp.Error = s.err > 0
-	// The promoted fields are looked up like the pb-to-idx conversion does.
+
 	reg := semantics.DefaultRegistry()
-	meta := metaAccessor{s}
+	meta := idxMetaAccessor{s}
+
+	// The promoted fields are looked up like the pb-to-idx conversion does.
 	sp.EnvRef = s.strings.Add(semantics.LookupString(reg, meta, semantics.ConceptDDEnv))
 	sp.VersionRef = s.strings.Add(semantics.LookupString(reg, meta, semantics.ConceptDDVersion))
 	sp.ComponentRef = s.strings.Add(semantics.LookupString(reg, meta, semantics.ConceptComponent))
 	sp.Kind = IdxSpanKind(semantics.LookupString(reg, meta, semantics.ConceptSpanKind))
+
+	var tags IdxSpanSamplingTags
+	if p, ok := semantics.LookupFloat64(reg, idxMetricsAccessor{s}, semantics.ConceptSamplingPriority); ok {
+		tags.HasSamplingPriority = true
+		if fields != nil {
+			fields.SamplingPriority = int32(p)
+		}
+	}
+	dm := semantics.LookupString(reg, meta, semantics.ConceptDDDecisionMaker)
+	tags.DecisionMaker = dm
+	tags.Tracestate, _ = s.meta("w3c.tracestate")
+
+	if fields != nil {
+		if fields.EnvRef == 0 && sp.EnvRef != 0 {
+			fields.EnvRef = sp.EnvRef
+		}
+		if fields.AppVersionRef == 0 && sp.VersionRef != 0 {
+			fields.AppVersionRef = sp.VersionRef
+		}
+		if fields.HostnameRef == 0 {
+			if v := semantics.LookupString(reg, meta, semantics.ConceptDDHostname); v != "" {
+				fields.HostnameRef = s.strings.Add(v)
+			}
+		}
+		if fields.GitCommitShaRef == 0 {
+			if v := semantics.LookupString(reg, meta, semantics.ConceptDDGitCommitSHA); v != "" {
+				fields.GitCommitShaRef = s.strings.Add(v)
+			}
+		}
+		// The first non-zero decision maker of the chunk wins. Mechanism 0 ("-0") is the tracer's
+		// startup fallback and is indistinguishable from unset, so a later real decision replaces it.
+		if dm != "" && fields.SamplingMechanism == 0 {
+			dmCut, _ := strings.CutPrefix(dm, "-")
+			if samplingMechanism, err := strconv.ParseUint(dmCut, 10, 32); err != nil {
+				log.Debugf("Found invalid sampling mechanism %s: %v, Decision maker will be ignored", dmCut, err)
+			} else {
+				fields.SamplingMechanism = uint32(samplingMechanism)
+			}
+		}
+		if fields.APMModeRef == 0 {
+			if v := semantics.LookupString(reg, meta, semantics.ConceptDDAPMMode); v != "" {
+				fields.APMModeRef = s.strings.Add(v)
+			}
+		}
+		if fields.OriginRef == 0 {
+			if v := semantics.LookupString(reg, meta, semantics.ConceptDDOrigin); v != "" {
+				fields.OriginRef = s.strings.Add(v)
+			}
+		}
+	}
+
 	for k, v := range s.metaStruct {
 		if promotedIndex(k) >= 0 {
 			// Promoted tags are dropped from the attributes by the pb-to-idx conversion.
@@ -404,7 +888,7 @@ func (s *idxSpanSink) finish() *idx.InternalSpan {
 		}
 		sp.Attributes[s.strings.Add(k)] = &idx.AnyValue{Value: &idx.AnyValue_BytesValue{BytesValue: v}}
 	}
-	return idx.NewInternalSpan(s.strings, sp)
+	return idx.NewInternalSpan(s.strings, sp), tags
 }
 
 // IdxSpanKind returns the idx span kind of the Datadog span.kind tag value k. A missing or unknown
@@ -425,128 +909,135 @@ func IdxSpanKind(k string) idx.SpanKind {
 }
 
 // otelSpanEventsToIdx converts OTel span events into idx span events, like OTelSpanEventsToDD.
-func otelSpanEventsToIdx(events ptrace.SpanEventSlice, strings *idx.StringTable) []*idx.SpanEvent {
-	idxEvents := make([]*idx.SpanEvent, 0, events.Len())
-	for i := 0; i < events.Len(); i++ {
+func (s *idxSpanSink) otelSpanEventsToIdx(events ptrace.SpanEventSlice) []*idx.SpanEvent {
+	n := events.Len()
+	backing := make([]idx.SpanEvent, n)
+	idxEvents := make([]*idx.SpanEvent, n)
+	for i := 0; i < n; i++ {
 		e := events.At(i)
-		idxEvent := &idx.SpanEvent{
-			Time:       uint64(e.Timestamp()),
-			NameRef:    strings.Add(e.Name()),
-			Attributes: make(map[uint32]*idx.AnyValue, e.Attributes().Len()),
-		}
+		ev := &backing[i]
+		ev.Time = uint64(e.Timestamp())
+		ev.NameRef = s.strings.Add(e.Name())
+		ev.Attributes = make(map[uint32]*idx.AnyValue, e.Attributes().Len())
 		e.Attributes().Range(func(k string, v pcommon.Value) bool {
-			setIdxEventAttribute(idxEvent.Attributes, k, v, strings)
+			s.setIdxEventAttribute(ev.Attributes, k, v)
 			return true
 		})
-		idxEvents = append(idxEvents, idxEvent)
+		idxEvents[i] = ev
 	}
 	return idxEvents
 }
 
 // setIdxEventAttribute sets the OTel attribute k=v in the idx span event attributes, with the same
 // rules as setEventAttribute.
-func setIdxEventAttribute(attrs map[uint32]*idx.AnyValue, k string, v pcommon.Value, strings *idx.StringTable) {
+func (s *idxSpanSink) setIdxEventAttribute(attrs map[uint32]*idx.AnyValue, k string, v pcommon.Value) {
 	switch v.Type() {
 	case pcommon.ValueTypeStr, pcommon.ValueTypeBool, pcommon.ValueTypeInt, pcommon.ValueTypeDouble:
-		attrs[strings.Add(k)] = idxScalar(v, strings)
+		attrs[s.strings.Add(k)] = s.idxScalar(v)
 	case pcommon.ValueTypeBytes:
-		attrs[strings.Add(k)] = &idx.AnyValue{Value: &idx.AnyValue_StringValueRef{StringValueRef: strings.Add(v.AsString())}}
+		attrs[s.strings.Add(k)] = s.newStringValue(s.strings.Add(v.AsString()))
 	case pcommon.ValueTypeSlice:
-		s := v.Slice()
-		if arr, ok := idxEventAttributeArray(s, strings); ok {
-			attrs[strings.Add(k)] = &idx.AnyValue{Value: &idx.AnyValue_ArrayValue{ArrayValue: arr}}
+		sl := v.Slice()
+		if arr, ok := s.idxEventAttributeArray(sl); ok {
+			attrs[s.strings.Add(k)] = s.newArrayValue(arr)
 			return
 		}
-		for i := 0; i < s.Len(); i++ {
-			setIdxEventAttribute(attrs, k+"."+strconv.Itoa(i), s.At(i), strings)
+		for i := 0; i < sl.Len(); i++ {
+			s.setIdxEventAttribute(attrs, k+"."+strconv.Itoa(i), sl.At(i))
 		}
 	case pcommon.ValueTypeMap:
 		v.Map().Range(func(mk string, mv pcommon.Value) bool {
-			setIdxEventAttribute(attrs, k+"."+mk, mv, strings)
+			s.setIdxEventAttribute(attrs, k+"."+mk, mv)
 			return true
 		})
 	}
 }
 
 // idxScalar converts the string, bool, int or double v into an idx value.
-func idxScalar(v pcommon.Value, strings *idx.StringTable) *idx.AnyValue {
+func (s *idxSpanSink) idxScalar(v pcommon.Value) *idx.AnyValue {
 	switch v.Type() {
 	case pcommon.ValueTypeStr:
-		return &idx.AnyValue{Value: &idx.AnyValue_StringValueRef{StringValueRef: strings.Add(v.Str())}}
+		return s.newStringValue(s.strings.Add(v.Str()))
 	case pcommon.ValueTypeBool:
-		return &idx.AnyValue{Value: &idx.AnyValue_BoolValue{BoolValue: v.Bool()}}
+		return s.newBoolValue(v.Bool())
 	case pcommon.ValueTypeInt:
-		return &idx.AnyValue{Value: &idx.AnyValue_IntValue{IntValue: v.Int()}}
+		return s.newIntValue(v.Int())
 	case pcommon.ValueTypeDouble:
-		return &idx.AnyValue{Value: &idx.AnyValue_DoubleValue{DoubleValue: v.Double()}}
+		return s.newDoubleValue(v.Double())
 	}
 	return nil
 }
 
-// idxEventAttributeArray converts s into an idx array, with the same rules as eventAttributeArray.
-func idxEventAttributeArray(s pcommon.Slice, strings *idx.StringTable) (*idx.ArrayValue, bool) {
-	if s.Len() == 0 {
-		return &idx.ArrayValue{Values: []*idx.AnyValue{}}, true
+// idxEventAttributeArray converts sl into an idx array, with the same rules as eventAttributeArray.
+func (s *idxSpanSink) idxEventAttributeArray(sl pcommon.Slice) (*idx.ArrayValue, bool) {
+	if sl.Len() == 0 {
+		return s.newArrayVal([]*idx.AnyValue{}), true
 	}
-	typ := s.At(0).Type()
+	typ := sl.At(0).Type()
 	switch typ {
 	case pcommon.ValueTypeStr, pcommon.ValueTypeBool, pcommon.ValueTypeInt, pcommon.ValueTypeDouble:
 	default:
 		return nil, false
 	}
-	for i := 1; i < s.Len(); i++ {
-		if s.At(i).Type() != typ {
+	for i := 1; i < sl.Len(); i++ {
+		if sl.At(i).Type() != typ {
 			return nil, false
 		}
 	}
-	values := make([]*idx.AnyValue, 0, s.Len())
-	for i := 0; i < s.Len(); i++ {
-		values = append(values, idxScalar(s.At(i), strings))
+	values := make([]*idx.AnyValue, sl.Len())
+	for i := 0; i < sl.Len(); i++ {
+		values[i] = s.idxScalar(sl.At(i))
 	}
-	return &idx.ArrayValue{Values: values}, true
+	return s.newArrayVal(values), true
 }
 
 // otelSpanLinksToIdx converts OTel span links into idx span links, like OTelSpanLinksToDD.
-func otelSpanLinksToIdx(links ptrace.SpanLinkSlice, strings *idx.StringTable) []*idx.SpanLink {
-	idxLinks := make([]*idx.SpanLink, 0, links.Len())
-	for i := 0; i < links.Len(); i++ {
+func (s *idxSpanSink) otelSpanLinksToIdx(links ptrace.SpanLinkSlice) []*idx.SpanLink {
+	n := links.Len()
+	backing := make([]idx.SpanLink, n)
+	idxLinks := make([]*idx.SpanLink, n)
+	traceIDs := make([]byte, 16*n)
+	for i := 0; i < n; i++ {
 		l := links.At(i)
 		traceID := l.TraceID()
-		idxLink := &idx.SpanLink{
-			TraceID:       append([]byte(nil), traceID[:]...),
-			SpanID:        OTelSpanIDToUint64(l.SpanID()),
-			TracestateRef: strings.Add(l.TraceState().AsRaw()),
-			Attributes:    make(map[uint32]*idx.AnyValue, l.Attributes().Len()),
-		}
+		off := 16 * i
+		copy(traceIDs[off:off+16], traceID[:])
+		lk := &backing[i]
+		lk.TraceID = traceIDs[off : off+16 : off+16]
+		lk.SpanID = OTelSpanIDToUint64(l.SpanID())
+		lk.TracestateRef = s.strings.Add(l.TraceState().AsRaw())
 		if flags := l.Flags(); flags != 0 {
 			// Only the low 8 bits are W3C trace flags; OTLP uses bits 8 and 9 for is_remote. The
 			// high bit marks the flags as set, telling "not sampled" apart from "unknown".
-			idxLink.Flags = flags&0xff | 1<<31
+			lk.Flags = flags&0xff | 1<<31
 		}
+		lk.Attributes = make(map[uint32]*idx.AnyValue, l.Attributes().Len())
 		l.Attributes().Range(func(k string, v pcommon.Value) bool {
-			flattenIdxLinkAttribute(idxLink.Attributes, k, v, strings)
+			s.flattenIdxLinkAttribute(lk.Attributes, k, v)
 			return true
 		})
-		idxLinks = append(idxLinks, idxLink)
+		idxLinks[i] = lk
 	}
 	return idxLinks
 }
 
 // flattenIdxLinkAttribute sets the OTel attribute k=v in the string-valued idx span link
 // attributes, with the same rules as flattenLinkAttribute.
-func flattenIdxLinkAttribute(attrs map[uint32]*idx.AnyValue, k string, v pcommon.Value, strings *idx.StringTable) {
+func (s *idxSpanSink) flattenIdxLinkAttribute(attrs map[uint32]*idx.AnyValue, k string, v pcommon.Value) {
 	switch v.Type() {
+	case pcommon.ValueTypeStr:
+		attrs[s.strings.Add(k)] = s.newStringValue(s.strings.Add(v.Str()))
 	case pcommon.ValueTypeSlice:
-		s := v.Slice()
-		for i := 0; i < s.Len(); i++ {
-			flattenIdxLinkAttribute(attrs, k+"."+strconv.Itoa(i), s.At(i), strings)
+		sl := v.Slice()
+		for i := 0; i < sl.Len(); i++ {
+			s.flattenIdxLinkAttribute(attrs, k+"."+strconv.Itoa(i), sl.At(i))
 		}
 	case pcommon.ValueTypeMap:
 		v.Map().Range(func(mk string, mv pcommon.Value) bool {
-			flattenIdxLinkAttribute(attrs, k+"."+mk, mv, strings)
+			s.flattenIdxLinkAttribute(attrs, k+"."+mk, mv)
 			return true
 		})
 	default:
-		attrs[strings.Add(k)] = &idx.AnyValue{Value: &idx.AnyValue_StringValueRef{StringValueRef: strings.Add(v.AsString())}}
+		attrs[s.strings.Add(k)] = s.newStringValue(s.strings.Add(v.AsString()))
 	}
 }
