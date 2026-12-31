@@ -12,8 +12,11 @@ go_library(
     deps = [
         "//comp/core/hostname",
         "//comp/core/hostname/hostnameinterface/mock",
+        "//pkg/config/env",
         "//pkg/util/fxutil",
         "//pkg/util/hostname",
+        "//pkg/util/log",
+        "@com_github_cenkalti_backoff_v7//:backoff",
         "@org_uber_go_fx//:fx",
     ],
 )
@@ -24,9 +27,11 @@ dd_agent_go_test(
     embed = [":hostnameimpl"],
     deps = [
         "//comp/core/hostname",
+        "//pkg/config/env",
         "//pkg/config/mock",
         "//pkg/util/cache",
         "//pkg/util/fxutil",
+        "//pkg/util/hostname",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],
