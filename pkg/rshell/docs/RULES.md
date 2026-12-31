@@ -118,6 +118,50 @@ f, err := os.Open(path)
 Using `os` constants (`os.O_RDONLY`, `os.FileMode`) and types (`*os.File` for stdin) is fine;
 only the filesystem-accessing *functions* are forbidden.
 
+#### Local Windows service-manager exception
+
+The Windows-only `sc` builtin MUST access services only through the structured
+`CallContext.WindowsSCM` capability. The backend opens the **local** Service Control
+Manager with `SC_MANAGER_CONNECT` and exact service keys with operation-specific
+rights; it must never run host `sc.exe`/PowerShell, accept a remote host, expose
+SCM handles, or expose a general `ChangeServiceConfig` API. There is **no
+per-service policy** in this iteration: allowing `rshell:sc` allows reads of
+any named local service the Windows account may inspect, including executable
+command lines and account identities. In remediation mode it also allows
+lifecycle and start-mode changes to any named service the Windows ACL permits,
+including kernel and file-system drivers.
+An embedding operator MUST treat granting `rshell:sc` in remediation mode as a
+broad host-service capability. Read operations may run in read-only mode;
+mutations require remediation mode. The only persistent mutation is the start
+type (disabled, manual, automatic, or delayed automatic, plus boot or system
+for drivers; delayed automatic is refused for drivers and for services in a
+load-order group, and boot/system for non-drivers, before any change).
+Driver start-type changes can prevent the host from booting, which is part
+of the broad capability above. Changing the
+executable, account, dependencies, security descriptor, or service identity is
+not supported. Dependency planning MUST reject unbounded graphs, cycles, and
+load-order group prerequisites that cannot be resolved without host-wide
+service enumeration, and report partial progress on failure. The stop phase
+MUST re-plan each round and stop dependents that restart or become active,
+within the 32-service limit, until the target stops, the run deadline
+passes, or a fixed round limit is reached. A restart then starts every
+dependent it stopped, so a dependent that was paused comes back running;
+this is accepted because there is no pause control. Planning follows the
+dependency direction: a start includes only prerequisites that are not
+running, and a stop includes the target's active dependents;
+already-running prerequisites MUST NOT be opened for control or changed.
+
+**Service launch command lines are a documented exception to [Process
+Introspection Privacy](#process-introspection-privacy).** `sc qc` returns a
+service's configured launch command (`BINARY_PATH_NAME`, the `ImagePath`
+registry value) and account (`SERVICE_START_NAME`). This is service
+configuration, not process introspection: on a stock Windows host the
+service's registry key is readable by every local user, so a secret placed in
+it is already exposed and is a misconfiguration. The one accepted difference
+is that the value leaves the host to the rshell caller. No redaction is
+applied: rshell scrubs only its own telemetry, not command output, and the
+value is returned as configured.
+
 #### Trusted systemd target exception
 
 Systemd-aware builtins MUST use the structured services on `callCtx.Systemd` and

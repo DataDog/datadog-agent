@@ -1,0 +1,13 @@
+---
+features:
+  - |
+    Private Action Runner: the restricted shell adds a Windows-only ``sc``
+    (also ``sc.exe``) command for local services and drivers. ``query``,
+    ``queryex`` and ``qc`` read status and configuration, including the
+    launch command line and account, and can return JSON. In remediation
+    mode, ``start``, ``stop`` and ``restart`` control a service along with
+    the prerequisites and active dependents it needs, and
+    ``config KEY start= MODE`` changes only the start type. The command is not
+    allowed by default and must be added to the allowed commands as
+    ``rshell:sc`` or ``rshell:sc.exe``. A grant applies to every service and
+    driver the Agent's Windows account can access.
