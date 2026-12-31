@@ -19,6 +19,10 @@ Ansible collection pinned in the installer e2e tests: it pins the sha256 of
 the GitHub source archive of the version Renovate set. It is invoked from
 ``.github/workflows/deps-tidy.yml``.
 
+The task ``upload_ansible_collection`` publishes that pinned source archive to
+the E2E artifact bucket after the pin change lands on main. It is invoked from
+``.github/workflows/upload-datadog-dd-collection.yml``.
+
 Design mirrors ``tasks/python_version.py::_prepare_bazel_update``: regex-based
 edits with strict match-count validation so partial/silent failures abort the
 """
@@ -29,6 +33,8 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+import tempfile
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -649,6 +655,143 @@ def _pin_ansible_collection_hash(text: str, hash_archive: Callable[[list[str]], 
     sha = hash_archive([url.format(version=version) for url in ANSIBLE_COLLECTION_ARCHIVE_URLS])
     print(f"datadog.dd {version}: sha256 {sha}")
     return text[: maps[0].start("body")] + f'\t"{version}": "{sha}",\n' + text[maps[0].end("body") :]
+
+
+# The ansible installer e2e tests download this source archive from the E2E
+# artifact bucket instead of contacting Ansible Galaxy or GitHub.
+ANSIBLE_COLLECTION_S3_BUCKET = "agent-e2e-s3-bucket"
+ANSIBLE_COLLECTION_S3_PREFIX = "fleet"
+ANSIBLE_COLLECTION_S3_KEY_TEMPLATE = "{prefix}/ansible-collections-Datadog-{version}.tar.gz"
+
+
+def ansible_collection_s3_key(version: str, prefix: str = ANSIBLE_COLLECTION_S3_PREFIX) -> str:
+    return ANSIBLE_COLLECTION_S3_KEY_TEMPLATE.format(prefix=prefix, version=version)
+
+
+def _pinned_ansible_collection(text: str) -> tuple[str, str]:
+    """Return the collection version and its pinned source-archive sha256."""
+    versions = ANSIBLE_COLLECTION_VERSION_RE.findall(text)
+    if len(versions) != 1:
+        raise Exit(f'Expected 1 `collectionVersion = "x.y.z"` line, found {len(versions)}')
+    version = versions[0]
+
+    maps = list(ANSIBLE_COLLECTION_SHA256_MAP_RE.finditer(text))
+    if len(maps) != 1:
+        raise Exit(f"Expected 1 `var datadogCollectionSourceSHA256 = map[string]string{{` block, found {len(maps)}")
+    body = maps[0].group("body")
+    if ANSIBLE_COLLECTION_SHA256_ENTRY_RE.sub("", body) != "":
+        raise Exit(f'datadogCollectionSourceSHA256 must only hold `\t"<version>": "<sha256>",` lines, got:\n{body}')
+
+    pinned = {m.group("version"): m.group("sha") for m in ANSIBLE_COLLECTION_SHA256_ENTRY_RE.finditer(body)}
+    if version not in pinned:
+        raise Exit(f"datadogCollectionSourceSHA256 has no sha256 for datadog.dd {version}")
+    return version, pinned[version]
+
+
+def _download_ansible_collection_archive(urls: list[str], dest: Path) -> str:
+    """Try each URL in order, write the first archive that downloads to dest, and return its sha256."""
+    last_err: Exception | None = None
+    for url in urls:
+        try:
+            with urllib.request.urlopen(url, timeout=120) as resp, dest.open("wb") as out:  # noqa: S310 — URLs come from the source file we're checking
+                hasher = hashlib.sha256()
+                while chunk := resp.read(1 << 20):
+                    out.write(chunk)
+                    hasher.update(chunk)
+                return hasher.hexdigest()
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError) as exc:
+            last_err = exc
+            print(f"    fetch failed: {url} ({exc})")
+            continue
+    raise Exit(f"All URLs failed; last error: {last_err}")
+
+
+def _aws_s3_object_exists(bucket: str, key: str) -> bool:
+    result = subprocess.run(
+        ["aws", "s3api", "head-object", "--bucket", bucket, "--key", key],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        return True
+    error = f"{result.stdout}\n{result.stderr}"
+    # The writer role grants GetObject/PutObject but not ListBucket, so S3
+    # answers 403 (not 404) to HeadObject on a key that does not exist yet.
+    # Treat that as absent and let the checksum-verified conditional PUT report
+    # any real permission or write failure.
+    if any(
+        token in error for token in ("404", "Not Found", "NotFound", "NoSuchKey", "403", "Forbidden", "AccessDenied")
+    ):
+        return False
+    raise Exit(f"aws s3api head-object failed for s3://{bucket}/{key}: {error.strip()}")
+
+
+def _aws_s3_put_object(bucket: str, key: str, archive: Path) -> None:
+    result = subprocess.run(
+        [
+            "aws",
+            "s3api",
+            "put-object",
+            "--bucket",
+            bucket,
+            "--key",
+            key,
+            "--body",
+            str(archive),
+            "--if-none-match",
+            "*",
+            "--server-side-encryption",
+            "AES256",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        return
+    error = f"{result.stdout}\n{result.stderr}"
+    # A concurrent run uploaded the immutable versioned object first; that is success.
+    if "PreconditionFailed" in error or "412" in error:
+        print(f"s3://{bucket}/{key} was uploaded concurrently; keeping the existing object.")
+        return
+    raise Exit(f"aws s3api put-object failed for s3://{bucket}/{key}: {error.strip()}")
+
+
+@task
+def upload_ansible_collection(
+    _: Context,
+    bucket: str = ANSIBLE_COLLECTION_S3_BUCKET,
+    prefix: str = ANSIBLE_COLLECTION_S3_PREFIX,
+) -> None:
+    """
+    Upload the pinned datadog.dd source archive to the E2E artifact bucket.
+
+    The archive is idempotent per collection version: if the object already
+    exists it is left untouched. Otherwise the GitHub tag archive is downloaded,
+    checked against the sha256 pinned in the test file, and uploaded with a
+    conditional write so an existing version can never be overwritten.
+    """
+    text = ANSIBLE_COLLECTION_TEST_FILE.read_text()
+    version, expected_sha = _pinned_ansible_collection(text)
+    key = ansible_collection_s3_key(version, prefix)
+    if _aws_s3_object_exists(bucket, key):
+        print(f"s3://{bucket}/{key} already exists; skipping upload.")
+        return
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        archive = Path(tmpdir) / f"ansible-collections-Datadog-{version}.tar.gz"
+        sha = _download_ansible_collection_archive(
+            [url.format(version=version) for url in ANSIBLE_COLLECTION_ARCHIVE_URLS],
+            archive,
+        )
+        if sha != expected_sha:
+            raise Exit(
+                f"sha256 mismatch for datadog.dd {version}: datadogCollectionSourceSHA256 pins {expected_sha}, "
+                f"but the downloaded archive hashed to {sha}"
+            )
+        _aws_s3_put_object(bucket, key, archive)
+        print(f"Uploaded datadog.dd {version} source archive to s3://{bucket}/{key}")
 
 
 if __name__ == "__main__":

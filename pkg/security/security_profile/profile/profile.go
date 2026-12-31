@@ -815,9 +815,6 @@ func (p *Profile) AddOrUpdateInstance(cacheEntry *cgroupModel.CacheEntry, select
 
 	p.Lock()
 	defer p.Unlock()
-	if !p.isEnabled {
-		return false
-	}
 
 	p.InstancesLock.Lock()
 	defer p.InstancesLock.Unlock()
@@ -825,21 +822,28 @@ func (p *Profile) AddOrUpdateInstance(cacheEntry *cgroupModel.CacheEntry, select
 	workloadID := workloadIDFromCacheEntry(cacheEntry)
 	for _, w := range p.Instances {
 		if w.GetWorkloadID() == workloadID {
-			p.updateInstanceTagsLocked(w, selector, rawTags)
+			if p.isEnabled {
+				p.updateInstanceTagsLocked(w, selector, rawTags)
+			}
 			return false
 		}
 	}
 
-	instTags := FilterInstanceTags(rawTags)
+	var instTags []string
+	if p.isEnabled {
+		instTags = FilterInstanceTags(rawTags)
+	}
 	w := &tags.Workload{
 		GCroupCacheEntry: cacheEntry,
 		Selector:         selector,
 		Tags:             instTags,
 	}
 	p.Instances = append(p.Instances, w)
-	p.tagsHeapSize += stringSliceBytes(instTags)
-	p.Metadata.ContainerID = cacheEntry.GetContainerID()
-	p.Metadata.CGroupContext = cacheEntry.GetCGroupContext()
+	if p.isEnabled {
+		p.tagsHeapSize += stringSliceBytes(instTags)
+		p.Metadata.ContainerID = cacheEntry.GetContainerID()
+		p.Metadata.CGroupContext = cacheEntry.GetCGroupContext()
+	}
 	return true
 }
 

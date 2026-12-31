@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model/usersession"
 )
 
@@ -246,5 +247,83 @@ func Test_ResolveK8SUserSession(t *testing.T) {
 		require.NotNil(t, ctx)
 		assert.Equal(t, "alice", ctx.K8SUsername)
 		assert.Len(t, m.cursors, 255)
+	})
+}
+
+func Test_HandleSSHUserSessionFromPCE(t *testing.T) {
+	t.Run("nil pce does not panic", func(t *testing.T) {
+		resolver, err := NewResolver(64, true)
+		require.NoError(t, err)
+
+		assert.NotPanics(t, func() {
+			resolver.HandleSSHUserSessionFromPCE(nil)
+		})
+	})
+
+	t.Run("nil envs entry does not panic", func(t *testing.T) {
+		resolver, err := NewResolver(64, true)
+		require.NoError(t, err)
+
+		parent := model.NewProcessCacheEntry()
+		parent.Pid = 100
+		parent.Comm = "sshd"
+
+		child := model.NewProcessCacheEntry()
+		child.Pid = 200
+		child.Comm = "bash"
+		child.SetForkParent(parent)
+		require.Nil(t, child.EnvsEntry)
+
+		resolver.HandleSSHUserSessionFromPCE(child)
+		assert.NotZero(t, child.UserSession.SSHSessionID)
+		assert.Zero(t, child.UserSession.SSHClientPort)
+		assert.Zero(t, child.UserSession.SSHDPid)
+	})
+
+	t.Run("extracts ssh client from envs entry", func(t *testing.T) {
+		resolver, err := NewResolver(64, true)
+		require.NoError(t, err)
+
+		sshdRoot := model.NewProcessCacheEntry()
+		sshdRoot.Pid = 100
+		sshdRoot.Comm = "sshd"
+
+		sshdChild := model.NewProcessCacheEntry()
+		sshdChild.Pid = 101
+		sshdChild.Comm = "sshd-session"
+		sshdChild.SetExecParent(sshdRoot)
+
+		shell := model.NewProcessCacheEntry()
+		shell.Pid = 200
+		shell.Comm = "bash"
+		shell.EnvsEntry = &model.EnvsEntry{
+			Values: []string{"PATH=/usr/bin", "SSH_CLIENT=192.168.5.2 38835 22"},
+		}
+		shell.SetExecParent(sshdChild)
+
+		resolver.HandleSSHUserSessionFromPCE(shell)
+		assert.NotZero(t, shell.UserSession.SSHSessionID)
+		assert.Equal(t, "192.168.5.2", shell.UserSession.SSHClientIP.IP.String())
+		assert.Equal(t, 38835, shell.UserSession.SSHClientPort)
+		assert.Equal(t, uint32(100), shell.UserSession.SSHDPid)
+	})
+
+	t.Run("sshd parent without ancestor does not panic", func(t *testing.T) {
+		resolver, err := NewResolver(64, true)
+		require.NoError(t, err)
+
+		shell := model.NewProcessCacheEntry()
+		shell.Pid = 200
+		shell.Comm = "bash"
+		shell.Parent = &model.Process{Comm: "sshd"}
+		shell.EnvsEntry = &model.EnvsEntry{
+			Values: []string{"SSH_CLIENT=192.168.5.2 38835 22"},
+		}
+
+		resolver.HandleSSHUserSessionFromPCE(shell)
+		assert.NotZero(t, shell.UserSession.SSHSessionID)
+		assert.Equal(t, "192.168.5.2", shell.UserSession.SSHClientIP.IP.String())
+		assert.Equal(t, 38835, shell.UserSession.SSHClientPort)
+		assert.Zero(t, shell.UserSession.SSHDPid)
 	})
 }

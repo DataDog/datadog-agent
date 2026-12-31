@@ -1,0 +1,23 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "collector",
+    srcs = [
+        "collector.go",
+        "task.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/orchestrator/ecs/collector",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/tagger/def",
+        "//comp/core/workloadmeta/def",
+        "//pkg/collector/corechecks/orchestrator/ecs/processor",
+        "//pkg/collector/corechecks/orchestrator/ecs/transformer",
+        "//pkg/orchestrator",
+        "//pkg/orchestrator/config",
+        "//pkg/orchestrator/model",
+        "//pkg/util/log",
+        "@com_github_datadog_agent_payload_v5//process",
+        "@org_uber_go_atomic//:atomic",
+    ],
+)

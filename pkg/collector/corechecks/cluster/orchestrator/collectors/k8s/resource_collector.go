@@ -213,6 +213,5 @@ func NewProcessorContext(rcfg *collectors.CollectorRunConfig, metadata *collecto
 		AgentVersion:        rcfg.AgentVersion,
 		Clock:               clock.New(),
 		APIClient:           rcfg.APIClient,
-		HostName:            rcfg.HostName,
 	}
 }

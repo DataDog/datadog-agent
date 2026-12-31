@@ -103,7 +103,7 @@ on_term() {
 trap on_term TERM INT
 trap 'trap "" TERM INT; if [[ -n "$cleanup_dir" ]]; then remove_tree "$cleanup_dir" 2>/dev/null || true; fi' EXIT
 
-# An emptyDir mounted at the dedicated directory is 0777 without the sticky bit, which
+# A disk-backed emptyDir mounted at the dedicated directory is 0777 without the sticky bit, which
 # protected_parent rejects. Root can set the sticky bit on a directory it owns, which keeps other
 # users from renaming root's entries. Only the dedicated directory is changed, and only when root
 # owns it.

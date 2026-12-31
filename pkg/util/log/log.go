@@ -303,8 +303,8 @@ func log(logLevel LogLevel, extraDepth int, v ...interface{}) {
 		return
 	}
 
-	l.l.Lock()
-	defer l.l.Unlock()
+	l.l.RLock()
+	defer l.l.RUnlock()
 
 	if l.inner == nil {
 		addLogToBuffer(func(callerPos string) { replayLog(logLevel, callerPos, v...) }, extraDepth)
@@ -325,7 +325,7 @@ func logWithError(logLevel LogLevel, fallbackStderr bool, extraDepth int, v ...i
 		return err
 	}
 
-	l.l.Lock()
+	l.l.RLock()
 
 	isInnerNil := l.inner == nil
 
@@ -334,13 +334,13 @@ func logWithError(logLevel LogLevel, fallbackStderr bool, extraDepth int, v ...i
 			addLogToBuffer(func(callerPos string) { replayLog(logLevel, callerPos, v...) }, extraDepth)
 		}
 	} else if l.shouldLog(logLevel) {
-		defer l.l.Unlock()
+		defer l.l.RUnlock()
 		s := BuildLogEntry(v...)
 		l.inner.Log(logLevel, extraDepth, s)
 		return errors.New(s)
 	}
 
-	l.l.Unlock()
+	l.l.RUnlock()
 
 	err := formatError(v...)
 	// Originally (PR 6436) fallbackStderr check had been added to handle a small window
@@ -365,8 +365,8 @@ func logFormat(logLevel LogLevel, extraDepth int, format string, params ...inter
 		return
 	}
 
-	l.l.Lock()
-	defer l.l.Unlock()
+	l.l.RLock()
+	defer l.l.RUnlock()
 
 	if l.inner == nil {
 		addLogToBuffer(func(callerPos string) { replayLog(logLevel, callerPos, fmt.Sprintf(format, params...)) }, extraDepth)
@@ -387,7 +387,7 @@ func logFormatWithError(logLevel LogLevel, format string, fallbackStderr bool, e
 		return err
 	}
 
-	l.l.Lock()
+	l.l.RLock()
 
 	isInnerNil := l.inner == nil
 
@@ -396,13 +396,13 @@ func logFormatWithError(logLevel LogLevel, format string, fallbackStderr bool, e
 			addLogToBuffer(func(callerPos string) { replayLog(logLevel, callerPos, fmt.Sprintf(format, params...)) }, extraDepth)
 		}
 	} else if l.shouldLog(logLevel) {
-		defer l.l.Unlock()
+		defer l.l.RUnlock()
 		msg := fmt.Sprintf(format, params...)
 		l.inner.Log(logLevel, extraDepth, msg)
 		return errors.New(msg)
 	}
 
-	l.l.Unlock()
+	l.l.RUnlock()
 
 	err := formatErrorf(format, params...)
 	// Originally (PR 6436) fallbackStderr check had been added to handle a small window
@@ -427,8 +427,8 @@ func logContext(logLevel LogLevel, message string, extraDepth int, context ...in
 		return
 	}
 
-	l.l.Lock()
-	defer l.l.Unlock()
+	l.l.RLock()
+	defer l.l.RUnlock()
 
 	if l.inner == nil {
 		addLogToBuffer(func(callerPos string) { replayLogContext(logLevel, callerPos, message, context...) }, extraDepth)
@@ -449,7 +449,7 @@ func logContextWithError(logLevel LogLevel, message string, fallbackStderr bool,
 		return err
 	}
 
-	l.l.Lock()
+	l.l.RLock()
 
 	isInnerNil := l.inner == nil
 
@@ -458,12 +458,12 @@ func logContextWithError(logLevel LogLevel, message string, fallbackStderr bool,
 			addLogToBuffer(func(callerPos string) { replayLogContext(logLevel, callerPos, message, context...) }, extraDepth)
 		}
 	} else if l.shouldLog(logLevel) {
-		defer l.l.Unlock()
+		defer l.l.RUnlock()
 		l.inner.Log(logLevel, extraDepth, message, context...)
 		return errors.New(message)
 	}
 
-	l.l.Unlock()
+	l.l.RUnlock()
 
 	err := formatErrorc(message, context...)
 	if fallbackStderr && isInnerNil {
