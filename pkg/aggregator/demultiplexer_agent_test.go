@@ -26,6 +26,7 @@ import (
 	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
+	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	filterlistmock "github.com/DataDog/datadog-agent/comp/filterlist/fx-mock"
 	filterlistimpl "github.com/DataDog/datadog-agent/comp/filterlist/impl"
@@ -43,6 +44,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/metrics/event"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
+	taggertypes "github.com/DataDog/datadog-agent/pkg/tagger/types"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
@@ -215,6 +217,47 @@ func TestDemuxNoAggOptionEnabled(t *testing.T) {
 			require.Equal(mockSerializer.series[i].Tags.UnsafeToReadOnlySliceString(), lookback.series[i].Tags.UnsafeToReadOnlySliceString())
 			require.Equal(mockSerializer.series[i].MType, lookback.series[i].MType)
 			require.Equal(mockSerializer.series[i].Interval, lookback.series[i].Interval)
+		}
+	})
+}
+
+func TestDemuxNoAggKeepsTaggerTagsSeparate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		noAggWorkerStreamCheckFrequency = 100 * time.Millisecond
+
+		mockSerializer := &MockSerializerIterableSerie{}
+		mockSerializer.On("AreSeriesEnabled").Return(true)
+		mockSerializer.On("AreSketchesEnabled").Return(true)
+		opts := demuxTestOptions()
+		opts.NoAggregationPipelineWorkersCount = 1
+		deps := createDemultiplexerAgentTestDeps(t)
+
+		fakeTagger := taggerfxmock.SetupFakeTagger(t)
+		containerID := types.NewEntityID(types.ContainerID, "container")
+		fakeTagger.SetTags(containerID, "test", []string{"container:a", "image:b"}, nil, nil, nil)
+
+		demux := initAgentDemultiplexer(deps.Log, NewForwarderTest(deps.Log), deps.OrchestratorFwd, opts, deps.EventPlatform, deps.HaAgent, deps.Compressor, fakeTagger, deps.FilterList, "")
+		demux.statsd.noAggStreamWorkers[0].serializer = mockSerializer
+
+		go demux.run()
+
+		batch := testDemuxSamples(t)
+		for i := range batch {
+			batch[i].OriginInfo = taggertypes.OriginInfo{
+				ContainerIDFromSocket: containerID.String(),
+				Cardinality:           types.LowCardinalityString,
+			}
+		}
+
+		demux.SendSamplesWithoutAggregation(batch)
+		time.Sleep(200 * time.Millisecond)
+		demux.Stop()
+
+		require.Len(t, mockSerializer.series, len(batch))
+		for i := range batch {
+			taggerTags, metricTags := mockSerializer.series[i].Tags.UnsafeGet()
+			require.ElementsMatch(t, []string{"container:a", "image:b"}, taggerTags)
+			require.Equal(t, batch[i].Tags, metricTags)
 		}
 	})
 }
