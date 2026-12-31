@@ -16,5 +16,6 @@ namespace Datadog.CustomActions.Interfaces
         string StartName { get; }
 
         void Refresh();
+        void Stop();
     }
 }

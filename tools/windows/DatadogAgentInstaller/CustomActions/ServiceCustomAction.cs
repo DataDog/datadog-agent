@@ -52,7 +52,7 @@ namespace Datadog.CustomActions
 
         public static bool IsServiceDoesNotExistError(Exception exception)
         {
-            // Walk the exception chain to find a Win32Exception with ERROR_SERVICE_DOES_NOT_EXIST (1060)
+            // Walk the exception tree to find a Win32Exception with ERROR_SERVICE_DOES_NOT_EXIST (1060)
             var current = exception;
             while (current != null)
             {
@@ -68,6 +68,10 @@ namespace Datadog.CustomActions
                     ioe.Message.IndexOf("does not exist", StringComparison.InvariantCultureIgnoreCase) >= 0)
                 {
                     return true;
+                }
+                if (current is AggregateException ae)
+                {
+                    return ae.InnerExceptions.Any(IsServiceDoesNotExistError);
                 }
                 current = current.InnerException;
             }
@@ -323,6 +327,14 @@ namespace Datadog.CustomActions
             return new ServiceCustomAction(new SessionWrapper(session), "ConfigureServices").ConfigureServicesRollback();
         }
 
+        // A dependent can disappear while the requested service is still running.
+        // Only treat error 1060 as success after checking the requested service.
+        private bool ServiceMissingOrStopped(string serviceName)
+        {
+            var status = _serviceController.ServiceStatus(serviceName);
+            return status == null || status == ServiceControllerStatus.Stopped;
+        }
+
         /// <summary>
         /// Stop any existing datadog services
         /// </summary>
@@ -409,7 +421,7 @@ namespace Datadog.CustomActions
                             );
                             _session.Message(InstallMessage.ActionStart, actionRecord);
                             _session.Log($"Stopping service {service}");
-                            _serviceController.StopService(service, TimeSpan.FromMinutes(3));
+                            _serviceController.StopService(service, TimeSpan.FromMinutes(3), message => _session.Log(message));
 
                             // Refresh to get new status
                             svc.Refresh();
@@ -420,9 +432,9 @@ namespace Datadog.CustomActions
                             _session.Log($"Service {service} not found");
                         }
                     }
-                    catch (Exception e) when (IsServiceDoesNotExistError(e))
+                    catch (Exception e) when (IsServiceDoesNotExistError(e) && ServiceMissingOrStopped(service))
                     {
-                        _session.Log($"Service {service} not found");
+                        _session.Log($"Service {service} already stopped or not found");
                         continue;
                     }
                     catch (Exception e)

@@ -49,5 +49,6 @@ namespace Datadog.CustomActions.Native
             }
         }
         public void Refresh() => _service.Refresh();
+        public void Stop() => _service.Stop();
     }
 }
