@@ -40,15 +40,15 @@ func NewCIProfile() (Profile, error) {
 	// Secret store
 	secretStore := parameters.NewAWSStore(ciSecretPrefix)
 
-	// Set Pulumi password
-	passVal, err := secretStore.Get(parameters.PulumiPassword)
-	if err != nil {
-		// Without PULUMI_BACKEND_URL the state is job-local, so an unreadable
-		// password (untrusted CI identity) can fall back to an ephemeral value.
-		if os.Getenv("PULUMI_BACKEND_URL") != "" {
+	// Set Pulumi password: only a shared state backend (PULUMI_BACKEND_URL) decrypts state
+	// from a previous job, so a job-local state can use an ephemeral passphrase.
+	passVal := "ephemeral-local-state"
+	var err error
+	if os.Getenv("PULUMI_BACKEND_URL") != "" {
+		passVal, err = secretStore.Get(parameters.PulumiPassword)
+		if err != nil {
 			return nil, fmt.Errorf("unable to get pulumi state password, err: %w", err)
 		}
-		passVal = "ephemeral-local-state"
 	}
 	// TODO move to job script
 	os.Setenv("PULUMI_CONFIG_PASSPHRASE", passVal)

@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components"
 	oscomp "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/remote"
 
@@ -86,11 +87,15 @@ func NewHost(context Context, hostOutput remote.HostOutput) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	privateKeyPassword, err := runner.GetProfile().SecretStore().GetWithDefault(parameters.StoreKey(hostOutput.CloudProvider+parameters.PrivateKeyPasswordSuffix), "")
+	// A local host (byohost) has no cloud secrets: like the key path, its passphrase
+	// comes from the environment (E2E_LOCAL_PRIVATE_KEY_PASSWORD).
+	passwordStore := runner.GetProfile().SecretStore()
+	if hostOutput.CloudProvider == components.CloudProviderLocal {
+		passwordStore = runner.GetProfile().ParamStore()
+	}
+	privateKeyPassword, err := passwordStore.GetWithDefault(parameters.StoreKey(hostOutput.CloudProvider+parameters.PrivateKeyPasswordSuffix), "")
 	if err != nil {
-		// Fall back to no passphrase: the read can be denied on untrusted CI
-		// identities, and unencrypted keys (the AIX byohost's) need none.
-		privateKeyPassword = ""
+		return nil, err
 	}
 
 	if privateKeyPath != "" {

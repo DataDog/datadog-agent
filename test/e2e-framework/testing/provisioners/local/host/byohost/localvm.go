@@ -159,7 +159,6 @@ func envIntDefault(name string, def int) int {
 func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteConfig bool) (string, uint32) {
 	t.Helper()
 
-	// created first, so that its cleanup, closing it, runs after the container removals below
 	docker := newLocalDockerClient(t)
 	fiPort := startLocalFakeintakeContainer(t, docker, remoteConfig)
 
@@ -194,8 +193,6 @@ var localFakeintakeImage = "public.ecr.aws/datadog/fakeintake:" + fakeintakevers
 
 // newLocalDockerClient returns a client for the Docker daemon of the host running the test,
 // resolved like the docker CLI resolves it (DOCKER_HOST > current context > default socket).
-// Talking to the daemon's API spares the docker CLI, which the AIX CI image does not ship.
-// Registers a t.Cleanup closing the client.
 func newLocalDockerClient(t *testing.T) dockerclient.APIClient {
 	t.Helper()
 
