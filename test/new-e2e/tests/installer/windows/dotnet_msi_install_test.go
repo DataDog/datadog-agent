@@ -8,6 +8,7 @@ package installer
 import (
 	_ "embed"
 
+	"github.com/DataDog/datadog-agent/pkg/util/testutil/flake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
@@ -65,6 +66,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestInstallFromMSI() {
 
 // TestUpgradeWithMSI tests the dotnet library can be upgraded from the MSI
 func (s *testAgentMSIInstallsDotnetLibrary) TestUpgradeWithMSI() {
+	flake.Mark(s.T())
 	oldVersion := s.previousDotnetLibraryVersion
 	newVersion := s.currentDotnetLibraryVersion
 

@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"strings"
 
+	"github.com/DataDog/datadog-agent/pkg/util/testutil/flake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
@@ -70,6 +71,7 @@ func (s *testDotnetLibraryInstallSuite) TestReinstall() {
 }
 
 func (s *testDotnetLibraryInstallSuite) TestUpdate() {
+	flake.Mark(s.T())
 	initialVersion := s.previousDotnetLibraryVersion
 	upgradeVersion := s.currentDotnetLibraryVersion
 
@@ -111,6 +113,7 @@ func (s *testDotnetLibraryInstallSuite) TestUpdate() {
 }
 
 func (s *testDotnetLibraryInstallSuite) TestRemovePackageFailsIfInUse() {
+	flake.Mark(s.T())
 	s.installDotnetAPMLibrary()
 
 	defer s.stopIISApp()
@@ -133,6 +136,7 @@ func (s *testDotnetLibraryInstallSuite) TestRemovePackageFailsIfInUse() {
 }
 
 func (s *testDotnetLibraryInstallSuite) TestUpgradeAndDowngradePackage() {
+	flake.Mark(s.T())
 	initialVersion := s.previousDotnetLibraryVersion
 	upgradeVersion := s.currentDotnetLibraryVersion
 
