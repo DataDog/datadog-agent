@@ -8,6 +8,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -65,6 +66,64 @@ type ResponseOverride struct {
 	ContentType string `json:"content_type"`
 	Method      string `json:"method"`
 	Body        []byte `json:"body"`
+	// Headers are added to the response.
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// MetadataLimitHeader is the response header the intake advertises its metadata payload size
+// limits in.
+const MetadataLimitHeader = "DD-Max-Metadata-Payload-Size"
+
+// Metadata limit modes, see MetadataLimit.Mode.
+const (
+	MetadataLimitModeEnforce = "enforce"
+	MetadataLimitModeReport  = "report"
+)
+
+// MetadataLimit configures the size limits the fakeintake advertises and applies on a metadata
+// endpoint, as the intake does. Every response to a POST on the endpoint carries the
+// MetadataLimitHeader header. In enforce mode, a payload over a limit is rejected with HTTP 413 and is not stored. In
+// report mode, it is stored and accepted, and counted as over the limit.
+type MetadataLimit struct {
+	Endpoint string `json:"endpoint"`
+	// Uncompressed is the limit of the decompressed body, in bytes. A limit with neither
+	// Uncompressed nor Header removes the limit of the endpoint.
+	Uncompressed int `json:"uncompressed"`
+	// Compressed is the limit of the body as sent, in bytes. Zero means no compressed limit.
+	Compressed int    `json:"compressed,omitempty"`
+	Mode       string `json:"mode,omitempty"`
+	// Header, when set, is sent verbatim in place of the value built from the fields above, for
+	// example to test malformed values. The fields above are still applied.
+	Header string `json:"header,omitempty"`
+}
+
+// HeaderValue returns the MetadataLimitHeader value advertised for the limit.
+func (l MetadataLimit) HeaderValue() string {
+	if l.Header != "" {
+		return l.Header
+	}
+	v := fmt.Sprintf("uncompressed=%d", l.Uncompressed)
+	if l.Compressed > 0 {
+		v += fmt.Sprintf(",compressed=%d", l.Compressed)
+	}
+	if l.Mode != "" {
+		v += ",mode=" + l.Mode
+	}
+	return v
+}
+
+// MetadataLimitStats counts the payloads received on an endpoint since its limit was configured.
+type MetadataLimitStats struct {
+	Endpoint string `json:"endpoint"`
+	// Accepted counts the payloads stored, over the limit in report mode or not.
+	Accepted int `json:"accepted"`
+	// Rejected counts the payloads rejected with HTTP 413.
+	Rejected int `json:"rejected"`
+	// OverLimit counts the payloads over a limit, rejected or not.
+	OverLimit int `json:"over_limit"`
+	// MaxUncompressed and MaxCompressed are the largest sizes received, in bytes.
+	MaxUncompressed int `json:"max_uncompressed"`
+	MaxCompressed   int `json:"max_compressed"`
 }
 
 // RCConfig is a single Remote Config entry exposed via the fakeintake control API.

@@ -34,6 +34,7 @@ dd_agent_go_test(
         "dbStatement_test.go",
         "idxTracePayload_test.go",
         "in_memory_listener_test.go",
+        "metadata_limit_test.go",
     ],
     embed = [":client"],
     embedsrcs = [
