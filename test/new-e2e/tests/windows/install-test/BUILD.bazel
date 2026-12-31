@@ -43,6 +43,7 @@ dd_agent_go_test(
         "agent_user_test.go",
         "autologger_test.go",
         "config_root_test.go",
+        "cross_volume_test.go",
         "install_subservices_test.go",
         "install_test.go",
         "npm_test.go",

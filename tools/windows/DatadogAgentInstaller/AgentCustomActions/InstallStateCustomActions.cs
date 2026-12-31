@@ -182,11 +182,8 @@ namespace Datadog.AgentCustomActions
             var paths = new List<string>
             {
                 "bin\\agent",
-                "embedded3",
                 // Fleet postinst writes processes.d/*.yaml (untracked by MSI)
                 "processes.d",
-                // embedded2 only exists in Agent 6, so an error will be logged, but install will continue
-                "embedded2",
             };
             for (var i = 0; i < paths.Count; i++)
             {

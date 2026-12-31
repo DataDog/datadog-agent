@@ -114,6 +114,24 @@ namespace Datadog.AgentCustomActions
         }
 
         [CustomAction]
+        public static ActionResult StageEmbeddedPython(Session session)
+        {
+            return Datadog.CustomActions.PythonDistributionCustomAction.StageEmbeddedPython(session);
+        }
+
+        [CustomAction]
+        public static ActionResult StageEmbeddedPythonRollback(Session session)
+        {
+            return Datadog.CustomActions.PythonDistributionCustomAction.StageEmbeddedPythonRollback(session);
+        }
+
+        [CustomAction]
+        public static ActionResult DeleteStagedEmbeddedPython(Session session)
+        {
+            return Datadog.CustomActions.PythonDistributionCustomAction.DeleteStagedEmbeddedPython(session);
+        }
+
+        [CustomAction]
         public static ActionResult ConfigureUser(Session session)
         {
             return Datadog.CustomActions.ConfigureUserCustomActions.ConfigureUser(session);

@@ -1,0 +1,12 @@
+---
+enhancements:
+  - |
+    On Windows, uninstalling and upgrading the Agent MSI, including upgrades
+    through Fleet Automation, is faster. The installer now renames the
+    ``embedded3`` Python directory aside in one step instead of removing and
+    backing up its files one by one.
+fixes:
+  - |
+    On Windows, the Agent's ``embedded3`` Python directory is now restored
+    when an MSI uninstall, upgrade, or repair fails and rolls back, including
+    when some of its files are briefly in use.

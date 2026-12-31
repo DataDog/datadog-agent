@@ -90,6 +90,7 @@
     <Compile Include="Native\ServiceControllerExtensions.cs" />
     <Compile Include="Native\WindowsService.cs" />
     <Compile Include="PrerequisitesCustomActions.cs" />
+    <Compile Include="Rollback\DirectoryMoveRollbackData.cs" />
     <Compile Include="Rollback\InstallerPackageRollback.cs" />
     <Compile Include="Rollback\ServicePermissionRollbackData.cs" />
     <Compile Include="Rollback\RestoreDaclRollbackCustomAction.cs" />
@@ -106,6 +107,7 @@
     <Compile Include="InstallStateCustomActions.cs" />
     <Compile Include="SessionWrapper.cs" />
     <Compile Include="ProcessUserCustomActions.cs" />
+    <Compile Include="Native\LongPathDirectory.cs" />
     <Compile Include="Native\NativeMethods.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

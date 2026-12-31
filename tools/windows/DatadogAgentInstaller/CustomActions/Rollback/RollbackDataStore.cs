@@ -19,6 +19,8 @@ namespace Datadog.CustomActions.Rollback
 
         private List<IRollbackAction> RollbackActions { get; set; }
 
+        public bool Exists() => File.Exists(_dataPath);
+
         static string StorageBasePath() => Path.Combine(Path.GetTempPath(), "datadog-installer");
 
         static string StorageRootPath() => Path.Combine(StorageBasePath(), "rollback");
@@ -43,12 +45,19 @@ namespace Datadog.CustomActions.Rollback
         }
 
         public RollbackDataStore(ISession session, string name, IFileSystemServices fileSystemServices, IServiceController serviceController)
+            : this(session, name, fileSystemServices, serviceController, null)
+        {
+        }
+
+        internal RollbackDataStore(ISession session, string name, IFileSystemServices fileSystemServices, IServiceController serviceController, string customStorageRoot)
         {
             _session = session;
             _fileSystemServices = fileSystemServices;
             _serviceController = serviceController;
             _storageName = name;
-            _dataPath = CreateStoragePath();
+            _dataPath = string.IsNullOrEmpty(customStorageRoot)
+                ? CreateStoragePath()
+                : Path.Combine(customStorageRoot, $"{_storageName}.json");
 
             RollbackActions = new List<IRollbackAction>();
         }
