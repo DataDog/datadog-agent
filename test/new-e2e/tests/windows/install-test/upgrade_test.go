@@ -354,8 +354,8 @@ func (s *testInstallerPackageRollbackSuite) TestInstallerPackageRollback() {
 
 	upgradeRollbackLog, err := readMSILog(filepath.Join(s.SessionOutputDir(), "upgrade-rollback.log"))
 	s.Require().NoError(err, "should read failed-upgrade MSI log")
-	s.Assert().Contains(upgradeRollbackLog, "Entrypoint: SetupInstaller", "new MSI installer setup should run before rollback")
-	s.Assert().Contains(upgradeRollbackLog, "Entrypoint: SetupInstallerRollback", "rollback action should run for the removed MSI")
+	s.Assert().Regexp(`Calling custom action AgentCustomActions!Datadog\.AgentCustomActions\.CustomActions\.SetupInstaller(\r?\n|$)`, upgradeRollbackLog, "new MSI installer setup should run before rollback")
+	s.Assert().Contains(upgradeRollbackLog, "Calling custom action AgentCustomActions!Datadog.AgentCustomActions.CustomActions.SetupInstallerRollback", "rollback action should run for the removed MSI")
 
 	productVersionAfterUpgrade, err := windowsAgent.GetDatadogProductVersion(vm)
 	s.Require().NoError(err, "should read product version after failed upgrade rollback")
@@ -378,7 +378,7 @@ func (s *testInstallerPackageRollbackSuite) TestInstallerPackageRollback() {
 	s.Require().NoError(err, "should upgrade to upgrade-test agent %s", s.upgradeAgentPackage.AgentVersion())
 	successfulUpgradeLog, err := readMSILog(filepath.Join(s.SessionOutputDir(), "upgrade-success.log"))
 	s.Require().NoError(err, "should read successful-upgrade MSI log")
-	s.Assert().NotContains(successfulUpgradeLog, "Entrypoint: SetupInstallerRollback", "rollback action must not run during a successful upgrade")
+	s.Assert().NotContains(successfulUpgradeLog, "Calling custom action AgentCustomActions!Datadog.AgentCustomActions.CustomActions.SetupInstallerRollback", "rollback action must not run during a successful upgrade")
 	afterSuccessfulUpgrade, err := getInstallerStatusSnapshot(vm, installPath, configRoot)
 	s.Require().NoError(err, "should read installer state after successful upgrade")
 	s.Assert().Equal(afterSuccessfulUpgrade.StableTarget, afterSuccessfulUpgrade.PackageVersion, "stable target should match the registered package version")
@@ -398,9 +398,9 @@ func (s *testInstallerPackageRollbackSuite) TestInstallerPackageRollback() {
 		return windowsCommon.UninstallMSI(vm, productCode, "WIXFAILWHENDEFERRED=1", uninstallLog)
 	})
 	s.Require().Error(err, "uninstall should fail and roll back")
-	uninstallLogContents, err := os.ReadFile(uninstallLog)
+	uninstallLogContents, err := readMSILog(uninstallLog)
 	s.Require().NoError(err, "should read uninstall log")
-	s.Assert().Contains(string(uninstallLogContents), "Running datadog-installer purge", "purge should run before uninstall rollback")
+	s.Assert().Contains(uninstallLogContents, "Running datadog-installer purge", "purge should run before uninstall rollback")
 
 	productVersionAfterUninstall, err := windowsAgent.GetDatadogProductVersion(vm)
 	s.Require().NoError(err, "Agent MSI should remain registered after uninstall rollback")
