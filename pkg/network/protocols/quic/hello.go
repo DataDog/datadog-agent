@@ -9,18 +9,25 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 )
 
 const (
 	handshakeClientHello uint8 = 1
 	handshakeServerHello uint8 = 2
 
+	extSupportedGroups   = 10
 	extSupportedVersions = 43
 	extKeyShare          = 51
+
+	// maxSupportedGroups is the number of supported_groups entries read, as in the eBPF parser
+	maxSupportedGroups = 16
 )
 
 type clientHello struct {
 	offeredVersions []uint16
+	offeredPQGroups uint8
 }
 
 type serverHello struct {
@@ -33,7 +40,9 @@ type serverHello struct {
 // RFC 8446 Section 4.1.3: a HelloRetryRequest is a ServerHello with this random
 var hrrRandom = []byte{0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c}
 
-func extensions(body []byte, offset int) (map[uint16][]byte, bool) {
+// extensions walks the extensions block at offset. ok is false if an extension runs past the block, or if bytes too
+// few for an extension header are left after the last one; in that last case the extensions walked are returned.
+func extensions(body []byte, offset int) (out map[uint16][]byte, ok bool) {
 	if offset+2 > len(body) {
 		return nil, false
 	}
@@ -42,8 +51,9 @@ func extensions(body []byte, offset int) (map[uint16][]byte, bool) {
 	if offset+length > len(body) {
 		return nil, false
 	}
-	out := map[uint16][]byte{}
-	for end := offset + length; offset+4 <= end; {
+	out = map[uint16][]byte{}
+	end := offset + length
+	for offset+4 <= end {
 		typ := binary.BigEndian.Uint16(body[offset:])
 		l := int(binary.BigEndian.Uint16(body[offset+2:]))
 		offset += 4
@@ -53,7 +63,7 @@ func extensions(body []byte, offset int) (map[uint16][]byte, bool) {
 		out[typ] = body[offset : offset+l]
 		offset += l
 	}
-	return out, true
+	return out, offset == end
 }
 
 func u16list(b []byte) []uint16 {
@@ -64,7 +74,28 @@ func u16list(b []byte) []uint16 {
 	return out
 }
 
-// parseClientHello reads the offered versions from a ClientHello body.
+// offeredPQGroups returns the post-quantum and hybrid groups of a supported_groups extension, as
+// tls.OfferedPQGroup* bits. Only the first maxSupportedGroups entries are read, and a malformed list gives 0.
+func offeredPQGroups(ext []byte) uint8 {
+	if len(ext) < 2 {
+		return 0
+	}
+	length := int(binary.BigEndian.Uint16(ext))
+	if length != len(ext)-2 || length%2 != 0 {
+		return 0
+	}
+	list := ext[2:]
+	if len(list) > maxSupportedGroups*2 {
+		list = list[:maxSupportedGroups*2]
+	}
+	var groups uint8
+	for i := 0; i < len(list); i += 2 {
+		groups |= tls.OfferedPQGroupBit(binary.BigEndian.Uint16(list[i:]))
+	}
+	return groups
+}
+
+// parseClientHello reads the offered versions and post-quantum groups from a ClientHello body.
 func parseClientHello(body []byte) (*clientHello, error) {
 	if len(body) < 35 {
 		return nil, errors.New("client hello too short")
@@ -81,13 +112,23 @@ func parseClientHello(body []byte) (*clientHello, error) {
 	}
 	off += 1 + int(body[off])
 	ch := &clientHello{offeredVersions: []uint16{legacy}}
-	ext, ok := extensions(body, off)
-	if !ok {
+	// The extensions are optional
+	if off == len(body) {
 		return ch, nil
 	}
-	if sv, ok := ext[extSupportedVersions]; ok && len(sv) >= 1 && int(sv[0]) <= len(sv)-1 {
+	// A malformed hello reports nothing, as in the eBPF parser
+	ext, ok := extensions(body, off)
+	if !ok {
+		return nil, errors.New("bad extensions")
+	}
+	if sv, ok := ext[extSupportedVersions]; ok {
+		// A one-byte list length, then at least one version, within the extension
+		if len(sv) < 1 || sv[0] < 2 || sv[0]%2 != 0 || int(sv[0]) > len(sv)-1 {
+			return nil, errors.New("bad supported_versions")
+		}
 		ch.offeredVersions = u16list(sv[1 : 1+int(sv[0])])
 	}
+	ch.offeredPQGroups = offeredPQGroups(ext[extSupportedGroups])
 	return ch, nil
 }
 
@@ -104,7 +145,8 @@ func parseServerHello(body []byte) (*serverHello, error) {
 	}
 	sh.cipher = binary.BigEndian.Uint16(body[off:])
 	off += 3 // cipher suite and compression method
-	if ext, ok := extensions(body, off); ok {
+	// A ServerHello keeps the extensions walked before any trailing bytes
+	if ext, _ := extensions(body, off); ext != nil {
 		if sv := ext[extSupportedVersions]; len(sv) == 2 {
 			sh.version = binary.BigEndian.Uint16(sv)
 		}

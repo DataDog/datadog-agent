@@ -2,8 +2,9 @@
 features:
   - |
     Cloud Network Monitoring on Linux and macOS now reports the post-quantum and hybrid key
-    exchange groups a TLS client offers over TCP, as ``tls.client_offered_group`` tags such as
-    ``tls.client_offered_group:0x11EC`` for X25519MLKEM768, even when the server chooses a
+    exchange groups a TLS client offers over TCP, and on Linux over QUIC when
+    ``network_config.enable_quic_tls_tags`` is enabled, as ``tls.client_offered_group`` tags such
+    as ``tls.client_offered_group:0x11EC`` for X25519MLKEM768, even when the server chooses a
     classical group. The groups are read from the supported_groups extension of the ClientHello,
     and at most four are reported per connection. A malformed group list (an odd length, or a
     list length that doesn't match the extension) is skipped, and the rest of the ClientHello is
@@ -11,7 +12,7 @@ features:
     whose length runs past the end of the extensions makes the whole ClientHello malformed. Only
     the first 16 entries of the list are read. With the eBPF tracer on Linux, a supported_groups
     list is not reported when a TCP segment boundary falls between the start of its length field
-    and the end of its first 16 entries. QUIC connections and Windows do not report them yet.
+    and the end of its first 16 entries. Windows does not report them yet.
 other:
   - |
     With the eBPF tracer on Linux and on macOS, Cloud Network Monitoring no longer reports the

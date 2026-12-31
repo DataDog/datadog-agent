@@ -14,6 +14,7 @@ import (
 	gotls "crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
+	"slices"
 	"testing"
 	"time"
 
@@ -55,6 +56,11 @@ func TestTrackerHandshake(t *testing.T) {
 			}
 			require.True(t, res.Updated)
 			require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions)
+			var wantOffered uint8
+			if slices.Contains(tt.clientCurves, gotls.X25519MLKEM768) {
+				wantOffered = tls.OfferedPQGroupX25519MLKEM768
+			}
+			require.Equal(t, wantOffered, res.Tags.OfferedPQGroups)
 			require.False(t, res.Done)
 
 			for _, d := range initials(t, tt.version, sk, scid, dcid, sh, 1100, 0) {

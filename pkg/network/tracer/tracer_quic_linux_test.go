@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -27,8 +28,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/kprobe"
 )
 
-// TestQUICTLSTags checks that UDP flows carrying a QUIC handshake get the TLS version, cipher suite, and key
-// exchange group read from their Initial packets.
+// TestQUICTLSTags checks that UDP flows carrying a QUIC handshake get the TLS version, cipher suite, key exchange
+// group, and offered post-quantum groups read from their Initial packets.
 func (s *TracerSuite) TestQUICTLSTags() {
 	t := s.T()
 	cfg := testConfig()
@@ -97,6 +98,8 @@ func (s *TracerSuite) TestQUICTLSTags() {
 				fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, tls.TLS_AES_128_GCM_SHA256),
 				fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(tt.group)),
 			}
+			offered := fmt.Sprintf("%s0x%04X", ddtls.TagTLSClientOfferedGroup, uint16(tls.X25519MLKEM768))
+			wantOffered := slices.Contains(tt.clientCurves, tls.X25519MLKEM768)
 			// The tags reach the connection stats on the flow's next packet, as the 1-RTT packets that follow a real
 			// handshake do. A short-header datagram doesn't go to the QUIC program.
 			oneRTT := make([]byte, 64)
@@ -109,6 +112,11 @@ func (s *TracerSuite) TestQUICTLSTags() {
 				tags, encrypted := udpConnectionTags(ct, tr, port)
 				for _, tag := range want {
 					assert.Contains(ct, tags, tag)
+				}
+				if wantOffered {
+					assert.Contains(ct, tags, offered)
+				} else {
+					assert.NotContains(ct, tags, offered)
 				}
 				assert.True(ct, encrypted, "QUIC flow isn't classified as TLS")
 			}, 3*time.Second, 100*time.Millisecond)

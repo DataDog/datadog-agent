@@ -600,6 +600,7 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 			f.sawClient = true
 			f.client = cryptoStream{}
 			f.tags.OfferedVersions = offeredVersions(ch.offeredVersions)
+			f.tags.OfferedPQGroups = ch.offeredPQGroups
 			res.Updated = true
 			// the ServerHello may have been read first
 			return f.sawServer

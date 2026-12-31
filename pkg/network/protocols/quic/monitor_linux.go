@@ -339,6 +339,7 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 		Cipher_suite:       res.Tags.CipherSuite,
 		Offered_versions:   res.Tags.OfferedVersions,
 		Key_exchange_group: res.Tags.KeyExchangeGroup,
+		Offered_pq_groups:  res.Tags.OfferedPQGroups,
 	}
 	// a handshake read again, such as from a retransmitted ClientHello, only fills fields still missing
 	var existing netebpf.TLSTagsWrapper
@@ -409,7 +410,8 @@ func (m *Monitor) purge(now time.Time) {
 	}
 }
 
-// mergeTags keeps the fields already in existing, and takes the rest from info.
+// mergeTags keeps the fields already in existing, and takes the rest from info. The offered post-quantum groups of
+// both are kept.
 func mergeTags(info, existing *netebpf.TLSTags) {
 	if existing.Chosen_version != 0 {
 		info.Chosen_version = existing.Chosen_version
@@ -426,4 +428,5 @@ func mergeTags(info, existing *netebpf.TLSTags) {
 	if existing.Alert_description != 0 {
 		info.Alert_description = existing.Alert_description
 	}
+	info.Offered_pq_groups |= existing.Offered_pq_groups
 }
