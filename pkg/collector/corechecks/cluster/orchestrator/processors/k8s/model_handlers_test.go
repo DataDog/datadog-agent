@@ -11,12 +11,14 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/benbjohnson/clock"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	batchv1beta1 "k8s.io/api/batch/v1beta1"
@@ -113,12 +115,11 @@ func TestModelHandlersWiring(t *testing.T) {
 			tc.resource.SetLabels(labels)
 			fakeTagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{expectedEntity(tc.scope, ctx, tc.resource): {"tagger:tag"}})
 			h := tc.newHandlers(fakeTagger)
-			assertSameManifests(t, ctx, h, manifest.NewBuilder(nil, nil, fakeTagger), tc.resource)
+			manifests := assertSameManifests(t, ctx, h, manifest.NewBuilder(nil, nil, fakeTagger), tc.resource)
 
 			m := h.ExtractResource(ctx, tc.resource)
 			extractedTags := slices.Clone(h.GetMetadataTags(ctx, m))
 			h.EnrichModel(ctx, tc.resource, m)
-			h.ScrubBeforeMarshalling(ctx, tc.resource)
 			h.AfterMarshalling(ctx, tc.resource, m, []byte("yaml"))
 
 			type wiring struct {
@@ -133,7 +134,8 @@ func TestModelHandlersWiring(t *testing.T) {
 			}
 			got := wiring{Tags: h.GetMetadataTags(ctx, m), YAML: yamlOf(m), Message: h.BuildMessageBody(ctx, []interface{}{m}, 2)}
 			if tc.podTemplate != nil {
-				got.Scrubbed = tc.podTemplate(tc.resource).Spec.Containers[0].Env[0].Value != "secret"
+				require.Len(t, manifests, 1)
+				got.Scrubbed = !strings.Contains(string(manifests[0].(*model.Manifest).Content), `"value":"secret"`)
 			}
 			assert.Equal(t, want, got)
 		})

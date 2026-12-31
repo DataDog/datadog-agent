@@ -22,7 +22,6 @@ import (
 	podtagprovider "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s/pod_tag_provider"
 	k8sTransformers "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/transformers/k8s"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
-	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 
 	corev1 "k8s.io/api/core/v1"
@@ -146,18 +145,6 @@ func (h *PodHandlers) GetMetadataTags(ctx processors.ProcessorContext, resourceM
 		return nil
 	}
 	return m.Tags
-}
-
-// ScrubBeforeMarshalling is a handler called to redact the raw resource before
-// it is marshalled to generate a manifest.
-//
-//nolint:revive // TODO(CAPP) Fix revive linter
-func (h *PodHandlers) ScrubBeforeMarshalling(ctx processors.ProcessorContext, resource interface{}) {
-	pctx := ctx.(*processors.K8sProcessorContext)
-	r := resource.(*corev1.Pod)
-	if pctx.Cfg.IsScrubbingEnabled {
-		redact.ScrubPod(r, pctx.Cfg.Scrubber)
-	}
 }
 
 // GetNodeName is used to get the node name from the resource.

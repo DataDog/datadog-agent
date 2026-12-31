@@ -27,6 +27,7 @@ import (
 	podtagprovider "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s/pod_tag_provider"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
+	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -171,7 +172,7 @@ func (b *Builder) prepare(ctx *processors.K8sProcessorContext, obj Object, isSen
 	legacyDropFields(r)
 	tags := legacyTags(b.tagger, ctx, r)
 	if ctx.Cfg.IsScrubbingEnabled {
-		common.RedactSpec(r, ctx.Cfg.Scrubber)
+		redact.ScrubObject(r, ctx.Cfg.Scrubber)
 	}
 	setTypeMeta(ctx, r)
 	return prepared{

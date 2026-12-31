@@ -176,32 +176,6 @@ func TestPodHandlers_GetMetadataTags(t *testing.T) {
 	assert.Equal(t, []string{"tag1", "tag2", "tag3"}, tags)
 }
 
-func TestPodHandlers_ScrubBeforeMarshalling(t *testing.T) {
-	handlers := &PodHandlers{}
-
-	pod := createTestPod("test-pod", "test-namespace")
-
-	// Create processor context with scrubbing enabled
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	cfg.IsScrubbingEnabled = true
-
-	ctx := &processors.K8sProcessorContext{
-		Cfg:              cfg,
-		Clock:            clock.New(),
-		ClusterID:        "test-cluster-id",
-		MsgGroupID:       1,
-		ManifestProducer: true,
-		APIClient:        &apiserver.APIClient{},
-		HostName:         "test-host",
-	}
-
-	// Call ScrubBeforeMarshalling
-	handlers.ScrubBeforeMarshalling(ctx, pod)
-
-	// Validate that scrubbing was applied (no error should occur)
-	assert.NotNil(t, pod)
-}
-
 func TestPodProcessor_Process(t *testing.T) {
 	// Create test pods with unique UIDs
 	pod1 := createTestPod("pod-1", "namespace-1")

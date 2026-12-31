@@ -83,13 +83,6 @@ func (h *ModelHandlers[P, M]) GetMetadataTags(_ processors.ProcessorContext, res
 	return *h.spec.Tags(m)
 }
 
-// ScrubBeforeMarshalling redacts the spec of the resource before it is marshalled when scrubbing is enabled.
-func (h *ModelHandlers[P, M]) ScrubBeforeMarshalling(ctx processors.ProcessorContext, resource interface{}) {
-	if pctx, ok := ctx.(*processors.K8sProcessorContext); ok && pctx.Cfg.IsScrubbingEnabled {
-		RedactSpec(resource, pctx.Cfg.Scrubber)
-	}
-}
-
 // BuildMessageBody builds the payload of a group of models.
 func (h *ModelHandlers[P, M]) BuildMessageBody(ctx processors.ProcessorContext, resourceModels []interface{}, groupSize int) model.MessageBody {
 	pctx := ctx.(*processors.K8sProcessorContext)

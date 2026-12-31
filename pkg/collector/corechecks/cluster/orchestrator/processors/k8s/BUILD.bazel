@@ -50,7 +50,6 @@ go_library(
         "//pkg/collector/corechecks/cluster/orchestrator/transformers/k8s",
         "//pkg/collector/corechecks/cluster/orchestrator/util",
         "//pkg/orchestrator",
-        "//pkg/redact",
         "//pkg/util/log",
         "@com_github_datadog_agent_payload_v5//process",
         "@com_github_json_iterator_go//:go",

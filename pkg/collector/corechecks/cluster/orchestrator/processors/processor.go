@@ -15,6 +15,7 @@ import (
 	jsoniter "github.com/json-iterator/go"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 
 	model "github.com/DataDog/agent-payload/v5/process"
@@ -22,6 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
+	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -337,6 +339,10 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 
 		// Scrub the resource before marshalling.
 		p.h.ScrubBeforeMarshalling(ctx, resource)
+		// The manifests of Kubernetes objects are scrubbed, but not those of other resources, like ECS tasks.
+		if obj, ok := resource.(runtime.Object); ok && ctx.GetOrchestratorConfig().IsScrubbingEnabled {
+			redact.ScrubObject(obj, ctx.GetOrchestratorConfig().Scrubber)
+		}
 
 		// Marshal the resource to generate the YAML field.
 		yaml, err := json.Marshal(resource)
