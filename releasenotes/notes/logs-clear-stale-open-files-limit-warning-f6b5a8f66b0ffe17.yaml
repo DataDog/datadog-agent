@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixes an issue where the Logs Agent status kept showing the warning that
+    ``logs_config.open_files_limit`` was reached after all matching log files
+    were removed. The warning now clears on the next file scan.

@@ -349,3 +349,60 @@ func TestGetBackpressureStatus_WarningPicksHighestSat1m(t *testing.T) {
 	assert.Equal(t, "WARNING", bp.State)
 	assert.Contains(t, bp.Reason, "sender", "component with highest Saturated1mSeconds must appear in reason")
 }
+
+func TestSharedGlobalWarning(t *testing.T) {
+	InitStatus(configmock.New(t), sources.NewLogSources())
+	t.Cleanup(Clear)
+	ownerA, ownerB := new(int), new(int)
+
+	RemoveSharedGlobalWarning("key", ownerA)
+	assert.Empty(t, Get(false).Warnings, "removing a warning nobody reported does nothing")
+
+	AddSharedGlobalWarning("key", ownerA, "warning")
+	AddSharedGlobalWarning("key", ownerB, "warning")
+	AddSharedGlobalWarning("key", ownerA, "warning")
+	assert.Equal(t, []string{"warning"}, Get(false).Warnings, "the warning is displayed once")
+
+	RemoveSharedGlobalWarning("key", ownerA)
+	assert.Equal(t, []string{"warning"}, Get(false).Warnings, "owner B still reports it")
+	RemoveSharedGlobalWarning("key", ownerA)
+	assert.Equal(t, []string{"warning"}, Get(false).Warnings, "owner A already withdrew its report")
+	RemoveSharedGlobalWarning("key", ownerB)
+	assert.Empty(t, Get(false).Warnings)
+
+	AddSharedGlobalWarning("key", ownerA, "warning")
+	InitStatus(configmock.New(t), sources.NewLogSources())
+	AddSharedGlobalWarning("key", ownerB, "warning")
+	RemoveSharedGlobalWarning("key", ownerB)
+	assert.Empty(t, Get(false).Warnings, "owners recorded before Init are forgotten with the warnings")
+}
+
+func TestSharedGlobalWarningShowsARemainingOwnerMessage(t *testing.T) {
+	InitStatus(configmock.New(t), sources.NewLogSources())
+	t.Cleanup(Clear)
+	ownerA, ownerB := new(int), new(int)
+
+	AddSharedGlobalWarning("key", ownerA, "limit 2 reached")
+	AddSharedGlobalWarning("key", ownerB, "limit 5 reached")
+	assert.Equal(t, []string{"limit 5 reached"}, Get(false).Warnings)
+
+	RemoveSharedGlobalWarning("key", ownerB)
+	assert.Equal(t, []string{"limit 2 reached"}, Get(false).Warnings, "the message of the owner that withdrew is not kept")
+}
+
+// TestSharedGlobalWarningDoesNotWaitForStatus checks that reporting a shared warning does not wait for a
+// status being built, which holds globalsLock's read lock, possibly for long in verbose mode: the file
+// launcher reports the open files limit warning at the end of every scan. If the shared warning
+// functions took the lock exclusively, the calls below would block forever.
+func TestSharedGlobalWarningDoesNotWaitForStatus(t *testing.T) {
+	InitStatus(configmock.New(t), sources.NewLogSources())
+	t.Cleanup(Clear)
+	owner := new(int)
+
+	globalsLock.RLock()
+	AddSharedGlobalWarning("key", owner, "warning")
+	RemoveSharedGlobalWarning("key", owner)
+	globalsLock.RUnlock()
+
+	assert.Empty(t, Get(false).Warnings)
+}

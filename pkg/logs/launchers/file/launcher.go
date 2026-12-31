@@ -163,6 +163,7 @@ func (s *Launcher) Stop() {
 
 		s.stop <- struct{}{}
 		<-s.done
+		s.fileProvider.Stop()
 	})
 }
 
