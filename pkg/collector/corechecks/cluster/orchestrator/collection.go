@@ -102,6 +102,7 @@ func (c *OrchestratorInstance) extraSyncTimeout() time.Duration {
 // manifests of a run share payloads, which it sends when they are full and at the end of the run.
 func (m *manifestCollection) Run(sender sender.Sender) {
 	m.refreshCollectors()
+	m.resumeSyncedCollectors()
 
 	m.sendMu.Lock()
 	defer m.sendMu.Unlock()
@@ -137,6 +138,8 @@ func (m *manifestCollection) collect(sender sender.Sender, b *batch, c watcher.C
 		if !m.isQuiet(skipped) {
 			m.warn(target, "Collector %s is skipped: %s", target.Name(), skipped.Reason)
 		}
+		// A loading collector can already queue deletions: the pods have their own deletion watch.
+		m.sendDeleted(sender, b, c)
 		return
 	}
 	collection, err := c.Collect()
@@ -397,6 +400,24 @@ func (m *manifestCollection) setCollectors(targets []discovery.Target) {
 	}
 }
 
+// resumeSyncedCollectors uses the collectors whose informer synced after the sync timeout.
+func (m *manifestCollection) resumeSyncedCollectors() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, c := range m.collectors {
+		skipped, ok := c.(*watcher.Skipped)
+		if !ok {
+			continue
+		}
+		if synced := skipped.Synced(); synced != nil {
+			name := synced.Target().Name()
+			log.Infoc(fmt.Sprintf("Dedicated manifest pipeline: collector %s synced after the timeout, collecting it", name), orchestrator.ExtraLogContext...)
+			m.collectors[key] = synced
+			skippedResourcesExpVars.Delete(name)
+		}
+	}
+}
+
 // startCollectors starts the collectors of targets and waits for their informers. A collector that the check may not
 // list, or whose informer does not sync, is skipped.
 func (m *manifestCollection) startCollectors(targets []discovery.Target) []watcher.Collector {
@@ -433,8 +454,7 @@ func (m *manifestCollection) startCollectors(targets []discovery.Target) []watch
 	for i, c := range collectors {
 		target := c.Target()
 		if err := syncErrors[apiserver.InformerName(target.Key())]; err != nil {
-			c.Stop()
-			c = watcher.NewSkipped(target, err, now)
+			c = watcher.NewUnsynced(c, err, now)
 			collectors[i] = c
 		}
 		skipped, ok := c.(*watcher.Skipped)
