@@ -1,0 +1,19 @@
+description: ps aux accepts BSD-style option cluster and prints user-oriented columns.
+skip_assert_against_bash: true
+input:
+  script: |+
+    ps aux
+expect:
+  stdout_contains:
+    - "USER"
+    - "PID"
+    - "%CPU"
+    - "%MEM"
+    - "VSZ"
+    - "RSS"
+    - "TTY"
+    - "STAT"
+    - "START"
+    - "TIME"
+    - "COMMAND"
+  exit_code: 0

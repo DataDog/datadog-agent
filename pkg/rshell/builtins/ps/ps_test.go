@@ -293,7 +293,8 @@ func TestPSPentestUnsupportedDisclosureFlagsRejected(t *testing.T) {
 	tests := []string{
 		"ps --forest",
 		"ps --cols 200",
-		"ps aux",
+		"ps auxe",
+		"ps auxf",
 	}
 	for _, script := range tests {
 		t.Run(script, func(t *testing.T) {
@@ -303,6 +304,111 @@ func TestPSPentestUnsupportedDisclosureFlagsRejected(t *testing.T) {
 			}
 			if !strings.Contains(stderr, "ps:") {
 				t.Fatalf("expected ps error for %q, got stderr=%q", script, stderr)
+			}
+		})
+	}
+}
+
+func TestPSBSDOptionClusters(t *testing.T) {
+	selfPID := strconv.Itoa(os.Getpid())
+	expectedUserHeader := []string{
+		"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND",
+	}
+	expectedDefaultHeader := []string{
+		"PID", "TTY", "STAT", "TIME", "COMMAND",
+	}
+
+	for _, script := range []string{"ps aux", "ps auxw", "ps auxww", "ps axu", "ps xau", "ps a u x", "ps aux --sort=-%cpu"} {
+		t.Run(script, func(t *testing.T) {
+			stdout, stderr, code := runScript(t, script)
+			if code != 0 {
+				t.Fatalf("%s exited %d; stderr: %s", script, code, stderr)
+			}
+			header, _, _ := strings.Cut(stdout, "\n")
+			gotHeader := strings.Fields(header)
+			if len(gotHeader) != len(expectedUserHeader) {
+				t.Fatalf("%s: expected header %v, got %v", script, expectedUserHeader, gotHeader)
+			}
+			for i := range expectedUserHeader {
+				if gotHeader[i] != expectedUserHeader[i] {
+					t.Fatalf("%s: expected header %v, got %v", script, expectedUserHeader, gotHeader)
+				}
+			}
+			if !strings.Contains(stdout, selfPID) {
+				t.Errorf("%s: expected self PID %s in output:\n%s", script, selfPID, stdout)
+			}
+		})
+	}
+
+	for _, script := range []string{"ps ax", "ps axw"} {
+		t.Run(script, func(t *testing.T) {
+			stdout, stderr, code := runScript(t, script)
+			if code != 0 {
+				t.Fatalf("%s exited %d; stderr: %s", script, code, stderr)
+			}
+			header, _, _ := strings.Cut(stdout, "\n")
+			gotHeader := strings.Fields(header)
+			if len(gotHeader) != len(expectedDefaultHeader) {
+				t.Fatalf("%s: expected header %v, got %v", script, expectedDefaultHeader, gotHeader)
+			}
+			for i := range expectedDefaultHeader {
+				if gotHeader[i] != expectedDefaultHeader[i] {
+					t.Fatalf("%s: expected header %v, got %v", script, expectedDefaultHeader, gotHeader)
+				}
+			}
+			if !strings.Contains(stdout, selfPID) {
+				t.Errorf("%s: expected self PID %s in output:\n%s", script, selfPID, stdout)
+			}
+		})
+	}
+
+	t.Run("ps u -p self", func(t *testing.T) {
+		stdout, stderr, code := runScript(t, "ps u -p "+selfPID)
+		if code != 0 {
+			t.Fatalf("ps u -p %s exited %d; stderr: %s", selfPID, code, stderr)
+		}
+		if !strings.Contains(stdout, "USER") || !strings.Contains(stdout, selfPID) {
+			t.Errorf("expected USER header and PID %s, got:\n%s", selfPID, stdout)
+		}
+	})
+
+	t.Run("ps u -p missing exits 1", func(t *testing.T) {
+		_, _, code := runScript(t, "ps u -p 2147483647")
+		if code != 1 {
+			t.Errorf("expected exit code 1 for ps u -p missing, got %d", code)
+		}
+	})
+
+	t.Run("ps ax -o pid,comm", func(t *testing.T) {
+		stdout, stderr, code := runScript(t, "ps ax -o pid,comm")
+		if code != 0 {
+			t.Fatalf("ps ax -o pid,comm exited %d; stderr: %s", code, stderr)
+		}
+		header, _, _ := strings.Cut(stdout, "\n")
+		if strings.TrimSpace(header) != "PID COMMAND" {
+			t.Errorf("expected header %q, got %q", "PID COMMAND", header)
+		}
+	})
+}
+
+func TestPSBSDRejectedEdgeCases(t *testing.T) {
+	tests := []struct {
+		script        string
+		stderrContain string
+	}{
+		{script: "ps -- aux", stderrContain: "invalid PID: aux"},
+		{script: "ps aux foo", stderrContain: "invalid PID: foo"},
+		{script: "ps -p '' aux", stderrContain: "invalid PID"},
+		{script: "ps -p notapid aux", stderrContain: "invalid PID: notapid"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.script, func(t *testing.T) {
+			_, stderr, code := runScript(t, tc.script)
+			if code != 1 {
+				t.Fatalf("expected %q to exit 1, got %d (stderr=%q)", tc.script, code, stderr)
+			}
+			if !strings.Contains(stderr, tc.stderrContain) {
+				t.Errorf("expected stderr for %q to contain %q, got %q", tc.script, tc.stderrContain, stderr)
 			}
 		})
 	}

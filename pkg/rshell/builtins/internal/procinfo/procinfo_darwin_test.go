@@ -34,6 +34,15 @@ func TestKinfoToProcUsesCommNameOnly(t *testing.T) {
 	require.Equal(t, "safeproc", info.Cmd)
 	require.NotContains(t, info.Cmd, "[")
 	require.NotContains(t, info.Cmd, "]")
+	require.False(t, info.HasTTY)
+
+	kp.Eproc.Tdev = -1
+	require.False(t, kinfoToProc(&kp).HasTTY)
+
+	kp.Eproc.Tdev = 16 << 24
+	withTTY := kinfoToProc(&kp)
+	require.True(t, withTTY.HasTTY)
+	require.NotEqual(t, "?", withTTY.TTY)
 }
 
 func TestGetByPIDsWithMetricsDarwinSelf(t *testing.T) {

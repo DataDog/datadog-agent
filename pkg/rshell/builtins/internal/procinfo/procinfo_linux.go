@@ -204,6 +204,7 @@ func readProc(procPath string, pid int, btime int64, metricInputs linuxMetricInp
 	starttime, starttimeErr := strconv.ParseInt(rest[19], 10, 64)
 
 	info.TTY = resolveTTY(ttyNr)
+	info.HasTTY = ttyNr != 0
 
 	// CPU time: (utime + stime) in clock ticks → HH:MM:SS.
 	info.Time = "-"

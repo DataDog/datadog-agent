@@ -152,6 +152,7 @@ func kinfoToProc(kp *unix.KinfoProc) ProcInfo {
 		UID:       uid,
 		State:     state,
 		TTY:       tty,
+		HasTTY:    kp.Eproc.Tdev != 0 && kp.Eproc.Tdev != -1,
 		CPU:       0,
 		STime:     formatStartTime(startTime, time.Now()),
 		Time:      "-",
