@@ -1102,7 +1102,7 @@ network tests based on remote config.
 
 *Datadog Team*: windows-products
 
-Package vdisessions defines the Windows session event component for AWS WorkSpaces.
+Package vdisessions defines the Windows session event component for VDI hosts.
 
 ### [comp/workloadselection](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/workloadselection)
 
