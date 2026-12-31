@@ -36,7 +36,10 @@ func ConfigsForService(pc *types.PrometheusCheck, svc *v1.Service) []integration
 		return configs
 	}
 
-	instances, found := buildInstances(pc, svc.GetAnnotations(), namespacedName)
+	instances, found, err := buildInstances(pc, svc.GetAnnotations(), namespacedName)
+	if err != nil {
+		log.Warnf("Skipping openmetrics instance for service %s: %v", namespacedName, err)
+	}
 	if found {
 		serviceID := apiserver.EntityForService(svc)
 		configs = append(configs, integration.Config{
@@ -58,7 +61,10 @@ func ConfigsForService(pc *types.PrometheusCheck, svc *v1.Service) []integration
 func ConfigsForServiceEndpoints(pc *types.PrometheusCheck, svc *v1.Service, ep *v1.Endpoints) []integration.Config {
 	var configs []integration.Config
 	namespacedName := svc.GetNamespace() + "/" + svc.GetName()
-	instances, found := buildInstances(pc, svc.GetAnnotations(), namespacedName)
+	instances, found, err := buildInstances(pc, svc.GetAnnotations(), namespacedName)
+	if err != nil {
+		log.Warnf("Skipping openmetrics instance for service %s: %v", namespacedName, err)
+	}
 	if found {
 		for _, subset := range ep.Subsets {
 			for _, address := range subset.Addresses {
@@ -89,7 +95,10 @@ func ConfigsForServiceEndpoints(pc *types.PrometheusCheck, svc *v1.Service, ep *
 func ConfigsForServiceEndpointSlices(pc *types.PrometheusCheck, svc *v1.Service, slice *discv1.EndpointSlice) []integration.Config {
 	var configs []integration.Config
 	namespacedName := svc.GetNamespace() + "/" + svc.GetName()
-	instances, found := buildInstances(pc, svc.GetAnnotations(), namespacedName)
+	instances, found, err := buildInstances(pc, svc.GetAnnotations(), namespacedName)
+	if err != nil {
+		log.Warnf("Skipping openmetrics instance for service %s: %v", namespacedName, err)
+	}
 	if found {
 		for _, endpoint := range slice.Endpoints {
 			if !apiserver.IsEndpointServing(&endpoint) {

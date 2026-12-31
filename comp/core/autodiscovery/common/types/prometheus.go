@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -44,6 +45,9 @@ var (
 	OpenmetricsDefaultMetricsV1 = []interface{}{"*"}
 	// OpenmetricsDefaultMetricsV2 containers the match-all regular expression to match all metrics
 	OpenmetricsDefaultMetricsV2 = []interface{}{".*"}
+
+	// The template resolver replaces these with a port number.
+	portTemplateVarRe = regexp.MustCompile(`^%%port(_[A-Za-z0-9_-]+)?%%$`)
 )
 
 // PrometheusCheck represents the openmetrics check instances and the corresponding autodiscovery rules
@@ -334,24 +338,36 @@ var DefaultPrometheusCheck = &PrometheusCheck{
 }
 
 // BuildURL returns the 'prometheus_url' based on the default values
-// and the prometheus path and port annotations
-func BuildURL(annotations map[string]string) string {
+// and the prometheus scheme, port and path annotations.
+// It returns an error if an annotation value would not stay within its part
+// of the URL, so that the URL always targets %%host%%.
+func BuildURL(annotations map[string]string) (string, error) {
 	port := openmetricsDefaultPort
 	if portFromAnnotation, found := annotations[PrometheusPortAnnotation]; found {
+		if _, err := strconv.ParseUint(portFromAnnotation, 10, 16); err != nil && !portTemplateVarRe.MatchString(portFromAnnotation) {
+			return "", fmt.Errorf("invalid %s annotation %q: not a port number", PrometheusPortAnnotation, portFromAnnotation)
+		}
 		port = portFromAnnotation
 	}
 
 	path := openmetricsDefaultPath
 	if pathFromAnnotation, found := annotations[PrometheusPathAnnotation]; found {
+		if pathFromAnnotation != "" && !strings.HasPrefix(pathFromAnnotation, "/") {
+			return "", fmt.Errorf("invalid %s annotation %q: must start with \"/\"", PrometheusPathAnnotation, pathFromAnnotation)
+		}
 		path = pathFromAnnotation
 	}
 
 	scheme := openmetricsDefaultScheme
 	if schemeFromAnnotation, found := annotations[PrometheusSchemeAnnotation]; found {
+		// Not strings.EqualFold: it matches non-ASCII runes such as U+017F to "s".
+		if lower := strings.ToLower(schemeFromAnnotation); lower != "http" && lower != "https" {
+			return "", fmt.Errorf("invalid %s annotation %q: must be http or https", PrometheusSchemeAnnotation, schemeFromAnnotation)
+		}
 		scheme = schemeFromAnnotation
 	}
 
-	return scheme + openmetricsURLInfix + port + path
+	return scheme + openmetricsURLInfix + port + path, nil
 }
 
 // PrometheusAnnotations abstracts a map of prometheus annotations

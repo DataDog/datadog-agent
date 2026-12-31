@@ -1,0 +1,18 @@
+# Each section from every release note are combined when the
+# CHANGELOG-DCA.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Prometheus Scrape autodiscovery in the Cluster Agent no longer schedules OpenMetrics service or
+    endpoint check instances for a Kubernetes service whose ``prometheus.io/scheme`` annotation is not
+    ``http`` or ``https``, whose ``prometheus.io/port`` annotation is neither a port number nor a
+    ``%%port%%`` or ``%%port_<name>%%`` template variable, or whose ``prometheus.io/path`` annotation is
+    not empty and does not start with ``/``. These values used to be copied into the check URL as-is,
+    which could point the check at a host other than the service or endpoint. The Cluster Agent logs a
+    warning for the rejected annotation. Instances whose configuration sets ``prometheus_url`` or
+    ``openmetrics_endpoint`` are still scheduled.

@@ -152,9 +152,8 @@ func (p *PrometheusPodsConfigProvider) parsePod(pod *workloadmeta.KubernetesPod)
 		podConfigs, err := utils.ConfigsForPod(check, pod, p.workloadmetaStore)
 		if err != nil {
 			errors = append(errors, err)
-		} else {
-			configs = append(configs, podConfigs...)
 		}
+		configs = append(configs, podConfigs...)
 	}
 
 	return configs, errors

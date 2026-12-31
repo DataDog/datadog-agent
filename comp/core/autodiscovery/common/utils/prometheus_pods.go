@@ -27,9 +27,9 @@ func ConfigsForPod(pc *types.PrometheusCheck, pod *workloadmeta.KubernetesPod, w
 		return nil, nil
 	}
 
-	instances, found := buildInstances(pc, pod.Annotations, namespacedName)
+	instances, found, err := buildInstances(pc, pod.Annotations, namespacedName)
 	if !found {
-		return nil, nil
+		return nil, err
 	}
 
 	var podContainers []*workloadmeta.Container
@@ -85,7 +85,7 @@ func ConfigsForPod(pc *types.PrometheusCheck, pod *workloadmeta.KubernetesPod, w
 
 	// TODO: Support AD matching based on label selectors
 
-	return configs, nil
+	return configs, err
 }
 
 // findContainerWithPort returns the name of the container that exposes the given port, or empty string if none found

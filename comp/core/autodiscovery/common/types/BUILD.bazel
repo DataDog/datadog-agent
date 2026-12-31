@@ -16,5 +16,8 @@ dd_agent_go_test(
     name = "types_test",
     srcs = ["prometheus_test.go"],
     embed = [":types"],
-    deps = ["@com_github_stretchr_testify//assert"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
 )

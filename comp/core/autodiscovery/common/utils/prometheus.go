@@ -23,10 +23,12 @@ const (
 
 // buildInstances generates check config instances based on the Prometheus config and the object annotations
 // The second returned value is true if more than one instance is found
-func buildInstances(pc *types.PrometheusCheck, annotations map[string]string, namespacedName string) ([]integration.Data, bool) {
+// If the annotations cannot be turned into a valid URL, the instances that need one are skipped and the error is returned
+func buildInstances(pc *types.PrometheusCheck, annotations map[string]string, namespacedName string) ([]integration.Data, bool, error) {
 	openmetricsVersion := pkgconfigsetup.Datadog().GetInt("prometheus_scrape.version")
 
 	instances := []integration.Data{}
+	var urlErr error
 	for k, v := range pc.AD.KubeAnnotations.Incl {
 		if annotations[k] == v {
 			log.Debugf("'%s' matched the annotation '%s=%s' to schedule an openmetrics check", namespacedName, k, v)
@@ -35,13 +37,23 @@ func buildInstances(pc *types.PrometheusCheck, annotations map[string]string, na
 				if instanceValues.PrometheusURL == "" && instanceValues.OpenMetricsEndpoint == "" {
 					switch openmetricsVersion {
 					case 1:
-						instanceValues.PrometheusURL = types.BuildURL(annotations)
+						url, err := types.BuildURL(annotations)
+						if err != nil {
+							urlErr = err
+							continue
+						}
+						instanceValues.PrometheusURL = url
 						if len(instanceValues.Metrics) == len(types.DefaultPrometheusCheck.Instances[0].Metrics) &&
 							&instanceValues.Metrics[0] == &types.DefaultPrometheusCheck.Instances[0].Metrics[0] {
 							instanceValues.Metrics = types.OpenmetricsDefaultMetricsV1
 						}
 					case 2:
-						instanceValues.OpenMetricsEndpoint = types.BuildURL(annotations)
+						url, err := types.BuildURL(annotations)
+						if err != nil {
+							urlErr = err
+							continue
+						}
+						instanceValues.OpenMetricsEndpoint = url
 						if len(instanceValues.Metrics) == len(types.DefaultPrometheusCheck.Instances[0].Metrics) &&
 							&instanceValues.Metrics[0] == &types.DefaultPrometheusCheck.Instances[0].Metrics[0] {
 							instanceValues.Metrics = types.OpenmetricsDefaultMetricsV2
@@ -68,11 +80,11 @@ func buildInstances(pc *types.PrometheusCheck, annotations map[string]string, na
 				}
 				instances = append(instances, instanceJSON)
 			}
-			return instances, len(instances) > 0
+			return instances, len(instances) > 0, urlErr
 		}
 	}
 
-	return instances, false
+	return instances, false, nil
 }
 
 func convertMap(x interface{}) interface{} {
