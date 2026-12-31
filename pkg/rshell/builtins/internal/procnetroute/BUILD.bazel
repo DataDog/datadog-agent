@@ -4,23 +4,42 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "procnetroute",
     srcs = [
+        "netlink.go",
+        "netlink_linux.go",
+        "netlink_other.go",
         "procnetroute.go",
         "procnetroute_linux.go",
         "procnetroute_other.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/procnetroute",
     visibility = ["//pkg/rshell/builtins:__subpackages__"],
-    deps = ["//pkg/rshell/builtins/internal/procpath"],
+    deps = [
+        "//pkg/rshell/builtins/internal/procpath",
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux": [
+            "@org_golang_x_sys//unix",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 dd_agent_go_test(
     name = "procnetroute_test",
     srcs = [
+        "netlink_linux_test.go",
+        "netlink_test.go",
         "procnetroute_linux_vuln_hunt_test.go",
         "procnetroute_other_vuln_hunt_test.go",
         "procnetroute_vuln_hunt_test.go",
     ],
     embed = [":procnetroute"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
 )
 
 filegroup(

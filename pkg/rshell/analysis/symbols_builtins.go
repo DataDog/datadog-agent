@@ -840,6 +840,7 @@ var builtinPerCommandSymbols = map[string][]string{
 	},
 	"ip": {
 		"context.Context",      // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
+		"errors.Is",            // 🟢 error sentinel comparison (ErrRouteUnreachable); pure function, no I/O.
 		"fmt.Errorf",           // 🟢 error formatting; pure function, no I/O.
 		"fmt.Sprintf",          // 🟢 string formatting; pure function, no I/O.
 		"net.FlagBroadcast",    // 🟢 interface flag: supports broadcast; pure constant, no network connections.

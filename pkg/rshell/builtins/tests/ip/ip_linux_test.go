@@ -9,8 +9,12 @@ package ip_test
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -684,4 +688,84 @@ func TestIPRouteShowRejectRouteWithMetric(t *testing.T) {
 	stdout, _, code := cmdRun(t, "ip route show")
 	assert.Equal(t, 0, code)
 	assert.Contains(t, stdout, "unreachable 10.0.0.0/8 metric 50")
+}
+
+// ============================================================================
+// Linux rtnetlink live regression tests (DataDog/rshell#514)
+// ============================================================================
+
+// TestIPRouteGetLiveNetlinkFields verifies that on Linux with the default
+// ProcNetRoutePath, "ip route get 127.0.0.1" queries rtnetlink and includes
+// Linux iproute2 fields (local, src, uid, and the cache continuation line).
+func TestIPRouteGetLiveNetlinkFields(t *testing.T) {
+	procNetRouteMu.Lock()
+	defer procNetRouteMu.Unlock()
+
+	stdout, stderr, code := cmdRun(t, "ip route get 127.0.0.1")
+	require.Equal(t, 0, code, "stderr: %s", stderr)
+	assert.Contains(t, stdout, "local 127.0.0.1 dev lo")
+	assert.Contains(t, stdout, "src 127.0.0.1")
+	assert.Contains(t, stdout, fmt.Sprintf("uid %d", os.Getuid()))
+	assert.Contains(t, stdout, "\n    cache <local>")
+}
+
+// TestIPRouteShowLiveNetlinkFields verifies that on Linux with the default
+// ProcNetRoutePath, "ip route show" queries rtnetlink and includes proto/scope/src
+// fields on kernel-managed interface routes when present.
+func TestIPRouteShowLiveNetlinkFields(t *testing.T) {
+	procNetRouteMu.Lock()
+	defer procNetRouteMu.Unlock()
+
+	stdout, stderr, code := cmdRun(t, "ip route show")
+	require.Equal(t, 0, code, "stderr: %s", stderr)
+	if strings.TrimSpace(stdout) == "" {
+		t.Skip("host has no routes in RT_TABLE_MAIN")
+	}
+	// If a kernel-managed subnet route is present, verify its rtnetlink fields.
+	if strings.Contains(stdout, "proto kernel") {
+		assert.Contains(t, stdout, "scope link", "expected scope link on kernel route:\n%s", stdout)
+		assert.Contains(t, stdout, "src ", "expected src on kernel route:\n%s", stdout)
+		return
+	}
+	// Otherwise accept any scope-link or proto-annotated route (e.g. a host whose
+	// main table only has "default dev wg0 scope link"); skip if the host's main
+	// table has no proto/scope-annotated routes at all.
+	if strings.Contains(stdout, "scope link") || strings.Contains(stdout, "proto ") {
+		return
+	}
+	t.Skipf("host RT_TABLE_MAIN has no proto/scope-annotated routes:\n%s", stdout)
+}
+
+// TestIPAddrBriefLivePeerSuffix verifies that on Linux, peer-linked interfaces
+// (where /sys/class/net/<name>/iflink != ifindex) include their @ifN/@peer
+// suffix in "ip --brief addr" and "ip --brief link" output.
+func TestIPAddrBriefLivePeerSuffix(t *testing.T) {
+	ifaces, err := net.Interfaces()
+	require.NoError(t, err)
+
+	var peerLinked []string
+	for _, iface := range ifaces {
+		iflinkBytes, err := os.ReadFile(filepath.Join("/sys/class/net", iface.Name, "iflink"))
+		if err != nil {
+			continue
+		}
+		iflink, err := strconv.Atoi(strings.TrimSpace(string(iflinkBytes)))
+		if err != nil || iflink == iface.Index {
+			continue
+		}
+		peerLinked = append(peerLinked, iface.Name)
+	}
+	if len(peerLinked) == 0 {
+		t.Skip("no peer-linked interfaces on this host")
+	}
+
+	addrOut, addrErr, addrCode := cmdRun(t, "ip --brief addr")
+	require.Equal(t, 0, addrCode, "stderr: %s", addrErr)
+	linkOut, linkErr, linkCode := cmdRun(t, "ip --brief link")
+	require.Equal(t, 0, linkCode, "stderr: %s", linkErr)
+
+	for _, name := range peerLinked {
+		assert.Contains(t, addrOut, name+"@", "expected peer suffix for %s in ip --brief addr:\n%s", name, addrOut)
+		assert.Contains(t, linkOut, name+"@", "expected peer suffix for %s in ip --brief link:\n%s", name, linkOut)
+	}
 }

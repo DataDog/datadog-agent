@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "ip",
@@ -8,6 +9,17 @@ go_library(
     deps = [
         "//pkg/rshell/builtins",
         "//pkg/rshell/builtins/internal/procnetroute",
+    ],
+)
+
+dd_agent_go_test(
+    name = "ip_test",
+    srcs = ["ip_test.go"],
+    embed = [":ip"],
+    deps = [
+        "//pkg/rshell/builtins",
+        "//pkg/rshell/builtins/internal/procnetroute",
+        "@com_github_stretchr_testify//assert",
     ],
 )
 

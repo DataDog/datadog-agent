@@ -48,13 +48,15 @@
 //	    "show" is the default command when no command is specified.
 //
 //	route [show|list]
-//	    Show the IPv4 routing table, read from /proc/net/route.
-//	    Only supported on Linux; returns an error on other platforms.
+//	    Show the IPv4 routing table (Linux only; queries rtnetlink RTM_GETROUTE
+//	    first and falls back to /proc/net/route). Returns an error on other
+//	    platforms.
 //
 //	route get ADDRESS
-//	    Show the route that would be used to reach ADDRESS, selected by
-//	    longest-prefix-match over the IPv4 routing table.
-//	    Only supported on Linux; returns an error on other platforms.
+//	    Show the route to ADDRESS (Linux only; queries rtnetlink RTM_GETROUTE
+//	    using the kernel's policy-routing lookup, falling back to
+//	    longest-prefix-match over /proc/net/route). Returns an error on other
+//	    platforms.
 //
 // BLOCKED FLAGS AND SUBCOMMANDS (exit 1 with an explanatory error)
 //
@@ -78,23 +80,26 @@
 // Network access:
 //
 //	addr and link use Go's net.Interfaces() for read-only enumeration of OS
-//	network interfaces and their addresses; the AllowedPaths sandbox is not
-//	involved. route reads /proc/net/route via builtins/internal/procnetroute using
-//	os.Open directly (Linux only); the AllowedPaths sandbox is not involved.
+//	network interfaces and their addresses, plus read-only Linux rtnetlink
+//	(RTM_GETLINK) for peer suffixes (@ifN/@peer); the AllowedPaths sandbox is
+//	not involved. On Linux, route queries rtnetlink (RTM_GETROUTE) directly for
+//	full iproute2 fields (proto, scope, src, uid, cache) and falls back to
+//	reading /proc/net/route via builtins/internal/procnetroute when netlink is
+//	unavailable or ProcNetRoutePath is overridden in tests; the AllowedPaths
+//	sandbox is not involved.
 //
 // Memory safety for route:
 //
-//	/proc/net/route is read line-by-line with a per-line cap of MaxLineBytes
-//	(1 MiB). At most MaxRoutes (10 000) entries are loaded. All read loops
-//	check ctx.Err() at each iteration to honour the execution timeout.
+//	Both netlink dumps and /proc/net/route reads cap retained entries at
+//	MaxRoutes (10 000). /proc/net/route is read line-by-line with a per-line
+//	cap of MaxLineBytes (1 MiB). All read loops check ctx.Err() at each
+//	iteration to honour the execution timeout.
 //
 // Output differences from real ip:
 //
-//	The qdisc field is omitted from interface header lines. For route show/list,
-//	the proto/scope/src fields are not included (not available from
-//	/proc/net/route alone). For route get, the src, uid, and cache fields
-//	present in real ip-route(8) output are also omitted (not derivable from
-//	/proc/net/route alone).
+//	The qdisc field is omitted from interface header lines. When rtnetlink is
+//	unavailable and route falls back to /proc/net/route, the proto/scope/src,
+//	uid, and cache fields are omitted (not derivable from /proc/net/route).
 package ip
 
 import (
@@ -360,6 +365,15 @@ func addrScope(ip net.IP) string {
 	return "global"
 }
 
+// ifaceDisplayName returns iface.Name with its iproute2 peer suffix appended
+// when present in peerSuffixes (e.g. "eth0@if5", "veth132edf1f@if2").
+func ifaceDisplayName(iface net.Interface, peerSuffixes map[int]string) string {
+	if suffix := peerSuffixes[iface.Index]; suffix != "" {
+		return iface.Name + suffix
+	}
+	return iface.Name
+}
+
 // runAddr implements "ip addr [show] [dev IFNAME]".
 func runAddr(ctx context.Context, callCtx *builtins.CallContext, do displayOpts, args []string) builtins.Result {
 	devFilter, err := parseShowArgs("addr", args)
@@ -374,11 +388,13 @@ func runAddr(ctx context.Context, callCtx *builtins.CallContext, do displayOpts,
 		return builtins.Result{Code: 1}
 	}
 
+	peerSuffixes, _ := procnetroute.ReadLinkPeers(ctx)
+
 	for _, iface := range ifaces {
 		if ctx.Err() != nil {
 			break
 		}
-		if err := printAddrEntry(callCtx, do, iface); err != nil {
+		if err := printAddrEntry(callCtx, do, iface, ifaceDisplayName(iface, peerSuffixes)); err != nil {
 			callCtx.Errf("ip: %s\n", err)
 			return builtins.Result{Code: 1}
 		}
@@ -400,17 +416,19 @@ func runLink(ctx context.Context, callCtx *builtins.CallContext, do displayOpts,
 		return builtins.Result{Code: 1}
 	}
 
+	peerSuffixes, _ := procnetroute.ReadLinkPeers(ctx)
+
 	for _, iface := range ifaces {
 		if ctx.Err() != nil {
 			break
 		}
-		printLinkEntry(callCtx, do, iface)
+		printLinkEntry(callCtx, do, iface, ifaceDisplayName(iface, peerSuffixes))
 	}
 	return builtins.Result{}
 }
 
 // printAddrEntry renders one interface's address information.
-func printAddrEntry(callCtx *builtins.CallContext, do displayOpts, iface net.Interface) error {
+func printAddrEntry(callCtx *builtins.CallContext, do displayOpts, iface net.Interface, displayName string) error {
 	addrs, err := iface.Addrs()
 	if err != nil {
 		return fmt.Errorf("cannot get addresses for %s: %w", iface.Name, err)
@@ -442,7 +460,7 @@ func printAddrEntry(callCtx *builtins.CallContext, do displayOpts, iface net.Int
 		if addrStr != "" {
 			addrStr = " " + addrStr
 		}
-		callCtx.Outf("%-16s %-13s%s\n", iface.Name, state, addrStr)
+		callCtx.Outf("%-16s %-14s%s\n", displayName, state, addrStr)
 		return nil
 	}
 
@@ -483,7 +501,7 @@ func printAddrEntry(callCtx *builtins.CallContext, do displayOpts, iface net.Int
 
 	// Normal multi-line output.
 	callCtx.Outf("%d: %s: %s mtu %d state %s group default qlen 1000\n",
-		iface.Index, iface.Name, flags, iface.MTU, state)
+		iface.Index, displayName, flags, iface.MTU, state)
 	if brdMAC != "" {
 		callCtx.Outf("    link/%s %s brd %s\n", ltype, mac, brdMAC)
 	} else {
@@ -520,7 +538,7 @@ func printAddrEntry(callCtx *builtins.CallContext, do displayOpts, iface net.Int
 }
 
 // printLinkEntry renders one interface's link-layer information.
-func printLinkEntry(callCtx *builtins.CallContext, do displayOpts, iface net.Interface) {
+func printLinkEntry(callCtx *builtins.CallContext, do displayOpts, iface net.Interface, displayName string) {
 	state := ifaceState(iface.Flags)
 	mac := ifaceMAC(iface)
 	brdMAC := ifaceBrdMAC(iface)
@@ -528,13 +546,13 @@ func printLinkEntry(callCtx *builtins.CallContext, do displayOpts, iface net.Int
 	flags := flagsStr(iface.Flags)
 
 	if do.brief {
-		callCtx.Outf("%-16s %-13s %s %s\n", iface.Name, state, mac, flags)
+		callCtx.Outf("%-16s %-14s %s %s\n", displayName, state, mac, flags)
 		return
 	}
 
 	headerLine := fmt.Sprintf(
 		"%d: %s: %s mtu %d state %s mode DEFAULT group default qlen 1000",
-		iface.Index, iface.Name, flags, iface.MTU, state)
+		iface.Index, displayName, flags, iface.MTU, state)
 
 	var linkLine string
 	if brdMAC != "" {
@@ -621,6 +639,22 @@ func routeCmd(ctx context.Context, callCtx *builtins.CallContext, do displayOpts
 
 // routeShow prints the IPv4 routing table in ip-route(8) format.
 func routeShow(ctx context.Context, callCtx *builtins.CallContext) builtins.Result {
+	if ProcNetRoutePath == procnetroute.DefaultProcPath {
+		nlRoutes, err := procnetroute.ReadNetlinkRoutes(ctx)
+		if err == nil {
+			for i := range nlRoutes {
+				if ctx.Err() != nil {
+					return builtins.Result{}
+				}
+				callCtx.Outf("%s\n", formatNetlinkRoute(&nlRoutes[i], ""))
+			}
+			return builtins.Result{}
+		}
+		if ctx.Err() != nil {
+			return builtins.Result{}
+		}
+	}
+
 	routes, err := procnetroute.ReadRoutes(ctx, ProcNetRoutePath)
 	if err != nil {
 		callCtx.Errf("ip: route: %s\n", callCtx.PortableErr(err))
@@ -638,10 +672,25 @@ func routeShow(ctx context.Context, callCtx *builtins.CallContext) builtins.Resu
 
 // routeGet finds and prints the route used to reach addr.
 func routeGet(ctx context.Context, callCtx *builtins.CallContext, addr string) builtins.Result {
-	addrVal, ok := parseIPv4(addr)
+	addrBytes, addrVal, ok := parseIPv4(addr)
 	if !ok {
 		callCtx.Errf("ip: route get: invalid address %q\n", addr)
 		return builtins.Result{Code: 1}
+	}
+
+	if ProcNetRoutePath == procnetroute.DefaultProcPath {
+		nlRoute, err := procnetroute.GetNetlinkRoute(ctx, addrBytes)
+		if err == nil {
+			callCtx.Outf("%s\n", formatNetlinkRoute(nlRoute, addr))
+			return builtins.Result{}
+		}
+		if msg, ok := routeLookupErrorMessage(err); ok {
+			callCtx.Errf("ip: route get: %s\n", msg)
+			return builtins.Result{Code: 1}
+		}
+		if ctx.Err() != nil {
+			return builtins.Result{}
+		}
 	}
 
 	routes, err := procnetroute.ReadRoutes(ctx, ProcNetRoutePath)
@@ -683,6 +732,273 @@ func routeGet(ctx context.Context, callCtx *builtins.CallContext, addr string) b
 	b.WriteByte('\n')
 	callCtx.Out(b.String())
 	return builtins.Result{}
+}
+
+// formatNetlinkRoute formats a Linux rtnetlink route in iproute2 ip-route(8) format.
+func formatNetlinkRoute(r *procnetroute.NetlinkRoute, fallbackDst string) string {
+	var b strings.Builder
+
+	if typeName := rtTypeName(r.Type); typeName != "" {
+		b.WriteString(typeName)
+		b.WriteByte(' ')
+	}
+
+	if r.DstLen == 0 {
+		b.WriteString("default")
+	} else {
+		dst := r.Dst
+		if dst == "" {
+			dst = fallbackDst
+		}
+		if dst == "" {
+			dst = "0.0.0.0"
+		}
+		b.WriteString(dst)
+		if r.DstLen != 32 {
+			b.WriteByte('/')
+			b.WriteString(strconv.Itoa(int(r.DstLen)))
+		}
+	}
+
+	if r.HasNHID {
+		b.WriteString(" nhid ")
+		b.WriteString(strconv.FormatUint(uint64(r.NHID), 10))
+	}
+
+	if r.Gateway != "" {
+		b.WriteString(" via ")
+		b.WriteString(r.Gateway)
+	}
+
+	if r.Iface != "" {
+		b.WriteString(" dev ")
+		b.WriteString(r.Iface)
+	}
+
+	isCloned := r.Flags&procnetroute.RTMFCloned != 0
+	if !isCloned {
+		if r.Protocol != procnetroute.RTProtBoot && r.Protocol != procnetroute.RTProtUnspec {
+			b.WriteString(" proto ")
+			b.WriteString(rtProtoName(r.Protocol))
+		}
+		if r.Scope != procnetroute.RTScopeUniverse {
+			b.WriteString(" scope ")
+			b.WriteString(rtScopeName(r.Scope))
+		}
+	}
+
+	if r.PrefSrc != "" {
+		b.WriteString(" src ")
+		b.WriteString(r.PrefSrc)
+	}
+
+	if r.HasMetric {
+		b.WriteString(" metric ")
+		b.WriteString(strconv.FormatUint(uint64(r.Metric), 10))
+	}
+
+	if !isCloned {
+		appendRTNHFlags(&b, r.Flags)
+	}
+
+	if r.HasUID {
+		b.WriteString(" uid ")
+		b.WriteString(strconv.FormatUint(uint64(r.UID), 10))
+	}
+
+	for i := range r.NextHops {
+		nh := &r.NextHops[i]
+		b.WriteString("\n\tnexthop")
+		if nh.Gateway != "" {
+			b.WriteString(" via ")
+			b.WriteString(nh.Gateway)
+		}
+		if nh.Iface != "" {
+			b.WriteString(" dev ")
+			b.WriteString(nh.Iface)
+		}
+		if nh.Weight > 0 {
+			b.WriteString(" weight ")
+			b.WriteString(strconv.Itoa(nh.Weight))
+		}
+		appendRTNHFlags(&b, nh.Flags)
+	}
+
+	if r.HasCache {
+		b.WriteString("\n    cache")
+		if cacheFlags := formatCacheFlags(r.Flags); cacheFlags != "" {
+			b.WriteString(" <")
+			b.WriteString(cacheFlags)
+			b.WriteByte('>')
+		}
+	}
+
+	return b.String()
+}
+
+func appendRTNHFlags(b *strings.Builder, flags uint32) {
+	if flags&procnetroute.RTNHFDead != 0 {
+		b.WriteString(" dead")
+	}
+	if flags&procnetroute.RTNHFOnlink != 0 {
+		b.WriteString(" onlink")
+	}
+	if flags&procnetroute.RTNHFPervasive != 0 {
+		b.WriteString(" pervasive")
+	}
+	if flags&procnetroute.RTNHFOffload != 0 {
+		b.WriteString(" offload")
+	}
+	if flags&procnetroute.RTNHFLinkdown != 0 {
+		b.WriteString(" linkdown")
+	}
+}
+
+func rtTypeName(t uint8) string {
+	switch t {
+	case procnetroute.RTNUnicast:
+		return ""
+	case procnetroute.RTNLocal:
+		return "local"
+	case procnetroute.RTNBroadcast:
+		return "broadcast"
+	case procnetroute.RTNAnycast:
+		return "anycast"
+	case procnetroute.RTNMulticast:
+		return "multicast"
+	case procnetroute.RTNBlackhole:
+		return "blackhole"
+	case procnetroute.RTNUnreachable:
+		return "unreachable"
+	case procnetroute.RTNProhibit:
+		return "prohibit"
+	case procnetroute.RTNThrow:
+		return "throw"
+	case procnetroute.RTNNAT:
+		return "nat"
+	case procnetroute.RTNXResolve:
+		return "xresolve"
+	default:
+		return ""
+	}
+}
+
+func rtProtoName(p uint8) string {
+	switch p {
+	case procnetroute.RTProtRedirect:
+		return "redirect"
+	case procnetroute.RTProtKernel:
+		return "kernel"
+	case procnetroute.RTProtBoot:
+		return "boot"
+	case procnetroute.RTProtStatic:
+		return "static"
+	case procnetroute.RTProtGated:
+		return "gated"
+	case procnetroute.RTProtRA:
+		return "ra"
+	case procnetroute.RTProtMRT:
+		return "mrt"
+	case procnetroute.RTProtZebra:
+		return "zebra"
+	case procnetroute.RTProtBird:
+		return "bird"
+	case procnetroute.RTProtDNRouteD:
+		return "dnrouted"
+	case procnetroute.RTProtXORP:
+		return "xorp"
+	case procnetroute.RTProtNTK:
+		return "ntk"
+	case procnetroute.RTProtDHCP:
+		return "dhcp"
+	case procnetroute.RTProtMRouteD:
+		return "mrouted"
+	case procnetroute.RTProtKeepalived:
+		return "keepalived"
+	case procnetroute.RTProtBabel:
+		return "babel"
+	case procnetroute.RTProtOpenR:
+		return "openr"
+	case procnetroute.RTProtBGP:
+		return "bgp"
+	case procnetroute.RTProtISIS:
+		return "isis"
+	case procnetroute.RTProtOSPF:
+		return "ospf"
+	case procnetroute.RTProtRIP:
+		return "rip"
+	case procnetroute.RTProtEIGRP:
+		return "eigrp"
+	default:
+		return strconv.Itoa(int(p))
+	}
+}
+
+func rtScopeName(s uint8) string {
+	switch s {
+	case procnetroute.RTScopeUniverse:
+		return "global"
+	case procnetroute.RTScopeSite:
+		return "site"
+	case procnetroute.RTScopeLink:
+		return "link"
+	case procnetroute.RTScopeHost:
+		return "host"
+	case procnetroute.RTScopeNowhere:
+		return "nowhere"
+	default:
+		return strconv.Itoa(int(s))
+	}
+}
+
+func routeLookupErrorMessage(err error) (string, bool) {
+	switch {
+	case errors.Is(err, procnetroute.ErrRouteUnreachable):
+		return "network unreachable", true
+	case errors.Is(err, procnetroute.ErrRouteHostUnreachable):
+		return "no route to host", true
+	case errors.Is(err, procnetroute.ErrRouteProhibited):
+		return "permission denied", true
+	case errors.Is(err, procnetroute.ErrRouteInvalid):
+		return "invalid argument", true
+	default:
+		return "", false
+	}
+}
+
+var cacheFlagDefs = []struct {
+	bit  uint32
+	name string
+}{
+	{procnetroute.RTCFLocal, "local"},
+	{procnetroute.RTCFReject, "reject"},
+	{procnetroute.RTCFMulticast, "mc"},
+	{procnetroute.RTCFBroadcast, "brd"},
+	{procnetroute.RTCFDNAT, "dst-nat"},
+	{procnetroute.RTCFSNAT, "src-nat"},
+	{procnetroute.RTCFMasq, "masq"},
+	{procnetroute.RTCFDirectDst, "dst-direct"},
+	{procnetroute.RTCFDirectSrc, "src-direct"},
+	{procnetroute.RTCFRedirected, "redirected"},
+	{procnetroute.RTCFDoRedirect, "redirect"},
+	{procnetroute.RTCFFast, "fastroute"},
+	{procnetroute.RTCFNotify, "notify"},
+	{procnetroute.RTCFTProxy, "proxy"},
+}
+
+func formatCacheFlags(flags uint32) string {
+	rem := flags &^ 0xFFFF
+	var parts []string
+	for _, f := range cacheFlagDefs {
+		if rem&f.bit != 0 {
+			rem &^= f.bit
+			parts = append(parts, f.name)
+		}
+	}
+	if rem != 0 {
+		parts = append(parts, strconv.FormatUint(uint64(rem), 16))
+	}
+	return strings.Join(parts, ",")
 }
 
 // formatRoute returns the ip-route(8) display string for r.
@@ -739,24 +1055,26 @@ func formatRoute(r *procnetroute.Route) string {
 	return b.String()
 }
 
-// parseIPv4 converts a dotted-decimal IPv4 string to the /proc/net/route
-// little-endian uint32 encoding: first octet → lowest byte of the uint32.
-func parseIPv4(s string) (uint32, bool) {
+// parseIPv4 converts a dotted-decimal IPv4 string to both network-order bytes
+// and the /proc/net/route little-endian uint32 encoding (first octet in LSB).
+func parseIPv4(s string) ([4]byte, uint32, bool) {
 	parts := strings.Split(s, ".")
 	if len(parts) != 4 {
-		return 0, false
+		return [4]byte{}, 0, false
 	}
+	var bytes4 [4]byte
 	var val uint32
 	for i, part := range parts {
 		// Reject leading zeros (e.g. "010") — real ip rejects them as invalid.
 		if len(part) > 1 && part[0] == '0' {
-			return 0, false
+			return [4]byte{}, 0, false
 		}
 		n, err := strconv.ParseUint(part, 10, 32)
 		if err != nil || n > 255 {
-			return 0, false
+			return [4]byte{}, 0, false
 		}
+		bytes4[i] = byte(n)
 		val |= uint32(n) << (uint(i) * 8)
 	}
-	return val, true
+	return bytes4, val, true
 }

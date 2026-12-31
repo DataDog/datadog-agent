@@ -189,18 +189,45 @@ var internalPerPackageSymbols = map[string][]string{
 	"procnetroute": {
 		"bufio.NewScanner", // 🟢 line-by-line reading of /proc/net/route; no write capability.
 		"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/procpath.Default", // 🟢 canonical /proc filesystem root path constant; pure constant, no I/O.
-		"context.Context",          // 🟢 deadline/cancellation interface; no side effects.
-		"errors.New",               // 🟢 creates a sentinel error (non-Linux stub); pure function, no I/O.
-		"fmt.Errorf",               // 🟢 error formatting for unsafe-path guard; pure function, no I/O.
-		"fmt.Sprintf",              // 🟢 formats dotted-decimal IP strings; pure function, no I/O.
-		"math/bits.OnesCount32",    // 🟢 counts set bits in a uint32 (popcount for prefix length); pure function, no I/O.
-		"math/bits.ReverseBytes32", // 🟢 byte-swaps a uint32 to convert little-endian /proc mask to network byte order for CIDR validation; pure function, no I/O.
-		"os.Open",                  // 🟠 opens /proc/net/route read-only; needed to stream the routing table.
-		"path/filepath.Clean",      // 🟢 cleans procPath before ".." component check; pure function, no I/O.
-		"path/filepath.Join",       // 🟢 joins procPath + "net/route"; pure function, no I/O.
-		"strconv.ParseUint",        // 🟢 parses hex/decimal route fields; pure function, no I/O.
-		"strings.Contains",         // 🟢 checks for ".." components in procPath safety guard; pure function, no I/O.
-		"strings.Fields",           // 🟢 splits whitespace-separated route lines; pure function, no I/O.
+		"context.Context",                         // 🟢 deadline/cancellation interface; no side effects.
+		"context.DeadlineExceeded",                // 🟢 sentinel error returned when ctx deadline has elapsed before a netlink read; pure constant.
+		"encoding/binary.NativeEndian",            // 🟢 encodes/decodes Linux rtnetlink headers and attributes in host byte order; pure byte conversion, no I/O.
+		"errors.Is",                               // 🟢 checks for unix.EINTR retry sentinel on Recvfrom; pure function, no I/O.
+		"errors.New",                              // 🟢 creates sentinel errors (non-Linux stub, truncated message, unreachable route); pure function, no I/O.
+		"fmt.Errorf",                              // 🟢 error formatting for unsafe-path guard and netlink failures; pure function, no I/O.
+		"fmt.Sprintf",                             // 🟢 formats dotted-decimal IP strings and @ifN peer suffixes; pure function, no I/O.
+		"math/bits.OnesCount32",                   // 🟢 counts set bits in a uint32 (popcount for prefix length); pure function, no I/O.
+		"math/bits.ReverseBytes32",                // 🟢 byte-swaps a uint32 to convert little-endian /proc mask to network byte order for CIDR validation; pure function, no I/O.
+		"os.Open",                                 // 🟠 opens /proc/net/route read-only; needed to stream the routing table.
+		"path/filepath.Clean",                     // 🟢 cleans procPath before ".." component check; pure function, no I/O.
+		"path/filepath.Join",                      // 🟢 joins procPath + "net/route"; pure function, no I/O.
+		"strconv.ParseUint",                       // 🟢 parses hex/decimal route fields; pure function, no I/O.
+		"strings.Contains",                        // 🟢 checks for ".." components in procPath safety guard; pure function, no I/O.
+		"strings.Fields",                          // 🟢 splits whitespace-separated route lines; pure function, no I/O.
+		"strings.IndexByte",                       // 🟢 locates NUL terminator in IFLA_IFNAME netlink attribute bytes; pure function, no I/O.
+		"time.Now",                                // 🟠 computes remaining time until ctx.Deadline() for SO_RCVTIMEO; read-only, no side effects.
+		"time.Second",                             // 🟢 duration constant for the 5-second netlink receive timeout ceiling; no side effects.
+		"time.Time",                               // 🟢 timestamp type passed to netlinkRecvTimeval for remaining-deadline math; pure data type, no I/O.
+		"golang.org/x/sys/unix.AF_NETLINK",        // 🟢 (linux) netlink socket address family constant; pure constant.
+		"golang.org/x/sys/unix.Bind",              // 🟠 (linux) binds an AF_NETLINK socket for local kernel replies; read-only netlink setup.
+		"golang.org/x/sys/unix.Close",             // 🟠 (linux) closes the AF_NETLINK socket descriptor after querying; no data read or exec.
+		"golang.org/x/sys/unix.EACCES",            // 🟢 (linux) errno constant mapping RTN_PROHIBIT lookup errors to ErrRouteProhibited; pure constant.
+		"golang.org/x/sys/unix.EHOSTUNREACH",      // 🟢 (linux) errno constant mapping unreachable host lookup errors to ErrRouteHostUnreachable; pure constant.
+		"golang.org/x/sys/unix.EINTR",             // 🟢 (linux) interrupted-syscall sentinel used to retry Recvfrom; pure constant.
+		"golang.org/x/sys/unix.EINVAL",            // 🟢 (linux) errno constant mapping RTN_BLACKHOLE lookup errors to ErrRouteInvalid; pure constant.
+		"golang.org/x/sys/unix.ENETUNREACH",       // 🟢 (linux) errno constant mapping unreachable network lookup errors to ErrRouteUnreachable; pure constant.
+		"golang.org/x/sys/unix.NETLINK_ROUTE",     // 🟢 (linux) rtnetlink protocol constant for interface and route queries; pure constant.
+		"golang.org/x/sys/unix.NsecToTimeval",     // 🟢 (linux) converts a bounded nanosecond duration into a platform-sized unix.Timeval; pure arithmetic, no I/O.
+		"golang.org/x/sys/unix.Recvfrom",          // 🟠 (linux) reads kernel-originated (pid 0) rtnetlink replies into a fixed buffer; read-only.
+		"golang.org/x/sys/unix.SOCK_CLOEXEC",      // 🟢 (linux) close-on-exec socket flag constant; pure constant.
+		"golang.org/x/sys/unix.SOCK_RAW",          // 🟢 (linux) raw netlink socket type constant (standard for NETLINK_ROUTE); pure constant.
+		"golang.org/x/sys/unix.SOL_SOCKET",        // 🟢 (linux) socket option level constant for SO_RCVTIMEO; pure constant.
+		"golang.org/x/sys/unix.SO_RCVTIMEO",       // 🟢 (linux) receive timeout socket option constant; pure constant.
+		"golang.org/x/sys/unix.Sendto",            // 🟠 (linux) sends fixed read-only RTM_GETLINK/RTM_GETROUTE queries to kernel pid 0.
+		"golang.org/x/sys/unix.SetsockoptTimeval", // 🟠 (linux) bounds netlink Recvfrom wait via SO_RCVTIMEO; no external I/O.
+		"golang.org/x/sys/unix.SockaddrNetlink",   // 🟢 (linux) netlink socket address struct; pure data type.
+		"golang.org/x/sys/unix.Socket",            // 🟠 (linux) opens a local AF_NETLINK/NETLINK_ROUTE socket to query kernel links and routes; no network traffic.
+		"golang.org/x/sys/unix.Timeval",           // 🟢 (linux) timeout struct passed to SetsockoptTimeval; pure data type.
 	},
 	"flagparser": {
 		"errors.New",                             // 🟢 creates a sentinel error (noArgBool.Set rejects explicit values); pure function, no I/O.
@@ -653,4 +680,27 @@ var internalAllowedSymbols = []string{
 	"golang.org/x/sys/windows.ReadFile",                     // 🟠 ntfsmft (windows): reads raw MFT bytes at an explicit offset; read-only, no write capability.
 	"golang.org/x/sys/windows.UTF16PtrFromString",           // 🟢 ntfsmft (windows): converts a Go path to a NUL-terminated UTF-16 pointer; pure function, no I/O.
 	"golang.org/x/sys/windows.Win32finddata",                // 🟢 ntfsmft (windows): struct receiving FindFirstFile / FindNextFile entries; pure data type.
+
+	"context.DeadlineExceeded",                // 🟢 procnetroute: sentinel error returned when ctx deadline has elapsed before a netlink read; pure constant.
+	"encoding/binary.NativeEndian",            // 🟢 procnetroute: encodes/decodes Linux rtnetlink headers and attributes in host byte order; pure value, no I/O.
+	"golang.org/x/sys/unix.AF_NETLINK",        // 🟢 procnetroute (linux): netlink address family constant; pure constant.
+	"golang.org/x/sys/unix.Bind",              // 🟠 procnetroute (linux): binds an AF_NETLINK socket for local kernel replies; read-only netlink setup.
+	"golang.org/x/sys/unix.Close",             // 🟠 procnetroute (linux): closes the AF_NETLINK socket descriptor after querying; no data read or exec.
+	"golang.org/x/sys/unix.EACCES",            // 🟢 procnetroute (linux): errno constant for RTN_PROHIBIT route lookup replies; pure constant.
+	"golang.org/x/sys/unix.EHOSTUNREACH",      // 🟢 procnetroute (linux): errno constant for unreachable host route lookup replies; pure constant.
+	"golang.org/x/sys/unix.EINTR",             // 🟢 procnetroute (linux): interrupted-syscall sentinel used to retry Recvfrom; pure constant.
+	"golang.org/x/sys/unix.EINVAL",            // 🟢 procnetroute (linux): errno constant for RTN_BLACKHOLE route lookup replies; pure constant.
+	"golang.org/x/sys/unix.ENETUNREACH",       // 🟢 procnetroute (linux): errno constant for unreachable network route lookup replies; pure constant.
+	"golang.org/x/sys/unix.NETLINK_ROUTE",     // 🟢 procnetroute (linux): rtnetlink protocol constant for interface and route queries; pure constant.
+	"golang.org/x/sys/unix.NsecToTimeval",     // 🟢 procnetroute (linux): converts a bounded nanosecond duration into a platform-sized unix.Timeval; pure arithmetic, no I/O.
+	"golang.org/x/sys/unix.Recvfrom",          // 🟠 procnetroute (linux): reads kernel-originated (pid 0) rtnetlink replies into a fixed buffer; read-only.
+	"golang.org/x/sys/unix.SOCK_CLOEXEC",      // 🟢 procnetroute (linux): close-on-exec socket flag constant; pure constant.
+	"golang.org/x/sys/unix.SOCK_RAW",          // 🟢 procnetroute (linux): raw netlink socket type constant; pure constant.
+	"golang.org/x/sys/unix.SOL_SOCKET",        // 🟢 procnetroute (linux): socket option level constant for SO_RCVTIMEO; pure constant.
+	"golang.org/x/sys/unix.SO_RCVTIMEO",       // 🟢 procnetroute (linux): receive timeout socket option constant; pure constant.
+	"golang.org/x/sys/unix.Sendto",            // 🟠 procnetroute (linux): sends fixed read-only RTM_GETLINK/RTM_GETROUTE queries to kernel pid 0.
+	"golang.org/x/sys/unix.SetsockoptTimeval", // 🟠 procnetroute (linux): bounds netlink Recvfrom wait via SO_RCVTIMEO; no external I/O.
+	"golang.org/x/sys/unix.SockaddrNetlink",   // 🟢 procnetroute (linux): netlink socket address struct; pure data type.
+	"golang.org/x/sys/unix.Socket",            // 🟠 procnetroute (linux): opens a local AF_NETLINK/NETLINK_ROUTE socket to query kernel links and routes; no network traffic.
+	"golang.org/x/sys/unix.Timeval",           // 🟢 procnetroute (linux): timeout struct passed to SetsockoptTimeval; pure data type.
 }
