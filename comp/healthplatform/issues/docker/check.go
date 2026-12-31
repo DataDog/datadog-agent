@@ -9,14 +9,17 @@ package docker
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
+	"github.com/DataDog/datadog-agent/pkg/config/env"
 	"github.com/DataDog/datadog-agent/pkg/util/system/socket"
 )
 
@@ -30,6 +33,46 @@ const (
 
 	socketTimeout = 500 * time.Millisecond
 )
+
+// otherContainerRuntimeFeatures lists non-Docker runtimes that can still feed container data.
+var otherContainerRuntimeFeatures = []env.Feature{env.Containerd, env.Crio, env.Podman}
+
+func (c *checker) impactContext() map[string]string {
+	ctx := map[string]string{}
+	if c.detectedFeatures == nil {
+		return ctx
+	}
+	features, ok := c.detectedFeatures()
+	if !ok {
+		return ctx
+	}
+
+	_, dockerDetected := features[env.Docker]
+	ctx[contextKeyDockerFeatureDetected] = strconv.FormatBool(dockerDetected)
+
+	var runtimes []string
+	for _, f := range otherContainerRuntimeFeatures {
+		if _, present := features[f]; present {
+			runtimes = append(runtimes, string(f))
+		}
+	}
+	sort.Strings(runtimes)
+	ctx[contextKeyOtherContainerRuntimes] = strings.Join(runtimes, ",")
+	if !dockerDetected {
+		ctx[contextKeyImpactSince] = c.startedAt.UTC().Format(time.RFC3339)
+	}
+	return ctx
+}
+
+// applyImpactContext copies the impact keys into every report's Context.
+func applyImpactContext(reports []runnerdef.IssueReport, impact map[string]string) {
+	for i := range reports {
+		if reports[i].Context == nil {
+			reports[i].Context = map[string]string{}
+		}
+		maps.Copy(reports[i].Context, impact)
+	}
+}
 
 // Check reports an issue for every Docker socket/named pipe that is unreachable, split by permission-denied vs. other dial failures, skipping or narrowing to the DOCKER_HOST-selected socket when it's set.
 func (c *checker) Check() ([]runnerdef.IssueReport, error) {
@@ -75,6 +118,9 @@ func (c *checker) Check() ([]runnerdef.IssueReport, error) {
 		})
 	}
 
+	if len(reports) > 0 {
+		applyImpactContext(reports, c.impactContext())
+	}
 	return reports, nil
 }
 

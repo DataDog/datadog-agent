@@ -20,6 +20,7 @@ go_library(
         "//comp/def",
         "//comp/healthplatform/issues",
         "//comp/healthplatform/runner/def",
+        "//pkg/config/env",
         "//pkg/util/fxutil",
         "@com_github_datadog_agent_payload_v5//healthplatform",
         "@org_golang_google_protobuf//types/known/structpb",
@@ -49,5 +50,15 @@ dd_agent_go_test(
         "@com_github_datadog_agent_payload_v5//healthplatform",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
-    ],
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "//comp/healthplatform/runner/def",
+            "//pkg/config/env",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//comp/healthplatform/runner/def",
+            "//pkg/config/env",
+        ],
+        "//conditions:default": [],
+    }),
 )

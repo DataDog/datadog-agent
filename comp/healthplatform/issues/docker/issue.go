@@ -8,6 +8,7 @@ package docker
 import (
 	_ "embed"
 	"fmt"
+	"strconv"
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -18,6 +19,28 @@ var linuxScript string
 
 //go:embed Fix-DockerSocketPermissions.ps1
 var windowsScript string
+
+// Context keys set by Check() to describe the data impact of the issue.
+const (
+	contextKeyImpactSince            = "impactSince"
+	contextKeyDockerFeatureDetected  = "dockerFeatureDetected"
+	contextKeyOtherContainerRuntimes = "otherContainerRuntimes"
+)
+
+// addImpactExtra copies the impact context keys into extra, skipping absent or malformed values.
+func addImpactExtra(extra map[string]any, context map[string]string) {
+	if v, ok := context[contextKeyImpactSince]; ok && v != "" {
+		extra["impact_since"] = v
+	}
+	if v, ok := context[contextKeyDockerFeatureDetected]; ok {
+		if b, err := strconv.ParseBool(v); err == nil {
+			extra["docker_feature_detected"] = b
+		}
+	}
+	if v, ok := context[contextKeyOtherContainerRuntimes]; ok {
+		extra["other_container_runtimes"] = v
+	}
+}
 
 // DockerPermissionIssue provides complete issue template (metadata + OS-specific remediation)
 type DockerPermissionIssue struct{}
@@ -43,12 +66,14 @@ func (t *DockerPermissionIssue) BuildIssue(context map[string]string) (*healthpl
 		}
 	}
 
-	issueExtra, err := structpb.NewStruct(map[string]any{
+	extra := map[string]any{
 		"integration":  "docker",
 		"socket_paths": socketPaths,
 		"os":           osName,
 		"impact":       "The agent cannot query the Docker daemon, so container metadata, logs, and checks that rely on the Docker API will be missing or incomplete.",
-	})
+	}
+	addImpactExtra(extra, context)
+	issueExtra, err := structpb.NewStruct(extra)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create issue extra: %v", err)
 	}
@@ -144,12 +169,14 @@ func (t *DockerSocketUnavailableIssue) BuildIssue(context map[string]string) (*h
 		}
 	}
 
-	issueExtra, err := structpb.NewStruct(map[string]any{
+	extra := map[string]any{
 		"integration":  "docker",
 		"socket_paths": socketPaths,
 		"os":           osName,
 		"impact":       "The agent cannot query the Docker daemon, so container metadata, logs, and checks that rely on the Docker API will be missing or incomplete.",
-	})
+	}
+	addImpactExtra(extra, context)
+	issueExtra, err := structpb.NewStruct(extra)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create issue extra: %v", err)
 	}
