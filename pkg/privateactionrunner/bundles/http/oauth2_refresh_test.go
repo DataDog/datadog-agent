@@ -145,7 +145,7 @@ func TestRequestRefreshesOAuth2AccessToken(t *testing.T) {
 			wantIdPCall: true, wantAPIAuth: testSealedBearer, wantSealed: true},
 		{name: "invalid_client without a sealed token", idpStatus: 401, idpBody: `{"error":"invalid_client"}`,
 			wantIdPCall: true, wantSealed: true, wantErrCode: aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR,
-			wantDisplayErr: oauth2RefreshRejectedMessage},
+			wantDisplayErr: oauth2ClientSecretRejectedMessage},
 		{name: "IdP 5xx falls back to the sealed token", idpStatus: 503, idpBody: `{"refresh_token":"` + testNewRefresh + `"}`, apiStatus: 200, sealedHeader: true,
 			wantIdPCall: true, wantAPIAuth: testSealedBearer, wantSealed: true},
 		{name: "IdP 5xx without a sealed token", idpStatus: 503, idpBody: `oops`,
@@ -256,6 +256,172 @@ func TestRequestRefreshesOAuth2AccessToken(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, 200, output.(*RequestOutputs).Status)
 			}
+		})
+	}
+}
+
+func TestRequestGetsOAuth2ClientCredentialsToken(t *testing.T) {
+	success := `{"access_token":"` + testNewAccessToken + `","expires_in":300}`
+	for _, test := range []struct {
+		name           string
+		idpStatus      int
+		idpBody        string
+		notAfterIn     time.Duration // zero means a minute from now
+		wantIdPCall    bool
+		wantAPIAuth    string // empty means the API must not be called
+		wantDisplayErr string
+	}{
+		{name: "token then call", idpStatus: 200, idpBody: success, wantIdPCall: true, wantAPIAuth: "Bearer " + testNewAccessToken},
+		{name: "invalid_client", idpStatus: 401, idpBody: `{"error":"invalid_client"}`, wantIdPCall: true,
+			wantDisplayErr: oauth2ClientSecretRejectedMessage},
+		{name: "IdP 5xx", idpStatus: 503, idpBody: `oops`, wantIdPCall: true, wantDisplayErr: oauth2ClientCredentialsFailedMessage},
+		{name: "other IdP error", idpStatus: 400, idpBody: `{"error":"invalid_scope"}`, wantIdPCall: true,
+			wantDisplayErr: oauth2ClientCredentialsFailedMessage},
+		{name: "after not_after", notAfterIn: -time.Second, wantDisplayErr: oauth2ClientCredentialsExpiredMessage},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			idp := newRecordingServer(t, respondWith(test.idpStatus, test.idpBody))
+			api := newRecordingServer(t, respondWith(200, `{"ok":true}`))
+			notAfter := time.Now().Add(time.Minute)
+			if test.notAfterIn != 0 {
+				notAfter = time.Now().Add(test.notAfterIn)
+			}
+			credential := &privateconnection.PrivateCredentials{
+				Type:        privateconnection.TokenAuthType,
+				HttpDetails: privateconnection.HttpDetails{BaseURL: api.URL},
+				OAuth2Refresh: &privateconnection.OAuth2Refresh{
+					GrantType: privateconnection.OAuth2GrantClientCredentials, ClientAuth: privateconnection.OAuth2ClientSecretPost, TokenURL: idp.URL + "/token", ClientID: "client-1",
+					Scope: "read", ClientSecret: testClientSecret, NotAfter: notAfter,
+					AccessTokenField: "access_token",
+				},
+			}
+			task := newRefreshTask(api.URL, true)
+
+			output, err := newRefreshHandler(t, api.URL).Run(context.Background(), task, credential)
+
+			if test.wantIdPCall {
+				require.Equal(t, 1, idp.calls())
+				assert.Empty(t, idp.requests[0].Header.Get("Authorization"))
+				assert.Equal(t, url.Values{
+					"grant_type": {"client_credentials"}, "client_id": {"client-1"}, "client_secret": {testClientSecret}, "scope": {"read"},
+				}, idp.forms[0])
+			} else {
+				assert.Zero(t, idp.calls())
+			}
+			assert.Empty(t, task.SystemsOutput().GetSealedOAuth2Tokens(), "Datadog keeps no client credentials token")
+			if test.wantDisplayErr != "" {
+				require.Error(t, err)
+				parErr := util.DefaultPARError(err)
+				assert.Equal(t, aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, parErr.ErrorCode)
+				assert.Equal(t, test.wantDisplayErr, parErr.ExternalMessage)
+				assert.NotContains(t, parErr.ExternalMessage, "Sign in")
+				assert.NotContains(t, err.Error(), testClientSecret)
+				assert.Zero(t, api.calls(), "the user's request must not be sent")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, 200, output.(*RequestOutputs).Status)
+			require.Equal(t, 1, api.calls())
+			assert.Equal(t, []string{test.wantAPIAuth}, api.requests[0].Header.Values("Authorization"))
+		})
+	}
+}
+
+// strictTokenServer answers invalid_client unless the request authenticates the client exactly as want says.
+func strictTokenServer(t *testing.T, wantAuthorization string, wantForm url.Values) *recordingServer {
+	t.Helper()
+	return newRecordingServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != wantAuthorization || !assert.ObjectsAreEqual(wantForm, r.PostForm) {
+			respondWith(http.StatusUnauthorized, `{"error":"invalid_client"}`)(w, r)
+			return
+		}
+		respondWith(http.StatusOK, `{"access_token":"`+testNewAccessToken+`"}`)(w, r)
+	})
+}
+
+func TestRequestAuthenticatesOAuth2Client(t *testing.T) {
+	const (
+		clientID     = "client id"
+		clientSecret = "s&cr=t+"
+		// base64(urlencode(clientID) + ":" + urlencode(clientSecret)), RFC 6749 section 2.3.1.
+		basicAuthorization = "Basic Y2xpZW50K2lkOnMlMjZjciUzRHQlMkI="
+	)
+	for _, test := range []struct {
+		name              string
+		grantType         string
+		clientAuth        string
+		clientSecret      string
+		sentAuthorization string
+		sentForm          url.Values
+		wantKeepsTokens   bool
+		// wantRejectedMessage is set when the token server must answer invalid_client.
+		wantRejectedMessage string
+	}{
+		{name: "refresh with Basic", grantType: privateconnection.OAuth2GrantRefreshToken, clientAuth: privateconnection.OAuth2ClientSecretBasic,
+			clientSecret: clientSecret, sentAuthorization: basicAuthorization,
+			sentForm:        url.Values{"grant_type": {"refresh_token"}, "refresh_token": {testRefreshToken}},
+			wantKeepsTokens: true},
+		{name: "refresh with the body", grantType: privateconnection.OAuth2GrantRefreshToken, clientAuth: privateconnection.OAuth2ClientSecretPost,
+			clientSecret:    clientSecret,
+			sentForm:        url.Values{"grant_type": {"refresh_token"}, "refresh_token": {testRefreshToken}, "client_id": {clientID}, "client_secret": {clientSecret}},
+			wantKeepsTokens: true},
+		{name: "refresh of a public client", grantType: privateconnection.OAuth2GrantRefreshToken, clientAuth: privateconnection.OAuth2ClientSecretPost,
+			sentForm:        url.Values{"grant_type": {"refresh_token"}, "refresh_token": {testRefreshToken}, "client_id": {clientID}},
+			wantKeepsTokens: true},
+		{name: "client credentials with Basic", grantType: privateconnection.OAuth2GrantClientCredentials, clientAuth: privateconnection.OAuth2ClientSecretBasic,
+			clientSecret: clientSecret, sentAuthorization: basicAuthorization,
+			sentForm: url.Values{"grant_type": {"client_credentials"}}},
+		{name: "client credentials with the body", grantType: privateconnection.OAuth2GrantClientCredentials, clientAuth: privateconnection.OAuth2ClientSecretPost,
+			clientSecret: clientSecret,
+			sentForm:     url.Values{"grant_type": {"client_credentials"}, "client_id": {clientID}, "client_secret": {clientSecret}}},
+		{name: "client credentials with the wrong method", grantType: privateconnection.OAuth2GrantClientCredentials, clientAuth: privateconnection.OAuth2ClientSecretPost,
+			clientSecret: clientSecret, sentAuthorization: basicAuthorization,
+			sentForm: url.Values{"grant_type": {"client_credentials"}}, wantRejectedMessage: oauth2ClientSecretRejectedMessage},
+		{name: "refresh with the wrong method", grantType: privateconnection.OAuth2GrantRefreshToken, clientAuth: privateconnection.OAuth2ClientSecretBasic,
+			clientSecret:        clientSecret,
+			sentForm:            url.Values{"grant_type": {"refresh_token"}, "refresh_token": {testRefreshToken}, "client_id": {clientID}, "client_secret": {clientSecret}},
+			wantRejectedMessage: oauth2ClientSecretRejectedMessage, wantKeepsTokens: true},
+		{name: "refresh of a public client the token server rejects", grantType: privateconnection.OAuth2GrantRefreshToken, clientAuth: privateconnection.OAuth2ClientSecretPost,
+			sentForm:            url.Values{"grant_type": {"refresh_token"}, "refresh_token": {testRefreshToken}, "client_id": {clientID}, "client_secret": {clientSecret}},
+			wantRejectedMessage: oauth2PublicClientRejectedMessage, wantKeepsTokens: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			idp := strictTokenServer(t, test.sentAuthorization, test.sentForm)
+			api := newRecordingServer(t, respondWith(200, `{"ok":true}`))
+			refresh := &privateconnection.OAuth2Refresh{
+				GrantType: test.grantType, ClientAuth: test.clientAuth, TokenURL: idp.URL + "/token",
+				ClientID: clientID, ClientSecret: test.clientSecret, NotAfter: time.Now().Add(time.Minute),
+				AccessTokenField: "access_token",
+			}
+			if test.grantType == privateconnection.OAuth2GrantRefreshToken {
+				refresh.RefreshToken = testRefreshToken
+			}
+			if test.wantKeepsTokens {
+				_, refresh.ResultKey = newResultKey(t)
+			}
+			credential := &privateconnection.PrivateCredentials{
+				Type:          privateconnection.TokenAuthType,
+				HttpDetails:   privateconnection.HttpDetails{BaseURL: api.URL},
+				OAuth2Refresh: refresh,
+			}
+			task := newRefreshTask(api.URL, true)
+
+			_, err := newRefreshHandler(t, api.URL).Run(context.Background(), task, credential)
+
+			require.Equal(t, 1, idp.calls())
+			assert.Equal(t, test.wantKeepsTokens, len(task.SystemsOutput().GetSealedOAuth2Tokens()) > 0)
+			if test.wantRejectedMessage != "" {
+				require.Error(t, err)
+				parErr := util.DefaultPARError(err)
+				assert.Equal(t, aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, parErr.ErrorCode)
+				assert.Equal(t, test.wantRejectedMessage, parErr.ExternalMessage)
+				assert.NotContains(t, err.Error(), clientSecret)
+				assert.Zero(t, api.calls(), "the user's request must not be sent")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, 1, api.calls())
+			assert.Equal(t, []string{"Bearer " + testNewAccessToken}, api.requests[0].Header.Values("Authorization"))
 		})
 	}
 }

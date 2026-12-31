@@ -7,6 +7,7 @@ package com_datadoghq_http
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -34,6 +35,12 @@ const (
 
 	oauth2RefreshRejectedMessage = "The identity provider rejected the refresh token. Sign in to the connection again."
 	oauth2RefreshFailedMessage   = "The OAuth2 access token of this connection could not be refreshed. Check that the runner can reach the connection's token URL, then sign in to the connection again."
+
+	oauth2ClientCredentialsExpiredMessage = "The task waited too long to request the connection's OAuth2 access token. Run the task again."
+	oauth2ClientCredentialsFailedMessage  = "The OAuth2 access token of this connection could not be requested. Check that the runner can reach the connection's token URL."
+
+	oauth2ClientSecretRejectedMessage = "The connection's token endpoint rejected its client ID and secret (invalid_client). Check the client secret and how the connection sends its client credentials: Basic auth header or request body."
+	oauth2PublicClientRejectedMessage = "The connection's token endpoint rejected its client ID (invalid_client). The connection has no client secret, so check the client ID and that the identity provider allows it as a public client."
 )
 
 // oauth2TokenResponseHPKEInfo keeps sealed OAuth2 token responses from opening as
@@ -55,45 +62,39 @@ type oauth2TokenResponse struct {
 // Refresh errors are fixed strings: the token endpoint body and the request carry secrets.
 var (
 	errOAuth2RefreshFailed   = errors.New("OAuth2 token refresh failed")
-	errOAuth2RefreshRejected = errors.New("the identity provider rejected the refresh token")
+	errOAuth2RefreshRejected = errors.New("the identity provider rejected the OAuth2 grant")
+	// errOAuth2ClientRejected means the token endpoint refused the client's authentication.
+	errOAuth2ClientRejected = errors.New("the identity provider rejected the OAuth2 client")
 	// errOAuth2RefreshUnavailable means the token endpoint could not answer.
 	errOAuth2RefreshUnavailable = errors.New("OAuth2 token endpoint is unavailable")
-	// errOAuth2RefreshSkipped means the task may not refresh: its refresh window passed,
-	// or the runner could not return the new tokens.
+	// errOAuth2RefreshSkipped means the runner could not return the new tokens.
 	errOAuth2RefreshSkipped = errors.New("OAuth2 token refresh was skipped")
+	// errOAuth2RefreshExpired means the task's refresh window, not_after, passed.
+	errOAuth2RefreshExpired = errors.New("OAuth2 token refresh window passed")
 )
 
-// refreshOAuth2AccessToken runs the refresh_token grant and returns the new
-// access token. The token endpoint response is sealed for Datadog as soon as it
-// is read, whatever its status, so a rotated refresh token reaches Datadog.
+// refreshOAuth2AccessToken runs the connection's OAuth2 grant and returns the new
+// access token. When Datadog keeps the tokens, the token endpoint response is
+// sealed for Datadog as soon as it is read, whatever its status, so a rotated
+// refresh token reaches Datadog.
 func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task, refresh *privateconnection.OAuth2Refresh) (string, error) {
+	keepsTokens := refresh.ResultKey != (encryptioncontext.ResponseKey{})
 	systemsOutput := task.SystemsOutput()
-	if systemsOutput == nil {
+	if keepsTokens && systemsOutput == nil {
 		return "", errOAuth2RefreshSkipped
 	}
 	// A refresh still running after not_after could spend a refresh token another task now holds.
 	if !time.Now().Add(oauth2RefreshTimeout).Before(refresh.NotAfter) {
-		return "", errOAuth2RefreshSkipped
-	}
-	resultKey, err := encryptioncontext.ParseResponseKey(refresh.ResultKey)
-	if err != nil {
-		return "", errOAuth2RefreshFailed
+		return "", errOAuth2RefreshExpired
 	}
 	tokenURL, err := url.Parse(refresh.TokenURL)
 	if err != nil || tokenURL.Host == "" || tokenURL.User != nil || (tokenURL.Scheme != "https" && tokenURL.Scheme != "http") {
 		return "", errOAuth2RefreshFailed
 	}
 
-	form := url.Values{
-		"grant_type":    {"refresh_token"},
-		"refresh_token": {refresh.RefreshToken},
-		"client_id":     {refresh.ClientID},
-	}
+	form := oauth2GrantForm(refresh)
 	if refresh.Scope != "" {
 		form.Set("scope", refresh.Scope)
-	}
-	if refresh.ClientSecret != "" {
-		form.Set("client_secret", refresh.ClientSecret)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, oauth2RefreshTimeout)
@@ -106,6 +107,9 @@ func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "Datadog")
 	req.Header.Set(DdSecurityHeader, task.Data.Attributes.SecDatadogHeaderValue)
+	if refresh.ClientAuth == privateconnection.OAuth2ClientSecretBasic {
+		req.Header.Set("Authorization", basicClientAuthorization(refresh))
+	}
 
 	client, err := h.httpClientProvider.NewClient(&httpclient.RunnerHttpClientConfig{
 		AllowIMDSEndpoints: h.allowIMDSEndpoints,
@@ -128,24 +132,13 @@ func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task
 	if len(body) > maxOAuth2TokenResponseBytes {
 		return "", unsealableResponseError(resp.StatusCode)
 	}
-
-	plaintext, err := json.Marshal(oauth2TokenResponse{
-		Version: oauth2TokenResponseVersion,
-		TaskID:  task.Data.ID,
-		Status:  resp.StatusCode,
-		Body:    string(body),
-	})
-	if err != nil {
-		return "", errOAuth2RefreshFailed
+	if keepsTokens {
+		sealed, err := sealOAuth2TokenResponse(task.Data.ID, refresh.ResultKey, resp.StatusCode, body)
+		if err != nil {
+			return "", err
+		}
+		systemsOutput.SealedOAuth2Tokens = sealed
 	}
-	sealed, err := encryptioncontext.Seal(resultKey, oauth2TokenResponseHPKEInfo, plaintext)
-	if err != nil {
-		return "", errOAuth2RefreshFailed
-	}
-	if len(sealed) > maxSealedOAuth2TokensBytes {
-		return "", unsealableResponseError(resp.StatusCode)
-	}
-	systemsOutput.SealedOAuth2Tokens = sealed
 
 	switch {
 	// Datadog stores only a 200 response, so any other status must not be used either.
@@ -153,11 +146,58 @@ func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task
 		return parseOAuth2AccessToken(body, refresh.AccessTokenField)
 	case resp.StatusCode >= 500:
 		return "", errOAuth2RefreshUnavailable
-	case resp.StatusCode >= 400 && isOAuth2CredentialRejection(body):
-		return "", errOAuth2RefreshRejected
+	case resp.StatusCode >= 400:
+		return "", oauth2ErrorResponse(body)
 	default:
 		return "", errOAuth2RefreshFailed
 	}
+}
+
+func sealOAuth2TokenResponse(taskID string, key encryptioncontext.ResponseKey, status int, body []byte) ([]byte, error) {
+	resultKey, err := encryptioncontext.ParseResponseKey(key)
+	if err != nil {
+		return nil, errOAuth2RefreshFailed
+	}
+	plaintext, err := json.Marshal(oauth2TokenResponse{
+		Version: oauth2TokenResponseVersion,
+		TaskID:  taskID,
+		Status:  status,
+		Body:    string(body),
+	})
+	if err != nil {
+		return nil, errOAuth2RefreshFailed
+	}
+	sealed, err := encryptioncontext.Seal(resultKey, oauth2TokenResponseHPKEInfo, plaintext)
+	if err != nil {
+		return nil, errOAuth2RefreshFailed
+	}
+	if len(sealed) > maxSealedOAuth2TokensBytes {
+		return nil, unsealableResponseError(status)
+	}
+	return sealed, nil
+}
+
+// oauth2GrantForm returns the grant's form with the client credentials the body carries.
+func oauth2GrantForm(refresh *privateconnection.OAuth2Refresh) url.Values {
+	form := url.Values{"grant_type": {privateconnection.OAuth2GrantClientCredentials}}
+	if refresh.GrantType != privateconnection.OAuth2GrantClientCredentials {
+		form = url.Values{"grant_type": {privateconnection.OAuth2GrantRefreshToken}, "refresh_token": {refresh.RefreshToken}}
+	}
+	if refresh.ClientAuth == privateconnection.OAuth2ClientSecretBasic {
+		return form
+	}
+	// A public client, with no secret, sends only its ID.
+	form.Set("client_id", refresh.ClientID)
+	if refresh.ClientSecret != "" {
+		form.Set("client_secret", refresh.ClientSecret)
+	}
+	return form
+}
+
+// basicClientAuthorization encodes the client ID and secret as RFC 6749 section 2.3.1 requires.
+func basicClientAuthorization(refresh *privateconnection.OAuth2Refresh) string {
+	credentials := url.QueryEscape(refresh.ClientID) + ":" + url.QueryEscape(refresh.ClientSecret)
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(credentials))
 }
 
 // unsealableResponseError reports a 5xx too large to seal as unavailable, not failed: Datadog never stores a 5xx.
@@ -185,15 +225,22 @@ func parseOAuth2AccessToken(body []byte, field string) (string, error) {
 	return token, nil
 }
 
-// isOAuth2CredentialRejection reports an RFC 6749 section 5.2 error that a retry can't fix.
-func isOAuth2CredentialRejection(body []byte) bool {
+// oauth2ErrorResponse maps an RFC 6749 section 5.2 error that a retry can't fix.
+func oauth2ErrorResponse(body []byte) error {
 	var response struct {
 		Error string `json:"error"`
 	}
 	if err := json.Unmarshal(body, &response); err != nil {
-		return false
+		return errOAuth2RefreshFailed
 	}
-	return response.Error == "invalid_grant" || response.Error == "invalid_client"
+	switch response.Error {
+	case "invalid_grant":
+		return errOAuth2RefreshRejected
+	case "invalid_client":
+		return errOAuth2ClientRejected
+	default:
+		return errOAuth2RefreshFailed
+	}
 }
 
 // applyOAuth2Refresh returns the credential to build the request with and the
@@ -211,14 +258,35 @@ func (h *Handler) applyOAuth2Refresh(ctx context.Context, task *types.Task, cred
 	fallBack := hasAuthorizationHeader(credential)
 	// Refresh errors are fixed strings, so they are safe to log.
 	log.FromContext(ctx).Warn("OAuth2 token refresh did not complete", log.ErrorField(err), log.Bool("uses_current_token", fallBack))
-	switch {
-	case fallBack:
+	if fallBack {
 		return credential, "", nil
-	case errors.Is(err, errOAuth2RefreshRejected):
-		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2RefreshRejectedMessage)
-	default:
-		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, errOAuth2RefreshFailed, oauth2RefreshFailedMessage)
 	}
+	refresh := credential.OAuth2Refresh
+	switch {
+	case errors.Is(err, errOAuth2ClientRejected) && refresh.ClientSecret == "":
+		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2PublicClientRejectedMessage)
+	case errors.Is(err, errOAuth2ClientRejected):
+		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2ClientSecretRejectedMessage)
+	case refresh.GrantType == privateconnection.OAuth2GrantClientCredentials:
+		return nil, "", clientCredentialsError(err)
+	default:
+		return nil, "", refreshTokenError(err)
+	}
+}
+
+func refreshTokenError(err error) error {
+	if errors.Is(err, errOAuth2RefreshRejected) {
+		return util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2RefreshRejectedMessage)
+	}
+	return util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, errOAuth2RefreshFailed, oauth2RefreshFailedMessage)
+}
+
+// clientCredentialsError never asks to sign in: the runner requests a new token for each task.
+func clientCredentialsError(err error) error {
+	if errors.Is(err, errOAuth2RefreshExpired) {
+		return util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2ClientCredentialsExpiredMessage)
+	}
+	return util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, errOAuth2RefreshFailed, oauth2ClientCredentialsFailedMessage)
 }
 
 func hasAuthorizationHeader(credential *privateconnection.PrivateCredentials) bool {

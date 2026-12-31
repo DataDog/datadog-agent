@@ -28,17 +28,34 @@ type PrivateCredentials struct {
 	OAuth2Refresh *OAuth2Refresh
 }
 
-// OAuth2Refresh is what a task needs to run an OAuth2 refresh_token grant and
-// return the token endpoint response sealed to Datadog.
+// The OAuth2 grants a task can run to get an access token.
+const (
+	OAuth2GrantRefreshToken      = "refresh_token"
+	OAuth2GrantClientCredentials = "client_credentials"
+)
+
+// How a task authenticates the client to the token endpoint.
+const (
+	OAuth2ClientSecretBasic = "client_secret_basic"
+	OAuth2ClientSecretPost  = "client_secret_post"
+)
+
+// OAuth2Refresh is what a task needs to run an OAuth2 grant and return the
+// token endpoint response sealed to Datadog.
 type OAuth2Refresh struct {
-	TokenURL         string
-	ClientID         string
-	Scope            string
-	ClientSecret     string
+	GrantType  string
+	ClientAuth string
+	TokenURL   string
+	ClientID   string
+	Scope      string
+	// ClientSecret is empty for a public client, which sends only its ID.
+	ClientSecret string
+	// RefreshToken is set for the refresh_token grant only.
 	RefreshToken     string
 	NotAfter         time.Time
 	AccessTokenField string
-	ResultKey        encryptioncontext.ResponseKey
+	// ResultKey is empty when Datadog keeps no token: a client credentials token is fetched for each task.
+	ResultKey encryptioncontext.ResponseKey
 }
 
 type PrivateCredentialsToken struct {
