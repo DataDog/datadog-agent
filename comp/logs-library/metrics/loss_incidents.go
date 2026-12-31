@@ -18,12 +18,13 @@ import (
 // "other". Issue templates read it to say the source count is a lower bound.
 const OverflowLabel = "(other)"
 
-// Bounds for the loss tracker that feeds Agent Health issues. It records even when
-// Agent Health is disabled and nothing ever reads it, so it must stay bounded on
-// its own.
+// Bounds for the loss trackers that feed Agent Health issues (dropped logs and
+// rotation loss). They record even when Agent Health is disabled and nothing ever
+// reads them, so each must stay bounded on its own.
 const (
 	// lossQuietPeriod is how long a key must go without a new loss for its incident
-	// to end. An issue resolves once every key behind it has gone quiet.
+	// to end, unless its tracker sets its own. An issue resolves once every key
+	// behind it has gone quiet.
 	lossQuietPeriod = 30 * time.Minute
 
 	// lossMaxIncident caps the totals of an incident that never goes quiet: the
@@ -41,8 +42,8 @@ const (
 	lossMaxNameLen = 64
 )
 
-// lossKey identifies what lost data: which source and service, why, and at which
-// configured endpoint.
+// lossKey identifies what lost data: which source and service, and for dropped logs
+// also why and at which configured endpoint. Rotation loss leaves those empty.
 type lossKey struct {
 	source   string
 	service  string
@@ -57,7 +58,8 @@ type lossEndpoint struct {
 	opw   bool
 }
 
-// lossCounts is what one key lost: count is log lines and bytes is the data lost.
+// lossCounts is what one key lost: count is log lines for dropped logs and rotations
+// for rotation loss; bytes is the data lost.
 type lossCounts struct {
 	count int64
 	bytes int64
@@ -69,17 +71,20 @@ func (c lossCounts) empty() bool {
 
 // lossEntry is one key's current incident: when it started, what it lost since
 // countsSinceNano (at most lossMaxIncident ago), and the host its endpoint last
-// had, for display.
+// had, for display. losses counts the adds since countsSinceNano, with the adds
+// that land within the tracker's mergeWindow of mergeStartNano counted once.
 type lossEntry struct {
 	counts          lossCounts
+	losses          int64
 	startNano       int64
 	countsSinceNano int64
+	mergeStartNano  int64
 	lastLossNano    int64
 	host            string
 }
 
-func (e *lossEntry) quiet(nowNano int64) bool {
-	return nowNano-e.lastLossNano >= int64(lossQuietPeriod)
+func (e *lossEntry) quiet(nowNano int64, period time.Duration) bool {
+	return nowNano-e.lastLossNano >= int64(period)
 }
 
 // lossSummary is one key's ongoing incident.
@@ -87,6 +92,7 @@ type lossSummary struct {
 	key         lossKey
 	host        string
 	counts      lossCounts
+	losses      int64
 	startedAt   time.Time
 	countsSince time.Time
 	lastLossAt  time.Time
@@ -97,6 +103,12 @@ type lossSummary struct {
 type lossTracker struct {
 	mu  sync.Mutex
 	clk clock.Clock
+	// quiet is how long a key must go without a new loss for its incident to end.
+	quiet time.Duration
+	// mergeWindow groups the losses one key records close together: every add
+	// within mergeWindow of the first add in its group counts as one loss in
+	// lossEntry.losses. Zero counts every add. counts is never merged.
+	mergeWindow time.Duration
 	// overflow maps a key that does not fit under lossMaxKeys to the key it folds
 	// into. It must return a key from a small, fixed set.
 	overflow func(lossKey) lossKey
@@ -108,9 +120,23 @@ type lossTracker struct {
 func newLossTracker(clk clock.Clock, overflow func(lossKey) lossKey) *lossTracker {
 	return &lossTracker{
 		clk:      clk,
+		quiet:    lossQuietPeriod,
 		overflow: overflow,
 		entries:  make(map[lossKey]*lossEntry),
 	}
+}
+
+// add records one loss. Callers bound the names in key first.
+func (t *lossTracker) add(key lossKey, counts lossCounts) {
+	if counts.empty() {
+		return
+	}
+	nowNano := t.clk.Now().UnixNano()
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	evicted := false
+	t.addLocked(key, counts, "", nowNano, &evicted)
 }
 
 // addAll records several losses that happened at once (one dropped payload) under
@@ -155,13 +181,19 @@ func (t *lossTracker) addLocked(key lossKey, counts lossCounts, host string, now
 
 	switch {
 	case entry.lastLossNano == 0:
-	case entry.quiet(nowNano):
+	case entry.quiet(nowNano, t.quiet):
 		// A key that went quiet starts a new incident.
 		*entry = lossEntry{startNano: nowNano, countsSinceNano: nowNano}
 	case nowNano-entry.countsSinceNano >= int64(lossMaxIncident):
 		// The incident goes on; only its totals restart.
 		entry.counts = lossCounts{}
+		entry.losses = 0
+		entry.mergeStartNano = 0
 		entry.countsSinceNano = nowNano
+	}
+	if entry.mergeStartNano == 0 || nowNano-entry.mergeStartNano >= int64(t.mergeWindow) {
+		entry.losses++
+		entry.mergeStartNano = nowNano
 	}
 	entry.counts.count += counts.count
 	entry.counts.bytes += counts.bytes
@@ -184,7 +216,7 @@ func (t *lossTracker) endWhere(match func(lossKey) bool) {
 func (t *lossTracker) evictQuietLocked(nowNano int64) {
 	t.evictScans++
 	for key, entry := range t.entries {
-		if entry.quiet(nowNano) {
+		if entry.quiet(nowNano, t.quiet) {
 			delete(t.entries, key)
 		}
 	}
@@ -200,7 +232,7 @@ func (t *lossTracker) collectAndPrune() []lossSummary {
 
 	summaries := make([]lossSummary, 0, len(t.entries))
 	for key, entry := range t.entries {
-		if entry.quiet(nowNano) || entry.counts.empty() {
+		if entry.quiet(nowNano, t.quiet) || entry.counts.empty() {
 			delete(t.entries, key)
 			continue
 		}
@@ -208,6 +240,7 @@ func (t *lossTracker) collectAndPrune() []lossSummary {
 			key:         key,
 			host:        entry.host,
 			counts:      entry.counts,
+			losses:      entry.losses,
 			startedAt:   time.Unix(0, entry.startNano),
 			countsSince: time.Unix(0, entry.countsSinceNano),
 			lastLossAt:  time.Unix(0, entry.lastLossNano),
