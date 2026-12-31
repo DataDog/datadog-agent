@@ -2,6 +2,7 @@
 enhancements:
   - |
     The Agent now sends its inventory metadata payloads at least every 20 minutes by default, instead
-    of every 10 minutes, which reduces network traffic. Changes to the Agent configuration or to its
-    checks are still reported within about a minute. To restore the previous behavior, set
-    ``inventories_max_interval`` to ``600`` (in seconds).
+    of every 10 minutes, which reduces network traffic. Settings changed at runtime and changes to the
+    running checks are still reported within about a minute. Other changes, such as edits to
+    ``application_monitoring.yaml``, can now take up to 20 minutes to be reported. To restore the
+    previous behavior, set ``inventories_max_interval`` to ``600`` (in seconds).
