@@ -164,3 +164,77 @@ func TestFilterEntryShowAllVsListenOnly(t *testing.T) {
 	assert.True(t, filterEntry(opts, socketEntry{kind: sockTCP4, state: "ESTAB"}),
 		"showAll should override listenOnly")
 }
+
+// --- formatSummary & summaryFromEntries ---
+
+func TestFormatSummaryMatchesIproute2(t *testing.T) {
+	got := formatSummary(summaryStats{
+		totalSockets: 305,
+		tcpTotal:     373,
+		tcpEstab:     137,
+		tcpClosed:    223,
+		tcpOrphans:   0,
+		tcpTimeWait:  136,
+		tcp4InUse:    135,
+		tcp6InUse:    15,
+		udp4:         1,
+	})
+	want := "Total: 305\n" +
+		"TCP:   373 (estab 137, closed 223, orphaned 0, timewait 136)\n\n" +
+		"Transport Total     IP        IPv6\n" +
+		"RAW\t  0         0         0        \n" +
+		"UDP\t  1         1         0        \n" +
+		"TCP\t  150       135       15       \n" +
+		"INET\t  151       136       15       \n" +
+		"FRAG\t  0         0         0        \n\n"
+	assert.Equal(t, want, got)
+}
+
+func TestSummaryFromEntries(t *testing.T) {
+	entries := []socketEntry{
+		{kind: sockTCP4, state: "ESTAB"},
+		{kind: sockTCP4, state: "TIME-WAIT"},
+		{kind: sockTCP4, state: "TIME-WAIT"},
+		{kind: sockTCP6, state: "TIME-WAIT"},
+		{kind: sockTCP4, state: "CLOSE"},
+		{kind: sockTCP6, state: "LISTEN"},
+		{kind: sockTCP6, state: "CLOSED"},
+		{kind: sockUDP4, state: "UNCONN"},
+		{kind: sockUDP6, state: "UNCONN"},
+		{kind: sockUnix, state: "ESTAB"},
+	}
+	got := formatSummary(summaryFromEntries(entries))
+	want := "Total: 10\n" +
+		"TCP:   7 (estab 1, closed 2, orphaned 0, timewait 3)\n\n" +
+		"Transport Total     IP        IPv6\n" +
+		"RAW\t  -         -         -        \n" +
+		"UDP\t  2         1         1        \n" +
+		"TCP\t  2         1         1        \n" +
+		"INET\t  4         2         2        \n" +
+		"FRAG\t  -         -         -        \n\n"
+	assert.Equal(t, want, got)
+}
+
+func TestSummaryFromEntriesCountsCloseWaitAsEstab(t *testing.T) {
+	entries := []socketEntry{
+		{kind: sockTCP4, state: "ESTAB"},
+		{kind: sockTCP4, state: "CLOSE-WAIT"},
+		{kind: sockTCP6, state: "ESTAB"},
+		{kind: sockTCP6, state: "CLOSE-WAIT"},
+		{kind: sockTCP4, state: "FIN-WAIT-1"},
+		{kind: sockTCP6, state: "LISTEN"},
+		{kind: sockTCP4, state: "TIME-WAIT"},
+		{kind: sockTCP4, state: "CLOSE"},
+		{kind: sockTCP6, state: "CLOSED"},
+		{kind: sockUnix, state: "CLOSE-WAIT"},
+	}
+	got := summaryFromEntries(entries)
+	assert.Equal(t, int64(10), got.totalSockets)
+	assert.Equal(t, int64(9), got.tcpTotal)
+	assert.Equal(t, int64(4), got.tcpEstab)
+	assert.Equal(t, int64(2), got.tcpClosed)
+	assert.Equal(t, int64(3), got.tcp4InUse)
+	assert.Equal(t, int64(3), got.tcp6InUse)
+	assert.Equal(t, int64(1), got.tcpTimeWait)
+	assert.True(t, got.unmeasuredRawFrag)
+}

@@ -16,18 +16,21 @@ import (
 func TestVulnHuntSubsystemPlatformDivergence_NonLinuxReadersDoNotOpenProc(t *testing.T) {
 	readers := []struct {
 		name string
-		fn   func(context.Context, string) ([]SocketEntry, error)
+		fn   func(context.Context, string) error
 	}{
-		{"tcp4", ReadTCP4},
-		{"tcp6", ReadTCP6},
-		{"udp4", ReadUDP4},
-		{"udp6", ReadUDP6},
-		{"unix", ReadUnix},
+		{"tcp4", func(ctx context.Context, p string) error { _, err := ReadTCP4(ctx, p); return err }},
+		{"tcp6", func(ctx context.Context, p string) error { _, err := ReadTCP6(ctx, p); return err }},
+		{"udp4", func(ctx context.Context, p string) error { _, err := ReadUDP4(ctx, p); return err }},
+		{"udp6", func(ctx context.Context, p string) error { _, err := ReadUDP6(ctx, p); return err }},
+		{"unix", func(ctx context.Context, p string) error { _, err := ReadUnix(ctx, p); return err }},
+		{"sockstat", func(ctx context.Context, p string) error { _, err := ReadSockstat(ctx, p); return err }},
+		{"sockstat6", func(ctx context.Context, p string) error { _, err := ReadSockstat6(ctx, p); return err }},
+		{"snmp", func(ctx context.Context, p string) error { _, err := ReadSNMPTCPCurrEstab(ctx, p); return err }},
 	}
 
 	for _, reader := range readers {
 		t.Run(reader.name, func(t *testing.T) {
-			_, err := reader.fn(t.Context(), DefaultProcPath)
+			err := reader.fn(t.Context(), DefaultProcPath)
 			if err == nil {
 				t.Fatalf("expected non-Linux platform error")
 			}

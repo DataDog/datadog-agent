@@ -1,4 +1,4 @@
-description: ss -s prints a summary with Total, TCP, UDP, and Unix counts.
+description: ss -s prints a summary matching Linux iproute2 ss -s format.
 # skip: output depends on live kernel socket state which differs between hosts.
 skip_assert_against_bash: true
 input:
@@ -10,7 +10,11 @@ expect:
   stdout_contains:
     - "Total:"
     - "TCP:"
-    - "UDP:"
-    - "Unix:"
+    - "Transport Total     IP        IPv6"
+    - "RAW\t  "
+    - "UDP\t  "
+    - "TCP\t  "
+    - "INET\t  "
+    - "FRAG\t  "
   stderr: ""
   exit_code: 0

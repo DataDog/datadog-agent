@@ -29,6 +29,10 @@ var ProcPath = procpath.Default
 
 // run is the Linux implementation. It reads socket state from /proc/net/.
 func run(ctx context.Context, callCtx *builtins.CallContext, opts options) builtins.Result {
+	if opts.summary {
+		return runSummary(ctx, callCtx)
+	}
+
 	var entries []socketEntry
 	var firstErr error
 
@@ -75,12 +79,6 @@ func run(ctx context.Context, callCtx *builtins.CallContext, opts options) built
 		return builtins.Result{Code: 1}
 	}
 
-	// Summary mode: count and print statistics, then return.
-	if opts.summary {
-		printSummary(callCtx, entries)
-		return builtins.Result{}
-	}
-
 	// Filter entries and print.
 	printHeader(callCtx, opts)
 	for _, e := range entries {
@@ -88,6 +86,44 @@ func run(ctx context.Context, callCtx *builtins.CallContext, opts options) built
 			printEntry(callCtx, opts, e)
 		}
 	}
+	return builtins.Result{}
+}
+
+// runSummary reads /proc/net/sockstat, optional /proc/net/sockstat6, and
+// /proc/net/snmp to print iproute2-compatible ss -s output.
+func runSummary(ctx context.Context, callCtx *builtins.CallContext) builtins.Result {
+	s4, err := procnetsocket.ReadSockstat(ctx, ProcPath)
+	if err != nil {
+		callCtx.Errf("ss: %v\n", err)
+		return builtins.Result{Code: 1}
+	}
+	s6, err := procnetsocket.ReadSockstat6(ctx, ProcPath)
+	if err != nil && !errors.Is(err, syscall.ENOENT) {
+		callCtx.Errf("ss: %v\n", err)
+		return builtins.Result{Code: 1}
+	}
+	estab, err := procnetsocket.ReadSNMPTCPCurrEstab(ctx, ProcPath)
+	if err != nil {
+		callCtx.Errf("ss: %v\n", err)
+		return builtins.Result{Code: 1}
+	}
+	tcpInUse := s4.TCPInUse + s6.TCPInUse
+	printSummary(callCtx, summaryStats{
+		totalSockets: s4.TotalSockets,
+		tcpTotal:     s4.TCPAlloc + s4.TCPTimeWait,
+		tcpEstab:     estab,
+		tcpClosed:    s4.TCPAlloc - (tcpInUse - s4.TCPTimeWait),
+		tcpOrphans:   s4.TCPOrphan,
+		tcpTimeWait:  s4.TCPTimeWait,
+		tcp4InUse:    s4.TCPInUse,
+		tcp6InUse:    s6.TCPInUse,
+		udp4:         s4.UDPInUse,
+		udp6:         s6.UDPInUse,
+		raw4:         s4.RAWInUse,
+		raw6:         s6.RAWInUse,
+		frag4:        s4.FRAGInUse,
+		frag6:        s6.FRAGInUse,
+	})
 	return builtins.Result{}
 }
 

@@ -166,6 +166,197 @@ func readUnix(ctx context.Context, procPath string) ([]SocketEntry, error) {
 	return parseProcNetUnix(ctx, filepath.Join(procPath, "net", "unix"))
 }
 
+func readSockstat(ctx context.Context, procPath string) (Sockstat, error) {
+	return parseProcNetSockstat(ctx, filepath.Join(procPath, "net", "sockstat"))
+}
+
+func readSockstat6(ctx context.Context, procPath string) (Sockstat6, error) {
+	return parseProcNetSockstat6(ctx, filepath.Join(procPath, "net", "sockstat6"))
+}
+
+func readSNMPTCPCurrEstab(ctx context.Context, procPath string) (int64, error) {
+	return parseProcNetSNMPTCPCurrEstab(ctx, filepath.Join(procPath, "net", "snmp"))
+}
+
+// parseKeyVal extracts the non-negative integer following key in fields[1:],
+// where fields[1:] contains alternating key/value tokens.
+func parseKeyVal(fields []string, key string) (int64, bool) {
+	for i := 1; i+1 < len(fields); i += 2 {
+		if fields[i] == key {
+			v, err := strconv.ParseUint(fields[i+1], 10, 63)
+			if err != nil {
+				return 0, false
+			}
+			return int64(v), true
+		}
+	}
+	return 0, false
+}
+
+// parseProcNetSockstat reads /proc/net/sockstat for iproute2-compatible summary counts.
+// Sandbox bypass: os.Open is used directly; see parseProcNetIP for rationale.
+func parseProcNetSockstat(ctx context.Context, path string) (Sockstat, error) {
+	if ctx.Err() != nil {
+		return Sockstat{}, ctx.Err()
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return Sockstat{}, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 4096), MaxLineBytes)
+
+	var out Sockstat
+	totalLines := 0
+	for sc.Scan() {
+		if ctx.Err() != nil {
+			return Sockstat{}, ctx.Err()
+		}
+		totalLines++
+		if totalLines > MaxTotalLines {
+			return Sockstat{}, ErrMaxTotalLines
+		}
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 3 {
+			continue
+		}
+		switch fields[0] {
+		case "sockets:":
+			if v, ok := parseKeyVal(fields, "used"); ok {
+				out.TotalSockets = v
+			}
+		case "TCP:":
+			if v, ok := parseKeyVal(fields, "inuse"); ok {
+				out.TCPInUse = v
+			}
+			if v, ok := parseKeyVal(fields, "orphan"); ok {
+				out.TCPOrphan = v
+			}
+			if v, ok := parseKeyVal(fields, "tw"); ok {
+				out.TCPTimeWait = v
+			}
+			if v, ok := parseKeyVal(fields, "alloc"); ok {
+				out.TCPAlloc = v
+			}
+		case "UDP:":
+			if v, ok := parseKeyVal(fields, "inuse"); ok {
+				out.UDPInUse = v
+			}
+		case "RAW:":
+			if v, ok := parseKeyVal(fields, "inuse"); ok {
+				out.RAWInUse = v
+			}
+		case "FRAG:":
+			if v, ok := parseKeyVal(fields, "inuse"); ok {
+				out.FRAGInUse = v
+			}
+		}
+	}
+	return out, sc.Err()
+}
+
+// parseProcNetSockstat6 reads /proc/net/sockstat6 for IPv6 summary counts.
+// Sandbox bypass: os.Open is used directly; see parseProcNetIP for rationale.
+func parseProcNetSockstat6(ctx context.Context, path string) (Sockstat6, error) {
+	if ctx.Err() != nil {
+		return Sockstat6{}, ctx.Err()
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return Sockstat6{}, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 4096), MaxLineBytes)
+
+	var out Sockstat6
+	totalLines := 0
+	for sc.Scan() {
+		if ctx.Err() != nil {
+			return Sockstat6{}, ctx.Err()
+		}
+		totalLines++
+		if totalLines > MaxTotalLines {
+			return Sockstat6{}, ErrMaxTotalLines
+		}
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 3 {
+			continue
+		}
+		switch fields[0] {
+		case "TCP6:":
+			if v, ok := parseKeyVal(fields, "inuse"); ok {
+				out.TCPInUse = v
+			}
+		case "UDP6:":
+			if v, ok := parseKeyVal(fields, "inuse"); ok {
+				out.UDPInUse = v
+			}
+		case "RAW6:":
+			if v, ok := parseKeyVal(fields, "inuse"); ok {
+				out.RAWInUse = v
+			}
+		case "FRAG6:":
+			if v, ok := parseKeyVal(fields, "inuse"); ok {
+				out.FRAGInUse = v
+			}
+		}
+	}
+	return out, sc.Err()
+}
+
+// parseProcNetSNMPTCPCurrEstab reads /proc/net/snmp and returns the Tcp CurrEstab gauge.
+// Sandbox bypass: os.Open is used directly; see parseProcNetIP for rationale.
+func parseProcNetSNMPTCPCurrEstab(ctx context.Context, path string) (int64, error) {
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 4096), MaxLineBytes)
+
+	currEstabIdx := -1
+	totalLines := 0
+	for sc.Scan() {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		totalLines++
+		if totalLines > MaxTotalLines {
+			return 0, ErrMaxTotalLines
+		}
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 2 || fields[0] != "Tcp:" {
+			currEstabIdx = -1
+			continue
+		}
+		if currEstabIdx >= 0 {
+			if currEstabIdx < len(fields) {
+				if v, err := strconv.ParseUint(fields[currEstabIdx], 10, 63); err == nil {
+					return int64(v), nil
+				}
+			}
+			currEstabIdx = -1
+			continue
+		}
+		for i := 1; i < len(fields); i++ {
+			if fields[i] == "CurrEstab" {
+				currEstabIdx = i
+				break
+			}
+		}
+	}
+	return 0, sc.Err()
+}
+
 // parseProcNetIP is the shared parser for /proc/net/tcp*, /proc/net/udp*.
 // The format of each non-header line is:
 //

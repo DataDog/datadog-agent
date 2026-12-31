@@ -19,13 +19,16 @@ func TestVulnHuntSubsystemInvariantViolation_RejectsTraversalProcPath(t *testing
 	ctx := t.Context()
 	readers := []struct {
 		name string
-		fn   func(context.Context, string) ([]SocketEntry, error)
+		fn   func(context.Context, string) error
 	}{
-		{"tcp4", ReadTCP4},
-		{"tcp6", ReadTCP6},
-		{"udp4", ReadUDP4},
-		{"udp6", ReadUDP6},
-		{"unix", ReadUnix},
+		{"tcp4", func(ctx context.Context, p string) error { _, err := ReadTCP4(ctx, p); return err }},
+		{"tcp6", func(ctx context.Context, p string) error { _, err := ReadTCP6(ctx, p); return err }},
+		{"udp4", func(ctx context.Context, p string) error { _, err := ReadUDP4(ctx, p); return err }},
+		{"udp6", func(ctx context.Context, p string) error { _, err := ReadUDP6(ctx, p); return err }},
+		{"unix", func(ctx context.Context, p string) error { _, err := ReadUnix(ctx, p); return err }},
+		{"sockstat", func(ctx context.Context, p string) error { _, err := ReadSockstat(ctx, p); return err }},
+		{"sockstat6", func(ctx context.Context, p string) error { _, err := ReadSockstat6(ctx, p); return err }},
+		{"snmp", func(ctx context.Context, p string) error { _, err := ReadSNMPTCPCurrEstab(ctx, p); return err }},
 	}
 	paths := []string{
 		"/proc/../tmp",
@@ -36,7 +39,7 @@ func TestVulnHuntSubsystemInvariantViolation_RejectsTraversalProcPath(t *testing
 	for _, reader := range readers {
 		for _, path := range paths {
 			t.Run(reader.name+"/"+path, func(t *testing.T) {
-				_, err := reader.fn(ctx, path)
+				err := reader.fn(ctx, path)
 				if err == nil {
 					t.Fatalf("expected unsafe procPath error")
 				}
