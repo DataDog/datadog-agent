@@ -473,6 +473,69 @@ func TestCounterExpirySeconds(t *testing.T) {
 	assert.Equal(t, 0, len(sampler.contextResolver.resolver.contextsByKey))
 }
 
+// TestCounterNoZeroBeforeFirstSample verifies that a counter gets no zero value in the buckets that ended before its
+// first sample, even if these buckets are flushed because they hold samples of other metrics.
+func TestCounterNoZeroBeforeFirstSample(t *testing.T) {
+	sampler := testTimeSampler(tags.NewStore("test"))
+	matcher := filterlist.NewNoopTagMatcher()
+
+	gauge := &metrics.MetricSample{Name: "my.gauge", Value: 1, Mtype: metrics.GaugeType, SampleRate: 1}
+	counter := &metrics.MetricSample{Name: "my.counter", Value: 10, Mtype: metrics.CounterType, SampleRate: 1}
+
+	counterPoints := func(series metrics.Series) []metrics.Point {
+		var points []metrics.Point
+		for _, serie := range series {
+			if serie.Name == counter.Name {
+				points = append(points, serie.Points...)
+			}
+		}
+		sort.Slice(points, func(i, j int) bool { return points[i].Ts < points[j].Ts })
+		return points
+	}
+
+	// The bucket at 1000 only has the gauge. The counter is first seen in the next bucket, before the flush.
+	sampler.sample(gauge, 1003, matcher)
+	sampler.sample(counter, 1012, matcher)
+
+	series, _ := flushSerie(sampler, 1015, false)
+	require.Len(t, series, 1)
+	assert.Equal(t, gauge.Name, series[0].Name)
+
+	// The counter reports from the bucket of its first sample, then zeros while it is idle.
+	sampler.sample(gauge, 1023, matcher)
+	series, _ = flushSerie(sampler, 1030, false)
+	assert.Equal(t, []metrics.Point{{Ts: 1010, Value: 1}, {Ts: 1020, Value: 0}}, counterPoints(series))
+
+	series, _ = flushSerie(sampler, 1040, false)
+	assert.Equal(t, []metrics.Point{{Ts: 1030, Value: 0}}, counterPoints(series))
+}
+
+// TestCounterZeroWithLateSample verifies that a sample older than the first one received moves back the time from which
+// the counter gets zero values.
+func TestCounterZeroWithLateSample(t *testing.T) {
+	sampler := testTimeSampler(tags.NewStore("test"))
+	matcher := filterlist.NewNoopTagMatcher()
+
+	gauge := &metrics.MetricSample{Name: "my.gauge", Value: 1, Mtype: metrics.GaugeType, SampleRate: 1}
+	counter := &metrics.MetricSample{Name: "my.counter", Value: 10, Mtype: metrics.CounterType, SampleRate: 1}
+
+	for _, timestamp := range []float64{1003, 1013, 1023, 1033} {
+		sampler.sample(gauge, timestamp, matcher)
+	}
+	sampler.sample(counter, 1034, matcher)
+	sampler.sample(counter, 1014, matcher)
+
+	series, _ := flushSerie(sampler, 1040, false)
+	require.Len(t, series, 2)
+	for _, serie := range series {
+		if serie.Name != counter.Name {
+			continue
+		}
+		sort.Slice(serie.Points, func(i, j int) bool { return serie.Points[i].Ts < serie.Points[j].Ts })
+		assert.Equal(t, []metrics.Point{{Ts: 1010, Value: 1}, {Ts: 1020, Value: 0}, {Ts: 1030, Value: 1}}, serie.Points)
+	}
+}
+
 func TestSketch(t *testing.T) {
 	store := tags.NewStore("test")
 	const (

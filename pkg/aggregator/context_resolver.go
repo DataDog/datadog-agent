@@ -29,7 +29,9 @@ type Context struct {
 	taggerTags *tags.Entry
 	metricTags *tags.Entry
 	noIndex    bool
-	source     metrics.MetricSource
+	// sampled is set by time samplers once they flush a sample of a counter. They add zero values only after that.
+	sampled bool
+	source  metrics.MetricSource
 
 	filteredIdentityRef uint32
 }
