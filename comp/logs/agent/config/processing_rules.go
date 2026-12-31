@@ -22,9 +22,9 @@ const (
 	RemapSource      = "remap_source"
 )
 
-// OTTL mask error handling modes.
+// OTTL rule error handling modes.
 const (
-	OTTLMaskOnErrorDrop     = "drop"
+	OTTLOnErrorDrop         = "drop"
 	OTTLMaskOnErrorContinue = "continue"
 )
 
@@ -64,13 +64,18 @@ func ValidateProcessingRules(rules []*ProcessingRule) error {
 		}
 
 		if rule.OnError != "" {
-			if rule.OTTL == "" || rule.Type != MaskSequences {
-				return fmt.Errorf("on_error is only supported for OTTL mask_sequences rules: %s", rule.Name)
+			if rule.OTTL == "" || (rule.Type != MaskSequences && rule.Type != IncludeAtMatch) {
+				return fmt.Errorf("on_error is only supported for OTTL include_at_match and mask_sequences rules: %s", rule.Name)
 			}
-			switch rule.OnError {
-			case OTTLMaskOnErrorDrop, OTTLMaskOnErrorContinue:
-			default:
-				return fmt.Errorf("on_error must be drop or continue in processing rule %s", rule.Name)
+			switch rule.Type {
+			case IncludeAtMatch:
+				if rule.OnError != OTTLOnErrorDrop {
+					return fmt.Errorf("on_error must be drop for OTTL include_at_match rule %s", rule.Name)
+				}
+			case MaskSequences:
+				if rule.OnError != OTTLOnErrorDrop && rule.OnError != OTTLMaskOnErrorContinue {
+					return fmt.Errorf("on_error must be drop or continue in processing rule %s", rule.Name)
+				}
 			}
 		}
 

@@ -457,6 +457,10 @@ func applyProcessingRules(msg *message.Message, processingRules []*config.Proces
 						}
 					case config.IncludeAtMatch:
 						if err != nil {
+							if rule.OnError == config.OTTLOnErrorDrop {
+								recordOTTLFailure(msg, rule, err, ottlOutcomeDropped)
+								return false, nil
+							}
 							recordOTTLFailure(msg, rule, err, ottlOutcomeSkipped)
 							continue
 						}

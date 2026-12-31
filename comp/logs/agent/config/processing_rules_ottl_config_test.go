@@ -45,9 +45,9 @@ func TestOTTLFieldValidation(t *testing.T) {
 	}
 }
 
-func TestOTTLMaskOnErrorValidation(t *testing.T) {
+func TestOTTLOnErrorValidation(t *testing.T) {
 	const mask = `set(attributes["password"], "***")`
-	for _, onError := range []string{"", OTTLMaskOnErrorDrop, OTTLMaskOnErrorContinue} {
+	for _, onError := range []string{"", OTTLOnErrorDrop, OTTLMaskOnErrorContinue} {
 		t.Run("mask on_error="+onError, func(t *testing.T) {
 			rules := []*ProcessingRule{{Type: MaskSequences, Name: "mask", OTTL: mask, OnError: onError}}
 			require.NoError(t, ValidateProcessingRules(rules))
@@ -59,15 +59,31 @@ func TestOTTLMaskOnErrorValidation(t *testing.T) {
 		require.ErrorContains(t, ValidateProcessingRules(rules), "on_error must be drop or continue")
 	})
 
-	t.Run("regex mask", func(t *testing.T) {
-		rules := []*ProcessingRule{{Type: MaskSequences, Name: "mask", Pattern: "secret", OnError: OTTLMaskOnErrorContinue}}
-		require.ErrorContains(t, ValidateProcessingRules(rules), "on_error is only supported for OTTL mask_sequences")
-	})
+	for _, onError := range []string{"", OTTLOnErrorDrop} {
+		t.Run("include on_error="+onError, func(t *testing.T) {
+			rules := []*ProcessingRule{{Type: IncludeAtMatch, Name: "include", OTTL: "true", OnError: onError}}
+			require.NoError(t, ValidateProcessingRules(rules))
+		})
+	}
 
-	for _, ruleType := range []string{IncludeAtMatch, ExcludeAtMatch, MultiLine, ExcludeTruncated, RemapSource} {
+	for _, onError := range []string{OTTLMaskOnErrorContinue, "ignore"} {
+		t.Run("unsupported include on_error="+onError, func(t *testing.T) {
+			rules := []*ProcessingRule{{Type: IncludeAtMatch, Name: "include", OTTL: "true", OnError: onError}}
+			require.ErrorContains(t, ValidateProcessingRules(rules), "on_error must be drop for OTTL include_at_match")
+		})
+	}
+
+	for _, ruleType := range []string{MaskSequences, IncludeAtMatch} {
+		t.Run("regex "+ruleType, func(t *testing.T) {
+			rules := []*ProcessingRule{{Type: ruleType, Name: "rule", Pattern: "secret", OnError: OTTLOnErrorDrop}}
+			require.ErrorContains(t, ValidateProcessingRules(rules), "on_error is only supported for OTTL include_at_match and mask_sequences")
+		})
+	}
+
+	for _, ruleType := range []string{ExcludeAtMatch, MultiLine, ExcludeTruncated, RemapSource} {
 		t.Run(ruleType, func(t *testing.T) {
-			rules := []*ProcessingRule{{Type: ruleType, Name: "rule", OTTL: "true", OnError: OTTLMaskOnErrorDrop}}
-			require.ErrorContains(t, ValidateProcessingRules(rules), "on_error is only supported for OTTL mask_sequences")
+			rules := []*ProcessingRule{{Type: ruleType, Name: "rule", OTTL: "true", OnError: OTTLOnErrorDrop}}
+			require.ErrorContains(t, ValidateProcessingRules(rules), "on_error is only supported for OTTL include_at_match and mask_sequences")
 		})
 	}
 }
@@ -80,6 +96,7 @@ func TestOTTLFieldParsing(t *testing.T) {
       - type: include_at_match
         name: keep_prod
         ottl: 'attributes["env"] == "prod"'
+        on_error: drop
       - type: exclude_at_match
         name: drop_debug
         pattern: 'level=debug'
@@ -93,14 +110,20 @@ func TestOTTLFieldParsing(t *testing.T) {
 	require.Len(t, configs[0].ProcessingRules, 3)
 	require.Equal(t, `attributes["env"] == "prod"`, configs[0].ProcessingRules[0].OTTL)
 	require.Empty(t, configs[0].ProcessingRules[0].Pattern)
+	require.Equal(t, OTTLOnErrorDrop, configs[0].ProcessingRules[0].OnError)
 	require.Equal(t, "level=debug", configs[0].ProcessingRules[1].Pattern)
 	require.Empty(t, configs[0].ProcessingRules[1].OTTL)
 	require.Equal(t, OTTLMaskOnErrorContinue, configs[0].ProcessingRules[2].OnError)
 
-	jsonConfig := []byte(`[{"type":"file","path":"app.log","log_processing_rules":[{"type":"mask_sequences","name":"redact","ottl":"set(attributes[\"password\"], \"***\")","on_error":"drop"}]}]`)
+	jsonConfig := []byte(`[{"type":"file","path":"app.log","log_processing_rules":[
+		{"type":"mask_sequences","name":"redact","ottl":"set(attributes[\"password\"], \"***\")","on_error":"drop"},
+		{"type":"include_at_match","name":"keep_prod","ottl":"attributes[\"env\"] == \"prod\"","on_error":"drop"}
+	]}]`)
 	configs, err = ParseJSON(jsonConfig)
 	require.NoError(t, err)
 	require.Equal(t, MaskSequences, configs[0].ProcessingRules[0].Type)
 	require.Equal(t, `set(attributes["password"], "***")`, configs[0].ProcessingRules[0].OTTL)
-	require.Equal(t, OTTLMaskOnErrorDrop, configs[0].ProcessingRules[0].OnError)
+	require.Equal(t, OTTLOnErrorDrop, configs[0].ProcessingRules[0].OnError)
+	require.Equal(t, IncludeAtMatch, configs[0].ProcessingRules[1].Type)
+	require.Equal(t, OTTLOnErrorDrop, configs[0].ProcessingRules[1].OnError)
 }

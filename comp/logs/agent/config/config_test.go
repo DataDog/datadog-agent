@@ -158,31 +158,43 @@ func (suite *ConfigTestSuite) TestGlobalProcessingRulesShouldReturnRulesWithVali
 	suite.NotNil(rule.Regex)
 }
 
-func (suite *ConfigTestSuite) TestGlobalOTTLMaskOnError() {
+func (suite *ConfigTestSuite) TestGlobalOTTLRuleOnError() {
 	for _, configForm := range []struct {
 		name  string
 		value any
 	}{
 		{
 			name: "YAML map form",
-			value: []map[string]any{{
-				"type":     "mask_sequences",
-				"name":     "redact",
-				"ottl":     `set(attributes["password"], "***")`,
-				"on_error": "continue",
-			}},
+			value: []map[string]any{
+				{
+					"type":     "mask_sequences",
+					"name":     "redact",
+					"ottl":     `set(attributes["password"], "***")`,
+					"on_error": "continue",
+				},
+				{
+					"type":     "include_at_match",
+					"name":     "keep_prod",
+					"ottl":     `attributes["env"] == "prod"`,
+					"on_error": "drop",
+				},
+			},
 		},
 		{
-			name:  "JSON environment variable form",
-			value: `[{"type":"mask_sequences","name":"redact","ottl":"set(attributes[\"password\"], \"***\")","on_error":"continue"}]`,
+			name: "JSON environment variable form",
+			value: `[
+				{"type":"mask_sequences","name":"redact","ottl":"set(attributes[\"password\"], \"***\")","on_error":"continue"},
+				{"type":"include_at_match","name":"keep_prod","ottl":"attributes[\"env\"] == \"prod\"","on_error":"drop"}
+			]`,
 		},
 	} {
 		suite.Run(configForm.name, func() {
 			suite.config.SetInTest("logs_config.processing_rules", configForm.value)
 			rules, err := GlobalProcessingRules(suite.config)
 			suite.Require().NoError(err)
-			suite.Require().Len(rules, 1)
+			suite.Require().Len(rules, 2)
 			suite.Equal(OTTLMaskOnErrorContinue, rules[0].OnError)
+			suite.Equal(OTTLOnErrorDrop, rules[1].OnError)
 		})
 	}
 }
