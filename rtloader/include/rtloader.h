@@ -547,6 +547,9 @@ public:
     */
     virtual void setResolveIssueCb(cb_resolve_issue_t) = 0;
 
+    //! Sets the callback for emitting bounded Python HTTP telemetry counters.
+    virtual void setEmitHTTPTelemetryCb(cb_emit_http_telemetry_t) = 0;
+
 protected:
     //! _allocateInternalErrorDiagnoses member.
     /*!

@@ -8,6 +8,7 @@
 #include "stringutils.h"
 
 #include <log.h>
+#include <string.h>
 
 // these must be set by the Agent
 static cb_get_clustername_t cb_get_clustername = NULL;
@@ -27,6 +28,7 @@ static cb_obfuscate_sql_exec_plan_t cb_obfuscate_sql_exec_plan = NULL;
 static cb_get_process_start_time_t cb_get_process_start_time = NULL;
 static cb_obfuscate_mongodb_string_t cb_obfuscate_mongodb_string = NULL;
 static cb_emit_agent_telemetry_t cb_emit_agent_telemetry = NULL;
+static cb_emit_http_telemetry_t cb_emit_http_telemetry = NULL;
 static cb_report_issue_t cb_report_issue = NULL;
 static cb_resolve_issue_t cb_resolve_issue = NULL;
 
@@ -49,6 +51,7 @@ static PyObject *obfuscate_sql_exec_plan(PyObject *self, PyObject *args, PyObjec
 static PyObject *get_process_start_time(PyObject *self, PyObject *args, PyObject *kwargs);
 static PyObject *obfuscate_mongodb_string(PyObject *self, PyObject *args, PyObject *kwargs);
 static PyObject *emit_agent_telemetry(PyObject *self, PyObject *args, PyObject *kwargs);
+static PyObject *emit_http_telemetry(PyObject *self, PyObject *args);
 static PyObject *report_issue(PyObject *self, PyObject *args, PyObject *kwargs);
 static PyObject *resolve_issue(PyObject *self, PyObject *args, PyObject *kwargs);
 
@@ -76,6 +79,7 @@ static PyMethodDef methods[] = {
       "Obfuscate & normalize a MongoDB command string." },
     { "emit_agent_telemetry", (PyCFunction)emit_agent_telemetry, METH_VARARGS | METH_KEYWORDS,
       "Emit agent telemetry." },
+    { "emit_http_telemetry", emit_http_telemetry, METH_VARARGS, "Increment a bounded Agent HTTP telemetry counter." },
     { "report_issue", (PyCFunction)report_issue, METH_VARARGS | METH_KEYWORDS, "Report a health platform issue." },
     { "resolve_issue", (PyCFunction)resolve_issue, METH_VARARGS | METH_KEYWORDS,
       "Resolve a health platform issue by issue id." },
@@ -172,6 +176,11 @@ void _set_obfuscate_mongodb_string_cb(cb_obfuscate_mongodb_string_t cb)
 void _set_emit_agent_telemetry_cb(cb_emit_agent_telemetry_t cb)
 {
     cb_emit_agent_telemetry = cb;
+}
+
+void _set_emit_http_telemetry_cb(cb_emit_http_telemetry_t cb)
+{
+    cb_emit_http_telemetry = cb;
 }
 
 void _set_report_issue_cb(cb_report_issue_t cb)
@@ -986,6 +995,26 @@ static PyObject *emit_agent_telemetry(PyObject *self, PyObject *args, PyObject *
 
     PyGILState_Release(gstate);
 
+    Py_RETURN_NONE;
+}
+
+static PyObject *emit_http_telemetry(PyObject *self, PyObject *args)
+{
+    if (cb_emit_http_telemetry == NULL) {
+        Py_RETURN_NONE;
+    }
+
+    char *family = NULL;
+    char *integration = NULL;
+    char *path = NULL;
+    char *outcome = NULL;
+    if (!PyArg_ParseTuple(args, "ssss:emit_http_telemetry", &family, &integration, &path, &outcome)) {
+        return NULL;
+    }
+    // The sink validates tokens; bound conversion costs before copying any strings to Go.
+    if (strlen(family) <= 16 && strlen(integration) <= 64 && strlen(path) <= 24 && strlen(outcome) <= 32) {
+        cb_emit_http_telemetry(family, integration, path, outcome);
+    }
     Py_RETURN_NONE;
 }
 

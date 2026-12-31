@@ -42,6 +42,20 @@ profiles:
         preserve_tags:
           - check_name
           - state
+      - name: integration_http.attempts
+        preserve_tags:
+          - integration
+          - path
+          - outcome
+      - name: integration_http.requests
+        preserve_tags:
+          - integration
+          - path
+          - outcome
+      - name: integration_http.opt_ins
+        preserve_tags:
+          - integration
+          - outcome
       - name: checks.skipped_already_running
         preserve_tags:
           - check_name

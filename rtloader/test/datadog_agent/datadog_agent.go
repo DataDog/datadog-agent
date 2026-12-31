@@ -40,6 +40,7 @@ extern char* obfuscateSQLExecPlan(char*, bool, char**);
 extern double getProcessStartTime();
 extern char* obfuscateMongoDBString(char*, char**);
 extern void emitAgentTelemetry(char*, char*, double, char*);
+extern void emitHTTPTelemetry(char*, char*, char*, char*);
 extern void reportIssue(char*, char*, char**);
 extern void resolveIssue(char*, char**);
 
@@ -63,6 +64,7 @@ static void initDatadogAgentTests(rtloader_t *rtloader) {
    set_get_process_start_time_cb(rtloader, getProcessStartTime);
    set_obfuscate_mongodb_string_cb(rtloader, obfuscateMongoDBString);
    set_emit_agent_telemetry_cb(rtloader, emitAgentTelemetry);
+   set_emit_http_telemetry_cb(rtloader, emitHTTPTelemetry);
    set_report_issue_cb(rtloader, reportIssue);
    set_resolve_issue_cb(rtloader, resolveIssue);
 }
@@ -385,6 +387,14 @@ func resolveIssue(issueID *C.char, errOut **C.char) {
 	}
 	if id != "stub-issue" && id != "" {
 		panic(fmt.Sprintf("unexpected issue id: %s", id))
+	}
+}
+
+//export emitHTTPTelemetry
+func emitHTTPTelemetry(family, integration, path, outcome *C.char) {
+	output := fmt.Sprintf("%s/%s/%s/%s", C.GoString(family), C.GoString(integration), C.GoString(path), C.GoString(outcome))
+	if _, err := tmpfile.WriteAt([]byte(output), 0); err != nil {
+		panic(err)
 	}
 }
 

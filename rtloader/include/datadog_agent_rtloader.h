@@ -676,6 +676,9 @@ DATADOG_AGENT_RTLOADER_API void set_obfuscate_mongodb_string_cb(rtloader_t *, cb
 */
 DATADOG_AGENT_RTLOADER_API void set_emit_agent_telemetry_cb(rtloader_t *, cb_emit_agent_telemetry_t);
 
+/*! Sets the callback for emitting bounded Python HTTP telemetry counters. */
+DATADOG_AGENT_RTLOADER_API void set_emit_http_telemetry_cb(rtloader_t *, cb_emit_http_telemetry_t);
+
 /*! \fn void set_report_issue_cb(rtloader_t *, cb_report_issue_t)
     \brief Sets a callback for reporting health platform issues from Python checks.
     \param rtloader_t A rtloader_t * pointer to the RtLoader instance.
