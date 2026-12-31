@@ -107,12 +107,16 @@ func ValidateEnrichMetrics(metrics []MetricsConfig) []string {
 		if metricConfig.IsScalar() && metricConfig.IsColumn() {
 			errors = append(errors, fmt.Sprintf("table symbol and scalar symbol cannot be both provided: %#v", metricConfig))
 		}
+		effectiveMetricType := metricConfig.MetricType
+		if effectiveMetricType == "" {
+			effectiveMetricType = metricConfig.ForcedType
+		}
 		if metricConfig.IsScalar() {
-			errors = append(errors, validateEnrichSymbol(&metricConfig.Symbol, ScalarSymbol)...)
+			errors = append(errors, validateEnrichMetricSymbol(&metricConfig.Symbol, ScalarSymbol, effectiveMetricType)...)
 		}
 		if metricConfig.IsColumn() {
 			for j := range metricConfig.Symbols {
-				errors = append(errors, validateEnrichSymbol(&metricConfig.Symbols[j], ColumnSymbol)...)
+				errors = append(errors, validateEnrichMetricSymbol(&metricConfig.Symbols[j], ColumnSymbol, effectiveMetricType)...)
 			}
 			if len(metricConfig.MetricTags) == 0 {
 				errors = append(errors, fmt.Sprintf("column symbols doesn't have a 'metric_tags' section (%+v), all its metrics will use the same tags; "+
@@ -153,7 +157,7 @@ func ValidateEnrichMetadata(metadata MetadataConfig) []string {
 				for i := range field.Symbols {
 					errors = append(errors, validateEnrichSymbol(&field.Symbols[i], MetadataSymbol)...)
 				}
-				if field.Symbol.OID != "" {
+				if field.Symbol.OID != "" || field.Symbol.HasCandidates() || field.Symbol.SelectionStrategy != "" {
 					errors = append(errors, validateEnrichSymbol(&field.Symbol, MetadataSymbol)...)
 				}
 				res.Fields[fieldName] = field
@@ -172,10 +176,92 @@ func ValidateEnrichMetadata(metadata MetadataConfig) []string {
 }
 
 func validateEnrichSymbol(symbol *SymbolConfig, symbolContext SymbolContext) []string {
+	return validateEnrichSymbolWithOptions(symbol, symbolContext, false, "")
+}
+
+func validateEnrichMetricSymbol(symbol *SymbolConfig, symbolContext SymbolContext, metricType ProfileMetricType) []string {
+	return validateEnrichSymbolWithOptions(symbol, symbolContext, false, metricType)
+}
+
+func validateEnrichSymbolWithOptions(symbol *SymbolConfig, symbolContext SymbolContext, isCandidate bool, metricType ProfileMetricType) []string {
 	var errors []string
-	if symbol.Name == "" {
+
+	if isCandidate {
+		if symbol.HasCandidates() {
+			errors = append(errors, "`candidates` cannot be nested inside another candidate")
+		}
+		if symbol.SelectionStrategy != "" {
+			errors = append(errors, "`selection_strategy` cannot be set on a candidate symbol")
+		}
+	} else if symbol.HasCandidates() || symbol.SelectionStrategy != "" {
+		if symbolContext != ScalarSymbol && symbolContext != ColumnSymbol {
+			errors = append(errors, "`candidates` and `selection_strategy` can only be used on scalar and table column metric symbols")
+		}
+	}
+
+	if !isCandidate && symbol.Name == "" {
 		errors = append(errors, fmt.Sprintf("symbol name missing: name=`%s` oid=`%s`", symbol.Name, symbol.OID))
 	}
+
+	if !isCandidate && symbol.HasCandidates() {
+		if symbol.OID != "" {
+			errors = append(errors, fmt.Sprintf("symbol `%s` cannot specify both `OID` and `candidates`", symbol.Name))
+		}
+		if symbol.ExtractValue != "" {
+			errors = append(errors, fmt.Sprintf("symbol `%s` cannot specify `extract_value` alongside `candidates`; set it on each candidate instead", symbol.Name))
+		}
+		if symbol.MatchPattern != "" || symbol.MatchValue != "" {
+			errors = append(errors, fmt.Sprintf("symbol `%s` cannot specify `match_pattern` or `match_value` alongside `candidates`; set them on each candidate instead", symbol.Name))
+		}
+		if symbol.ScaleFactor != 0 || symbol.ScaleFactorString != "" {
+			errors = append(errors, fmt.Sprintf("symbol `%s` cannot specify `scale_factor` alongside `candidates`; set it on each candidate instead", symbol.Name))
+		}
+		if symbol.Format != "" {
+			errors = append(errors, fmt.Sprintf("symbol `%s` cannot specify `format` alongside `candidates`; set it on each candidate instead", symbol.Name))
+		}
+		if symbol.ConstantValueOne {
+			errors = append(errors, fmt.Sprintf("symbol `%s` cannot specify `constant_value_one` alongside `candidates`; set it on a candidate instead", symbol.Name))
+		}
+
+		strategy := symbol.EffectiveSelectionStrategy()
+		switch strategy {
+		case MetricSelectionStrategyFirstAvailable, MetricSelectionStrategyMax, MetricSelectionStrategyRolloverSafe:
+		default:
+			errors = append(errors, fmt.Sprintf("invalid `selection_strategy` `%s` on symbol `%s`", symbol.SelectionStrategy, symbol.Name))
+		}
+
+		if strategy == MetricSelectionStrategyRolloverSafe && len(symbol.Candidates) < 2 {
+			errors = append(errors, fmt.Sprintf("`selection_strategy: rollover_safe` on symbol `%s` requires at least 2 candidates", symbol.Name))
+		}
+
+		if strategy == MetricSelectionStrategyMax || strategy == MetricSelectionStrategyRolloverSafe {
+			if symbol.MetricType == ProfileMetricTypeFlagStream || metricType == ProfileMetricTypeFlagStream {
+				errors = append(errors, fmt.Sprintf("`metric_type: flag_stream` is not compatible with `selection_strategy: %s` on symbol `%s`", strategy, symbol.Name))
+			}
+		}
+
+		for i := range symbol.Candidates {
+			candidate := &symbol.Candidates[i]
+			errors = append(errors, validateEnrichSymbolWithOptions(candidate, symbolContext, true, metricType)...)
+			if (strategy == MetricSelectionStrategyMax || strategy == MetricSelectionStrategyRolloverSafe) && candidate.MetricType == ProfileMetricTypeFlagStream {
+				errors = append(errors, fmt.Sprintf("`metric_type: flag_stream` on candidate %d is not compatible with `selection_strategy: %s` on symbol `%s`", i, strategy, symbol.Name))
+			}
+			if strategy == MetricSelectionStrategyRolloverSafe {
+				if candidate.ConstantValueOne {
+					errors = append(errors, fmt.Sprintf("`constant_value_one` on candidate %d is not compatible with `selection_strategy: rollover_safe` on symbol `%s`", i, symbol.Name))
+				}
+				if candidate.ScaleFactor < 0 {
+					errors = append(errors, fmt.Sprintf("negative `scale_factor` on candidate %d is not compatible with `selection_strategy: rollover_safe` on symbol `%s`", i, symbol.Name))
+				}
+			}
+		}
+		return errors
+	}
+
+	if !isCandidate && symbol.SelectionStrategy != "" {
+		errors = append(errors, fmt.Sprintf("`selection_strategy` cannot be set without `candidates` on symbol `%s`", symbol.Name))
+	}
+
 	if symbol.OID == "" {
 		if symbolContext == ColumnSymbol && !symbol.ConstantValueOne {
 			errors = append(errors, fmt.Sprintf("symbol oid or send_as_one missing: name=`%s` oid=`%s`", symbol.Name, symbol.OID))
@@ -233,7 +319,7 @@ func validateEnrichMetricTag(metricTag *MetricTagConfig) []string {
 		metricTag.Symbol.OID = metricTag.OID
 		metricTag.OID = ""
 	}
-	if metricTag.Symbol.OID != "" || metricTag.Symbol.Name != "" {
+	if metricTag.Symbol.OID != "" || metricTag.Symbol.Name != "" || len(metricTag.Symbol.Candidates) > 0 || metricTag.Symbol.SelectionStrategy != "" {
 		symbol := SymbolConfig(metricTag.Symbol)
 		errors = append(errors, validateEnrichSymbol(&symbol, MetricTagSymbol)...)
 		metricTag.Symbol = SymbolConfigCompat(symbol)

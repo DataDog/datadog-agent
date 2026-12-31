@@ -55,14 +55,14 @@ func (ms *MetricSender) trySendScalarMemoryUsage(scalarSamples map[string]Metric
 	scalarMemoryFree, scalarMemoryFreeOk := scalarSamples["memory.free"]
 
 	if scalarMemoryUsedOk {
-		floatMemoryUsed, err := scalarMemoryUsed.value.ToFloat64()
+		floatMemoryUsed, err := scaledSampleFloat64(scalarMemoryUsed)
 		if err != nil {
 			return fmt.Errorf("metric `%s`: failed to convert to float64: %s", "memory.used", err)
 		}
 
 		if scalarMemoryTotalOk {
 			// memory total and memory used
-			floatMemoryTotal, err := scalarMemoryTotal.value.ToFloat64()
+			floatMemoryTotal, err := scaledSampleFloat64(scalarMemoryTotal)
 			if err != nil {
 				return fmt.Errorf("metric `%s`: failed to convert to float64: %s", "memory.total", err)
 			}
@@ -86,13 +86,13 @@ func (ms *MetricSender) trySendScalarMemoryUsage(scalarSamples map[string]Metric
 
 		if scalarMemoryFreeOk {
 			// memory total and memory used
-			floatMemoryFree, err := scalarMemoryFree.value.ToFloat64()
+			floatMemoryFree, err := scaledSampleFloat64(scalarMemoryFree)
 			if err != nil {
 				log.Debugf("metric `%s`: failed to convert to float64: %s", "memory.free", err)
 				return err
 			}
 
-			floatMemoryUsed, err := scalarMemoryUsed.value.ToFloat64()
+			floatMemoryUsed, err := scaledSampleFloat64(scalarMemoryUsed)
 			if err != nil {
 				log.Debugf("metric `%s`: failed to convert to float64: %s", "memory.used", err)
 				return err
@@ -118,13 +118,13 @@ func (ms *MetricSender) trySendScalarMemoryUsage(scalarSamples map[string]Metric
 
 	if scalarMemoryFreeOk && scalarMemoryTotalOk {
 		// memory total and memory used
-		floatMemoryFree, err := scalarMemoryFree.value.ToFloat64()
+		floatMemoryFree, err := scaledSampleFloat64(scalarMemoryFree)
 		if err != nil {
 			log.Debugf("metric `%s`: failed to convert to float64: %s", "memory.free", err)
 			return err
 		}
 
-		floatMemoryTotal, err := scalarMemoryTotal.value.ToFloat64()
+		floatMemoryTotal, err := scaledSampleFloat64(scalarMemoryTotal)
 		if err != nil {
 			log.Debugf("metric `%s`: failed to convert to float64: %s", "memory.total", err)
 			return err
@@ -180,12 +180,12 @@ func (ms *MetricSender) trySendColumnMemoryUsage(columnSamples map[string]map[st
 				if !memoryTotalSampleOk {
 					return fmt.Errorf("missing memory total sample at row %s, skipping memory usage evaluation", rowIndex)
 				}
-				floatMemoryTotal, err := memoryTotalSample.value.ToFloat64()
+				floatMemoryTotal, err := scaledSampleFloat64(memoryTotalSample)
 				if err != nil {
 					return fmt.Errorf("metric `%s[%s]`: failed to convert to float64: %s", "memory.total", rowIndex, err)
 				}
 
-				floatMemoryUsed, err := memoryUsedSample.value.ToFloat64()
+				floatMemoryUsed, err := scaledSampleFloat64(memoryUsedSample)
 				if err != nil {
 					return fmt.Errorf("metric `%s[%s]`: failed to convert to float64: %s", "memory.used", rowIndex, err)
 				}
@@ -214,12 +214,12 @@ func (ms *MetricSender) trySendColumnMemoryUsage(columnSamples map[string]map[st
 				if !memoryFreeSampleOk {
 					return fmt.Errorf("missing memory free sample at row %s, skipping memory usage evaluation", rowIndex)
 				}
-				floatMemoryFree, err := memoryFreeSample.value.ToFloat64()
+				floatMemoryFree, err := scaledSampleFloat64(memoryFreeSample)
 				if err != nil {
 					return fmt.Errorf("metric `%s[%s]`: failed to convert to float64: %s", "memory.free", rowIndex, err)
 				}
 
-				floatMemoryUsed, err := memoryUsedSample.value.ToFloat64()
+				floatMemoryUsed, err := scaledSampleFloat64(memoryUsedSample)
 				if err != nil {
 					return fmt.Errorf("metric `%s[%s]`: failed to convert to float64: %s", "memory.used", rowIndex, err)
 				}
@@ -249,12 +249,12 @@ func (ms *MetricSender) trySendColumnMemoryUsage(columnSamples map[string]map[st
 			if !memoryFreeSampleOk {
 				return fmt.Errorf("missing memory free sample at row %s, skipping memory usage evaluation", rowIndex)
 			}
-			floatMemoryFree, err := memoryFreeSample.value.ToFloat64()
+			floatMemoryFree, err := scaledSampleFloat64(memoryFreeSample)
 			if err != nil {
 				return fmt.Errorf("metric `%s[%s]`: failed to convert to float64: %s", "memory.free", rowIndex, err)
 			}
 
-			floatMemoryTotal, err := memoryTotalSample.value.ToFloat64()
+			floatMemoryTotal, err := scaledSampleFloat64(memoryTotalSample)
 			if err != nil {
 				return fmt.Errorf("metric `%s[%s]`: failed to convert to float64: %s", "memory.total", rowIndex, err)
 			}

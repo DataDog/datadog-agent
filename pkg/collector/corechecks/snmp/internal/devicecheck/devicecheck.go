@@ -151,6 +151,7 @@ type DeviceCheck struct {
 	savedDynamicTags        []string
 	diagnoses               *diagnoses.Diagnoses
 	interfaceBandwidthState report.InterfaceBandwidthState
+	metricSelectionState    *report.MetricSelectionState
 	tagsCacheKey            string
 	legacyTagsCacheKey      string
 	metadataCacheKey        string
@@ -213,6 +214,7 @@ func NewDeviceCheck(config *checkconfig.CheckConfig, connMgr ConnectionManager, 
 		sessionCloseErrorCount:  atomic.NewUint64(0),
 		diagnoses:               diagnoses.NewDeviceDiagnoses(config.DeviceID),
 		interfaceBandwidthState: report.MakeInterfaceBandwidthState(),
+		metricSelectionState:    report.NewMetricSelectionState(),
 		tagsCacheKey:            deviceCacheKey(tagsCacheKeyPrefix, config.Namespace, configHash),
 		legacyTagsCacheKey:      fmt.Sprintf("%s:%s", tagsCacheKeyPrefix, configHash),
 		metadataCacheKey:        deviceCacheKey(metadataCacheKeyPrefix, config.Namespace, configHash),
@@ -233,6 +235,9 @@ func NewDeviceCheck(config *checkconfig.CheckConfig, connMgr ConnectionManager, 
 
 // SetSender sets the current sender
 func (d *DeviceCheck) SetSender(sender *report.MetricSender) {
+	if sender != nil {
+		sender.SetMetricSelectionState(d.metricSelectionState)
+	}
 	d.sender = sender
 }
 
@@ -422,7 +427,9 @@ func (d *DeviceCheck) Run(collectionTime time.Time) error {
 	// updated for more than bandwidthStateTTLChecks intervals are cleaned up to avoid
 	// producing misleading rates after prolonged outages.
 	bandwidthStateTTL := bandwidthStateTTLChecks * d.config.MinCollectionInterval
-	d.interfaceBandwidthState.RemoveExpiredBandwidthUsageRates(startTime.Add(-bandwidthStateTTL).UnixNano())
+	expireBefore := startTime.Add(-bandwidthStateTTL)
+	d.interfaceBandwidthState.RemoveExpiredBandwidthUsageRates(expireBefore.UnixNano())
+	d.metricSelectionState.RemoveExpiredRowStates(expireBefore)
 
 	return checkErr
 }

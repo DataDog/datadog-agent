@@ -37,6 +37,19 @@ func (ms *MetricSender) sendInterfaceVolumeMetrics(symbol profiledefinition.Symb
 	ms.sendIfSpeedMetrics(symbol, fullIndex, values, tags)
 }
 
+func (ms *MetricSender) sendInterfaceVolumeMetricsWithSample(sample MetricSample, fullIndex string, values *valuestore.ResultValueStore, tags []string) {
+	if _, ok := bandwidthMetricNameToUsage[sample.symbol.Name]; ok {
+		octetsFloatValue, err := scaledSampleFloat64(sample)
+		if err != nil {
+			log.Debugf("failed to send bandwidth usage metric: failed to convert octetsValue to float64: %s", err)
+		} else if err := ms.sendBandwidthUsageMetricForValue(sample.symbol.Name, octetsFloatValue, fullIndex, values, tags); err != nil {
+			log.Debugf("failed to send bandwidth usage metric: %s", err)
+		}
+	}
+
+	ms.sendIfSpeedMetrics(sample.symbol, fullIndex, values, tags)
+}
+
 /*
 sendBandwidthUsageMetric evaluate and report input/output bandwidth usage.
 If any of `ifHCInOctets`, `ifHCOutOctets`  or `ifHighSpeed` is missing then bandwidth will not be reported.
@@ -56,28 +69,12 @@ It is the total available bandwidth.
 Bandwidth usage is evaluated as: ifHC[In|Out]Octets/ifHighSpeed and reported as *Rate*
 */
 func (ms *MetricSender) sendBandwidthUsageMetric(symbol profiledefinition.SymbolConfig, fullIndex string, values *valuestore.ResultValueStore, tags []string) error {
-	usageName, ok := bandwidthMetricNameToUsage[symbol.Name]
-	if !ok {
+	if _, ok := bandwidthMetricNameToUsage[symbol.Name]; !ok {
 		return nil
 	}
-	var ifSpeed uint64
-
-	interfaceConfig, err := getInterfaceConfig(ms.interfaceConfigs, fullIndex, tags)
-	if err == nil {
-		switch symbol.Name {
-		case "ifHCInOctets":
-			ifSpeed = interfaceConfig.InSpeed
-		case "ifHCOutOctets":
-			ifSpeed = interfaceConfig.OutSpeed
-		}
-		tags = append(tags, interfaceConfig.Tags...)
-	}
-	if ifSpeed == 0 {
-		ifHighSpeed, err := ms.getIfHighSpeed(fullIndex, values)
-		if err != nil {
-			return err
-		}
-		ifSpeed = ifHighSpeed
+	ifSpeed, updatedTags, err := ms.resolveBandwidthInterfaceSpeed(symbol.Name, fullIndex, values, tags)
+	if err != nil {
+		return err
 	}
 
 	metricValues, err := getColumnValueFromSymbol(values, symbol)
@@ -93,6 +90,47 @@ func (ms *MetricSender) sendBandwidthUsageMetric(symbol profiledefinition.Symbol
 	octetsFloatValue, err := octetsValue.ToFloat64()
 	if err != nil {
 		return fmt.Errorf("failed to convert octetsValue to float64: %s", err)
+	}
+	if symbol.ScaleFactor != 0 {
+		octetsFloatValue *= symbol.ScaleFactor
+	}
+	return ms.submitBandwidthUsageMetric(symbol.Name, octetsFloatValue, ifSpeed, fullIndex, updatedTags)
+}
+
+func (ms *MetricSender) sendBandwidthUsageMetricForValue(symbolName string, octetsFloatValue float64, fullIndex string, values *valuestore.ResultValueStore, tags []string) error {
+	ifSpeed, updatedTags, err := ms.resolveBandwidthInterfaceSpeed(symbolName, fullIndex, values, tags)
+	if err != nil {
+		return err
+	}
+	return ms.submitBandwidthUsageMetric(symbolName, octetsFloatValue, ifSpeed, fullIndex, updatedTags)
+}
+
+func (ms *MetricSender) resolveBandwidthInterfaceSpeed(symbolName string, fullIndex string, values *valuestore.ResultValueStore, tags []string) (uint64, []string, error) {
+	var ifSpeed uint64
+	interfaceConfig, err := getInterfaceConfig(ms.interfaceConfigs, fullIndex, tags)
+	if err == nil {
+		switch symbolName {
+		case "ifHCInOctets":
+			ifSpeed = interfaceConfig.InSpeed
+		case "ifHCOutOctets":
+			ifSpeed = interfaceConfig.OutSpeed
+		}
+		tags = append(tags, interfaceConfig.Tags...)
+	}
+	if ifSpeed == 0 {
+		ifHighSpeed, err := ms.getIfHighSpeed(fullIndex, values)
+		if err != nil {
+			return 0, nil, err
+		}
+		ifSpeed = ifHighSpeed
+	}
+	return ifSpeed, tags, nil
+}
+
+func (ms *MetricSender) submitBandwidthUsageMetric(symbolName string, octetsFloatValue float64, ifSpeed uint64, fullIndex string, tags []string) error {
+	usageName, ok := bandwidthMetricNameToUsage[symbolName]
+	if !ok {
+		return nil
 	}
 	usageValue := ((octetsFloatValue * 8) / (float64(ifSpeed))) * 100.0
 

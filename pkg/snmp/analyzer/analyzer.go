@@ -93,6 +93,15 @@ func oidMap(profileDefs []profiledefinition.ProfileDefinition) (profileByOID, na
 					nameByOID[oid] = metric.Symbol.Name
 				}
 			}
+			for _, candidate := range metric.Symbol.Candidates {
+				oid := normalizeOID(candidate.OID)
+				if oid != "" {
+					profileByOID[oid] = profileName
+					if metric.Symbol.Name != "" {
+						nameByOID[oid] = metric.Symbol.Name
+					}
+				}
+			}
 			// Table column metrics: base OID for each column (e.g. ifDescr, ifInOctets).
 			for _, columnSymbol := range metric.Symbols {
 				oid := normalizeOID(columnSymbol.OID)
@@ -101,6 +110,16 @@ func oidMap(profileDefs []profiledefinition.ProfileDefinition) (profileByOID, na
 					if !columnOIDsAdded[oid] {
 						columnOIDsAdded[oid] = true
 						columnBases = append(columnBases, columnBase{OID: oid, Profile: profileName, Name: columnSymbol.Name})
+					}
+				}
+				for _, candidate := range columnSymbol.Candidates {
+					oid := normalizeOID(candidate.OID)
+					if oid != "" {
+						profileByOID[oid] = profileName
+						if !columnOIDsAdded[oid] {
+							columnOIDsAdded[oid] = true
+							columnBases = append(columnBases, columnBase{OID: oid, Profile: profileName, Name: columnSymbol.Name})
+						}
 					}
 				}
 			}

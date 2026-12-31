@@ -78,7 +78,21 @@ const DefaultPingInterval = 10 * time.Millisecond
 const ProfileNameAuto = "<autodetect>"
 const ProfileNameInline = "<inline>"
 
-var uptimeMetricConfig = profiledefinition.MetricsConfig{Symbol: profiledefinition.SymbolConfig{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTimeInstance"}}
+// UptimeMetricName is the SNMP uptime metric symbol name emitted as snmp.sysUpTimeInstance.
+const UptimeMetricName = "sysUpTimeInstance"
+
+// SysUpTimeOID is the SNMPv2-MIB sysUpTime scalar OID (TimeTicks in centiseconds; wraps at ~497.1 days).
+const SysUpTimeOID = "1.3.6.1.2.1.1.3.0"
+
+// HasExplicitUptimeMetric reports whether metrics contains an explicit scalar sysUpTimeInstance definition.
+func HasExplicitUptimeMetric(metrics []profiledefinition.MetricsConfig) bool {
+	for _, metric := range metrics {
+		if metric.IsScalar() && metric.Symbol.Name == UptimeMetricName {
+			return true
+		}
+	}
+	return false
+}
 
 // DeviceDigest is the digest of a minimal config used for autodiscovery
 type DeviceDigest string
@@ -554,8 +568,6 @@ func NewCheckConfig(rawInstance integration.Data, rawInitConfig integration.Data
 	if instance.UseGlobalMetrics {
 		c.RequestedMetrics = append(c.RequestedMetrics, initConfig.GlobalMetrics...)
 	}
-	// Always request uptime
-	c.RequestedMetrics = append(c.RequestedMetrics, uptimeMetricConfig)
 	profiledefinition.NormalizeMetrics(c.RequestedMetrics)
 	c.RequestedMetricTags = instance.MetricTags
 	errors := profiledefinition.ValidateEnrichMetrics(c.RequestedMetrics)

@@ -1464,3 +1464,415 @@ profiles:
 	_, ok := deviceCk.connMgr.(*snmpConnectionManager)
 	assert.True(t, ok, "connMgr should be a *snmpConnectionManager")
 }
+
+func countMetricCalls(sender *mocksender.MockSender, method string, metricName string) int {
+	count := 0
+	for _, call := range sender.Calls {
+		if call.Method == method && len(call.Arguments) > 0 && call.Arguments.String(0) == metricName {
+			count++
+		}
+	}
+	return count
+}
+
+func TestMultiOIDScalar_FirstAvailableAndPruningAndTooBigRetention(t *testing.T) {
+	t.Run("emits first available candidate and prunes missing scalar candidate after Poll 1", func(t *testing.T) {
+		profile.SetConfdPathAndCleanProfiles()
+		sess := session.CreateMockSession()
+		sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
+			return sess, nil
+		}
+
+		// language=yaml
+		rawInstanceConfig := []byte(`
+ip_address: 1.2.3.4
+community_string: public
+collect_device_metadata: false
+metrics:
+  - symbol:
+      name: customLoad
+      candidates:
+        - OID: 1.3.6.1.4.1.9999.1.0
+          name: primaryLoad
+        - OID: 1.3.6.1.4.1.9999.2.0
+          name: fallbackLoad
+          scale_factor: 10
+`)
+
+		cfg, err := checkconfig.NewCheckConfig(rawInstanceConfig, []byte(""), nil)
+		require.NoError(t, err)
+
+		connMgr := NewConnectionManager(cfg, sessionFactory)
+		deviceCk, err := NewDeviceCheck(cfg, connMgr, agentconfig.NewMock(t))
+		require.NoError(t, err)
+
+		sender := mocksender.NewMockSender(t, "123")
+		sender.SetupAcceptAll()
+		deviceCk.SetSender(report.NewMetricSender(sender, "", nil, report.MakeInterfaceBandwidthState()))
+
+		assert.Equal(t, []string{
+			checkconfig.SysUpTimeOID,
+			"1.3.6.1.4.1.9999.1.0",
+			"1.3.6.1.4.1.9999.2.0",
+		}, deviceCk.profileCache.scalarOIDs)
+
+		firstPollPacket := gosnmp.SnmpPacket{
+			Variables: []gosnmp.SnmpPDU{
+				{Name: checkconfig.SysUpTimeOID, Type: gosnmp.TimeTicks, Value: uint32(12345)},
+				{Name: "1.3.6.1.4.1.9999.1.0", Type: gosnmp.NoSuchObject, Value: nil},
+				{Name: "1.3.6.1.4.1.9999.2.0", Type: gosnmp.Integer, Value: 7},
+			},
+		}
+		secondPollPacket := gosnmp.SnmpPacket{
+			Variables: []gosnmp.SnmpPDU{
+				{Name: checkconfig.SysUpTimeOID, Type: gosnmp.TimeTicks, Value: uint32(13845)},
+				{Name: "1.3.6.1.4.1.9999.2.0", Type: gosnmp.Integer, Value: 9},
+			},
+		}
+
+		sess.On("GetNext", []string{"1.0"}).Return(&gosnmplib.MockValidReachableGetNextPacket, nil)
+		sess.On("Get", []string{checkconfig.SysUpTimeOID, "1.3.6.1.4.1.9999.1.0", "1.3.6.1.4.1.9999.2.0"}).Return(&firstPollPacket, nil).Once()
+		sess.On("Get", []string{checkconfig.SysUpTimeOID, "1.3.6.1.4.1.9999.2.0"}).Return(&secondPollPacket, nil).Once()
+
+		expectedTags := []string{"device_namespace:default", "snmp_device:1.2.3.4", "device_ip:1.2.3.4", "device_id:default:1.2.3.4"}
+
+		// Poll 1: primary missing -> emits fallback * 10 = 70 and prunes primary OID.
+		require.NoError(t, deviceCk.Run(time.Now()))
+		assert.Equal(t, []string{checkconfig.SysUpTimeOID, "1.3.6.1.4.1.9999.2.0"}, deviceCk.profileCache.scalarOIDs)
+		sender.AssertMetric(t, "Gauge", "snmp.customLoad", float64(70), "", expectedTags)
+		sender.AssertMetric(t, "Gauge", "snmp.sysUpTimeInstance", float64(12345), "", expectedTags)
+
+		// Poll 2: pruned primary OID is not re-polled; fallback emits 9 * 10 = 90.
+		sender.ResetCalls()
+		require.NoError(t, deviceCk.Run(time.Now()))
+		sender.AssertMetric(t, "Gauge", "snmp.customLoad", float64(90), "", expectedTags)
+		sess.AssertExpectations(t)
+	})
+
+	t.Run("preserves scalar candidates on response-wide SNMP TooBig error", func(t *testing.T) {
+		profile.SetConfdPathAndCleanProfiles()
+		sess := session.CreateMockSession()
+		sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
+			return sess, nil
+		}
+
+		// language=yaml
+		rawInstanceConfig := []byte(`
+ip_address: 1.2.3.4
+community_string: public
+collect_device_metadata: false
+metrics:
+  - symbol:
+      name: customLoad
+      candidates:
+        - OID: 1.3.6.1.4.1.9999.1.0
+        - OID: 1.3.6.1.4.1.9999.2.0
+`)
+
+		cfg, err := checkconfig.NewCheckConfig(rawInstanceConfig, []byte(""), nil)
+		require.NoError(t, err)
+
+		connMgr := NewConnectionManager(cfg, sessionFactory)
+		deviceCk, err := NewDeviceCheck(cfg, connMgr, agentconfig.NewMock(t))
+		require.NoError(t, err)
+
+		sender := mocksender.NewMockSender(t, "123")
+		sender.SetupAcceptAll()
+		deviceCk.SetSender(report.NewMetricSender(sender, "", nil, report.MakeInterfaceBandwidthState()))
+
+		tooBigPacket := gosnmp.SnmpPacket{
+			Error: gosnmp.TooBig,
+		}
+		sess.On("GetNext", []string{"1.0"}).Return(&gosnmplib.MockValidReachableGetNextPacket, nil)
+		sess.On("Get", mock.Anything).Return(&tooBigPacket, nil)
+
+		err = deviceCk.Run(time.Now())
+		require.Error(t, err)
+		assert.Equal(t, []string{
+			checkconfig.SysUpTimeOID,
+			"1.3.6.1.4.1.9999.1.0",
+			"1.3.6.1.4.1.9999.2.0",
+		}, deviceCk.profileCache.scalarOIDs)
+		sess.AssertExpectations(t)
+	})
+}
+
+func TestMultiOIDColumn_PerRowSelectionAndPruning(t *testing.T) {
+	profile.SetConfdPathAndCleanProfiles()
+	sess := session.CreateMockSession()
+	sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
+		return sess, nil
+	}
+
+	// language=yaml
+	rawInstanceConfig := []byte(`
+ip_address: 1.2.3.4
+community_string: public
+collect_device_metadata: false
+metrics:
+  - MIB: IF-MIB
+    table:
+      OID: 1.3.6.1.2.1.2.2
+      name: ifTable
+    symbols:
+      - name: ifInOctets
+        candidates:
+          - OID: 1.3.6.1.2.1.31.1.1.1.6
+            name: ifHCInOctets
+          - OID: 1.3.6.1.2.1.2.2.1.10
+            name: ifInOctets
+    metric_tags:
+      - tag: interface_idx
+        index: 1
+`)
+
+	cfg, err := checkconfig.NewCheckConfig(rawInstanceConfig, []byte(""), nil)
+	require.NoError(t, err)
+
+	connMgr := NewConnectionManager(cfg, sessionFactory)
+	deviceCk, err := NewDeviceCheck(cfg, connMgr, agentconfig.NewMock(t))
+	require.NoError(t, err)
+
+	sender := mocksender.NewMockSender(t, "123")
+	sender.SetupAcceptAll()
+	deviceCk.SetSender(report.NewMetricSender(sender, "", nil, report.MakeInterfaceBandwidthState()))
+
+	assert.Equal(t, []string{
+		"1.3.6.1.2.1.2.2.1.10",
+		"1.3.6.1.2.1.31.1.1.1.6",
+	}, deviceCk.profileCache.columnOIDs)
+
+	scalarPacket := gosnmp.SnmpPacket{
+		Variables: []gosnmp.SnmpPDU{
+			{Name: checkconfig.SysUpTimeOID, Type: gosnmp.TimeTicks, Value: uint32(1000)},
+		},
+	}
+	// Poll 1: device only exposes 32-bit ifInOctets (1.3.6.1.2.1.2.2.1.10), not 64-bit ifHCInOctets (1.3.6.1.2.1.31.1.1.1.6).
+	poll1BulkPacket := gosnmp.SnmpPacket{
+		Variables: []gosnmp.SnmpPDU{
+			{Name: "1.3.6.1.2.1.2.2.1.10.1", Type: gosnmp.Counter32, Value: uint32(500)},
+			{Name: "1.3.6.1.2.1.31.1.1.1.7.1", Type: gosnmp.Counter64, Value: uint64(0)}, // past 1.3.6.1.2.1.31.1.1.1.6 -> column missing
+			{Name: "1.3.6.1.2.1.2.2.1.10.2", Type: gosnmp.Counter32, Value: uint32(900)},
+			{Name: "1.3.6.1.2.1.31.1.1.1.7.2", Type: gosnmp.Counter64, Value: uint64(0)},
+			{Name: "1.3.6.1.2.1.2.2.1.11.1", Type: gosnmp.Counter32, Value: uint32(1)}, // end of 1.3.6.1.2.1.2.2.1.10
+			{Name: "1.3.6.1.2.1.31.1.1.1.7.3", Type: gosnmp.Counter64, Value: uint64(0)},
+		},
+	}
+	poll2BulkPacket := gosnmp.SnmpPacket{
+		Variables: []gosnmp.SnmpPDU{
+			{Name: "1.3.6.1.2.1.2.2.1.10.1", Type: gosnmp.Counter32, Value: uint32(750)},
+			{Name: "1.3.6.1.2.1.2.2.1.10.2", Type: gosnmp.Counter32, Value: uint32(1200)},
+			{Name: "1.3.6.1.2.1.2.2.1.11.1", Type: gosnmp.Counter32, Value: uint32(2)},
+		},
+	}
+
+	sess.On("GetNext", []string{"1.0"}).Return(&gosnmplib.MockValidReachableGetNextPacket, nil)
+	sess.On("Get", []string{checkconfig.SysUpTimeOID}).Return(&scalarPacket, nil)
+	sess.On("GetBulk", []string{"1.3.6.1.2.1.2.2.1.10", "1.3.6.1.2.1.31.1.1.1.6"}, checkconfig.DefaultBulkMaxRepetitions).Return(&poll1BulkPacket, nil).Once()
+	sess.On("GetBulk", []string{"1.3.6.1.2.1.2.2.1.10"}, checkconfig.DefaultBulkMaxRepetitions).Return(&poll2BulkPacket, nil).Once()
+
+	baseTags := []string{"device_namespace:default", "snmp_device:1.2.3.4", "device_ip:1.2.3.4", "device_id:default:1.2.3.4"}
+
+	// Poll 1: emits fallback 32-bit column for rows 1 & 2 and prunes unsupported 64-bit column.
+	require.NoError(t, deviceCk.Run(time.Now()))
+	assert.Equal(t, []string{"1.3.6.1.2.1.2.2.1.10"}, deviceCk.profileCache.columnOIDs)
+	sender.AssertMetric(t, "Rate", "snmp.ifInOctets", float64(500), "", append(append([]string(nil), baseTags...), "interface_idx:1", "dd.internal.resource:ndm_interface:default:1.2.3.4:1"))
+	sender.AssertMetric(t, "Rate", "snmp.ifInOctets", float64(900), "", append(append([]string(nil), baseTags...), "interface_idx:2", "dd.internal.resource:ndm_interface:default:1.2.3.4:2"))
+
+	// Poll 2: does not re-poll missing 64-bit column and continues emitting 32-bit column.
+	sender.ResetCalls()
+	require.NoError(t, deviceCk.Run(time.Now()))
+	sender.AssertMetric(t, "Rate", "snmp.ifInOctets", float64(750), "", append(append([]string(nil), baseTags...), "interface_idx:1", "dd.internal.resource:ndm_interface:default:1.2.3.4:1"))
+	sender.AssertMetric(t, "Rate", "snmp.ifInOctets", float64(1200), "", append(append([]string(nil), baseTags...), "interface_idx:2", "dd.internal.resource:ndm_interface:default:1.2.3.4:2"))
+	sess.AssertExpectations(t)
+}
+
+func TestMultiOIDUptime_RolloverSafeAndDefaultUnchanged(t *testing.T) {
+	const snmpEngineTimeOID = "1.3.6.1.6.3.10.2.1.3.0"
+
+	t.Run("profile without sysUpTimeInstance override polls only built-in sysUpTime", func(t *testing.T) {
+		profile.SetConfdPathAndCleanProfiles()
+		sess := session.CreateMockSession()
+		sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
+			return sess, nil
+		}
+
+		// language=yaml
+		rawInstanceConfig := []byte(`
+ip_address: 1.2.3.4
+community_string: public
+collect_device_metadata: false
+metrics:
+  - symbol:
+      OID: 1.2.3.0
+      name: customMetric
+`)
+		cfg, err := checkconfig.NewCheckConfig(rawInstanceConfig, []byte(""), nil)
+		require.NoError(t, err)
+
+		connMgr := NewConnectionManager(cfg, sessionFactory)
+		deviceCk, err := NewDeviceCheck(cfg, connMgr, agentconfig.NewMock(t))
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"1.2.3.0", checkconfig.SysUpTimeOID}, deviceCk.profileCache.scalarOIDs)
+
+		sender := mocksender.NewMockSender(t, "123")
+		sender.SetupAcceptAll()
+		deviceCk.SetSender(report.NewMetricSender(sender, "", nil, report.MakeInterfaceBandwidthState()))
+
+		packet := gosnmp.SnmpPacket{
+			Variables: []gosnmp.SnmpPDU{
+				{Name: "1.2.3.0", Type: gosnmp.Integer, Value: 42},
+				{Name: checkconfig.SysUpTimeOID, Type: gosnmp.TimeTicks, Value: uint32(12345)},
+			},
+		}
+		sess.On("GetNext", []string{"1.0"}).Return(&gosnmplib.MockValidReachableGetNextPacket, nil)
+		sess.On("Get", []string{"1.2.3.0", checkconfig.SysUpTimeOID}).Return(&packet, nil).Once()
+
+		require.NoError(t, deviceCk.Run(time.Now()))
+		expectedTags := []string{"device_namespace:default", "snmp_device:1.2.3.4", "device_ip:1.2.3.4", "device_id:default:1.2.3.4"}
+		sender.AssertMetric(t, "Gauge", "snmp.sysUpTimeInstance", float64(12345), "", expectedTags)
+		assert.Equal(t, 1, countMetricCalls(sender, "Gauge", "snmp.sysUpTimeInstance"))
+		sess.AssertExpectations(t)
+	})
+
+	t.Run("profile with rollover_safe sysUpTimeInstance emits unwrapped uptime across engine restart and real reboot", func(t *testing.T) {
+		profile.SetConfdPathAndCleanProfiles()
+		sess := session.CreateFakeSession()
+		sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
+			return sess, nil
+		}
+
+		// language=yaml
+		rawInitConfig := []byte(`
+profiles:
+  cisco-rollover-uptime:
+    definition:
+      metrics:
+        - symbol:
+            name: sysUpTimeInstance
+            metric_type: gauge
+            selection_strategy: rollover_safe
+            candidates:
+              - OID: 1.3.6.1.2.1.1.3.0
+                name: sysUpTime
+              - OID: 1.3.6.1.6.3.10.2.1.3.0
+                name: snmpEngineTime
+                scale_factor: 100
+`)
+		// language=yaml
+		rawInstanceConfig := []byte(`
+ip_address: 1.2.3.4
+community_string: public
+collect_device_metadata: false
+profile: cisco-rollover-uptime
+`)
+
+		cfg, err := checkconfig.NewCheckConfig(rawInstanceConfig, rawInitConfig, nil)
+		require.NoError(t, err)
+
+		connMgr := NewConnectionManager(cfg, sessionFactory)
+		deviceCk, err := NewDeviceCheck(cfg, connMgr, agentconfig.NewMock(t))
+		require.NoError(t, err)
+
+		sender := mocksender.NewMockSender(t, "123")
+		sender.SetupAcceptAll()
+		deviceCk.SetSender(report.NewMetricSender(sender, "", nil, report.MakeInterfaceBandwidthState()))
+
+		origTimeNow := report.TimeNow
+		t.Cleanup(func() { report.TimeNow = origTimeNow })
+		currentTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		report.TimeNow = func() time.Time { return currentTime }
+
+		// Poll 1: wrapped sysUpTime (3 wraps of 2^32 cs + 1924058112 = 14808960000 cs, ~1,714 days).
+		sess.
+			SetTime(checkconfig.SysUpTimeOID, 1924058112).
+			SetInt(snmpEngineTimeOID, 148089600)
+
+		require.NoError(t, deviceCk.Run(currentTime))
+		assert.Equal(t, []string{checkconfig.SysUpTimeOID, snmpEngineTimeOID}, deviceCk.profileCache.scalarOIDs)
+		expectedTags := []string{"device_namespace:default", "snmp_device:1.2.3.4", "device_ip:1.2.3.4", "device_id:default:1.2.3.4", "snmp_profile:cisco-rollover-uptime"}
+		sender.AssertMetric(t, "Gauge", "snmp.sysUpTimeInstance", float64(14808960000), "", expectedTags)
+		assert.Equal(t, 1, countMetricCalls(sender, "Gauge", "snmp.sysUpTimeInstance"))
+
+		// Poll 2 (+15s): SNMP engine restart with fresh MetricSender -> preserves exact wrap offset.
+		currentTime = currentTime.Add(15 * time.Second)
+		sender.ResetCalls()
+		deviceCk.SetSender(report.NewMetricSender(sender, "", nil, deviceCk.GetInterfaceBandwidthState()))
+		sess.
+			SetTime(checkconfig.SysUpTimeOID, 1924059612).
+			SetInt(snmpEngineTimeOID, 50)
+		require.NoError(t, deviceCk.Run(currentTime))
+		sender.AssertMetric(t, "Gauge", "snmp.sysUpTimeInstance", float64(14808961500), "", expectedTags)
+		assert.Equal(t, 1, countMetricCalls(sender, "Gauge", "snmp.sysUpTimeInstance"))
+
+		// Poll 3 (+15s): real hardware reboot -> both counters reset cleanly to 30s.
+		currentTime = currentTime.Add(15 * time.Second)
+		sender.ResetCalls()
+		deviceCk.SetSender(report.NewMetricSender(sender, "", nil, deviceCk.GetInterfaceBandwidthState()))
+		sess.
+			SetTime(checkconfig.SysUpTimeOID, 3000).
+			SetInt(snmpEngineTimeOID, 30)
+		require.NoError(t, deviceCk.Run(currentTime))
+		sender.AssertMetric(t, "Gauge", "snmp.sysUpTimeInstance", float64(3000), "", expectedTags)
+		assert.Equal(t, 1, countMetricCalls(sender, "Gauge", "snmp.sysUpTimeInstance"))
+	})
+
+	t.Run("instance sysUpTimeInstance override takes precedence over profile and skips built-in default", func(t *testing.T) {
+		profile.SetConfdPathAndCleanProfiles()
+		sess := session.CreateMockSession()
+		sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
+			return sess, nil
+		}
+
+		// language=yaml
+		rawInitConfig := []byte(`
+profiles:
+  custom-uptime-profile:
+    definition:
+      metrics:
+        - symbol:
+            OID: 1.3.6.1.4.1.9999.2.0
+            name: sysUpTimeInstance
+            scale_factor: 100
+`)
+		// language=yaml
+		rawInstanceConfig := []byte(`
+ip_address: 1.2.3.4
+community_string: public
+collect_device_metadata: false
+profile: custom-uptime-profile
+metrics:
+  - symbol:
+      OID: 1.3.6.1.4.1.9999.1.0
+      name: sysUpTimeInstance
+      scale_factor: 100
+`)
+		cfg, err := checkconfig.NewCheckConfig(rawInstanceConfig, rawInitConfig, nil)
+		require.NoError(t, err)
+
+		connMgr := NewConnectionManager(cfg, sessionFactory)
+		deviceCk, err := NewDeviceCheck(cfg, connMgr, agentconfig.NewMock(t))
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"1.3.6.1.4.1.9999.1.0"}, deviceCk.profileCache.scalarOIDs)
+
+		sender := mocksender.NewMockSender(t, "123")
+		sender.SetupAcceptAll()
+		deviceCk.SetSender(report.NewMetricSender(sender, "", nil, report.MakeInterfaceBandwidthState()))
+
+		packet := gosnmp.SnmpPacket{
+			Variables: []gosnmp.SnmpPDU{
+				{Name: "1.3.6.1.4.1.9999.1.0", Type: gosnmp.Integer, Value: 777},
+			},
+		}
+		sess.On("GetNext", []string{"1.0"}).Return(&gosnmplib.MockValidReachableGetNextPacket, nil)
+		sess.On("Get", []string{"1.3.6.1.4.1.9999.1.0"}).Return(&packet, nil).Once()
+
+		require.NoError(t, deviceCk.Run(time.Now()))
+		expectedTags := []string{"device_namespace:default", "snmp_device:1.2.3.4", "device_ip:1.2.3.4", "device_id:default:1.2.3.4", "snmp_profile:custom-uptime-profile"}
+		sender.AssertMetric(t, "Gauge", "snmp.sysUpTimeInstance", float64(77700), "", expectedTags)
+		assert.Equal(t, 1, countMetricCalls(sender, "Gauge", "snmp.sysUpTimeInstance"))
+		sess.AssertExpectations(t)
+	})
+}

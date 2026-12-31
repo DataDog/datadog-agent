@@ -107,6 +107,14 @@ func TestBuildProfile(t *testing.T) {
 		},
 	})
 
+	defaultUptime := profiledefinition.MetricsConfig{
+		Symbol: profiledefinition.SymbolConfig{
+			OID:  SysUpTimeOID,
+			Name: UptimeMetricName,
+		},
+	}
+	metricsWithDefaultUptime := append(append([]profiledefinition.MetricsConfig(nil), metrics...), defaultUptime)
+
 	type testCase struct {
 		name          string
 		config        *CheckConfig
@@ -126,7 +134,7 @@ func TestBuildProfile(t *testing.T) {
 				ProfileName: ProfileNameInline,
 			},
 			expected: profiledefinition.ProfileDefinition{
-				Metrics: metrics,
+				Metrics: metricsWithDefaultUptime,
 				MetricTags: []profiledefinition.MetricTagConfig{
 					{Tag: "location", Symbol: profiledefinition.SymbolConfigCompat{OID: "1.3.6.1.2.1.1.6.0", Name: "sysLocation"}},
 				},
@@ -143,7 +151,7 @@ func TestBuildProfile(t *testing.T) {
 			expected: profiledefinition.ProfileDefinition{
 				Name:    "profile1",
 				Version: 12,
-				Metrics: metrics,
+				Metrics: metricsWithDefaultUptime,
 				MetricTags: []profiledefinition.MetricTagConfig{
 					{Tag: "location", Symbol: profiledefinition.SymbolConfigCompat{OID: "1.3.6.1.2.1.1.6.0", Name: "sysLocation"}},
 				},
@@ -162,7 +170,7 @@ func TestBuildProfile(t *testing.T) {
 			expected: profiledefinition.ProfileDefinition{
 				Name:    "profile1",
 				Version: 12,
-				Metrics: metrics,
+				Metrics: metricsWithDefaultUptime,
 				MetricTags: []profiledefinition.MetricTagConfig{
 					{Tag: "location", Symbol: profiledefinition.SymbolConfigCompat{OID: "1.3.6.1.2.1.1.6.0", Name: "sysLocation"}},
 				},
@@ -189,7 +197,7 @@ func TestBuildProfile(t *testing.T) {
 				Version: 12,
 				Metrics: append([]profiledefinition.MetricsConfig{
 					{Symbol: profiledefinition.SymbolConfig{OID: "3.1", Name: "global-metric"}}},
-					metrics...),
+					metricsWithDefaultUptime...),
 				MetricTags: []profiledefinition.MetricTagConfig{
 					{Tag: "global-tag", Symbol: profiledefinition.SymbolConfigCompat{OID: "3.2", Name: "globalSymbol"}},
 					{Tag: "location", Symbol: profiledefinition.SymbolConfigCompat{OID: "1.3.6.1.2.1.1.6.0", Name: "sysLocation"}},
@@ -229,7 +237,7 @@ func TestBuildProfile(t *testing.T) {
 			expected: profiledefinition.ProfileDefinition{
 				Name:    "profile1",
 				Version: 12,
-				Metrics: append(metrics, VPNTunnelMetrics...),
+				Metrics: append(append(append([]profiledefinition.MetricsConfig(nil), metrics...), VPNTunnelMetrics...), defaultUptime),
 				MetricTags: []profiledefinition.MetricTagConfig{
 					{Tag: "location", Symbol: profiledefinition.SymbolConfigCompat{OID: "1.3.6.1.2.1.1.6.0", Name: "sysLocation"}},
 				},

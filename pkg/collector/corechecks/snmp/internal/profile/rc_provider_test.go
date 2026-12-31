@@ -7,10 +7,12 @@ package profile
 
 import (
 	"testing"
+	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/profile/profiledefinition"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUnpackRawConfigs(t *testing.T) {
@@ -150,11 +152,98 @@ func TestUnpackRawConfigs(t *testing.T) {
 		configs: map[string]state.RawConfig{
 			"some-id": profileRawWithWrongStringScaleFactor,
 		},
-		expectedProfiles: ProfileConfigMap{
-			"some-profile": someProfile,
-		},
+		expectedProfiles: ProfileConfigMap{},
 		expectedErrors: map[string]string{
 			"some-id": "could not parse scale factor \"not a float\" as float64: strconv.ParseFloat: parsing \"not a float\": invalid syntax",
+		},
+	}, {
+		name: "profile with candidate and column scale_factor_string",
+		configs: map[string]state.RawConfig{
+			"cand-id": {Config: []byte(`{
+				"profile_definition": {
+					"name": "candidate-profile",
+					"metrics": [
+						{
+							"symbol": {
+								"name": "sysUpTimeInstance",
+								"selection_strategy": "rollover_safe",
+								"candidates": [
+									{"OID": "1.3.6.1.2.1.1.3.0"},
+									{"OID": "1.3.6.1.6.3.10.2.1.3.0", "scale_factor_string": "100"}
+								]
+							}
+						},
+						{
+							"symbols": [
+								{
+									"OID": "1.2.3.1",
+									"name": "colSingle",
+									"scale_factor_string": "0.5"
+								},
+								{
+									"name": "colMulti",
+									"candidates": [
+										{"OID": "1.2.3.2", "scale_factor_string": "2.5"}
+									]
+								}
+							]
+						}
+					]
+				}
+			}`)},
+		},
+		expectedProfiles: ProfileConfigMap{
+			"candidate-profile": {
+				Definition: profiledefinition.ProfileDefinition{
+					Name: "candidate-profile",
+					Metrics: []profiledefinition.MetricsConfig{
+						{
+							Symbol: profiledefinition.SymbolConfig{
+								Name:              "sysUpTimeInstance",
+								SelectionStrategy: profiledefinition.MetricSelectionStrategyRolloverSafe,
+								Candidates: []profiledefinition.SymbolConfig{
+									{OID: "1.3.6.1.2.1.1.3.0"},
+									{OID: "1.3.6.1.6.3.10.2.1.3.0", ScaleFactor: 100},
+								},
+							},
+						},
+						{
+							Symbols: []profiledefinition.SymbolConfig{
+								{OID: "1.2.3.1", Name: "colSingle", ScaleFactor: 0.5},
+								{
+									Name: "colMulti",
+									Candidates: []profiledefinition.SymbolConfig{
+										{OID: "1.2.3.2", ScaleFactor: 2.5},
+									},
+								},
+							},
+						},
+					},
+				},
+				IsUserProfile: true,
+			},
+		},
+		expectedErrors: nil,
+	}, {
+		name: "profile with invalid candidate scale_factor_string",
+		configs: map[string]state.RawConfig{
+			"bad-cand-id": {Config: []byte(`{
+				"profile_definition": {
+					"name": "bad-cand-profile",
+					"metrics": [{
+						"symbol": {
+							"name": "sysUpTimeInstance",
+							"candidates": [
+								{"OID": "1.3.6.1.6.3.10.2.1.3.0", "scale_factor_string": "bad"}
+							]
+						}
+					}]
+				}
+			}`)},
+		},
+		expectedProfiles: ProfileConfigMap{},
+		expectedErrors: map[string]string{
+			"bad-cand-id": "could not parse scale factor \"bad\" as float64",
 		},
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -171,4 +260,53 @@ func TestUnpackRawConfigs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMakeOnUpdate_RejectsProfileWithInvalidScaleFactorString(t *testing.T) {
+	up := &UpdatableProvider{}
+	up.Update(ProfileConfigMap{}, ProfileConfigMap{}, time.Now())
+
+	onUpdate := makeOnUpdate(up)
+	statuses := make(map[string]state.ApplyStatus)
+	onUpdate(map[string]state.RawConfig{
+		"valid-id": {Config: []byte(`{
+			"profile_definition": {
+				"name": "valid-profile",
+				"metrics": [{
+					"symbol": {
+						"name": "sysUpTimeInstance",
+						"candidates": [
+							{"OID": "1.3.6.1.2.1.1.3.0"},
+							{"OID": "1.3.6.1.6.3.10.2.1.3.0", "scale_factor_string": "100"}
+						]
+					}
+				}]
+			}
+		}`)},
+		"invalid-id": {Config: []byte(`{
+			"profile_definition": {
+				"name": "invalid-profile",
+				"metrics": [{
+					"symbol": {
+						"name": "sysUpTimeInstance",
+						"candidates": [
+							{"OID": "1.3.6.1.2.1.1.3.0"},
+							{"OID": "1.3.6.1.6.3.10.2.1.3.0", "scale_factor_string": "not-a-number"}
+						]
+					}
+				}]
+			}
+		}`)},
+	}, func(k string, status state.ApplyStatus) {
+		statuses[k] = status
+	})
+
+	assert.Equal(t, state.ApplyStateAcknowledged, statuses["valid-id"].State)
+	assert.Equal(t, state.ApplyStateError, statuses["invalid-id"].State)
+	assert.Contains(t, statuses["invalid-id"].Error, "could not parse scale factor")
+
+	valid := up.GetProfile("valid-profile")
+	require.NotNil(t, valid)
+	assert.Equal(t, float64(100), valid.Definition.Metrics[0].Symbol.Candidates[1].ScaleFactor)
+	assert.Nil(t, up.GetProfile("invalid-profile"), "profile with invalid scale_factor_string must not be installed")
 }

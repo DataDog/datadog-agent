@@ -20,6 +20,7 @@ dd_agent_go_test(
     embed = [":analyzer"],
     deps = [
         "//pkg/collector/corechecks/snmp",
+        "//pkg/networkdevice/profile/profiledefinition",
         "@com_github_gosnmp_gosnmp//:gosnmp",
     ],
 )

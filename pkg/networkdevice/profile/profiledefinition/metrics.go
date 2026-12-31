@@ -42,6 +42,21 @@ const (
 	ProfileMetricTypePercent ProfileMetricType = "percent"
 )
 
+// MetricSelectionStrategy controls how a metric with multiple candidate OIDs picks its emitted value.
+type MetricSelectionStrategy string
+
+const (
+	// MetricSelectionStrategyFirstAvailable picks the first candidate in listed priority order that yields a valid value.
+	MetricSelectionStrategyFirstAvailable MetricSelectionStrategy = "first_available"
+
+	// MetricSelectionStrategyMax picks the candidate with the largest finite scaled value (ties broken by listed priority order).
+	MetricSelectionStrategyMax MetricSelectionStrategy = "max"
+
+	// MetricSelectionStrategyRolloverSafe pairs a wrapping 32-bit primary counter (candidate 0) with one or more
+	// wider-range secondary counters (candidates 1..N) to maintain rollover-safe continuity across wraps and restarts.
+	MetricSelectionStrategyRolloverSafe MetricSelectionStrategy = "rollover_safe"
+)
+
 // ErrLegacySymbolType is returned when unmarshaling a MetricsConfig with a legacy string symbol type
 var ErrLegacySymbolType = errors.New("legacy symbol type 'string' is not supported with the Core loader")
 
@@ -85,14 +100,53 @@ type SymbolConfig struct {
 	//   Valid `metric_type` types: `gauge`, `rate`, `monotonic_count`, `monotonic_count_and_rate`
 	//   Deprecated types: `counter` (use `rate` instead), percent (use `scale_factor` instead)
 	MetricType ProfileMetricType `yaml:"metric_type,omitempty" json:"metric_type,omitempty"`
+
+	// Candidates defines ordered alternative OIDs (each with its own transform/scaling options)
+	// that emit under the parent symbol's logical metric name. Mutually exclusive with OID.
+	Candidates []SymbolConfig `yaml:"candidates,omitempty" json:"candidates,omitempty"`
+
+	// SelectionStrategy controls how a value is chosen across Candidates.
+	// Defaults to first_available when omitted.
+	SelectionStrategy MetricSelectionStrategy `yaml:"selection_strategy,omitempty" json:"selection_strategy,omitempty" jsonschema:"enum=first_available,enum=max,enum=rollover_safe"`
 }
 
 // Clone creates a duplicate of this SymbolConfig
 func (s SymbolConfig) Clone() SymbolConfig {
-	// SymbolConfig has no mutable members, so simple assignment copies it.
-	// (technically this is false - regexes in go are mutable SOLELY through the
-	// .Longest() method. But we never use that, so we ignore it here)
-	return s
+	// Regexes in Go are mutable solely through .Longest(), which we never call.
+	s2 := s
+	s2.Candidates = CloneSlice(s.Candidates)
+	return s2
+}
+
+// IsEmpty reports whether s is the zero value.
+func (s SymbolConfig) IsEmpty() bool {
+	return s.OID == "" &&
+		s.Name == "" &&
+		s.ExtractValue == "" &&
+		s.ExtractValueCompiled == nil &&
+		s.MatchPattern == "" &&
+		s.MatchValue == "" &&
+		s.MatchPatternCompiled == nil &&
+		s.ScaleFactor == 0 &&
+		s.ScaleFactorString == "" &&
+		s.Format == "" &&
+		!s.ConstantValueOne &&
+		s.MetricType == "" &&
+		len(s.Candidates) == 0 &&
+		s.SelectionStrategy == ""
+}
+
+// HasCandidates reports whether this symbol defines candidate OIDs.
+func (s SymbolConfig) HasCandidates() bool {
+	return len(s.Candidates) > 0
+}
+
+// EffectiveSelectionStrategy returns SelectionStrategy, defaulting to MetricSelectionStrategyFirstAvailable when unset.
+func (s SymbolConfig) EffectiveSelectionStrategy() MetricSelectionStrategy {
+	if s.SelectionStrategy == "" {
+		return MetricSelectionStrategyFirstAvailable
+	}
+	return s.SelectionStrategy
 }
 
 // MetricTagConfig holds metric tag info
@@ -220,12 +274,12 @@ func (m *MetricsConfig) IsLegacy() bool {
 		return true
 	}
 
-	if m.Symbol.OID == "" && m.Symbol.Name != "" {
+	if m.Symbol.OID == "" && !m.Symbol.HasCandidates() && m.Symbol.Name != "" {
 		return true
 	}
 
 	for _, symbol := range m.Symbols {
-		if symbol.OID == "" && symbol.Name != "" && !symbol.ConstantValueOne {
+		if symbol.OID == "" && !symbol.HasCandidates() && symbol.Name != "" && !symbol.ConstantValueOne {
 			return true
 		}
 	}
@@ -240,7 +294,7 @@ func (m *MetricsConfig) IsColumn() bool {
 
 // IsScalar returns true if the metrics config define scalar metrics
 func (m *MetricsConfig) IsScalar() bool {
-	return m.Symbol.OID != "" && m.Symbol.Name != ""
+	return m.Symbol.Name != "" && (m.Symbol.OID != "" || len(m.Symbol.Candidates) > 0)
 }
 
 // NormalizeMetrics converts legacy syntax to new syntax
@@ -251,7 +305,7 @@ func NormalizeMetrics(metrics []MetricsConfig) {
 		metric := &metrics[i]
 
 		// converts old symbol syntax to new symbol syntax
-		if metric.Symbol.Name == "" && metric.Symbol.OID == "" && metric.Name != "" && metric.OID != "" {
+		if metric.Symbol.Name == "" && metric.Symbol.OID == "" && !metric.Symbol.HasCandidates() && metric.Name != "" && metric.OID != "" {
 			metric.Symbol.Name = metric.Name
 			metric.Symbol.OID = metric.OID
 			metric.Name = ""

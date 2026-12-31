@@ -50,205 +50,7 @@
             "type": "string"
           },
           "value": {
-            "properties": {
-              "fields": {
-                "items": {
-                  "properties": {
-                    "key": {
-                      "type": "string"
-                    },
-                    "value": {
-                      "properties": {
-                        "symbol": {
-                          "properties": {
-                            "OID": {
-                              "type": "string"
-                            },
-                            "name": {
-                              "type": "string"
-                            },
-                            "extract_value": {
-                              "type": "string"
-                            },
-                            "match_pattern": {
-                              "type": "string"
-                            },
-                            "match_value": {
-                              "type": "string"
-                            },
-                            "scale_factor_string": {
-                              "type": "string"
-                            },
-                            "scale_factor": {
-                              "type": "number"
-                            },
-                            "format": {
-                              "type": "string"
-                            },
-                            "constant_value_one": {
-                              "type": "boolean"
-                            },
-                            "metric_type": {
-                              "type": "string"
-                            }
-                          },
-                          "additionalProperties": false,
-                          "type": "object"
-                        },
-                        "symbols": {
-                          "items": {
-                            "properties": {
-                              "OID": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              },
-                              "extract_value": {
-                                "type": "string"
-                              },
-                              "match_pattern": {
-                                "type": "string"
-                              },
-                              "match_value": {
-                                "type": "string"
-                              },
-                              "scale_factor_string": {
-                                "type": "string"
-                              },
-                              "scale_factor": {
-                                "type": "number"
-                              },
-                              "format": {
-                                "type": "string"
-                              },
-                              "constant_value_one": {
-                                "type": "boolean"
-                              },
-                              "metric_type": {
-                                "type": "string"
-                              }
-                            },
-                            "additionalProperties": false,
-                            "type": "object"
-                          },
-                          "type": "array"
-                        },
-                        "value": {
-                          "type": "string"
-                        }
-                      },
-                      "additionalProperties": false,
-                      "type": "object"
-                    }
-                  },
-                  "additionalProperties": false,
-                  "type": "object",
-                  "required": [
-                    "key",
-                    "value"
-                  ]
-                },
-                "type": "array"
-              },
-              "id_tags": {
-                "items": {
-                  "properties": {
-                    "tag": {
-                      "type": "string"
-                    },
-                    "index": {
-                      "type": "integer"
-                    },
-                    "symbol": {
-                      "properties": {
-                        "OID": {
-                          "type": "string"
-                        },
-                        "name": {
-                          "type": "string"
-                        },
-                        "extract_value": {
-                          "type": "string"
-                        },
-                        "match_pattern": {
-                          "type": "string"
-                        },
-                        "match_value": {
-                          "type": "string"
-                        },
-                        "scale_factor_string": {
-                          "type": "string"
-                        },
-                        "scale_factor": {
-                          "type": "number"
-                        },
-                        "format": {
-                          "type": "string"
-                        },
-                        "constant_value_one": {
-                          "type": "boolean"
-                        },
-                        "metric_type": {
-                          "type": "string"
-                        }
-                      },
-                      "additionalProperties": false,
-                      "type": "object"
-                    },
-                    "index_transform": {
-                      "items": {
-                        "properties": {
-                          "start": {
-                            "type": "integer"
-                          },
-                          "end": {
-                            "type": "integer"
-                          }
-                        },
-                        "additionalProperties": false,
-                        "type": "object",
-                        "required": [
-                          "start",
-                          "end"
-                        ]
-                      },
-                      "type": "array"
-                    },
-                    "mapping": {
-                      "items": {
-                        "properties": {
-                          "key": {
-                            "type": "string"
-                          },
-                          "value": {
-                            "type": "string"
-                          }
-                        },
-                        "additionalProperties": false,
-                        "type": "object",
-                        "required": [
-                          "key",
-                          "value"
-                        ]
-                      },
-                      "type": "array"
-                    }
-                  },
-                  "additionalProperties": false,
-                  "type": "object",
-                  "required": [
-                    "tag"
-                  ]
-                },
-                "type": "array"
-              }
-            },
-            "additionalProperties": false,
-            "type": "object",
-            "required": [
-              "fields"
-            ]
+            "$ref": "#/$defs/MetadataResourceConfig"
           }
         },
         "additionalProperties": false,
@@ -259,6 +61,55 @@
         ]
       },
       "type": "array"
+    },
+    "MetadataField": {
+      "properties": {
+        "symbol": {
+          "$ref": "#/$defs/SymbolConfig"
+        },
+        "symbols": {
+          "items": {
+            "$ref": "#/$defs/SymbolConfig"
+          },
+          "type": "array"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "MetadataResourceConfig": {
+      "properties": {
+        "fields": {
+          "items": {
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "$ref": "#/$defs/MetadataField"
+              }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "key",
+              "value"
+            ]
+          },
+          "type": "array"
+        },
+        "id_tags": {
+          "$ref": "#/$defs/MetricTagConfigList"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "fields"
+      ]
     },
     "MetricIndexTransform": {
       "properties": {
@@ -419,11 +270,11 @@
         "match_value": {
           "type": "string"
         },
-        "scale_factor_string": {
-            "type": "string"
-        },
         "scale_factor": {
           "type": "number"
+        },
+        "scale_factor_string": {
+          "type": "string"
         },
         "format": {
           "type": "string"
@@ -433,6 +284,20 @@
         },
         "metric_type": {
           "type": "string"
+        },
+        "candidates": {
+          "items": {
+            "$ref": "#/$defs/SymbolConfig"
+          },
+          "type": "array"
+        },
+        "selection_strategy": {
+          "type": "string",
+          "enum": [
+            "first_available",
+            "max",
+            "rollover_safe"
+          ]
         }
       },
       "additionalProperties": false,
@@ -455,11 +320,11 @@
         "match_value": {
           "type": "string"
         },
-        "scale_factor_string": {
-            "type": "string"
-        },
         "scale_factor": {
           "type": "number"
+        },
+        "scale_factor_string": {
+          "type": "string"
         },
         "format": {
           "type": "string"
@@ -469,6 +334,20 @@
         },
         "metric_type": {
           "type": "string"
+        },
+        "candidates": {
+          "items": {
+            "$ref": "#/$defs/SymbolConfig"
+          },
+          "type": "array"
+        },
+        "selection_strategy": {
+          "type": "string",
+          "enum": [
+            "first_available",
+            "max",
+            "rollover_safe"
+          ]
         }
       },
       "additionalProperties": false,

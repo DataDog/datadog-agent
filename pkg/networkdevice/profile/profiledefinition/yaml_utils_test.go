@@ -195,6 +195,59 @@ metrics:
 				"line 5: cannot unmarshal !!str `fooName` into profiledefinition.SymbolConfig",
 			},
 		},
+		{
+			name: "scalar and table column metrics with candidates and selection_strategy",
+			data: []byte(`
+metrics:
+  - symbol:
+      name: sysUpTimeInstance
+      metric_type: gauge
+      selection_strategy: rollover_safe
+      candidates:
+        - OID: 1.3.6.1.2.1.1.3.0
+          name: sysUpTime
+        - OID: 1.3.6.1.6.3.10.2.1.3.0
+          name: snmpEngineTime
+          scale_factor: 100
+  - MIB: IF-MIB
+    table:
+      OID: 1.3.6.1.2.1.2.2
+      name: ifTable
+    symbols:
+      - name: ifInOctets
+        candidates:
+          - OID: 1.3.6.1.2.1.31.1.1.1.6
+            name: ifHCInOctets
+          - OID: 1.3.6.1.2.1.2.2.1.10
+            name: ifInOctets
+`),
+			result: MyMetrics{[]MetricsConfig{
+				{
+					Symbol: SymbolConfig{
+						Name:              "sysUpTimeInstance",
+						MetricType:        ProfileMetricTypeGauge,
+						SelectionStrategy: MetricSelectionStrategyRolloverSafe,
+						Candidates: []SymbolConfig{
+							{OID: "1.3.6.1.2.1.1.3.0", Name: "sysUpTime"},
+							{OID: "1.3.6.1.6.3.10.2.1.3.0", Name: "snmpEngineTime", ScaleFactor: 100},
+						},
+					},
+				},
+				{
+					MIB:   "IF-MIB",
+					Table: SymbolConfig{OID: "1.3.6.1.2.1.2.2", Name: "ifTable"},
+					Symbols: []SymbolConfig{
+						{
+							Name: "ifInOctets",
+							Candidates: []SymbolConfig{
+								{OID: "1.3.6.1.2.1.31.1.1.1.6", Name: "ifHCInOctets"},
+								{OID: "1.3.6.1.2.1.2.2.1.10", Name: "ifInOctets"},
+							},
+						},
+					},
+				},
+			}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

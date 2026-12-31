@@ -947,4 +947,252 @@ func Test_validateEnrichMetadata(t *testing.T) {
 	}
 }
 
+func TestValidateEnrichMetrics_MultiOIDCandidates(t *testing.T) {
+	tests := []struct {
+		name           string
+		metrics        []MetricsConfig
+		expectedErrors []string
+		check          func(t *testing.T, metrics []MetricsConfig)
+	}{
+		{
+			name: "valid scalar rollover_safe with optional candidate name and regex enrichment",
+			metrics: []MetricsConfig{
+				{
+					Symbol: SymbolConfig{
+						Name:              "sysUpTimeInstance",
+						MetricType:        ProfileMetricTypeGauge,
+						SelectionStrategy: MetricSelectionStrategyRolloverSafe,
+						Candidates: []SymbolConfig{
+							{OID: "1.3.6.1.2.1.1.3.0", ExtractValue: "(\\d+)"},
+							{OID: "1.3.6.1.6.3.10.2.1.3.0", Name: "snmpEngineTime", ScaleFactor: 100, MatchPattern: "(\\d+)", MatchValue: "$1"},
+						},
+					},
+				},
+			},
+			check: func(t *testing.T, metrics []MetricsConfig) {
+				assert.NotNil(t, metrics[0].Symbol.Candidates[0].ExtractValueCompiled)
+				assert.NotNil(t, metrics[0].Symbol.Candidates[1].MatchPatternCompiled)
+			},
+		},
+		{
+			name: "valid column candidates with first_available and constant_value_one fallback",
+			metrics: []MetricsConfig{
+				{
+					Table: SymbolConfig{OID: "1.3.6.1.2.1.2.2", Name: "ifTable"},
+					Symbols: []SymbolConfig{
+						{
+							Name: "ifInOctets",
+							Candidates: []SymbolConfig{
+								{OID: "1.3.6.1.2.1.31.1.1.1.6"},
+								{OID: "1.3.6.1.2.1.2.2.1.10"},
+								{ConstantValueOne: true},
+							},
+						},
+					},
+					MetricTags: MetricTagConfigList{
+						{Tag: "interface", Index: 1},
+					},
+				},
+			},
+		},
+		{
+			name: "valid scalar flag_stream with first_available",
+			metrics: []MetricsConfig{
+				{
+					Options: MetricsConfigOption{Placement: 1, MetricSuffix: "flag"},
+					Symbol: SymbolConfig{
+						Name:       "statusFlags",
+						MetricType: ProfileMetricTypeFlagStream,
+						Candidates: []SymbolConfig{
+							{OID: "1.2.3.1.0"},
+							{OID: "1.2.3.2.0"},
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "rejects OID alongside candidates and parent transform fields",
+			metrics: []MetricsConfig{
+				{
+					Symbol: SymbolConfig{
+						OID:              "1.2.3.0",
+						Name:             "badMetric",
+						ExtractValue:     "(\\d+)",
+						MatchPattern:     "(\\d+)",
+						ScaleFactor:      10,
+						Format:           "mac_address",
+						ConstantValueOne: true,
+						Candidates: []SymbolConfig{
+							{OID: "1.2.3.1.0"},
+						},
+					},
+				},
+			},
+			expectedErrors: []string{
+				"cannot specify both `OID` and `candidates`",
+				"cannot specify `extract_value` alongside `candidates`",
+				"cannot specify `match_pattern` or `match_value` alongside `candidates`",
+				"cannot specify `scale_factor` alongside `candidates`",
+				"cannot specify `format` alongside `candidates`",
+				"cannot specify `constant_value_one` alongside `candidates`",
+			},
+		},
+		{
+			name: "rejects selection_strategy without candidates",
+			metrics: []MetricsConfig{
+				{
+					Symbol: SymbolConfig{
+						OID:               "1.2.3.0",
+						Name:              "singleOID",
+						SelectionStrategy: MetricSelectionStrategyMax,
+					},
+				},
+			},
+			expectedErrors: []string{
+				"`selection_strategy` cannot be set without `candidates`",
+			},
+		},
+		{
+			name: "rejects unknown selection_strategy",
+			metrics: []MetricsConfig{
+				{
+					Symbol: SymbolConfig{
+						Name:              "badStrategy",
+						SelectionStrategy: MetricSelectionStrategy("unknown"),
+						Candidates: []SymbolConfig{
+							{OID: "1.2.3.1.0"},
+						},
+					},
+				},
+			},
+			expectedErrors: []string{
+				"invalid `selection_strategy`",
+			},
+		},
+		{
+			name: "rejects nested candidates and selection_strategy on candidate",
+			metrics: []MetricsConfig{
+				{
+					Symbol: SymbolConfig{
+						Name: "nested",
+						Candidates: []SymbolConfig{
+							{
+								OID:               "1.2.3.1.0",
+								SelectionStrategy: MetricSelectionStrategyMax,
+								Candidates:        []SymbolConfig{{OID: "1.2.3.2.0"}},
+							},
+						},
+					},
+				},
+			},
+			expectedErrors: []string{
+				"`candidates` cannot be nested inside another candidate",
+				"`selection_strategy` cannot be set on a candidate symbol",
+			},
+		},
+		{
+			name: "rejects rollover_safe with fewer than 2 candidates, negative scale_factor, constant_value_one, and flag_stream",
+			metrics: []MetricsConfig{
+				{
+					MetricType: ProfileMetricTypeFlagStream,
+					Symbol: SymbolConfig{
+						Name:              "badRollover",
+						SelectionStrategy: MetricSelectionStrategyRolloverSafe,
+						Candidates: []SymbolConfig{
+							{OID: "1.2.3.1.0", ScaleFactor: -1, MetricType: ProfileMetricTypeFlagStream},
+						},
+					},
+				},
+				{
+					Table: SymbolConfig{OID: "1.2.3", Name: "t"},
+					Symbols: []SymbolConfig{
+						{
+							Name:              "badColRollover",
+							SelectionStrategy: MetricSelectionStrategyRolloverSafe,
+							Candidates: []SymbolConfig{
+								{OID: "1.2.3.1"},
+								{ConstantValueOne: true},
+							},
+						},
+					},
+					MetricTags: MetricTagConfigList{{Tag: "idx", Index: 1}},
+				},
+			},
+			expectedErrors: []string{
+				"requires at least 2 candidates",
+				"`metric_type: flag_stream` is not compatible with `selection_strategy: rollover_safe`",
+				"`metric_type: flag_stream` on candidate 0 is not compatible with `selection_strategy: rollover_safe`",
+				"negative `scale_factor` on candidate 0 is not compatible with `selection_strategy: rollover_safe`",
+				"`constant_value_one` on candidate 1 is not compatible with `selection_strategy: rollover_safe`",
+			},
+		},
+		{
+			name: "rejects flag_stream with max strategy and constant_value_one on scalar candidate",
+			metrics: []MetricsConfig{
+				{
+					Symbol: SymbolConfig{
+						Name:              "badMax",
+						MetricType:        ProfileMetricTypeFlagStream,
+						SelectionStrategy: MetricSelectionStrategyMax,
+						Candidates: []SymbolConfig{
+							{OID: "1.2.3.1.0", ConstantValueOne: true},
+							{OID: "1.2.3.2.0"},
+						},
+					},
+				},
+			},
+			expectedErrors: []string{
+				"`metric_type: flag_stream` is not compatible with `selection_strategy: max`",
+				"`constant_value_one` cannot be used outside of tables",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			errs := ValidateEnrichMetrics(tt.metrics)
+			assert.Equal(t, len(tt.expectedErrors), len(errs), "ERRORS: %v", errs)
+			for i := range tt.expectedErrors {
+				if i < len(errs) {
+					assert.Contains(t, errs[i], tt.expectedErrors[i])
+				}
+			}
+			if tt.check != nil {
+				tt.check(t, tt.metrics)
+			}
+		})
+	}
+}
+
+func TestValidateEnrichMetadataAndTags_RejectsCandidates(t *testing.T) {
+	metadata := MetadataConfig{
+		"device": MetadataResourceConfig{
+			Fields: map[string]MetadataField{
+				"name": {
+					Symbol: SymbolConfig{
+						Name:       "sysName",
+						Candidates: []SymbolConfig{{OID: "1.3.6.1.2.1.1.5.0"}},
+					},
+				},
+			},
+		},
+	}
+	metaErrs := ValidateEnrichMetadata(metadata)
+	assert.NotEmpty(t, metaErrs)
+	assert.Contains(t, metaErrs[0], "can only be used on scalar and table column metric symbols")
+
+	tagErrs := ValidateEnrichMetricTags([]MetricTagConfig{
+		{
+			Tag: "sys_name",
+			Symbol: SymbolConfigCompat{
+				Name:       "sysName",
+				Candidates: []SymbolConfig{{OID: "1.3.6.1.2.1.1.5.0"}},
+			},
+		},
+	})
+	assert.NotEmpty(t, tagErrs)
+	assert.Contains(t, tagErrs[0], "can only be used on scalar and table column metric symbols")
+}
+
 // TODO: Add test for ValidateEnrichMetricTags
