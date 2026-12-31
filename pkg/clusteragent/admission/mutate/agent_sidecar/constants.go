@@ -28,11 +28,12 @@ const (
 )
 
 const (
-	agentConfigVolumeName   = "agent-config"
-	agentOptionsVolumeName  = "agent-option"
-	agentTmpVolumeName      = "agent-tmp"
-	agentLogsVolumeName     = "agent-log"
-	clusterCACertVolumeName = "agent-ca-cert"
+	agentConfigVolumeName         = "agent-config"
+	agentOptionsVolumeName        = "agent-option"
+	agentTmpVolumeName            = "agent-tmp"
+	agentLogsVolumeName           = "agent-log"
+	agentProcmgrStagingVolumeName = "agent-procmgr-staging"
+	clusterCACertVolumeName       = "agent-ca-cert"
 )
 
 const (
@@ -59,6 +60,14 @@ var readOnlyRootFilesystemVolumes = []corev1.Volume{
 		Name:     agentLogsVolumeName,
 		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	},
+	{
+		// Memory-backed (tmpfs, mode 1777). A disk-backed emptyDir is 0777 without the sticky bit,
+		// which procmgr-all-in-one rejects for non-root users.
+		Name: agentProcmgrStagingVolumeName,
+		EmptyDir: &corev1.EmptyDirVolumeSource{
+			Medium: corev1.StorageMediumMemory,
+		},
+	},
 }
 
 var kubernetesAPILoggingVolumes = []corev1.Volume{
@@ -78,12 +87,25 @@ var readOnlyRootFilesystemVolumeMounts = []corev1.VolumeMount{
 		MountPath: "/opt/datadog-agent/run",
 	},
 	{
+		// /tmp and /var/run/s6 use sibling subdirectories, so clearing /tmp cannot delete s6 state.
+		// The kubelet creates each one with the volume root's mode, so non-root users can write to it.
 		Name:      agentTmpVolumeName,
 		MountPath: "/tmp",
+		SubPath:   "tmp",
 	},
 	{
 		Name:      agentLogsVolumeName,
 		MountPath: "/var/log/datadog",
+	},
+	{
+		Name:      agentProcmgrStagingVolumeName,
+		MountPath: "/var/run/datadog-procmgr-staging",
+	},
+	{
+		// s6-all-in-one (ENTRYPOINT=s6-all-in-one) writes its service state here.
+		Name:      agentTmpVolumeName,
+		MountPath: "/var/run/s6",
+		SubPath:   "s6",
 	},
 }
 
