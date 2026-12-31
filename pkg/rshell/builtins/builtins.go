@@ -612,6 +612,18 @@ func IsBrokenPipe(err error) bool {
 	return err != nil && (errors.Is(err, syscall.EPIPE) || isBrokenPipePlatform(err))
 }
 
+// IsRegularFile reports whether r is backed by a regular file (e.g. *os.File
+// or a context-cancellation wrapper around one). Callers pass an io.Reader or
+// io.ReadWriteCloser whose static interface does not expose Stat.
+func IsRegularFile(r any) bool {
+	sf, ok := r.(interface{ Stat() (os.FileInfo, error) })
+	if !ok {
+		return false
+	}
+	fi, err := sf.Stat()
+	return err == nil && fi != nil && fi.Mode().IsRegular()
+}
+
 // FileID is a comparable file identity for cycle detection.
 // On Unix: device + inode. On Windows: volume serial + file index.
 // Used as map key for visited-set tracking.

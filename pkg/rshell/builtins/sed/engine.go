@@ -861,7 +861,7 @@ func (eng *engine) processFile(ctx context.Context, callCtx *builtins.CallContex
 		if callCtx.Stdin == nil {
 			return nil
 		}
-		eng.isRegularFile = isRegularFile(callCtx.Stdin)
+		eng.isRegularFile = builtins.IsRegularFile(callCtx.Stdin)
 		rc = io.NopCloser(callCtx.Stdin)
 	} else {
 		f, err := callCtx.OpenFile(ctx, file, os.O_RDONLY, 0)
@@ -869,7 +869,7 @@ func (eng *engine) processFile(ctx context.Context, callCtx *builtins.CallContex
 			return err
 		}
 		defer f.Close()
-		eng.isRegularFile = isRegularFile(f)
+		eng.isRegularFile = builtins.IsRegularFile(f)
 		rc = f
 	}
 
@@ -1872,14 +1872,4 @@ func scanLinesPreserveCR(data []byte, atEOF bool) (advance int, token []byte, er
 // does not itself expose Stat.
 type statCloser interface {
 	Stat() (os.FileInfo, error)
-}
-
-// isRegularFile checks whether an io.Reader is backed by a regular file.
-func isRegularFile(r any) bool {
-	sf, ok := r.(statCloser)
-	if !ok {
-		return false
-	}
-	fi, err := sf.Stat()
-	return err == nil && fi.Mode().IsRegular()
 }
