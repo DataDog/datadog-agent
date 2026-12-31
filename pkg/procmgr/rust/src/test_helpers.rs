@@ -456,6 +456,19 @@ pub fn graceful_stop_cmd() -> (String, Vec<String>) {
     (graceful_sleeper_exe(), vec![])
 }
 
+/// Exit code of `graceful-sleeper` once its handler received CTRL_BREAK. Keep it equal to
+/// `STOPPED_BY_CTRL_BREAK` in `src/test_bins/graceful_sleeper.rs`.
+#[cfg(windows)]
+const GRACEFUL_SLEEPER_STOPPED: i32 = 43;
+
+/// True when CTRL_BREAK ended a `graceful-sleeper`. A CTRL_BREAK that beats its handler ends it
+/// through the default handler. Code 0 does not count: closing a job may also give it.
+#[cfg(windows)]
+pub fn stopped_by_ctrl_break(exit_code: i32) -> bool {
+    use windows_sys::Win32::Foundation::STATUS_CONTROL_C_EXIT;
+    [GRACEFUL_SLEEPER_STOPPED, STATUS_CONTROL_C_EXIT].contains(&exit_code)
+}
+
 /// `ProcessConfig` for a child that exits on graceful stop without force-kill.
 pub fn graceful_stop_test_config() -> crate::config::ProcessConfig {
     let (cmd, args) = graceful_stop_cmd();

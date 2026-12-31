@@ -288,10 +288,10 @@ mod tests {
         #[cfg(windows)]
         {
             let status = exit_rx.recv().await.expect("graceful workload exit").status;
-            // A CTRL_BREAK beating the workload's handler ends it through the default handler.
             assert!(
-                status.success()
-                    || status.code() == Some(windows_sys::Win32::Foundation::STATUS_CONTROL_C_EXIT),
+                status
+                    .code()
+                    .is_some_and(test_helpers::stopped_by_ctrl_break),
                 "CTRL_BREAK should be delivered, not escalated to job force-kill: {status:?}"
             );
         }

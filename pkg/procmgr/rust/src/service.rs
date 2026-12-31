@@ -15,7 +15,7 @@
 //!
 //! The control handler bridges SCM stop events into the tokio runtime via
 //! [`crate::platform::shutdown_notify()`], so `ProcessManager::run_from_env()` shuts
-//! down without any API changes. Console mode does the same for Ctrl+C.
+//! down without any API changes. Console mode does the same for Ctrl+C and Ctrl+Break.
 
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -28,7 +28,7 @@ use tokio::sync::Notify;
 use windows_sys::Win32::Foundation::{
     ERROR_FAILED_SERVICE_CONTROLLER_CONNECT, ERROR_SERVICE_SPECIFIC_ERROR, GetLastError, NO_ERROR,
 };
-use windows_sys::Win32::System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler};
+use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::EventLog::{
     DeregisterEventSource, EVENTLOG_ERROR_TYPE, RegisterEventSourceW, ReportEventW,
 };
@@ -260,8 +260,11 @@ impl crate::DaemonHost for ConsoleFallbackHost {
     }
 
     fn before_runtime(&mut self) -> Result<()> {
-        // Before the runtime so an early Ctrl+C is kept.
-        install_console_ctrl_handler(SetConsoleCtrlHandler)
+        // Before the runtime so an early Ctrl+C or Ctrl+Break is kept.
+        install_console_ctrl_handler(SetConsoleCtrlHandler)?;
+        #[cfg(test)]
+        tests::on_console_handler_installed();
+        Ok(())
     }
 }
 
@@ -304,7 +307,8 @@ pub fn run_as_service() -> Result<i32> {
     bail!("{msg}");
 }
 
-/// Console Ctrl+C handler. Runs on an OS thread, so it works while the runtime is blocked.
+/// Console Ctrl+C / Ctrl+Break handler. Runs on an OS thread, so it works while the runtime is
+/// blocked.
 unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> i32 {
     console_ctrl_event(
         ctrl_type,
@@ -313,10 +317,10 @@ unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> i32 {
     )
 }
 
-/// Returns 1 for the first Ctrl+C. A repeat or any other event returns 0, so the default handler
-/// runs and a stuck shutdown can still be ended.
+/// Returns 1 for the first Ctrl+C or Ctrl+Break. A repeat or any other event returns 0, so the
+/// default handler runs and a stuck shutdown can still be ended.
 fn console_ctrl_event(ctrl_type: u32, request_stop: impl FnOnce() -> bool, notify: &Notify) -> i32 {
-    if ctrl_type != CTRL_C_EVENT || !request_stop() {
+    if !matches!(ctrl_type, CTRL_C_EVENT | CTRL_BREAK_EVENT) || !request_stop() {
         return 0;
     }
     notify.notify_one();
@@ -327,8 +331,8 @@ fn console_ctrl_event(ctrl_type: u32, request_stop: impl FnOnce() -> bool, notif
 type RegisterCtrlHandler =
     unsafe extern "system" fn(Option<unsafe extern "system" fn(u32) -> i32>, i32) -> i32;
 
-/// Installs [`console_ctrl_handler`] through `register`. Without it Ctrl+C ends the daemon
-/// abruptly, so a failure is an error.
+/// Installs [`console_ctrl_handler`] through `register`. Without it Ctrl+C and Ctrl+Break end the
+/// daemon abruptly, so a failure is an error.
 fn install_console_ctrl_handler(register: RegisterCtrlHandler) -> Result<()> {
     if unsafe { register(Some(console_ctrl_handler), 1) } == 0 {
         return Err(std::io::Error::last_os_error())
@@ -423,7 +427,7 @@ mod tests {
     fn a_failed_console_handler_registration_is_an_error() {
         use std::sync::atomic::Ordering;
         let err = install_console_ctrl_handler(refuse_registration)
-            .expect_err("console mode must not run without its Ctrl+C handler");
+            .expect_err("console mode must not run without its control handler");
         assert!(
             format!("{err:#}").contains("failed to install the console control handler"),
             "{err:#}"
@@ -436,27 +440,231 @@ mod tests {
     }
 
     #[test]
-    fn first_ctrl_c_is_taken_and_wakes_the_manager() {
-        let notify = Notify::new();
-        assert_eq!(console_ctrl_event(CTRL_C_EVENT, || true, &notify), 1);
-        assert!(is_notified(&notify));
+    fn first_ctrl_c_or_ctrl_break_is_taken_and_wakes_the_manager() {
+        for event in [CTRL_C_EVENT, CTRL_BREAK_EVENT] {
+            let notify = Notify::new();
+            assert_eq!(console_ctrl_event(event, || true, &notify), 1);
+            assert!(is_notified(&notify));
+        }
     }
 
     #[test]
-    fn repeated_ctrl_c_is_left_to_the_default_handler() {
-        let notify = Notify::new();
-        assert_eq!(console_ctrl_event(CTRL_C_EVENT, || false, &notify), 0);
-        assert!(!is_notified(&notify));
+    fn repeated_ctrl_c_or_ctrl_break_is_left_to_the_default_handler() {
+        for event in [CTRL_C_EVENT, CTRL_BREAK_EVENT] {
+            let notify = Notify::new();
+            assert_eq!(console_ctrl_event(event, || false, &notify), 0);
+            assert!(!is_notified(&notify));
+        }
     }
 
     #[test]
     fn other_console_events_do_not_request_a_stop() {
-        use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT};
+        use windows_sys::Win32::System::Console::CTRL_CLOSE_EVENT;
         let notify = Notify::new();
-        for event in [CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT] {
-            let taken = console_ctrl_event(event, || unreachable!("no stop request"), &notify);
-            assert_eq!(taken, 0);
-        }
+        let taken = console_ctrl_event(
+            CTRL_CLOSE_EVENT,
+            || unreachable!("no stop request"),
+            &notify,
+        );
+        assert_eq!(taken, 0);
         assert!(!is_notified(&notify));
+    }
+
+    /// Runs `test` again in a process of its own, with `role` set so that it acts as the daemon.
+    /// Checks that it succeeds and prints `sentinel`.
+    ///
+    /// The process gets its own console and process group, so a Ctrl+Break sent to that group
+    /// reaches neither this process nor its console.
+    fn run_as_daemon(test: &str, role: &str, sentinel: &str) {
+        use std::os::windows::io::AsRawHandle as _;
+        use std::os::windows::process::CommandExt as _;
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Threading::{
+            CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, WaitForSingleObject,
+        };
+        const TIMEOUT_MS: u32 = 30_000;
+
+        // Empty directories, so the daemon does not manage the processes of an installed Agent. It
+        // can still read that Agent's log settings.
+        let dir = tempfile::tempdir().unwrap();
+        let config_dir = dir.path().join("processes.d");
+        let fleet_dir = dir.path().join("fleet");
+        std::fs::create_dir(&config_dir).unwrap();
+        std::fs::create_dir(&fleet_dir).unwrap();
+        // A file rather than pipes, so a full pipe cannot block the daemon.
+        let log_path = dir.path().join("daemon.log");
+        let log = std::fs::File::create(&log_path).unwrap();
+        let mut daemon = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env(role, "1")
+            .env("DD_PM_CONFIG_DIR", &config_dir)
+            .env("DD_FLEET_POLICIES_DIR", &fleet_dir)
+            .env(
+                "DD_PM_SOCKET_PATH",
+                format!(r"\\.\pipe\dd-procmgrd-{role}-{}", std::process::id()),
+            )
+            .env_remove("DD_PM_CLEANUP_DIR")
+            .env_remove("DD_PM_CLEANUP_TOKEN")
+            .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+
+        // SAFETY: `daemon` owns the handle and outlives the call.
+        let wait = unsafe { WaitForSingleObject(daemon.as_raw_handle(), TIMEOUT_MS) };
+        if wait != WAIT_OBJECT_0 {
+            let _ = daemon.kill();
+        }
+        let status = daemon.wait().unwrap();
+        let output = String::from_utf8_lossy(&std::fs::read(&log_path).unwrap()).into_owned();
+        assert_eq!(wait, WAIT_OBJECT_0, "the daemon did not exit:\n{output}");
+        assert!(
+            status.success(),
+            "the daemon failed with {status}:\n{output}"
+        );
+        // Without it, a filter that matches no test would pass.
+        assert!(output.contains(sentinel), "{output}");
+    }
+
+    const CONSOLE_DAEMON_ENV: &str = "PROCMGR_CTRL_BREAK_CONSOLE_DAEMON";
+    const CONSOLE_DAEMON_STOPPED: &str = "console daemon stopped cleanly";
+
+    /// Called by `ConsoleFallbackHost` in test builds. Sends Ctrl+Break to this process if it is
+    /// the daemon side of `ctrl_break_stops_the_console_daemon_cleanly`.
+    pub(super) fn on_console_handler_installed() {
+        use windows_sys::Win32::System::Console::GenerateConsoleCtrlEvent;
+
+        if std::env::var_os(CONSOLE_DAEMON_ENV).is_none() {
+            return;
+        }
+        // SAFETY: takes no pointer. This process leads its own group.
+        let sent = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, std::process::id()) };
+        assert_ne!(sent, 0, "{}", std::io::Error::last_os_error());
+    }
+
+    /// Ctrl+Break must stop the daemon cleanly in console mode, even while it is starting. This
+    /// goes through the daemon entry point, so it covers the fallback from SCM to console mode.
+    #[test]
+    fn ctrl_break_stops_the_console_daemon_cleanly() {
+        if std::env::var_os(CONSOLE_DAEMON_ENV).is_some() {
+            assert_eq!(crate::run().unwrap(), 0);
+            println!("{CONSOLE_DAEMON_STOPPED}");
+            return;
+        }
+        run_as_daemon(
+            "service::tests::ctrl_break_stops_the_console_daemon_cleanly",
+            CONSOLE_DAEMON_ENV,
+            CONSOLE_DAEMON_STOPPED,
+        );
+    }
+
+    const MANAGED_CHILD_ENV: &str = "PROCMGR_CTRL_BREAK_DAEMON";
+    const MANAGED_CHILD_STOPPED: &str = "managed process stopped cleanly";
+
+    /// Ctrl+Break must run the ordered shutdown, which stops a managed process without killing it.
+    ///
+    /// The daemon is this test binary, because only `cfg(test)` builds can start a process without
+    /// an installed Agent.
+    #[test]
+    fn ctrl_break_stops_a_managed_process_cleanly() {
+        if std::env::var_os(MANAGED_CHILD_ENV).is_some() {
+            daemon_stopped_by_ctrl_break();
+            return;
+        }
+        run_as_daemon(
+            "service::tests::ctrl_break_stops_a_managed_process_cleanly",
+            MANAGED_CHILD_ENV,
+            MANAGED_CHILD_STOPPED,
+        );
+    }
+
+    /// The daemon side of `ctrl_break_stops_a_managed_process_cleanly`: manages one process, sends
+    /// itself Ctrl+Break once that process has started, and checks how it ended.
+    fn daemon_stopped_by_ctrl_break() {
+        use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+        use std::sync::Arc;
+        use std::sync::mpsc::{Sender, channel};
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Console::GenerateConsoleCtrlEvent;
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        };
+
+        /// Sends every record to the test, from any thread, and prints it for the parent.
+        struct ForwardLogs(Sender<String>);
+        impl log::Log for ForwardLogs {
+            fn enabled(&self, _: &log::Metadata) -> bool {
+                true
+            }
+            fn log(&self, record: &log::Record) {
+                println!("{}", record.args());
+                let _ = self.0.send(record.args().to_string());
+            }
+            fn flush(&self) {}
+        }
+
+        let (sender, logs) = channel::<String>();
+        let ctrl_break = std::thread::spawn(move || {
+            let pid: u32 = logs
+                .iter()
+                .find_map(|line| {
+                    let rest = line.strip_prefix("[graceful] spawned (pid=")?;
+                    rest.split(',').next()?.parse().ok()
+                })
+                .expect("no spawn log");
+            // Opened before the stop, so it still names this process after it exits.
+            // SAFETY: the handle is checked before `OwnedHandle` takes it.
+            let process = unsafe {
+                let access = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+                let handle = OpenProcess(access, 0, pid);
+                assert!(!handle.is_null(), "{}", std::io::Error::last_os_error());
+                OwnedHandle::from_raw_handle(handle)
+            };
+            // SAFETY: takes no pointer. This process leads its own group.
+            let sent = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, std::process::id()) };
+            assert_ne!(sent, 0, "{}", std::io::Error::last_os_error());
+            process
+        });
+
+        let manager = crate::manager::ProcessManager::new(
+            Arc::new(crate::config::StaticConfigLoader::new(vec![
+                crate::config::ProcessDefinition {
+                    name: "graceful".into(),
+                    config: crate::test_helpers::graceful_stop_test_config(),
+                },
+            ])),
+            Arc::new(crate::uuid_gen::V4UuidGenerator),
+        );
+        // The host installs the console handler, as in the daemon.
+        let code = crate::run_with_host_inner(
+            &mut ConsoleFallbackHost,
+            |_| {
+                log::set_logger(Box::leak(Box::new(ForwardLogs(sender)))).unwrap();
+                log::set_max_level(log::LevelFilter::Info);
+                Ok(())
+            },
+            |runtime| runtime.block_on(manager.run_with_shutdown(platform::shutdown_signal())),
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+
+        let process = ctrl_break.join().unwrap();
+        let mut exit_code = 0;
+        // SAFETY: `process` owns the handle, and `exit_code` is valid for the write.
+        unsafe {
+            let wait = WaitForSingleObject(process.as_raw_handle(), 0);
+            assert_eq!(wait, WAIT_OBJECT_0, "the managed process is still running");
+            assert_ne!(
+                GetExitCodeProcess(process.as_raw_handle(), &mut exit_code),
+                0
+            );
+        }
+        assert!(
+            crate::test_helpers::stopped_by_ctrl_break(exit_code as i32),
+            "the managed process was not stopped by Ctrl+Break: {exit_code:#x}"
+        );
+        println!("{MANAGED_CHILD_STOPPED}");
     }
 }
