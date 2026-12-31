@@ -3,6 +3,7 @@ set -euo pipefail
 
 readonly install_dir="/opt/datadog-agent"
 readonly par="${install_dir}/embedded/bin/privateactionrunner"
+readonly par_control="${install_dir}/embedded/bin/par-control"
 readonly procmgrd="${install_dir}/embedded/bin/dd-procmgrd"
 readonly processes_dir="${DD_PM_CONFIG_DIR:-${install_dir}/processes.d}"
 readonly config_file="/etc/datadog-agent/datadog.yaml"
@@ -17,6 +18,10 @@ case "${DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED:-false}" in
         exec "${par}" run --cfgpath="${config_file}"
         ;;
     true)
+        if [[ ! -x "${par_control}" ]]; then
+            printf 'par-control is not installed; running the private action runner in monolithic mode\n' >&2
+            DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED=false exec "${par}" run --cfgpath="${config_file}"
+        fi
         export DD_PM_CONFIG_DIR="${processes_dir}"
         export DD_PM_INHERIT_ENV_PREFIXES="DD_${DD_PM_INHERIT_ENV_PREFIXES:+,${DD_PM_INHERIT_ENV_PREFIXES}}"
         export DD_PM_INHERIT_ENV_NAMES="${inherited_env_names}${DD_PM_INHERIT_ENV_NAMES:+,${DD_PM_INHERIT_ENV_NAMES}}"
