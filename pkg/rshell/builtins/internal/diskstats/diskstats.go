@@ -53,9 +53,17 @@ type Mount struct {
 	// does not expose a stable device identity.
 	//
 	// Used as the dedup key in df.filterMounts: GNU df elides
-	// bind-mounts that share a device (regardless of source string),
-	// keeping the entry with the shortest mount point.
+	// bind-mounts that share a device, preferring entries nearer the
+	// root of the source device and mount point.
 	DevID string
+
+	// MountRoot is the root of the mount within the filesystem (e.g.
+	// "/" for a full filesystem mount, "/var/lib/docker/volumes/…/_data"
+	// for a container volume bind-mount). On Linux it comes from
+	// /proc/self/mountinfo field index 3; empty on platforms that do
+	// not expose it (such as macOS). Used by df.filterMounts to match
+	// GNU df's source_below_root bind-mount deduplication rule.
+	MountRoot string
 
 	// MountPoint is the absolute path where the filesystem is mounted.
 	MountPoint string
