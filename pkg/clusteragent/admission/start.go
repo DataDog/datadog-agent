@@ -89,12 +89,12 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 		return webhooks, err
 	}
 
-	webhookConfig := webhook.NewConfig(features.v1Enabled, features.nsSelectorEnabled, features.matchConditionsSupported, datadogConfig)
+	webhookConfig := webhook.NewConfig(features.nsSelectorEnabled, features.matchConditionsSupported, datadogConfig)
 	webhookController := webhook.NewController(
 		ctx.Client,
 		ctx.SecretInformers.Core().V1().Secrets(),
-		ctx.ValidatingInformers.Admissionregistration(),
-		ctx.MutatingInformers.Admissionregistration(),
+		ctx.ValidatingInformers.Admissionregistration().V1().ValidatingWebhookConfigurations(),
+		ctx.MutatingInformers.Admissionregistration().V1().MutatingWebhookConfigurations(),
 		isLeaderFunc,
 		notifChanWebhook,
 		webhookConfig,
@@ -129,19 +129,9 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 	ctx.MutatingInformers.Start(ctx.StopCh)
 
 	informers := map[apiserver.InformerName]cache.SharedInformer{
-		apiserver.SecretsInformer: ctx.SecretInformers.Core().V1().Secrets().Informer(),
-	}
-
-	if features.v1Enabled {
-		informers[apiserver.ValidatingWebhooksInformer] = ctx.ValidatingInformers.Admissionregistration().V1().ValidatingWebhookConfigurations().Informer()
-		informers[apiserver.MutatingWebhooksInformer] = ctx.MutatingInformers.Admissionregistration().V1().MutatingWebhookConfigurations().Informer()
-		getValidatingWebhookStatus = getValidatingWebhookStatusV1
-		getMutatingWebhookStatus = getMutatingWebhookStatusV1
-	} else {
-		informers[apiserver.ValidatingWebhooksInformer] = ctx.ValidatingInformers.Admissionregistration().V1beta1().ValidatingWebhookConfigurations().Informer()
-		informers[apiserver.MutatingWebhooksInformer] = ctx.MutatingInformers.Admissionregistration().V1beta1().MutatingWebhookConfigurations().Informer()
-		getValidatingWebhookStatus = getValidatingWebhookStatusV1beta1
-		getMutatingWebhookStatus = getMutatingWebhookStatusV1beta1
+		apiserver.SecretsInformer:            ctx.SecretInformers.Core().V1().Secrets().Informer(),
+		apiserver.ValidatingWebhooksInformer: ctx.ValidatingInformers.Admissionregistration().V1().ValidatingWebhookConfigurations().Informer(),
+		apiserver.MutatingWebhooksInformer:   ctx.MutatingInformers.Admissionregistration().V1().MutatingWebhookConfigurations().Informer(),
 	}
 
 	webhooks = append(webhooks, webhookController.EnabledWebhooks()...)

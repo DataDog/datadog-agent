@@ -24,7 +24,6 @@ type Config struct {
 	validationEnabled        bool
 	mutationEnabled          bool
 	namespace                string
-	admissionV1Enabled       bool
 	namespaceSelectorEnabled bool
 	matchConditionsSupported bool
 	svcName                  string
@@ -36,14 +35,13 @@ type Config struct {
 }
 
 // NewConfig creates a webhook controller configuration
-func NewConfig(admissionV1Enabled, namespaceSelectorEnabled, matchConditionsSupported bool, datadogConfig config.Component) Config {
+func NewConfig(namespaceSelectorEnabled, matchConditionsSupported bool, datadogConfig config.Component) Config {
 	return Config{
 		webhookName:              datadogConfig.GetString("admission_controller.webhook_name"),
 		secretName:               datadogConfig.GetString("admission_controller.certificate.secret_name"),
 		validationEnabled:        datadogConfig.GetBool("admission_controller.validation.enabled"),
 		mutationEnabled:          datadogConfig.GetBool("admission_controller.mutation.enabled"),
 		namespace:                namespace.GetResourcesNamespace(),
-		admissionV1Enabled:       admissionV1Enabled,
 		namespaceSelectorEnabled: namespaceSelectorEnabled,
 		matchConditionsSupported: matchConditionsSupported,
 		svcName:                  datadogConfig.GetString("admission_controller.service_name"),
@@ -60,7 +58,6 @@ func (w *Config) getSecretName() string         { return w.secretName }
 func (w *Config) isValidationEnabled() bool     { return w.validationEnabled }
 func (w *Config) isMutationEnabled() bool       { return w.mutationEnabled }
 func (w *Config) getSecretNs() string           { return w.namespace }
-func (w *Config) useAdmissionV1() bool          { return w.admissionV1Enabled }
 func (w *Config) useNamespaceSelector() bool    { return w.namespaceSelectorEnabled }
 func (w *Config) supportsMatchConditions() bool { return w.matchConditionsSupported }
 func (w *Config) getServiceNs() string          { return w.namespace }

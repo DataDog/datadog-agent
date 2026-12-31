@@ -9,6 +9,7 @@ package admission
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -24,6 +25,8 @@ import (
 
 const apiServerDiscoveryTimeout = 30 * time.Second
 
+var errAdmissionV1Unsupported = errors.New("admissionregistration.k8s.io/v1 API is not supported by the Kubernetes API server (Kubernetes 1.16+ is required)")
+
 // Delays of 1, 2, 4 then 8s until apiServerDiscoveryTimeout. Steps must be
 // positive for Factor to apply; once Cap is reached the delay stays at 8s.
 var apiServerDiscoveryBackoff = wait.Backoff{
@@ -37,7 +40,6 @@ var apiServerDiscoveryBackoff = wait.Backoff{
 type apiServerFeatures struct {
 	nsSelectorEnabled        bool
 	matchConditionsSupported bool
-	v1Enabled                bool
 }
 
 // discoverAPIServerFeatures retries because the admission controller is only
@@ -53,6 +55,9 @@ func discoverAPIServerFeatures(ctx context.Context, discoveryCl discovery.Discov
 	err := apiServerDiscoveryBackoff.DelayFunc().Until(ctx, true, true, func(ctx context.Context) (bool, error) {
 		features, lastErr = getAPIServerFeatures(ctx, dc)
 		if lastErr != nil {
+			if errors.Is(lastErr, errAdmissionV1Unsupported) {
+				return false, lastErr
+			}
 			log.Warnf("Cannot discover the API server features needed by the admission controller, will retry: %v", lastErr)
 			return false, nil
 		}
@@ -74,10 +79,30 @@ func getAPIServerFeatures(ctx context.Context, dc discovery.DiscoveryInterfaceWi
 		return features, err
 	}
 	features.matchConditionsSupported = supportsMatchConditions(serverVersion)
-	if features.v1Enabled, err = UseAdmissionV1(ctx, dc); err != nil {
+	if err := checkAdmissionV1Supported(ctx, dc); err != nil {
 		return features, err
 	}
 	return features, nil
+}
+
+func checkAdmissionV1Supported(ctx context.Context, client discovery.ServerGroupsInterfaceWithContext) error {
+	groups, err := client.ServerGroupsWithContext(ctx)
+	if err != nil {
+		return err
+	}
+
+	for _, group := range groups.Groups {
+		if group.Name == "admissionregistration.k8s.io" {
+			for _, version := range group.Versions {
+				if version.Version == "v1" {
+					return nil
+				}
+			}
+			return errAdmissionV1Unsupported
+		}
+	}
+
+	return errAdmissionV1Unsupported
 }
 
 // supportsMatchConditions returns whether Kubernetes server version supports match conditions.

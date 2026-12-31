@@ -9,6 +9,7 @@ package webhook
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	coreinformers "k8s.io/client-go/informers/core/v1"
 	"k8s.io/client-go/kubernetes"
 	admissionlisters "k8s.io/client-go/listers/admissionregistration/v1"
+	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 
@@ -30,6 +32,7 @@ import (
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/metrics"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/libraryinjection"
 	clusterspot "github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/cluster/spot"
@@ -41,36 +44,46 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
-// ControllerV1 is responsible for watching the TLS certificate stored
+// Controller is responsible for watching the TLS certificate stored
 // in a Secret and reconciling the webhook configuration based on it.
 // It uses the admissionregistration/v1 API.
-type ControllerV1 struct {
-	controllerBase
+type Controller struct {
+	clientSet                  kubernetes.Interface
+	config                     Config
+	secretsLister              corelisters.SecretLister
+	secretsSynced              cache.InformerSynced
 	validatingWebhooksInformer cache.SharedIndexInformer
 	validatingWebhooksLister   admissionlisters.ValidatingWebhookConfigurationLister
+	validatingWebhooksSynced   cache.InformerSynced
 	validatingWebhookTemplates []admiv1.ValidatingWebhook
 	mutatingWebhooksLister     admissionlisters.MutatingWebhookConfigurationLister
+	mutatingWebhooksSynced     cache.InformerSynced
 	mutatingWebhookTemplates   []admiv1.MutatingWebhook
+	queue                      workqueue.TypedRateLimitingInterface[string]
+	isLeaderFunc               func() bool
+	leadershipStateNotif       <-chan struct{}
+	webhooks                   []Webhook
 }
 
-// NewControllerV1 returns a new Webhook Controller using admissionregistration/v1.
-func NewControllerV1(client kubernetes.Interface, secretInformer coreinformers.SecretInformer, validatingWebhookInformer admissioninformers.ValidatingWebhookConfigurationInformer, mutatingWebhookInformer admissioninformers.MutatingWebhookConfigurationInformer, isLeaderFunc func() bool, leadershipStateNotif <-chan struct{}, config Config, wmeta workloadmeta.Component, pp workload.PodPatcher, sh clusterspot.PodHandler, datadogConfig config.Component, rcClient *rcclient.Client, demultiplexer demultiplexer.Component, filterStore workloadfilter.Component, handlers []instrumentation.Handler, informerFactory dynamicinformer.DynamicSharedInformerFactory, csiDriverWatcher libraryinjection.CSIDriverWatcher, ddiTargets autoinstrumentation.DDITargetProvider) *ControllerV1 {
-	controller := &ControllerV1{}
-	controller.clientSet = client
-	controller.config = config
-	controller.secretsLister = secretInformer.Lister()
-	controller.secretsSynced = secretInformer.Informer().HasSynced
-	controller.validatingWebhooksInformer = validatingWebhookInformer.Informer()
-	controller.validatingWebhooksLister = validatingWebhookInformer.Lister()
-	controller.validatingWebhooksSynced = validatingWebhookInformer.Informer().HasSynced
-	controller.mutatingWebhooksLister = mutatingWebhookInformer.Lister()
-	controller.mutatingWebhooksSynced = mutatingWebhookInformer.Informer().HasSynced
-	controller.queue = workqueue.NewTypedRateLimitingQueueWithConfig(
-		workqueue.DefaultTypedControllerRateLimiter[string](),
-		workqueue.TypedRateLimitingQueueConfig[string]{Name: "webhooks"},
-	)
-	controller.isLeaderFunc = isLeaderFunc
-	controller.leadershipStateNotif = leadershipStateNotif
+// NewController returns a new Webhook Controller using admissionregistration/v1.
+func NewController(client kubernetes.Interface, secretInformer coreinformers.SecretInformer, validatingWebhookInformer admissioninformers.ValidatingWebhookConfigurationInformer, mutatingWebhookInformer admissioninformers.MutatingWebhookConfigurationInformer, isLeaderFunc func() bool, leadershipStateNotif <-chan struct{}, config Config, wmeta workloadmeta.Component, pp workload.PodPatcher, sh clusterspot.PodHandler, datadogConfig config.Component, rcClient *rcclient.Client, demultiplexer demultiplexer.Component, filterStore workloadfilter.Component, handlers []instrumentation.Handler, informerFactory dynamicinformer.DynamicSharedInformerFactory, csiDriverWatcher libraryinjection.CSIDriverWatcher, ddiTargets autoinstrumentation.DDITargetProvider) *Controller {
+	controller := &Controller{
+		clientSet:                  client,
+		config:                     config,
+		secretsLister:              secretInformer.Lister(),
+		secretsSynced:              secretInformer.Informer().HasSynced,
+		validatingWebhooksInformer: validatingWebhookInformer.Informer(),
+		validatingWebhooksLister:   validatingWebhookInformer.Lister(),
+		validatingWebhooksSynced:   validatingWebhookInformer.Informer().HasSynced,
+		mutatingWebhooksLister:     mutatingWebhookInformer.Lister(),
+		mutatingWebhooksSynced:     mutatingWebhookInformer.Informer().HasSynced,
+		queue: workqueue.NewTypedRateLimitingQueueWithConfig(
+			workqueue.DefaultTypedControllerRateLimiter[string](),
+			workqueue.TypedRateLimitingQueueConfig[string]{Name: "webhooks"},
+		),
+		isLeaderFunc:         isLeaderFunc,
+		leadershipStateNotif: leadershipStateNotif,
+	}
 	controller.webhooks = controller.generateWebhooks(datadogConfig, wmeta, rcClient, demultiplexer, pp, sh, filterStore, handlers, informerFactory, csiDriverWatcher, ddiTargets)
 	controller.generateTemplates()
 
@@ -101,9 +114,22 @@ func NewControllerV1(client kubernetes.Interface, secretInformer coreinformers.S
 	return controller
 }
 
+// EnabledWebhooks returns the list of enabled webhooks.
+func (c *Controller) EnabledWebhooks() []Webhook {
+	var res []Webhook
+
+	for _, webhook := range c.webhooks {
+		if webhook.IsEnabled() {
+			res = append(res, webhook)
+		}
+	}
+
+	return res
+}
+
 // Run starts the controller to process Secret and Webhook
 // events after sync'ing the informer's cache.
-func (c *ControllerV1) Run(stopCh <-chan struct{}) {
+func (c *Controller) Run(stopCh <-chan struct{}) {
 	defer c.queue.ShutDown()
 
 	log.Infof("Starting webhook controller for secret %s/%s and webhook %s - Using admissionregistration/v1", c.config.getSecretNs(), c.config.getSecretName(), c.config.getWebhookName())
@@ -140,14 +166,112 @@ func (c *ControllerV1) Run(stopCh <-chan struct{}) {
 }
 
 // run waits for items to process in the work queue.
-func (c *ControllerV1) run() {
-	for c.processNextWorkItem(c.reconcile) {
+func (c *Controller) run() {
+	for c.processNextWorkItem() {
+	}
+}
+
+// enqueueOnLeaderNotif watches leader notifications and triggers a
+// reconciliation in case the current process becomes leader.
+// This ensures that the latest configuration of the leader
+// is applied to the webhook object. Typically, during a rolling update.
+func (c *Controller) enqueueOnLeaderNotif(stop <-chan struct{}) {
+	for {
+		select {
+		case <-c.leadershipStateNotif:
+			if c.isLeaderFunc() {
+				log.Infof("Got a leader notification, enqueuing a reconciliation for %q", c.config.getWebhookName())
+				c.triggerReconciliation()
+			}
+		case <-stop:
+			return
+		}
+	}
+}
+
+// triggerReconciliation forces a reconciliation loop by enqueuing the webhook object name.
+func (c *Controller) triggerReconciliation() {
+	c.queue.Add(c.config.getWebhookName())
+}
+
+func (c *Controller) getProbeNamespaceSelector() *metav1.LabelSelector {
+	return &metav1.LabelSelector{
+		MatchExpressions: []metav1.LabelSelectorRequirement{
+			{
+				Key:      common.NamespaceLabelKey,
+				Operator: metav1.LabelSelectorOpIn,
+				Values:   []string{c.config.getServiceNs()},
+			},
+		},
+	}
+}
+
+func (c *Controller) getSecret() (*corev1.Secret, error) {
+	secret, err := c.secretsLister.Secrets(c.config.getSecretNs()).Get(c.config.getSecretName())
+	if err != nil {
+		if errors.IsNotFound(err) {
+			return nil, fmt.Errorf("secret %s/%s was not found, aborting the reconciliation", c.config.getSecretNs(), c.config.getSecretName())
+		}
+	}
+
+	return secret, err
+}
+
+// handleSecret enqueues the targeted Secret object when an event occurs.
+// It can be a callback function for deletion and addition events.
+func (c *Controller) handleSecret(obj interface{}) {
+	if !c.isLeaderFunc() {
+		return
+	}
+	if object, ok := obj.(metav1.Object); ok {
+		if object.GetNamespace() == c.config.getSecretNs() && object.GetName() == c.config.getSecretName() {
+			c.enqueue(object)
+		}
+	}
+}
+
+// handleSecretUpdate handles the new Secret reported in update events.
+// It can be a callback function for update events.
+func (c *Controller) handleSecretUpdate(oldObj, newObj interface{}) {
+	if !c.isLeaderFunc() {
+		return
+	}
+
+	newSecret, ok := newObj.(*corev1.Secret)
+	if !ok {
+		log.Debugf("Expected Secret object, got: %v", newObj)
+		return
+	}
+
+	oldSecret, ok := oldObj.(*corev1.Secret)
+	if !ok {
+		log.Debugf("Expected Secret object, got: %v", oldObj)
+		return
+	}
+
+	if newSecret.ResourceVersion == oldSecret.ResourceVersion {
+		return
+	}
+
+	c.handleSecret(newObj)
+}
+
+// handleWebhook enqueues the targeted Webhook object when an event occurs.
+// It can be a callback function for deletion and addition events.
+func (c *Controller) handleWebhook(obj interface{}) {
+	if !c.isLeaderFunc() {
+		return
+	}
+	if object, ok := obj.(metav1.Object); ok {
+		if object.GetName() == c.config.getWebhookName() {
+			c.enqueue(object)
+		}
 	}
 }
 
 // handleWebhookUpdate handles the new Webhook reported in update events.
 // It can be a callback function for update events.
-func (c *ControllerV1) handleWebhookUpdate(oldObj, newObj interface{}) {
+func (c *Controller) handleWebhookUpdate(oldObj, newObj interface{}) {
 	if !c.isLeaderFunc() {
 		return
 	}
@@ -183,8 +307,50 @@ func (c *ControllerV1) handleWebhookUpdate(oldObj, newObj interface{}) {
 	}
 }
 
+// enqueue adds a given object to the work queue.
+func (c *Controller) enqueue(obj interface{}) {
+	key, err := cache.MetaNamespaceKeyFunc(obj)
+	if err != nil {
+		log.Debugf("Couldn't get key for object %v: %v, adding it to the queue with an unnamed key", obj, err)
+		c.queue.Add("")
+		return
+	}
+	log.Debugf("Adding object with key %s to the queue", key)
+	c.queue.Add(key)
+}
+
+// requeue adds an object's key to the work queue for
+// a retry if the rate limiter allows it.
+func (c *Controller) requeue(key string) {
+	c.queue.AddRateLimited(key)
+}
+
+// processNextWorkItem handle the reconciliation
+// of the Webhook when new item is added to the work queue.
+// Always returns true unless the work queue was shutdown.
+func (c *Controller) processNextWorkItem() bool {
+	key, shutdown := c.queue.Get()
+	if shutdown {
+		return false
+	}
+	defer c.queue.Done(key)
+
+	if err := c.reconcile(); err != nil {
+		c.requeue(key)
+		log.Errorf("Couldn't reconcile webhook %s: %v", c.config.getWebhookName(), err)
+		metrics.ReconcileErrors.Inc(metrics.WebhooksControllerName)
+		return true
+	}
+
+	c.queue.Forget(key)
+	log.Debugf("Webhook %s reconciled successfully", c.config.getWebhookName())
+	metrics.ReconcileSuccess.Inc(metrics.WebhooksControllerName)
+
+	return true
+}
+
 // reconcile creates/updates the webhook object on new events.
-func (c *ControllerV1) reconcile() error {
+func (c *Controller) reconcile() error {
 	secret, err := c.getSecret()
 	if err != nil {
 		return err
@@ -258,7 +424,7 @@ func (c *ControllerV1) reconcile() error {
 }
 
 // createValidatingWebhook creates a new ValidatingWebhookConfiguration object.
-func (c *ControllerV1) createValidatingWebhook(secret *corev1.Secret) error {
+func (c *Controller) createValidatingWebhook(secret *corev1.Secret) error {
 	webhook := &admiv1.ValidatingWebhookConfiguration{
 		Name:     c.config.getWebhookName(),
 		Webhooks: c.newValidatingWebhooks(secret),
@@ -274,7 +440,7 @@ func (c *ControllerV1) createValidatingWebhook(secret *corev1.Secret) error {
 }
 
 // updateValidatingWebhook stores a new configuration in the ValidatingWebhookConfiguration object.
-func (c *ControllerV1) updateValidatingWebhook(secret *corev1.Secret, webhook *admiv1.ValidatingWebhookConfiguration) error {
+func (c *Controller) updateValidatingWebhook(secret *corev1.Secret, webhook *admiv1.ValidatingWebhookConfiguration) error {
 	webhook = webhook.DeepCopy()
 	webhook.Webhooks = c.newValidatingWebhooks(secret)
 	_, err := c.clientSet.AdmissionregistrationV1().ValidatingWebhookConfigurations().Update(context.TODO(), webhook, metav1.UpdateOptions{})
@@ -282,7 +448,7 @@ func (c *ControllerV1) updateValidatingWebhook(secret *corev1.Secret, webhook *a
 }
 
 // newValidatingWebhooks generates Webhook objects from config templates with updated CABundle from Secret.
-func (c *ControllerV1) newValidatingWebhooks(secret *corev1.Secret) []admiv1.ValidatingWebhook {
+func (c *Controller) newValidatingWebhooks(secret *corev1.Secret) []admiv1.ValidatingWebhook {
 	webhooks := []admiv1.ValidatingWebhook{}
 	for _, tpl := range c.validatingWebhookTemplates {
 		tpl.ClientConfig.CABundle = certificate.GetCABundle(secret.Data)
@@ -293,13 +459,13 @@ func (c *ControllerV1) newValidatingWebhooks(secret *corev1.Secret) []admiv1.Val
 }
 
 // deleteValidatingWebhook deletes the ValidatingWebhookConfiguration object.
-func (c *ControllerV1) deleteValidatingWebhook(webhook *admiv1.ValidatingWebhookConfiguration) error {
+func (c *Controller) deleteValidatingWebhook(webhook *admiv1.ValidatingWebhookConfiguration) error {
 	err := c.clientSet.AdmissionregistrationV1().ValidatingWebhookConfigurations().Delete(context.TODO(), webhook.Name, metav1.DeleteOptions{})
 	return err
 }
 
 // createMutatingWebhook creates a new MutatingWebhookConfiguration object.
-func (c *ControllerV1) createMutatingWebhook(secret *corev1.Secret) error {
+func (c *Controller) createMutatingWebhook(secret *corev1.Secret) error {
 	webhook := &admiv1.MutatingWebhookConfiguration{
 		Name:     c.config.getWebhookName(),
 		Webhooks: c.newMutatingWebhooks(secret),
@@ -315,7 +481,7 @@ func (c *ControllerV1) createMutatingWebhook(secret *corev1.Secret) error {
 }
 
 // updateMutatingWebhook stores a new configuration in the MutatingWebhookConfiguration object.
-func (c *ControllerV1) updateMutatingWebhook(secret *corev1.Secret, webhook *admiv1.MutatingWebhookConfiguration) error {
+func (c *Controller) updateMutatingWebhook(secret *corev1.Secret, webhook *admiv1.MutatingWebhookConfiguration) error {
 	webhook = webhook.DeepCopy()
 	webhook.Webhooks = c.newMutatingWebhooks(secret)
 	_, err := c.clientSet.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(context.TODO(), webhook, metav1.UpdateOptions{})
@@ -323,7 +489,7 @@ func (c *ControllerV1) updateMutatingWebhook(secret *corev1.Secret, webhook *adm
 }
 
 // newMutatingWebhooks generates Webhook objects from config templates with updated CABundle from Secret.
-func (c *ControllerV1) newMutatingWebhooks(secret *corev1.Secret) []admiv1.MutatingWebhook {
+func (c *Controller) newMutatingWebhooks(secret *corev1.Secret) []admiv1.MutatingWebhook {
 	webhooks := []admiv1.MutatingWebhook{}
 	for _, tpl := range c.mutatingWebhookTemplates {
 		tpl.ClientConfig.CABundle = certificate.GetCABundle(secret.Data)
@@ -334,13 +500,13 @@ func (c *ControllerV1) newMutatingWebhooks(secret *corev1.Secret) []admiv1.Mutat
 }
 
 // deleteMutatingWebhook deletes the MutatingWebhookConfiguration object.
-func (c *ControllerV1) deleteMutatingWebhook(webhook *admiv1.MutatingWebhookConfiguration) error {
+func (c *Controller) deleteMutatingWebhook(webhook *admiv1.MutatingWebhookConfiguration) error {
 	err := c.clientSet.AdmissionregistrationV1().MutatingWebhookConfigurations().Delete(context.TODO(), webhook.Name, metav1.DeleteOptions{})
 	return err
 }
 
 // generateTemplates generates the webhook templates from the configuration.
-func (c *ControllerV1) generateTemplates() {
+func (c *Controller) generateTemplates() {
 	// Generate validating webhook templates
 	validatingWebhooks := []admiv1.ValidatingWebhook{}
 	for _, webhook := range c.webhooks {
@@ -407,7 +573,7 @@ func (c *ControllerV1) generateTemplates() {
 	c.mutatingWebhookTemplates = mutatingWebhooks
 }
 
-func (c *ControllerV1) getValidatingWebhookSkeleton(nameSuffix, path string, operations []admiv1.OperationType, resources []common.WebhookResourceRule, namespaceSelector, objectSelector *metav1.LabelSelector, matchConditions []admiv1.MatchCondition, timeout int32) admiv1.ValidatingWebhook {
+func (c *Controller) getValidatingWebhookSkeleton(nameSuffix, path string, operations []admiv1.OperationType, resources []common.WebhookResourceRule, namespaceSelector, objectSelector *metav1.LabelSelector, matchConditions []admiv1.MatchCondition, timeout int32) admiv1.ValidatingWebhook {
 	namespaceSelector = common.EnsureAKSSelectors(namespaceSelector)
 	matchPolicy := admiv1.Exact
 	sideEffects := admiv1.SideEffectClassNone
@@ -431,7 +597,7 @@ func (c *ControllerV1) getValidatingWebhookSkeleton(nameSuffix, path string, ope
 		MatchPolicy:             &matchPolicy,
 		SideEffects:             &sideEffects,
 		TimeoutSeconds:          &timeout,
-		AdmissionReviewVersions: []string{"v1", "v1beta1"},
+		AdmissionReviewVersions: []string{"v1"},
 		NamespaceSelector:       namespaceSelector,
 		ObjectSelector:          objectSelector,
 		MatchConditions:         matchConditions,
@@ -449,7 +615,7 @@ func (c *ControllerV1) getValidatingWebhookSkeleton(nameSuffix, path string, ope
 	return webhook
 }
 
-func (c *ControllerV1) getMutatingWebhookSkeleton(nameSuffix, path string, operations []admiv1.OperationType, resources []common.WebhookResourceRule, namespaceSelector, objectSelector *metav1.LabelSelector, matchConditions []admiv1.MatchCondition, timeout int32) admiv1.MutatingWebhook {
+func (c *Controller) getMutatingWebhookSkeleton(nameSuffix, path string, operations []admiv1.OperationType, resources []common.WebhookResourceRule, namespaceSelector, objectSelector *metav1.LabelSelector, matchConditions []admiv1.MatchCondition, timeout int32) admiv1.MutatingWebhook {
 	namespaceSelector = common.EnsureAKSSelectors(namespaceSelector)
 	matchPolicy := admiv1.Exact
 	sideEffects := admiv1.SideEffectClassNone
@@ -475,7 +641,7 @@ func (c *ControllerV1) getMutatingWebhookSkeleton(nameSuffix, path string, opera
 		MatchPolicy:             &matchPolicy,
 		SideEffects:             &sideEffects,
 		TimeoutSeconds:          &timeout,
-		AdmissionReviewVersions: []string{"v1", "v1beta1"},
+		AdmissionReviewVersions: []string{"v1"},
 		NamespaceSelector:       namespaceSelector,
 		ObjectSelector:          objectSelector,
 		MatchConditions:         matchConditions,
@@ -493,7 +659,7 @@ func (c *ControllerV1) getMutatingWebhookSkeleton(nameSuffix, path string, opera
 	return webhook
 }
 
-func (c *ControllerV1) getFailurePolicy() admiv1.FailurePolicyType {
+func (c *Controller) getFailurePolicy() admiv1.FailurePolicyType {
 	policy := strings.ToLower(c.config.getFailurePolicy())
 	switch policy {
 	case "ignore":
@@ -506,7 +672,7 @@ func (c *ControllerV1) getFailurePolicy() admiv1.FailurePolicyType {
 	}
 }
 
-func (c *ControllerV1) getReinvocationPolicy() admiv1.ReinvocationPolicyType {
+func (c *Controller) getReinvocationPolicy() admiv1.ReinvocationPolicyType {
 	policy := strings.ToLower(c.config.getReinvocationPolicy())
 	switch policy {
 	case "ifneeded":

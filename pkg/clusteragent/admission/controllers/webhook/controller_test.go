@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
-	admiv1beta1 "k8s.io/api/admissionregistration/v1beta1"
+	admiv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -38,20 +38,25 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/certificate"
 )
 
-func getV1beta1Cfg(t *testing.T) Config { return NewConfig(false, false, false, configComp.NewMock(t)) }
+const (
+	waitFor = 10 * time.Second
+	tick    = 50 * time.Millisecond
+)
 
-func TestSecretNotFoundV1beta1(t *testing.T) {
+func getCfg(t *testing.T) Config { return NewConfig(false, false, configComp.NewMock(t)) }
+
+func TestSecretNotFound(t *testing.T) {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		t.Skip("Skipping on macOS and Windows as Datadog Cluster Agent is not supported on those platforms.")
 	}
-	f := newFixtureV1beta1(t)
-	v1beta1Cfg := getV1beta1Cfg(t)
+	f := newFixture(t)
+	cfg := getCfg(t)
 
 	stopCh := make(chan struct{})
 	defer close(stopCh)
 	c := f.run(stopCh)
 
-	_, err := c.mutatingWebhooksLister.Get(v1beta1Cfg.getWebhookName())
+	_, err := c.mutatingWebhooksLister.Get(cfg.getWebhookName())
 	if !errors.IsNotFound(err) {
 		t.Fatal("Webhook shouldn't be created")
 	}
@@ -62,63 +67,62 @@ func TestSecretNotFoundV1beta1(t *testing.T) {
 	}, waitFor, tick, "Work queue isn't empty")
 }
 
-func TestCreateWebhookV1beta1(t *testing.T) {
+func TestCreateWebhook(t *testing.T) {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		t.Skip("Skipping on macOS and Windows as Datadog Cluster Agent is not supported on those platforms.")
 	}
-	f := newFixtureV1beta1(t)
-	v1beta1Cfg := getV1beta1Cfg(t)
+	f := newFixture(t)
+	cfg := getCfg(t)
 
 	data, err := certificate.GenerateSecretData(time.Now(), time.Now().Add(365*24*time.Hour), []string{"my.svc.dns"})
 	if err != nil {
 		t.Fatalf("Failed to create the Secret: %v", err)
 	}
 
-	secret := buildSecret(data, v1beta1Cfg)
+	secret := buildSecret(data, cfg)
 	f.populateSecretsCache(secret)
 
 	stopCh := make(chan struct{})
 	defer close(stopCh)
 	c := f.run(stopCh)
 
-	var validatingWebhookConfiguration *admiv1beta1.ValidatingWebhookConfiguration
+	var validatingWebhookConfiguration *admiv1.ValidatingWebhookConfiguration
 	require.Eventually(t, func() bool {
-		validatingWebhookConfiguration, err = c.validatingWebhooksLister.Get(v1beta1Cfg.getWebhookName())
+		validatingWebhookConfiguration, err = c.validatingWebhooksLister.Get(cfg.getWebhookName())
 		return err == nil
 	}, waitFor, tick)
 
-	var mutatingWebhookConfiguration *admiv1beta1.MutatingWebhookConfiguration
+	var mutatingWebhookConfiguration *admiv1.MutatingWebhookConfiguration
 	require.Eventually(t, func() bool {
-		mutatingWebhookConfiguration, err = c.mutatingWebhooksLister.Get(v1beta1Cfg.getWebhookName())
+		mutatingWebhookConfiguration, err = c.mutatingWebhooksLister.Get(cfg.getWebhookName())
 		return err == nil
 	}, waitFor, tick)
 
-	validateV1beta1(t, validatingWebhookConfiguration, mutatingWebhookConfiguration, secret)
+	validate(t, validatingWebhookConfiguration, mutatingWebhookConfiguration, secret)
 
 	assert.Eventually(t, func() bool {
 		return c.queue.Len() == 0
 	}, waitFor, tick, "Work queue isn't empty")
 }
 
-func TestUpdateOutdatedWebhookV1beta1(t *testing.T) {
+func TestUpdateOutdatedWebhook(t *testing.T) {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		t.Skip("Skipping on macOS and Windows as Datadog Cluster Agent is not supported on those platforms.")
 	}
-	f := newFixtureV1beta1(t)
-	v1Cfg := getV1Cfg(t)
-	v1beta1Cfg := getV1beta1Cfg(t)
+	f := newFixture(t)
+	cfg := getCfg(t)
 
 	data, err := certificate.GenerateSecretData(time.Now(), time.Now().Add(365*24*time.Hour), []string{"my.svc.dns"})
 	if err != nil {
 		t.Fatalf("Failed to create the Secret: %v", err)
 	}
 
-	secret := buildSecret(data, v1beta1Cfg)
+	secret := buildSecret(data, cfg)
 	f.populateSecretsCache(secret)
 
-	oldValidatingWebhookConfiguration := &admiv1beta1.ValidatingWebhookConfiguration{
-		Name: v1Cfg.getWebhookName(),
-		Webhooks: []admiv1beta1.ValidatingWebhook{
+	oldValidatingWebhookConfiguration := &admiv1.ValidatingWebhookConfiguration{
+		Name: cfg.getWebhookName(),
+		Webhooks: []admiv1.ValidatingWebhook{
 			{
 				Name: "webhook-foo",
 			},
@@ -129,9 +133,9 @@ func TestUpdateOutdatedWebhookV1beta1(t *testing.T) {
 	}
 	f.populateValidatingWebhooksCache(oldValidatingWebhookConfiguration)
 
-	oldMutatingWebhookConfiguration := &admiv1beta1.MutatingWebhookConfiguration{
-		Name: v1Cfg.getWebhookName(),
-		Webhooks: []admiv1beta1.MutatingWebhook{
+	oldMutatingWebhookConfiguration := &admiv1.MutatingWebhookConfiguration{
+		Name: cfg.getWebhookName(),
+		Webhooks: []admiv1.MutatingWebhook{
 			{
 				Name: "webhook-foo",
 			},
@@ -146,71 +150,71 @@ func TestUpdateOutdatedWebhookV1beta1(t *testing.T) {
 	defer close(stopCh)
 	c := f.run(stopCh)
 
-	var newValidatingWebhookConfiguration *admiv1beta1.ValidatingWebhookConfiguration
+	var newValidatingWebhookConfiguration *admiv1.ValidatingWebhookConfiguration
 	require.Eventually(t, func() bool {
-		newValidatingWebhookConfiguration, err = c.validatingWebhooksLister.Get(v1Cfg.getWebhookName())
+		newValidatingWebhookConfiguration, err = c.validatingWebhooksLister.Get(cfg.getWebhookName())
 		return err == nil && !reflect.DeepEqual(oldValidatingWebhookConfiguration, newValidatingWebhookConfiguration)
 	}, waitFor, tick)
 
-	var newMutatingWebhookConfiguration *admiv1beta1.MutatingWebhookConfiguration
+	var newMutatingWebhookConfiguration *admiv1.MutatingWebhookConfiguration
 	require.Eventually(t, func() bool {
-		newMutatingWebhookConfiguration, err = c.mutatingWebhooksLister.Get(v1Cfg.getWebhookName())
+		newMutatingWebhookConfiguration, err = c.mutatingWebhooksLister.Get(cfg.getWebhookName())
 		return err == nil && !reflect.DeepEqual(oldMutatingWebhookConfiguration, newMutatingWebhookConfiguration)
 	}, waitFor, tick)
 
-	validateV1beta1(t, newValidatingWebhookConfiguration, newMutatingWebhookConfiguration, secret)
+	validate(t, newValidatingWebhookConfiguration, newMutatingWebhookConfiguration, secret)
 
 	assert.Eventually(t, func() bool {
 		return c.queue.Len() == 0
 	}, waitFor, tick, "Work queue isn't empty")
 }
 
-func TestAdmissionControllerFailureModeV1beta1(t *testing.T) {
+func TestAdmissionControllerFailureMode(t *testing.T) {
 	mockConfig := configmock.New(t)
-	f := newFixtureV1beta1(t)
+	f := newFixture(t)
 	c, _ := f.createController()
 
 	for _, value := range []string{"Ignore", "ignore", "BadVal", ""} {
 		mockConfig.SetInTest("admission_controller.failure_policy", value)
-		c.config = NewConfig(true, false, false, mockConfig)
+		c.config = NewConfig(false, false, mockConfig)
 
-		validatingWebhookSkeleton := c.getValidatingWebhookSkeleton("foo", "/bar", []admiv1beta1.OperationType{admiv1beta1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
-		assert.Equal(t, admiv1beta1.Ignore, *validatingWebhookSkeleton.FailurePolicy)
-		mutatingWebhookSkeleton := c.getMutatingWebhookSkeleton("foo", "/bar", []admiv1beta1.OperationType{admiv1beta1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
-		assert.Equal(t, admiv1beta1.Ignore, *mutatingWebhookSkeleton.FailurePolicy)
+		validatingWebhookSkeleton := c.getValidatingWebhookSkeleton("foo", "/bar", []admiv1.OperationType{admiv1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
+		assert.Equal(t, admiv1.Ignore, *validatingWebhookSkeleton.FailurePolicy)
+		mutatingWebhookSkeleton := c.getMutatingWebhookSkeleton("foo", "/bar", []admiv1.OperationType{admiv1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
+		assert.Equal(t, admiv1.Ignore, *mutatingWebhookSkeleton.FailurePolicy)
 	}
 
 	for _, value := range []string{"Fail", "fail"} {
 		mockConfig.SetInTest("admission_controller.failure_policy", value)
-		c.config = NewConfig(true, false, false, mockConfig)
+		c.config = NewConfig(false, false, mockConfig)
 
-		validatingWebhookSkeleton := c.getValidatingWebhookSkeleton("foo", "/bar", []admiv1beta1.OperationType{admiv1beta1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
-		assert.Equal(t, admiv1beta1.Fail, *validatingWebhookSkeleton.FailurePolicy)
-		mutatingWebhookSkeleton := c.getMutatingWebhookSkeleton("foo", "/bar", []admiv1beta1.OperationType{admiv1beta1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
-		assert.Equal(t, admiv1beta1.Fail, *mutatingWebhookSkeleton.FailurePolicy)
+		validatingWebhookSkeleton := c.getValidatingWebhookSkeleton("foo", "/bar", []admiv1.OperationType{admiv1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
+		assert.Equal(t, admiv1.Fail, *validatingWebhookSkeleton.FailurePolicy)
+		mutatingWebhookSkeleton := c.getMutatingWebhookSkeleton("foo", "/bar", []admiv1.OperationType{admiv1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
+		assert.Equal(t, admiv1.Fail, *mutatingWebhookSkeleton.FailurePolicy)
 	}
 }
 
-func TestAdmissionControllerReinvocationPolicyV1beta1(t *testing.T) {
+func TestAdmissionControllerReinvocationPolicy(t *testing.T) {
 	mockConfig := configmock.New(t)
-	f := newFixtureV1beta1(t)
+	f := newFixture(t)
 	c, _ := f.createController()
 
 	for _, value := range []string{"IfNeeded", "ifneeded", "Never", "never", "wrong", ""} {
 		mockConfig.SetInTest("admission_controller.reinvocationpolicy", value)
-		c.config = NewConfig(true, false, false, mockConfig)
+		c.config = NewConfig(false, false, mockConfig)
 
-		mutatingWebhookSkeleton := c.getMutatingWebhookSkeleton("foo", "/bar", []admiv1beta1.OperationType{admiv1beta1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
-		assert.Equal(t, admiv1beta1.IfNeededReinvocationPolicy, *mutatingWebhookSkeleton.ReinvocationPolicy)
+		mutatingWebhookSkeleton := c.getMutatingWebhookSkeleton("foo", "/bar", []admiv1.OperationType{admiv1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nil, nil, nil, 0)
+		assert.Equal(t, admiv1.IfNeededReinvocationPolicy, *mutatingWebhookSkeleton.ReinvocationPolicy)
 	}
 }
 
-func TestGenerateTemplatesV1beta1(t *testing.T) {
+func TestGenerateTemplates(t *testing.T) {
 	mockConfig := configmock.New(t)
-	defaultReinvocationPolicy := admiv1beta1.IfNeededReinvocationPolicy
-	failurePolicy := admiv1beta1.Ignore
-	matchPolicy := admiv1beta1.Exact
-	sideEffects := admiv1beta1.SideEffectClassNone
+	defaultReinvocationPolicy := admiv1.IfNeededReinvocationPolicy
+	failurePolicy := admiv1.Ignore
+	matchPolicy := admiv1.Exact
+	sideEffects := admiv1.SideEffectClassNone
 	port := int32(443)
 	timeout := mockConfig.GetInt32("admission_controller.timeout_seconds")
 
@@ -234,18 +238,18 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 		}, common.AzureAKSLabelSelectorRequirement()...),
 	}
 
-	webhook := func(name, path string, objSelector, nsSelector *metav1.LabelSelector, matchConditions []admiv1beta1.MatchCondition, operations []admiv1beta1.OperationType, resources []string, to int32) admiv1beta1.MutatingWebhook {
-		return admiv1beta1.MutatingWebhook{
+	webhook := func(name, path string, objSelector, nsSelector *metav1.LabelSelector, matchConditions []admiv1.MatchCondition, operations []admiv1.OperationType, resources []string, to int32) admiv1.MutatingWebhook {
+		return admiv1.MutatingWebhook{
 			Name: name,
-			ClientConfig: admiv1beta1.WebhookClientConfig{
-				Service: &admiv1beta1.ServiceReference{
+			ClientConfig: admiv1.WebhookClientConfig{
+				Service: &admiv1.ServiceReference{
 					Namespace: "nsfoo",
 					Name:      "datadog-admission-controller",
 					Port:      &port,
 					Path:      &path,
 				},
 			},
-			Rules: []admiv1beta1.RuleWithOperations{
+			Rules: []admiv1.RuleWithOperations{
 				{
 					Operations:  operations,
 					APIGroups:   []string{""},
@@ -258,7 +262,7 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 			MatchPolicy:             &matchPolicy,
 			SideEffects:             &sideEffects,
 			TimeoutSeconds:          &to,
-			AdmissionReviewVersions: []string{"v1beta1"},
+			AdmissionReviewVersions: []string{"v1"},
 			ObjectSelector:          objSelector,
 			NamespaceSelector:       nsSelector,
 			MatchConditions:         matchConditions,
@@ -268,7 +272,7 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 		name        string
 		setupConfig func(model.Config)
 		configFunc  func(model.Config) Config
-		want        func() []admiv1beta1.MutatingWebhook
+		want        func() []admiv1.MutatingWebhook
 	}{
 		{
 			name: "config injection, mutate all",
@@ -279,8 +283,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.agent.config", "/injectconfig", &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
 						{
@@ -289,8 +293,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							Values:   []string{"false"},
 						},
 					},
-				}, defaultNsSelector, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
-				return []admiv1beta1.MutatingWebhook{webhook}
+				}, defaultNsSelector, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
+				return []admiv1.MutatingWebhook{webhook}
 			},
 		},
 		{
@@ -302,14 +306,14 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.agent.config", "/injectconfig", &metav1.LabelSelector{
 					MatchLabels: map[string]string{
 						"admission.datadoghq.com/enabled": "true",
 					},
-				}, defaultNsSelector, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
-				return []admiv1beta1.MutatingWebhook{webhook}
+				}, defaultNsSelector, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
+				return []admiv1.MutatingWebhook{webhook}
 			},
 		},
 		{
@@ -321,8 +325,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.standard.tags", "/injecttags", &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
 						{
@@ -331,8 +335,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							Values:   []string{"false"},
 						},
 					},
-				}, defaultNsSelector, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
-				return []admiv1beta1.MutatingWebhook{webhook}
+				}, defaultNsSelector, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
+				return []admiv1.MutatingWebhook{webhook}
 			},
 		},
 		{
@@ -344,14 +348,14 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.standard.tags", "/injecttags", &metav1.LabelSelector{
 					MatchLabels: map[string]string{
 						"admission.datadoghq.com/enabled": "true",
 					},
-				}, defaultNsSelector, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
-				return []admiv1beta1.MutatingWebhook{webhook}
+				}, defaultNsSelector, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
+				return []admiv1.MutatingWebhook{webhook}
 			},
 		},
 		{
@@ -363,8 +367,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", true)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.lib.injection", "/injectlib", &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
 						{
@@ -373,8 +377,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							Values:   []string{"false"},
 						},
 					},
-				}, defaultNsSelector, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
-				return []admiv1beta1.MutatingWebhook{webhook}
+				}, defaultNsSelector, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
+				return []admiv1.MutatingWebhook{webhook}
 			},
 		},
 		{
@@ -387,8 +391,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("apm_config.instrumentation.apm_basic.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.lib.injection", "/injectlib", &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
 						{
@@ -397,8 +401,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							Values:   []string{"false"},
 						},
 					},
-				}, defaultNsSelector, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
-				return []admiv1beta1.MutatingWebhook{webhook}
+				}, defaultNsSelector, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
+				return []admiv1.MutatingWebhook{webhook}
 			},
 		},
 		{
@@ -412,14 +416,14 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("apm_config.instrumentation.apm_basic.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook("datadog.webhook.lib.injection", "/injectlib", &metav1.LabelSelector{
 					MatchLabels: map[string]string{
 						"admission.datadoghq.com/enabled": "true",
 					},
-				}, defaultNsSelector, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
-				return []admiv1beta1.MutatingWebhook{webhook}
+				}, defaultNsSelector, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
+				return []admiv1.MutatingWebhook{webhook}
 			},
 		},
 		{
@@ -430,19 +434,19 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				webhookConfig := webhook("datadog.webhook.agent.config", "/injectconfig", &metav1.LabelSelector{
 					MatchLabels: map[string]string{
 						"admission.datadoghq.com/enabled": "true",
 					},
-				}, defaultNsSelector, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
+				}, defaultNsSelector, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
 				webhookTags := webhook("datadog.webhook.standard.tags", "/injecttags", &metav1.LabelSelector{
 					MatchLabels: map[string]string{
 						"admission.datadoghq.com/enabled": "true",
 					},
-				}, defaultNsSelector, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
-				return []admiv1beta1.MutatingWebhook{webhookConfig, webhookTags}
+				}, defaultNsSelector, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
+				return []admiv1.MutatingWebhook{webhookConfig, webhookTags}
 			},
 		},
 		{
@@ -454,8 +458,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				webhookConfig := webhook("datadog.webhook.agent.config", "/injectconfig", &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
 						{
@@ -464,7 +468,7 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							Values:   []string{"false"},
 						},
 					},
-				}, defaultNsSelector, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
+				}, defaultNsSelector, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
 				webhookTags := webhook("datadog.webhook.standard.tags", "/injecttags", &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
 						{
@@ -473,8 +477,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							Values:   []string{"false"},
 						},
 					},
-				}, defaultNsSelector, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
-				return []admiv1beta1.MutatingWebhook{webhookConfig, webhookTags}
+				}, defaultNsSelector, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
+				return []admiv1.MutatingWebhook{webhookConfig, webhookTags}
 			},
 		},
 		{
@@ -483,12 +487,12 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.mutate_unlabelled", false)
 				mockConfig.SetInTest("admission_controller.inject_config.enabled", true)
 				mockConfig.SetInTest("admission_controller.inject_tags.enabled", true)
-				mockConfig.SetInTest("admission_controller.namespace_selector_fallback", true)
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
+				mockConfig.SetInTest("admission_controller.namespace_selector_fallback", true)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				webhookConfig := webhook("datadog.webhook.agent.config", "/injectconfig", nil, &metav1.LabelSelector{
 					MatchLabels: map[string]string{
 						"admission.datadoghq.com/enabled": "true",
@@ -500,7 +504,7 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							Values:   excludedDefaultNs,
 						},
 					},
-				}, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
+				}, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
 				webhookTags := webhook("datadog.webhook.standard.tags", "/injecttags", nil, &metav1.LabelSelector{
 					MatchLabels: map[string]string{
 						"admission.datadoghq.com/enabled": "true",
@@ -512,8 +516,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							Values:   excludedDefaultNs,
 						},
 					},
-				}, []admiv1beta1.MatchCondition{}, []admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"}, timeout)
-				return []admiv1beta1.MutatingWebhook{webhookConfig, webhookTags}
+				}, []admiv1.MatchCondition{}, []admiv1.OperationType{admiv1.Create}, []string{"pods"}, timeout)
+				return []admiv1.MutatingWebhook{webhookConfig, webhookTags}
 			},
 		},
 		{
@@ -523,12 +527,12 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.namespace_selector_fallback", false)
 				mockConfig.SetInTest("admission_controller.inject_config.enabled", true)
 				mockConfig.SetInTest("admission_controller.mutate_unlabelled", true)
-				mockConfig.SetInTest("admission_controller.inject_tags.enabled", false)
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
+				mockConfig.SetInTest("admission_controller.inject_tags.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook(
 					"datadog.webhook.agent.config",
 					"/injectconfig",
@@ -564,11 +568,12 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							},
 						},
 					},
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Create},
+					[]string{"pods"},
 					timeout,
 				)
-				return []admiv1beta1.MutatingWebhook{webhook}
+				return []admiv1.MutatingWebhook{webhook}
 			},
 		},
 		{
@@ -583,8 +588,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				configWebhook := webhook(
 					"datadog.webhook.agent.config",
 					"/injectconfig",
@@ -606,8 +611,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							},
 						}, common.AzureAKSLabelSelectorRequirement()...),
 					},
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Create},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Create},
 					[]string{"pods"},
 					timeout,
 				)
@@ -621,11 +626,11 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 					},
 					probeNsSelectorWithAKS,
 					nil,
-					[]admiv1beta1.OperationType{admiv1beta1.Create},
+					[]admiv1.OperationType{admiv1.Create},
 					[]string{"configmaps"},
 					timeout,
 				)
-				return []admiv1beta1.MutatingWebhook{configWebhook, probeWebhook}
+				return []admiv1.MutatingWebhook{configWebhook, probeWebhook}
 			},
 		},
 		{
@@ -639,8 +644,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				webhook := webhook(
 					"datadog.webhook.agent.config",
 					"/injectconfig",
@@ -673,11 +678,12 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							},
 						},
 					},
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Create}, []string{"pods"},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Create},
+					[]string{"pods"},
 					timeout,
 				)
-				return []admiv1beta1.MutatingWebhook{webhook}
+				return []admiv1.MutatingWebhook{webhook}
 			},
 		},
 		{
@@ -693,8 +699,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("cluster_agent.service_account_name", "datadog-cluster-agent")
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.timeout", 2)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.cws.pod.instrumentation",
 					"/inject-pod-cws",
@@ -708,8 +714,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 						},
 					},
 					nil,
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Create},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Create},
 					[]string{"pods"},
 					mockConfig.GetInt32("admission_controller.cws_instrumentation.timeout"),
 				)
@@ -718,12 +724,12 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 					"/inject-command-cws",
 					nil,
 					nil,
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Connect},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Connect},
 					[]string{"pods/exec"},
 					mockConfig.GetInt32("admission_controller.cws_instrumentation.timeout"),
 				)
-				return []admiv1beta1.MutatingWebhook{podWebhook, execWebhook}
+				return []admiv1.MutatingWebhook{podWebhook, execWebhook}
 			},
 		},
 		{
@@ -740,8 +746,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("cluster_agent.service_account_name", "datadog-cluster-agent")
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.timeout", 2)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				aksOnlySelector := &metav1.LabelSelector{
 					MatchExpressions: common.AzureAKSLabelSelectorRequirement(),
 				}
@@ -758,8 +764,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 						},
 					},
 					aksOnlySelector,
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Create},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Create},
 					[]string{"pods"},
 					mockConfig.GetInt32("admission_controller.cws_instrumentation.timeout"),
 				)
@@ -768,12 +774,12 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 					"/inject-command-cws",
 					nil,
 					aksOnlySelector,
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Connect},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Connect},
 					[]string{"pods/exec"},
 					mockConfig.GetInt32("admission_controller.cws_instrumentation.timeout"),
 				)
-				return []admiv1beta1.MutatingWebhook{podWebhook, execWebhook}
+				return []admiv1.MutatingWebhook{podWebhook, execWebhook}
 			},
 		},
 		{
@@ -789,8 +795,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("cluster_agent.service_account_name", "datadog-cluster-agent")
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.timeout", 2)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.cws.pod.instrumentation",
 					"/inject-pod-cws",
@@ -800,8 +806,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 						},
 					},
 					nil,
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Create},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Create},
 					[]string{"pods"},
 					mockConfig.GetInt32("admission_controller.cws_instrumentation.timeout"),
 				)
@@ -810,12 +816,12 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 					"/inject-command-cws",
 					nil,
 					nil,
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Connect},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Connect},
 					[]string{"pods/exec"},
 					mockConfig.GetInt32("admission_controller.cws_instrumentation.timeout"),
 				)
-				return []admiv1beta1.MutatingWebhook{podWebhook, execWebhook}
+				return []admiv1.MutatingWebhook{podWebhook, execWebhook}
 			},
 		},
 		{
@@ -831,8 +837,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("cluster_agent.service_account_name", "datadog-cluster-agent")
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.timeout", 2)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.cws.pod.instrumentation",
 					"/inject-pod-cws",
@@ -846,8 +852,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							},
 						},
 					},
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Create},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Create},
 					[]string{"pods"},
 					mockConfig.GetInt32("admission_controller.cws_instrumentation.timeout"),
 				)
@@ -856,12 +862,12 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 					"/inject-command-cws",
 					nil,
 					nil,
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Connect},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Connect},
 					[]string{"pods/exec"},
 					mockConfig.GetInt32("admission_controller.cws_instrumentation.timeout"),
 				)
-				return []admiv1beta1.MutatingWebhook{podWebhook, execWebhook}
+				return []admiv1.MutatingWebhook{podWebhook, execWebhook}
 			},
 		},
 		{
@@ -877,8 +883,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("cluster_agent.service_account_name", "datadog-cluster-agent")
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.timeout", 2)
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.cws.pod.instrumentation",
 					"/inject-pod-cws",
@@ -888,8 +894,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 							cwsinstrumentation.PodLabelEnabled: "true",
 						},
 					},
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Create},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Create},
 					[]string{"pods"},
 					mockConfig.GetInt32("admission_controller.cws_instrumentation.timeout"),
 				)
@@ -898,12 +904,12 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 					"/inject-command-cws",
 					nil,
 					nil,
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Connect},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Connect},
 					[]string{"pods/exec"},
 					mockConfig.GetInt32("admission_controller.cws_instrumentation.timeout"),
 				)
-				return []admiv1beta1.MutatingWebhook{podWebhook, execWebhook}
+				return []admiv1.MutatingWebhook{podWebhook, execWebhook}
 			},
 		},
 		{
@@ -921,9 +927,9 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "misconfigured")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
-				return []admiv1beta1.MutatingWebhook{}
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
+				return []admiv1.MutatingWebhook{}
 			},
 		},
 		{
@@ -941,8 +947,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.agent.sidecar",
 					"/agentsidecar",
@@ -952,12 +958,12 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 						},
 					},
 					nil,
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Create},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Create},
 					[]string{"pods"},
 					timeout,
 				)
-				return []admiv1beta1.MutatingWebhook{podWebhook}
+				return []admiv1.MutatingWebhook{podWebhook}
 			},
 		},
 		{
@@ -975,9 +981,9 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
-				return []admiv1beta1.MutatingWebhook{}
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
+				return []admiv1.MutatingWebhook{}
 			},
 		},
 		{
@@ -995,9 +1001,9 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
-				return []admiv1beta1.MutatingWebhook{}
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
+				return []admiv1.MutatingWebhook{}
 			},
 		},
 		{
@@ -1015,8 +1021,8 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[{\"NamespaceSelector\": {\"MatchLabels\": {\"labelKey\": \"labelVal\"}}}]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.agent.sidecar",
 					"/agentsidecar",
@@ -1024,12 +1030,12 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 					&metav1.LabelSelector{
 						MatchLabels: map[string]string{"labelKey": "labelVal"},
 					},
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Create},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Create},
 					[]string{"pods"},
 					timeout,
 				)
-				return []admiv1beta1.MutatingWebhook{podWebhook}
+				return []admiv1.MutatingWebhook{podWebhook}
 			},
 		},
 		{
@@ -1047,9 +1053,9 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[{\"ObjectSelector\": {\"MatchLabels\": {\"labelKey\": \"labelVal\"}}}]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
-				return []admiv1beta1.MutatingWebhook{}
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
+				return []admiv1.MutatingWebhook{}
 			},
 		},
 		{
@@ -1067,19 +1073,19 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[{\"ObjectSelector\": {\"MatchLabels\": {\"labelKey\": \"labelVal\"}}}]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.agent.sidecar",
 					"/agentsidecar",
 					&metav1.LabelSelector{MatchLabels: map[string]string{"labelKey": "labelVal"}},
 					&metav1.LabelSelector{},
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Create},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Create},
 					[]string{"pods"},
 					timeout,
 				)
-				return []admiv1beta1.MutatingWebhook{podWebhook}
+				return []admiv1.MutatingWebhook{podWebhook}
 			},
 		},
 		{
@@ -1097,19 +1103,19 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[{\"ObjectSelector\": {\"MatchLabels\": {\"labelKey1\": \"labelVal1\"}}, \"NamespaceSelector\": {\"MatchLabels\": {\"labelKey2\": \"labelVal2\"}}}]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
 				podWebhook := webhook(
 					"datadog.webhook.agent.sidecar",
 					"/agentsidecar",
 					&metav1.LabelSelector{MatchLabels: map[string]string{"labelKey1": "labelVal1"}},
 					&metav1.LabelSelector{MatchLabels: map[string]string{"labelKey2": "labelVal2"}},
-					[]admiv1beta1.MatchCondition{},
-					[]admiv1beta1.OperationType{admiv1beta1.Create},
+					[]admiv1.MatchCondition{},
+					[]admiv1.OperationType{admiv1.Create},
 					[]string{"pods"},
 					timeout,
 				)
-				return []admiv1beta1.MutatingWebhook{podWebhook}
+				return []admiv1.MutatingWebhook{podWebhook}
 			},
 		},
 		{
@@ -1127,9 +1133,9 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.agent_sidecar.selectors", "[{\"NamespaceSelector\": {\"MatchLabels\":{\"labelKey1\": \"labelVal1\"}}} , {\"ObjectSelector\": {\"MatchLabels\": {\"labelKey2\": \"labelVal2\"}}}]")
 				mockConfig.SetInTest("admission_controller.agent_sidecar.profiles", "[]")
 			},
-			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, true, false, mockConfig) },
-			want: func() []admiv1beta1.MutatingWebhook {
-				return []admiv1beta1.MutatingWebhook{}
+			configFunc: func(mockConfig model.Config) Config { return NewConfig(true, false, mockConfig) },
+			want: func() []admiv1.MutatingWebhook {
+				return []admiv1.MutatingWebhook{}
 			},
 		},
 	}
@@ -1149,7 +1155,7 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 			mockConfig.SetInTest("admission_controller.probe.enabled", false)
 			tt.setupConfig(mockConfig)
 
-			c := &ControllerV1beta1{}
+			c := &Controller{}
 			c.config = tt.configFunc(mockConfig)
 			filterStore := newFilterStoreFromConfig(t, mockConfig)
 			c.webhooks = c.generateWebhooks(mockConfig, wmeta, nil, nil, nil, nil, filterStore, nil, nil, nil, nil)
@@ -1160,32 +1166,32 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 	}
 }
 
-func TestGetValidatingWebhookSkeletonV1beta1(t *testing.T) {
+func TestGetValidatingWebhookSkeleton(t *testing.T) {
 	mockConfig := configmock.New(t)
-	failurePolicy := admiv1beta1.Ignore
-	matchPolicy := admiv1beta1.Exact
-	sideEffects := admiv1beta1.SideEffectClassNone
+	failurePolicy := admiv1.Ignore
+	matchPolicy := admiv1.Exact
+	sideEffects := admiv1.SideEffectClassNone
 	port := int32(443)
 	path := "/bar"
 	defaultTimeout := mockConfig.GetInt32("admission_controller.timeout_seconds")
 	customTimeout := int32(2)
 	namespaceSelector, _ := common.DefaultLabelSelectors(true, common.LabelSelectorsConfig{})
 	_, objectSelector := common.DefaultLabelSelectors(false, common.LabelSelectorsConfig{})
-	webhook := func(to *int32, objSelector, nsSelector *metav1.LabelSelector, matchConditions []admiv1beta1.MatchCondition) admiv1beta1.ValidatingWebhook {
-		return admiv1beta1.ValidatingWebhook{
+	webhook := func(to *int32, objSelector, nsSelector *metav1.LabelSelector, matchConditions []admiv1.MatchCondition) admiv1.ValidatingWebhook {
+		return admiv1.ValidatingWebhook{
 			Name: "datadog.webhook.foo",
-			ClientConfig: admiv1beta1.WebhookClientConfig{
-				Service: &admiv1beta1.ServiceReference{
+			ClientConfig: admiv1.WebhookClientConfig{
+				Service: &admiv1.ServiceReference{
 					Namespace: "nsfoo",
 					Name:      "datadog-admission-controller",
 					Port:      &port,
 					Path:      &path,
 				},
 			},
-			Rules: []admiv1beta1.RuleWithOperations{
+			Rules: []admiv1.RuleWithOperations{
 				{
-					Operations: []admiv1beta1.OperationType{
-						admiv1beta1.Create,
+					Operations: []admiv1.OperationType{
+						admiv1.Create,
 					},
 					APIGroups:   []string{""},
 					APIVersions: []string{"v1"},
@@ -1196,7 +1202,7 @@ func TestGetValidatingWebhookSkeletonV1beta1(t *testing.T) {
 			MatchPolicy:             &matchPolicy,
 			SideEffects:             &sideEffects,
 			TimeoutSeconds:          to,
-			AdmissionReviewVersions: []string{"v1beta1"},
+			AdmissionReviewVersions: []string{"v1"},
 			ObjectSelector:          objSelector,
 			NamespaceSelector:       nsSelector,
 			MatchConditions:         matchConditions,
@@ -1211,7 +1217,7 @@ func TestGetValidatingWebhookSkeletonV1beta1(t *testing.T) {
 		args              args
 		timeout           *int32
 		namespaceSelector bool
-		want              admiv1beta1.ValidatingWebhook
+		want              admiv1.ValidatingWebhook
 	}{
 		{
 			name: "nominal case",
@@ -1249,46 +1255,46 @@ func TestGetValidatingWebhookSkeletonV1beta1(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.timeout != nil {
 				mockConfig.SetInTest("admission_controller.timeout_seconds", *tt.timeout)
-				defer mockConfig.SetDefault("admission_controller.timeout_seconds", defaultTimeout)
+				defer mockConfig.UnsetForSource("admission_controller.timeout_seconds", model.SourceUnknown)
 			}
 
-			c := &ControllerV1beta1{}
-			c.config = NewConfig(false, tt.namespaceSelector, false, mockConfig)
+			c := &Controller{}
+			c.config = NewConfig(tt.namespaceSelector, false, mockConfig)
 
 			nsSelector, objSelector := common.DefaultLabelSelectors(tt.namespaceSelector, common.LabelSelectorsConfig{})
 
-			assert.EqualValues(t, tt.want, c.getValidatingWebhookSkeleton(tt.args.nameSuffix, tt.args.path, []admiv1beta1.OperationType{admiv1beta1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nsSelector, objSelector, nil, 0))
+			assert.EqualValues(t, tt.want, c.getValidatingWebhookSkeleton(tt.args.nameSuffix, tt.args.path, []admiv1.OperationType{admiv1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nsSelector, objSelector, nil, 0))
 		})
 	}
 }
 
-func TestGetMutatingWebhookSkeletonV1beta1(t *testing.T) {
+func TestGetMutatingWebhookSkeleton(t *testing.T) {
 	mockConfig := configmock.New(t)
-	failurePolicy := admiv1beta1.Ignore
-	matchPolicy := admiv1beta1.Exact
-	sideEffects := admiv1beta1.SideEffectClassNone
-	defaultReinvocationPolicy := admiv1beta1.IfNeededReinvocationPolicy
+	defaultReinvocationPolicy := admiv1.IfNeededReinvocationPolicy
+	failurePolicy := admiv1.Ignore
+	matchPolicy := admiv1.Exact
+	sideEffects := admiv1.SideEffectClassNone
 	port := int32(443)
 	path := "/bar"
 	defaultTimeout := mockConfig.GetInt32("admission_controller.timeout_seconds")
 	customTimeout := int32(2)
 	namespaceSelector, _ := common.DefaultLabelSelectors(true, common.LabelSelectorsConfig{})
 	_, objectSelector := common.DefaultLabelSelectors(false, common.LabelSelectorsConfig{})
-	webhook := func(to *int32, objSelector, nsSelector *metav1.LabelSelector, matchConditions []admiv1beta1.MatchCondition) admiv1beta1.MutatingWebhook {
-		return admiv1beta1.MutatingWebhook{
+	webhook := func(to *int32, objSelector, nsSelector *metav1.LabelSelector, matchConditions []admiv1.MatchCondition) admiv1.MutatingWebhook {
+		return admiv1.MutatingWebhook{
 			Name: "datadog.webhook.foo",
-			ClientConfig: admiv1beta1.WebhookClientConfig{
-				Service: &admiv1beta1.ServiceReference{
+			ClientConfig: admiv1.WebhookClientConfig{
+				Service: &admiv1.ServiceReference{
 					Namespace: "nsfoo",
 					Name:      "datadog-admission-controller",
 					Port:      &port,
 					Path:      &path,
 				},
 			},
-			Rules: []admiv1beta1.RuleWithOperations{
+			Rules: []admiv1.RuleWithOperations{
 				{
-					Operations: []admiv1beta1.OperationType{
-						admiv1beta1.Create,
+					Operations: []admiv1.OperationType{
+						admiv1.Create,
 					},
 					APIGroups:   []string{""},
 					APIVersions: []string{"v1"},
@@ -1300,7 +1306,7 @@ func TestGetMutatingWebhookSkeletonV1beta1(t *testing.T) {
 			MatchPolicy:             &matchPolicy,
 			SideEffects:             &sideEffects,
 			TimeoutSeconds:          to,
-			AdmissionReviewVersions: []string{"v1beta1"},
+			AdmissionReviewVersions: []string{"v1"},
 			ObjectSelector:          objSelector,
 			NamespaceSelector:       nsSelector,
 			MatchConditions:         matchConditions,
@@ -1315,7 +1321,7 @@ func TestGetMutatingWebhookSkeletonV1beta1(t *testing.T) {
 		args              args
 		timeout           *int32
 		namespaceSelector bool
-		want              admiv1beta1.MutatingWebhook
+		want              admiv1.MutatingWebhook
 	}{
 		{
 			name: "nominal case",
@@ -1356,39 +1362,40 @@ func TestGetMutatingWebhookSkeletonV1beta1(t *testing.T) {
 				defer mockConfig.SetDefault("admission_controller.timeout_seconds", defaultTimeout)
 			}
 
-			c := &ControllerV1beta1{}
-			c.config = NewConfig(false, tt.namespaceSelector, false, mockConfig)
+			c := &Controller{}
+			c.config = NewConfig(tt.namespaceSelector, false, mockConfig)
 
 			nsSelector, objSelector := common.DefaultLabelSelectors(tt.namespaceSelector, common.LabelSelectorsConfig{})
 
-			assert.EqualValues(t, tt.want, c.getMutatingWebhookSkeleton(tt.args.nameSuffix, tt.args.path, []admiv1beta1.OperationType{admiv1beta1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nsSelector, objSelector, nil, 0))
+			assert.EqualValues(t, tt.want, c.getMutatingWebhookSkeleton(tt.args.nameSuffix, tt.args.path, []admiv1.OperationType{admiv1.Create}, []common.WebhookResourceRule{{APIGroup: "", APIVersion: "v1", Resources: []string{"pods"}}}, nsSelector, objSelector, nil, 0))
 		})
 	}
 }
 
-type fixtureV1beta1 struct {
-	fixture
+type fixture struct {
+	t      *testing.T
+	client *fake.Clientset
 }
 
-func newFixtureV1beta1(t *testing.T) *fixtureV1beta1 {
-	f := &fixtureV1beta1{}
-	f.t = t
-	f.client = fake.NewSimpleClientset()
-	return f
+func newFixture(t *testing.T) *fixture {
+	return &fixture{
+		t:      t,
+		client: fake.NewSimpleClientset(),
+	}
 }
 
-func (f *fixtureV1beta1) createController() (*ControllerV1beta1, informers.SharedInformerFactory) {
+func (f *fixture) createController() (*Controller, informers.SharedInformerFactory) {
 	factory := informers.NewSharedInformerFactory(f.client, time.Duration(0))
 	wmeta := fxutil.Test[workloadmeta.Component](f.t, core.MockBundle(), workloadmetafxmock.MockModule(workloadmeta.NewParams()))
 	datadogConfig := fxutil.Test[configComp.Component](f.t, core.MockBundle())
-	return NewControllerV1beta1(
+	return NewController(
 		f.client,
 		factory.Core().V1().Secrets(),
-		factory.Admissionregistration().V1beta1().ValidatingWebhookConfigurations(),
-		factory.Admissionregistration().V1beta1().MutatingWebhookConfigurations(),
+		factory.Admissionregistration().V1().ValidatingWebhookConfigurations(),
+		factory.Admissionregistration().V1().MutatingWebhookConfigurations(),
 		func() bool { return true },
 		make(<-chan struct{}),
-		getV1beta1Cfg(f.t),
+		getCfg(f.t),
 		wmeta,
 		nil,
 		nil,
@@ -1403,7 +1410,7 @@ func (f *fixtureV1beta1) createController() (*ControllerV1beta1, informers.Share
 	), factory
 }
 
-func (f *fixtureV1beta1) run(stopCh chan struct{}) *ControllerV1beta1 {
+func (f *fixture) run(stopCh chan struct{}) *Controller {
 	c, factory := f.createController()
 
 	factory.Start(stopCh)
@@ -1412,19 +1419,33 @@ func (f *fixtureV1beta1) run(stopCh chan struct{}) *ControllerV1beta1 {
 	return c
 }
 
-func (f *fixtureV1beta1) populateValidatingWebhooksCache(webhooks ...*admiv1beta1.ValidatingWebhookConfiguration) {
-	for _, w := range webhooks {
-		_, _ = f.client.AdmissionregistrationV1beta1().ValidatingWebhookConfigurations().Create(context.TODO(), w, metav1.CreateOptions{})
+func (f *fixture) populateSecretsCache(secrets ...*corev1.Secret) {
+	for _, s := range secrets {
+		_, _ = f.client.CoreV1().Secrets(s.Namespace).Create(context.TODO(), s, metav1.CreateOptions{})
 	}
 }
 
-func (f *fixtureV1beta1) populateMutatingWebhooksCache(webhooks ...*admiv1beta1.MutatingWebhookConfiguration) {
+func (f *fixture) populateValidatingWebhooksCache(webhooks ...*admiv1.ValidatingWebhookConfiguration) {
 	for _, w := range webhooks {
-		_, _ = f.client.AdmissionregistrationV1beta1().MutatingWebhookConfigurations().Create(context.TODO(), w, metav1.CreateOptions{})
+		_, _ = f.client.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(context.TODO(), w, metav1.CreateOptions{})
 	}
 }
 
-func validateV1beta1(t *testing.T, validatingWebhooks *admiv1beta1.ValidatingWebhookConfiguration, mutatingWebhooks *admiv1beta1.MutatingWebhookConfiguration, s *corev1.Secret) {
+func (f *fixture) populateMutatingWebhooksCache(webhooks ...*admiv1.MutatingWebhookConfiguration) {
+	for _, w := range webhooks {
+		_, _ = f.client.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(context.TODO(), w, metav1.CreateOptions{})
+	}
+}
+
+func buildSecret(data map[string][]byte, cfg Config) *corev1.Secret {
+	return &corev1.Secret{
+		Namespace: cfg.getSecretNs(),
+		Name:      cfg.getSecretName(),
+		Data:      data,
+	}
+}
+
+func validate(t *testing.T, validatingWebhooks *admiv1.ValidatingWebhookConfiguration, mutatingWebhooks *admiv1.MutatingWebhookConfiguration, s *corev1.Secret) {
 	// Validate the number of webhooks.
 	require.Len(t, validatingWebhooks.Webhooks, 0)
 	require.Len(t, mutatingWebhooks.Webhooks, 3)

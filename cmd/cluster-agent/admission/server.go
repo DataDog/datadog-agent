@@ -25,7 +25,6 @@ import (
 	"github.com/DataDog/dd-trace-go/v2/ddtrace/tracer"
 
 	admiv1 "k8s.io/api/admission/v1"
-	admiv1beta1 "k8s.io/api/admission/v1beta1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -90,7 +89,6 @@ type Request struct {
 }
 
 // WebhookFunc is the function that runs the webhook logic.
-// We always return an `admissionv1.AdmissionResponse` as it will be converted to the appropriate version if needed.
 type WebhookFunc func(request *Request) *admiv1.AdmissionResponse
 
 // Server TODO <container-integrations>
@@ -124,11 +122,6 @@ func (s *Server) initDecoder() {
 	err := admiv1.AddToScheme(scheme)
 	if err != nil {
 		log.Warnf("Couldn't register the admission/v1 scheme: %v", err)
-	}
-
-	err = admiv1beta1.AddToScheme(scheme)
-	if err != nil {
-		log.Warnf("Couldn't register the admission/v1beta1 scheme: %v", err)
 	}
 
 	s.decoder = serializer.NewCodecFactory(scheme).UniversalDeserializer()
@@ -203,7 +196,6 @@ func (s *Server) Run(mainCtx context.Context, healthHandle *health.Handle) error
 }
 
 // handle contains the main logic responsible for handling admission requests.
-// It supports both v1 and v1beta1 requests.
 func (s *Server) handle(w http.ResponseWriter, r *http.Request, webhookName string, webhookType admicommon.WebhookType, webhookFunc WebhookFunc, dc dynamic.Interface, apiClient kubernetes.Interface) {
 	span, ctx := tracer.StartSpanFromContext(r.Context(), "cluster_agent.admission.request",
 		tracer.ResourceName(webhookName),
@@ -295,109 +287,60 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, webhookName stri
 		return
 	}
 
-	// Handle the request based on `GroupVersionKind`.
-	var response runtime.Object
-	switch *gvk {
-	case admiv1.SchemeGroupVersion.WithKind("AdmissionReview"):
-		admissionReviewReq, ok := obj.(*admiv1.AdmissionReview)
-		if !ok {
-			reject(http.StatusBadRequest, "decode_review")
-			log.Errorf("Expected v1.AdmissionReview, got type %T", obj)
-			return
-		}
-		if admissionReviewReq.Request == nil {
-			reject(http.StatusBadRequest, "missing_request")
-			log.Warnf("Admission review has no request")
-			return
-		}
-
-		admissionReview := &admiv1.AdmissionReview{}
-		admissionReview.SetGroupVersionKind(*gvk)
-
-		admissionRequest := Request{
-			Context:       r.Context(),
-			UID:           admissionReviewReq.Request.UID,
-			Kind:          admissionReviewReq.Request.Kind,
-			Name:          admissionReviewReq.Request.Name,
-			Namespace:     admissionReviewReq.Request.Namespace,
-			Operation:     admissionregistrationv1.OperationType(admissionReviewReq.Request.Operation),
-			UserInfo:      &admissionReviewReq.Request.UserInfo,
-			Object:        admissionReviewReq.Request.Object.Raw,
-			OldObject:     admissionReviewReq.Request.OldObject.Raw,
-			DryRun:        admissionReviewReq.Request.DryRun,
-			DynamicClient: dc,
-			APIClient:     apiClient,
-		}
-		var admissionResponse *admiv1.AdmissionResponse
-		if probeResp := probeResponse(webhookType, &admissionRequest); probeResp != nil {
-			admissionResponse = probeResp
-		} else {
-			admissionResponse = webhookFunc(&admissionRequest)
-			processingFailed = admissionRequest.ProcessingFailed
-		}
-		if admissionResponse == nil {
-			rejectNoResponse()
-			return
-		}
-
-		recordResponse(admissionResponse)
-		admissionReview.Response = admissionResponse
-		admissionReview.Response.UID = admissionReviewReq.Request.UID
-		response = admissionReview
-	case admiv1beta1.SchemeGroupVersion.WithKind("AdmissionReview"):
-		admissionReviewReq, ok := obj.(*admiv1beta1.AdmissionReview)
-		if !ok {
-			reject(http.StatusBadRequest, "decode_review")
-			log.Errorf("Expected v1beta1.AdmissionReview, got type %T", obj)
-			return
-		}
-		if admissionReviewReq.Request == nil {
-			reject(http.StatusBadRequest, "missing_request")
-			log.Warnf("Admission review has no request")
-			return
-		}
-
-		admissionReview := &admiv1beta1.AdmissionReview{}
-		admissionReview.SetGroupVersionKind(*gvk)
-
-		admissionRequest := Request{
-			Context:       r.Context(),
-			UID:           admissionReviewReq.Request.UID,
-			Kind:          admissionReviewReq.Request.Kind,
-			Name:          admissionReviewReq.Request.Name,
-			Namespace:     admissionReviewReq.Request.Namespace,
-			Operation:     admissionregistrationv1.OperationType(admissionReviewReq.Request.Operation),
-			UserInfo:      &admissionReviewReq.Request.UserInfo,
-			Object:        admissionReviewReq.Request.Object.Raw,
-			OldObject:     admissionReviewReq.Request.OldObject.Raw,
-			DryRun:        admissionReviewReq.Request.DryRun,
-			DynamicClient: dc,
-			APIClient:     apiClient,
-		}
-		var admissionResponse *admiv1.AdmissionResponse
-		if probeResp := probeResponse(webhookType, &admissionRequest); probeResp != nil {
-			admissionResponse = probeResp
-		} else {
-			admissionResponse = webhookFunc(&admissionRequest)
-			processingFailed = admissionRequest.ProcessingFailed
-		}
-		if admissionResponse == nil {
-			rejectNoResponse()
-			return
-		}
-
-		recordResponse(admissionResponse)
-		admissionReview.Response = responseV1ToV1beta1(admissionResponse)
-		admissionReview.Response.UID = admissionReviewReq.Request.UID
-		response = admissionReview
-	default:
+	// Validate `GroupVersionKind`.
+	if *gvk != admiv1.SchemeGroupVersion.WithKind("AdmissionReview") {
 		log.Errorf("Group version kind %v is not supported", gvk)
 		reject(http.StatusBadRequest, "review_kind")
 		return
 	}
 
+	admissionReviewReq, ok := obj.(*admiv1.AdmissionReview)
+	if !ok {
+		reject(http.StatusBadRequest, "decode_review")
+		log.Errorf("Expected v1.AdmissionReview, got type %T", obj)
+		return
+	}
+	if admissionReviewReq.Request == nil {
+		reject(http.StatusBadRequest, "missing_request")
+		log.Warnf("Admission review has no request")
+		return
+	}
+
+	admissionReview := &admiv1.AdmissionReview{}
+	admissionReview.SetGroupVersionKind(*gvk)
+
+	admissionRequest := Request{
+		Context:       r.Context(),
+		UID:           admissionReviewReq.Request.UID,
+		Kind:          admissionReviewReq.Request.Kind,
+		Name:          admissionReviewReq.Request.Name,
+		Namespace:     admissionReviewReq.Request.Namespace,
+		Operation:     admissionregistrationv1.OperationType(admissionReviewReq.Request.Operation),
+		UserInfo:      &admissionReviewReq.Request.UserInfo,
+		Object:        admissionReviewReq.Request.Object.Raw,
+		OldObject:     admissionReviewReq.Request.OldObject.Raw,
+		DryRun:        admissionReviewReq.Request.DryRun,
+		DynamicClient: dc,
+		APIClient:     apiClient,
+	}
+	var admissionResponse *admiv1.AdmissionResponse
+	if probeResp := probeResponse(webhookType, &admissionRequest); probeResp != nil {
+		admissionResponse = probeResp
+	} else {
+		admissionResponse = webhookFunc(&admissionRequest)
+		processingFailed = admissionRequest.ProcessingFailed
+	}
+	if admissionResponse == nil {
+		rejectNoResponse()
+		return
+	}
+
+	recordResponse(admissionResponse)
+	admissionReview.Response = admissionResponse
+	admissionReview.Response.UID = admissionReviewReq.Request.UID
+
 	encoder := json.NewEncoder(w)
-	err = encoder.Encode(&response)
+	err = encoder.Encode(admissionReview)
 	if err != nil {
 		log.Warnf("Failed to encode the response: %v", err)
 		reject(http.StatusInternalServerError, "encode_response")
@@ -444,22 +387,3 @@ func probeResponse(webhookType admicommon.WebhookType, req *Request) *admiv1.Adm
 
 // jsonPointerEscaper escapes a JSON Pointer reference token (RFC 6901).
 var jsonPointerEscaper = strings.NewReplacer("~", "~0", "/", "~1")
-
-// responseV1ToV1beta1 converts a v1.AdmissionResponse into a v1beta1.AdmissionResponse.
-func responseV1ToV1beta1(resp *admiv1.AdmissionResponse) *admiv1beta1.AdmissionResponse {
-	var patchType *admiv1beta1.PatchType
-	if resp.PatchType != nil {
-		typ := admiv1beta1.PatchType(*resp.PatchType)
-		patchType = &typ
-	}
-
-	return &admiv1beta1.AdmissionResponse{
-		UID:              resp.UID,
-		Allowed:          resp.Allowed,
-		AuditAnnotations: resp.AuditAnnotations,
-		Patch:            resp.Patch,
-		PatchType:        patchType,
-		Result:           resp.Result,
-		Warnings:         resp.Warnings,
-	}
-}
