@@ -2,7 +2,6 @@ using Datadog.CustomActions;
 using System;
 using System.IO;
 using WixSetup.Datadog_Agent;
-using WixSetup.Datadog_Installer;
 using WixSharp;
 using Action = System.Action;
 
@@ -59,24 +58,12 @@ namespace WixSetup
             // WixUI_InstallDir docs: https://wixtoolset.org/docs/v3/wixui/dialog_reference/wixui_installdir/
             Compiler.AutoGeneration.InstallDirDefaultId = null;
 
-            var omnibusTarget = Environment.GetEnvironmentVariable("OMNIBUS_TARGET");
-            if (string.IsNullOrEmpty(omnibusTarget) || omnibusTarget == "main")
+            BuildMsi<AgentInstaller>(() =>
             {
-                BuildMsi<AgentInstaller>(() =>
-                {
-                    // Print this line during the CI build so we can check that the CiInfo class picked up the
-                    // %PACKAGE_VERSION% environment variable correctly.
-                    Console.WriteLine($"Building MSI installer for Datadog Agent version {CiInfo.PackageVersion}");
-                });
-            }
-
-            if (string.IsNullOrEmpty(omnibusTarget) || omnibusTarget == "installer")
-            {
-                BuildMsi<DatadogInstaller>(() =>
-                {
-                    Console.WriteLine("Building MSI installer for the Datadog Installer");
-                });
-            }
+                // Print this line during the CI build so we can check that the CiInfo class picked up the
+                // %PACKAGE_VERSION% environment variable correctly.
+                Console.WriteLine($"Building MSI installer for Datadog Agent version {CiInfo.PackageVersion}");
+            });
         }
     }
 

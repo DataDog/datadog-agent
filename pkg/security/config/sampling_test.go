@@ -11,12 +11,35 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
+func TestEventSamplingDefaults(t *testing.T) {
+	configmock.New(t)
+	configmock.NewSystemProbe(t)
+
+	cfg, err := NewRuntimeSecurityConfig()
+	require.NoError(t, err)
+
+	assert.True(t, cfg.EventSamplingOpenEnabled)
+	assert.Equal(t, 500, cfg.EventSamplingOpenRate)
+	assert.Equal(t, 80, cfg.EventSamplingOpenThreshold)
+
+	assert.True(t, cfg.EventSamplingConnectEnabled)
+	assert.Equal(t, 500, cfg.EventSamplingConnectRate)
+	assert.Equal(t, 40, cfg.EventSamplingConnectThreshold)
+
+	assert.True(t, cfg.EventSamplingBindEnabled)
+	assert.Equal(t, 500, cfg.EventSamplingBindRate)
+	assert.Equal(t, 60, cfg.EventSamplingBindThreshold)
+
+	assert.False(t, cfg.EventSamplingDynamicEnabled)
+}
+
 func TestEventSamplingEnabledFor(t *testing.T) {
 	profiles := func(types ...model.EventType) RuntimeSecurityConfig {
-		return RuntimeSecurityConfig{SecurityProfileV2Enabled: true, SecurityProfileV2EventTypes: types}
+		return RuntimeSecurityConfig{SecurityProfileEnabled: true, SecurityProfileEventTypes: types}
 	}
 	withOpen := func(c RuntimeSecurityConfig) RuntimeSecurityConfig {
 		c.EventSamplingOpenEnabled = true
@@ -104,11 +127,73 @@ func TestEventSamplingSanitize(t *testing.T) {
 		{"critical connect threshold", func(c *RuntimeSecurityConfig) { c.EventSamplingConnectThreshold = samplingPressureCritical }},
 		{"negative bind threshold", func(c *RuntimeSecurityConfig) { c.EventSamplingBindThreshold = -1 }},
 		{"critical bind threshold", func(c *RuntimeSecurityConfig) { c.EventSamplingBindThreshold = samplingPressureCritical }},
+		{"negative dns match max depth", func(c *RuntimeSecurityConfig) { c.SecurityProfileDNSMatchMaxDepth = -1 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := valid
 			tc.mutate(&cfg)
 			assert.Error(t, cfg.sanitize())
+		})
+	}
+}
+
+func TestAnyEventSamplingEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  RuntimeSecurityConfig
+		want bool
+	}{
+		{"all off", RuntimeSecurityConfig{}, false},
+		{"security profile without sampled types", RuntimeSecurityConfig{
+			SecurityProfileEnabled:      true,
+			SecurityProfileEventTypes:   []model.EventType{model.ExecEventType, model.DNSEventType},
+			EventSamplingOpenEnabled:    true,
+			EventSamplingConnectEnabled: true,
+			EventSamplingBindEnabled:    true,
+		}, false},
+		{"security profile open", RuntimeSecurityConfig{
+			SecurityProfileEnabled:    true,
+			SecurityProfileEventTypes: []model.EventType{model.FileOpenEventType},
+			EventSamplingOpenEnabled:  true,
+		}, true},
+		{"security profile bind", RuntimeSecurityConfig{
+			SecurityProfileEnabled:    true,
+			SecurityProfileEventTypes: []model.EventType{model.BindEventType},
+			EventSamplingBindEnabled:  true,
+		}, true},
+		{"security profile connect", RuntimeSecurityConfig{
+			SecurityProfileEnabled:      true,
+			SecurityProfileEventTypes:   []model.EventType{model.ConnectEventType},
+			EventSamplingConnectEnabled: true,
+		}, true},
+		{"security profile syscalls only", RuntimeSecurityConfig{
+			SecurityProfileEnabled:    true,
+			SecurityProfileEventTypes: []model.EventType{model.SyscallsEventType},
+		}, true},
+		{"sbom runtime usage only", RuntimeSecurityConfig{
+			EventSamplingOpenEnabled: true,
+			SBOMResolverUsageEnabled: true,
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.cfg.AnyEventSamplingEnabled())
+		})
+	}
+}
+
+func TestSBOMOpenUsageMask(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  RuntimeSecurityConfig
+		want uint8
+	}{
+		{"open sampling off", RuntimeSecurityConfig{SBOMResolverUsageEnabled: true, SBOMUsageHostEnabled: true}, 0},
+		{"sbom usage off", RuntimeSecurityConfig{EventSamplingOpenEnabled: true, SBOMUsageHostEnabled: true}, 0},
+		{"container sbom usage only", RuntimeSecurityConfig{EventSamplingOpenEnabled: true, SBOMResolverUsageEnabled: true}, ExcludedCgroupProfile},
+		{"host and container sbom usage", RuntimeSecurityConfig{EventSamplingOpenEnabled: true, SBOMResolverUsageEnabled: true, SBOMUsageHostEnabled: true}, ExcludedCgroupHost | ExcludedCgroupProfile},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.cfg.SBOMOpenUsageMask())
 		})
 	}
 }

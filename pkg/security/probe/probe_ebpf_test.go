@@ -922,22 +922,21 @@ func TestSetProcessContextContainerPlaceholder(t *testing.T) {
 	}
 }
 
-// newV2DispatchTestProbe returns a probe dispatching events to v2 profiles, containerID running the my-app image
-func newV2DispatchTestProbe(t *testing.T, containerID containerutils.ContainerID, sendAnomalyDetection func(*model.Event)) (*EBPFProbe, *securityprofile.ManagerV2) {
+// newSecurityProfileDispatchTestProbe returns a probe dispatching events to security profiles, containerID running the my-app image
+func newSecurityProfileDispatchTestProbe(t *testing.T, containerID containerutils.ContainerID, sendAnomalyDetection func(*model.Event)) (*EBPFProbe, *securityprofile.Manager) {
 	cfg := &config.Config{
 		RuntimeSecurity: &config.RuntimeSecurityConfig{
-			RuntimeEnabled:                                  true,
-			SecurityProfileEnabled:                          true,
-			SecurityProfileV2Enabled:                        true,
-			SecurityProfileMaxImageTags:                     20,
-			AnomalyDetectionEnabled:                         true,
-			SecurityProfileV2EventTypes:                     []model.EventType{model.ExecEventType, model.FileOpenEventType},
-			SecurityProfileV2MaxDumpSize:                    func() int { return 1 << 20 },
-			SecurityProfileV2ProfileReportingDelayTimeBased: true,
-			SecurityProfileDNSMatchMaxDepth:                 3,
-			SecurityProfileCleanupDelay:                     time.Minute,
-			ActivityDumpLocalStorageDirectory:               t.TempDir(),
-			ActivityDumpLocalStorageMaxDumpsCount:           10,
+			RuntimeEnabled:                                true,
+			SecurityProfileEnabled:                        true,
+			SecurityProfileMaxImageTags:                   20,
+			AnomalyDetectionEnabled:                       true,
+			SecurityProfileEventTypes:                     []model.EventType{model.ExecEventType, model.FileOpenEventType},
+			SecurityProfileMaxDumpSize:                    func() int { return 1 << 20 },
+			SecurityProfileProfileReportingDelayTimeBased: true,
+			SecurityProfileDNSMatchMaxDepth:               3,
+			SecurityProfileCleanupDelay:                   time.Minute,
+			SecurityProfileLocalStorageDirectory:          t.TempDir(),
+			SecurityProfileLocalStorageMaxDumpsCount:      10,
 		},
 	}
 
@@ -958,7 +957,7 @@ func newV2DispatchTestProbe(t *testing.T, containerID containerutils.ContainerID
 		HashResolver:   &hash.Resolver{},
 	}
 
-	pm, err := securityprofile.NewManagerV2(
+	pm, err := securityprofile.NewManager(
 		cfg,
 		&statsd.NoOpClient{},
 		nil,
@@ -986,11 +985,11 @@ func newV2DispatchTestProbe(t *testing.T, containerID containerutils.ContainerID
 	return p, pm
 }
 
-func TestDispatchEventV2SerializerAncestorError(t *testing.T) {
+func TestDispatchEventSerializerAncestorError(t *testing.T) {
 	const containerID = containerutils.ContainerID("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 
 	var anomalies []*model.Event
-	p, pm := newV2DispatchTestProbe(t, containerID, func(event *model.Event) {
+	p, pm := newSecurityProfileDispatchTestProbe(t, containerID, func(event *model.Event) {
 		anomalies = append(anomalies, event)
 	})
 
@@ -1103,10 +1102,10 @@ func TestDispatchEventV2SerializerAncestorError(t *testing.T) {
 	assert.Len(t, anomalies, 1)
 }
 
-func TestDispatchEventV2NoProcessContext(t *testing.T) {
+func TestDispatchEventNoProcessContext(t *testing.T) {
 	const containerID = containerutils.ContainerID("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 
-	p, pm := newV2DispatchTestProbe(t, containerID, func(*model.Event) {})
+	p, pm := newSecurityProfileDispatchTestProbe(t, containerID, func(*model.Event) {})
 
 	mr, err := mount.NewResolver(&statsd.NoOpClient{}, nil, mount.ResolverOpts{})
 	require.NoError(t, err)

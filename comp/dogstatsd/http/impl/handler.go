@@ -16,6 +16,8 @@ import (
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/intake"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/spool"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 	filterlist "github.com/DataDog/datadog-agent/comp/filterlist/def"
 )
@@ -54,20 +56,24 @@ type handlerBase struct {
 	maxPayloadSize int64
 }
 
+func (h *handlerBase) newRequestCtx(w http.ResponseWriter, r *http.Request) requestCtx {
+	return requestCtx{
+		prefix: fmt.Sprintf("dogstatsdhttp %q: ", r.RemoteAddr),
+		log:    h.log,
+		writer: w,
+	}
+}
+
 func (h *handlerBase) handle(
 	w http.ResponseWriter, r *http.Request,
-	processPayload func(orig origin, r *stream.Reader) (payloadStats, error),
+	processPayload func(orig origin, r *stream.Reader) error,
 ) {
 	start := time.Now()
 	defer func() {
 		h.tlm.requestDuration.Add(time.Since(start).Seconds())
 	}()
 
-	ctx := requestCtx{
-		prefix: fmt.Sprintf("dogstatsdhttp %q: ", r.RemoteAddr),
-		log:    h.log,
-		writer: w,
-	}
+	ctx := h.newRequestCtx(w, r)
 
 	// Claimed before anything else so that an overloaded server spends as little
 	// as possible on a request it is going to refuse. The client is expected to
@@ -123,11 +129,25 @@ func (h *handlerBase) handle(
 		return
 	}
 
-	stats, err := processPayload(origin, &reader)
-	stats.report(&h.tlm)
-	if err != nil {
-		h.tlm.requestProcessError.Inc()
-		ctx.respond(http.StatusBadRequest, "error processing payload: %v", err)
+	if err := processPayload(origin, &reader); err != nil {
+		switch {
+		case errors.Is(err, spool.ErrNotOpen):
+			h.tlm.requestNotOpen.Inc()
+			ctx.respond(http.StatusUnprocessableEntity, "window not open for payloads")
+		case errors.Is(err, spool.ErrFull):
+			h.tlm.requestSpoolFull.Inc()
+			ctx.respond(http.StatusServiceUnavailable, "spool full")
+		case errors.Is(err, spool.ErrTooLarge):
+			h.tlm.requestTooLarge.Inc()
+			ctx.respond(http.StatusRequestEntityTooLarge, "payload larger than the spool")
+		case errors.Is(err, spool.ErrIO):
+			h.tlm.requestSpoolError.Inc()
+			h.log.Warnf("dogstatsd http: storing payload: %v", err)
+			ctx.respond(http.StatusInternalServerError, "error storing payload")
+		default:
+			h.tlm.requestProcessError.Inc()
+			ctx.respond(http.StatusBadRequest, "error processing payload: %v", err)
+		}
 		return
 	}
 
@@ -160,7 +180,12 @@ func parsePayload(r *stream.Reader, in *bufio.Reader, maxSize int) error {
 		}
 		return err
 	}
-	// Payload without these can't be valid historic metrics payload.
+	return nil
+}
+
+// requireHistoricColumns rejects a payload without the columns of historic
+// metrics.
+func requireHistoricColumns(r *stream.Reader) error {
 	for _, c := range []stream.Column{stream.ColTimestamps, stream.ColIntervals} {
 		if !r.HasColumn(c) {
 			return fmt.Errorf("%w: missing required field %v", stream.ErrMalformed, c)
@@ -174,13 +199,17 @@ type seriesHandler struct {
 }
 
 func (h *seriesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.handle(w, r, func(origin origin, reader *stream.Reader) (payloadStats, error) {
+	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
+		if err := requireHistoricColumns(reader); err != nil {
+			return err
+		}
 		it := newSeriesIterator(reader, origin, h.hostname, h.filterList.GetMetricFilterList())
 		err := h.out.SendIterableSeries(it)
+		it.stats.report(&h.tlm)
 		if err == nil {
 			err = it.err
 		}
-		return it.stats, err
+		return err
 	})
 }
 
@@ -189,12 +218,50 @@ type sketchesHandler struct {
 }
 
 func (h *sketchesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.handle(w, r, func(origin origin, reader *stream.Reader) (payloadStats, error) {
+	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
+		if err := requireHistoricColumns(reader); err != nil {
+			return err
+		}
 		it := newSketchIterator(reader, origin, h.hostname, h.filterList.GetMetricFilterList())
 		err := h.out.SendSketch(it)
+		it.stats.report(&h.tlm)
 		if err == nil {
 			err = it.err
 		}
-		return it.stats, err
+		return err
+	})
+}
+
+// aggregateHandler receives the payloads of the aggregation endpoint, routed
+// with aggregateURLPattern, and stores them in the spool.
+type aggregateHandler struct {
+	handlerBase
+	spool *spool.Spool
+}
+
+func (h *aggregateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Checked before handle claims the semaphore, as it needs neither a slot nor
+	// the body.
+	id, err := aggregationRequestIDFromURL(r)
+	if err != nil {
+		h.tlm.requestProcessError.Inc()
+		ctx := h.newRequestCtx(w, r)
+		ctx.respond(http.StatusBadRequest, "%v", err)
+		return
+	}
+	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
+		tmp, err := h.spool.CreateTmp(id.client)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := tmp.Abort(); err != nil {
+				h.log.Warnf("dogstatsd http: failed to discard payload: %v", err)
+			}
+		}()
+		if err := intake.Process(reader, origin.getTagsWith, tmp); err != nil {
+			return err
+		}
+		return tmp.Commit(spool.Timestamp(id.timestamp), id.seq)
 	})
 }

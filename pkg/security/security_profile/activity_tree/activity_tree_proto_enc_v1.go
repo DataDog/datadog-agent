@@ -650,8 +650,7 @@ func nodeBaseToProto(nb *NodeBase, enc tagEncoding) *adproto.NodeBase {
 	}
 
 	// each image tag carries its own last anomaly sent; the node one is the most recent of the image tags it holds.
-	// A last anomaly sent without image tag applies to every image tag.
-	lastAnomalySent := nb.lastAnomalySent
+	var lastAnomalySent int64
 	pnb := &adproto.NodeBase{
 		Seen: make(map[string]*adproto.ImageTagTimes, nb.SeenLen()),
 	}
@@ -663,13 +662,12 @@ func nodeBaseToProto(nb *NodeBase, enc tagEncoding) *adproto.NodeBase {
 			// single image tag; skip to avoid writing an empty key into the proto map.
 			continue
 		}
-		tagLastAnomalySent := max(nb.lastAnomalySent, entry.lastAnomalySent)
 		pnb.Seen[tag] = &adproto.ImageTagTimes{
 			FirstSeen:       uint64(entry.firstSeen),
 			LastSeen:        uint64(entry.lastSeen),
-			LastAnomalySent: uint64(tagLastAnomalySent),
+			LastAnomalySent: uint64(entry.lastAnomalySent),
 		}
-		lastAnomalySent = max(lastAnomalySent, tagLastAnomalySent)
+		lastAnomalySent = max(lastAnomalySent, entry.lastAnomalySent)
 	}
 	pnb.LastAnomalySent = uint64(lastAnomalySent)
 

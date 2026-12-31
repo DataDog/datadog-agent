@@ -20,7 +20,6 @@ import (
 
 func TestUnattributedActivityRoundtrip(t *testing.T) {
 	in := newProfileWithSelector(t)
-	in.observedRollups = true
 	now := time.Now()
 	// the header records the seen and the syscalls of its version on insertion, unattributed ones included
 	in.versionContexts["v1"] = &VersionContext{
@@ -63,7 +62,6 @@ func TestUnattributedActivityRoundtrip(t *testing.T) {
 
 		// decoded as a workload profile, so that the validation of the local storage runs
 		out := newProfileWithSelector(t)
-		out.observedRollups = true
 		require.NoError(t, out.DecodeSecurityProfileProtobuf(bytes.NewReader(buf.Bytes())))
 		assertDecoded(t, out)
 	})

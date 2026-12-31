@@ -17,7 +17,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
-// EncodeJSON encodes an activity dump in the ProtoJSON format
+// EncodeJSON encodes a security profile in the ProtoJSON format
 func (p *Profile) EncodeJSON(indent string) (*bytes.Buffer, error) {
 	p.Lock()
 	defer p.Unlock()
@@ -38,7 +38,7 @@ func (p *Profile) EncodeJSON(indent string) (*bytes.Buffer, error) {
 	return bytes.NewBuffer(raw), nil
 }
 
-// DecodeJSON decodes JSON to an activity dump
+// DecodeJSON decodes JSON to a security profile
 func (p *Profile) DecodeJSON(reader io.Reader) error {
 	p.Lock()
 	defer p.Unlock()

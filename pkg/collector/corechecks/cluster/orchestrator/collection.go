@@ -101,6 +101,7 @@ func (c *OrchestratorInstance) extraSyncTimeout() time.Duration {
 // manifests of a run share payloads, which it sends when they are full and at the end of the run.
 func (m *manifestCollection) Run(sender sender.Sender) {
 	m.refreshCollectors()
+	m.resumeSyncedCollectors()
 
 	m.sendMu.Lock()
 	defer m.sendMu.Unlock()
@@ -136,6 +137,8 @@ func (m *manifestCollection) collect(b *batch, c watcher.Collector) {
 		if !m.isQuiet(skipped) {
 			m.warn(target, "Collector %s is skipped: %s", target.Name(), skipped.Reason)
 		}
+		// A loading collector can already queue deletions: the pods have their own deletion watch.
+		m.sendDeleted(b, c)
 		return
 	}
 	collection, err := c.Collect()
@@ -387,7 +390,32 @@ func (m *manifestCollection) setCollectors(targets []discovery.Target) {
 		c.QueueDeletions(m.leading)
 		m.collectors[c.Target().Key()] = c
 	}
+	m.recordCollectors()
+}
 
+// resumeSyncedCollectors uses the collectors whose informer synced after the sync timeout.
+func (m *manifestCollection) resumeSyncedCollectors() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	resumed := false
+	for key, c := range m.collectors {
+		skipped, ok := c.(*watcher.Skipped)
+		if !ok {
+			continue
+		}
+		if synced := skipped.Synced(); synced != nil {
+			log.Infoc(fmt.Sprintf("Dedicated manifest pipeline: collector %s synced after the timeout, collecting it", synced.Target().Name()), orchestrator.ExtraLogContext...)
+			m.collectors[key] = synced
+			resumed = true
+		}
+	}
+	if resumed {
+		m.recordCollectors()
+	}
+}
+
+// recordCollectors records the collectors and why the skipped ones do not run. The caller holds mu.
+func (m *manifestCollection) recordCollectors() {
 	states := make(map[string]error, len(m.collectors))
 	for key, c := range m.collectors {
 		states[key] = nil
@@ -434,8 +462,7 @@ func (m *manifestCollection) startCollectors(targets []discovery.Target) []watch
 	for i, c := range collectors {
 		target := c.Target()
 		if err := syncErrors[apiserver.InformerName(target.Key())]; err != nil {
-			c.Stop()
-			c = watcher.NewSkipped(target, err, now)
+			c = watcher.NewUnsynced(c, err, now)
 			collectors[i] = c
 		}
 		if skipped, ok := c.(*watcher.Skipped); ok {

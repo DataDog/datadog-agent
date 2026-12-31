@@ -35,7 +35,6 @@ static __always_inline int flush_network_stats(u32 pid, struct active_flows_t *e
         // should never happen
         return 0;
     }
-    evt->event.flags = EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE;
 
     // Delete the entry now to try to limit race conditions with exiting processes.
     // Two races may happen here:

@@ -17,7 +17,6 @@ import (
 	"net/url"
 	"runtime"
 	"sync"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -100,8 +99,6 @@ func NewHTTPClient(auth Auth, cfg model.Reader, baseURL *url.URL) (*HTTPClient, 
 	}
 
 	transport := httputils.CreateHTTPTransport(cfg)
-	// Set the keep-alive timeout to 30s instead of the default 90s, so the http RC client is not closed by the backend
-	transport.IdleConnTimeout = 30 * time.Second
 
 	httpClient := &http.Client{
 		Transport: transport,

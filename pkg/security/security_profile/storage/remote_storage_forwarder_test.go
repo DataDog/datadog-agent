@@ -30,7 +30,7 @@ func (h *recordingDumpHandler) HandleActivityDump(imageName string, imageTag str
 	return nil
 }
 
-func TestRemoteStorageForwarderPersist(t *testing.T) {
+func TestRemoteStorageForwarderPersistImageTag(t *testing.T) {
 	request := config.StorageRequest{
 		Type:   config.RemoteStorage,
 		Format: config.Protobuf,
@@ -44,7 +44,8 @@ func TestRemoteStorageForwarderPersist(t *testing.T) {
 		p := newProfileWithSelector("with-image-tags", "image", "tag").profile
 		b, err := p.Encode(request.Format)
 		require.NoError(t, err)
-		require.NoError(t, storage.Persist(request, p, b))
+		dump := profile.ImageTagDump{ImageTag: "tag", Data: b}
+		require.NoError(t, storage.PersistImageTag(request, p, dump))
 
 		assert.Equal(t, 1, handler.calls)
 		assert.Equal(t, "image", handler.imageName)
@@ -63,9 +64,21 @@ func TestRemoteStorageForwarderPersist(t *testing.T) {
 
 		b, err := p.Encode(request.Format)
 		require.NoError(t, err)
-		require.NotPanics(t, func() { err = storage.Persist(request, p, b) })
+		dump := profile.ImageTagDump{ImageTag: "tag", Data: b}
+		require.NotPanics(t, func() { err = storage.PersistImageTag(request, p, dump) })
 		require.ErrorIs(t, err, ErrUnresolvedWorkloadSelector)
 
 		assert.Zero(t, handler.calls)
+	})
+
+	t.Run("without-handler", func(t *testing.T) {
+		storage, err := NewActivityDumpRemoteStorageForwarder(nil)
+		require.NoError(t, err)
+
+		p := newProfileWithSelector("without-handler", "image", "tag").profile
+		b, err := p.Encode(request.Format)
+		require.NoError(t, err)
+		dump := profile.ImageTagDump{ImageTag: "tag", Data: b}
+		require.ErrorIs(t, storage.PersistImageTag(request, p, dump), ErrNoActivityDumpHandler)
 	})
 }

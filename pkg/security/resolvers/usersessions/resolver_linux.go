@@ -610,16 +610,26 @@ func getIPfromEnv(ipStr string) net.IPNet {
 	return net.IPNet{}
 }
 
-// HandleSSHUserSessionFromProcFS handles the ssh user session from snapshot using resolvers
+// HandleSSHUserSessionFromPCE handles the ssh user session from a ProcessCacheEntry
 func (r *Resolver) HandleSSHUserSessionFromPCE(pce *model.ProcessCacheEntry) {
-	if r.sshEnabled {
-		HandleSSHUserSession(&pce.ProcessContext, pce.EnvsEntry.Values)
+	if r == nil || !r.sshEnabled || pce == nil {
+		return
 	}
+
+	var envp []string
+	if pce.EnvsEntry != nil {
+		envp = pce.EnvsEntry.Values
+	}
+	HandleSSHUserSession(&pce.ProcessContext, envp)
 }
 
 // HandleSSHUserSession handles the ssh user session
 // This function is triggered only if ssh is enabled
 func HandleSSHUserSession(pc *model.ProcessContext, envp []string) {
+	if pc == nil {
+		return
+	}
+
 	// First, we check if this event is link to an existing ssh session from his parent
 	parent := pc.Parent
 
@@ -650,7 +660,10 @@ func getSSHDPid(pc *model.ProcessContext) uint32 {
 	currentPid := pc.Pid
 	// Get first parent to handle only pce after
 	pce := pc.Ancestor
-	if pce != nil && strings.HasPrefix(pce.Comm, "sshd") && pce.Pid != currentPid {
+	if pce == nil {
+		return 0
+	}
+	if strings.HasPrefix(pce.Comm, "sshd") && pce.Pid != currentPid {
 		numberOfSSHD++
 	}
 	for pce.Ancestor != nil && numberOfSSHD < 2 {

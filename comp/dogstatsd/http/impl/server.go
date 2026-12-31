@@ -16,6 +16,7 @@ import (
 	hostname "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/spool"
 	filterlist "github.com/DataDog/datadog-agent/comp/filterlist/def"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 )
@@ -28,6 +29,8 @@ type server struct {
 	filterList filterlist.Component
 	telemetry  *telemetryStore
 	out        serializer
+	// spool stores the payloads of the aggregation endpoint.
+	spool *spool.Spool
 
 	http *http.Server
 }
@@ -37,7 +40,7 @@ type serializer interface {
 	SendSketch(metrics.SketchesSource) error
 }
 
-func (s *server) start(ctx context.Context) error {
+func (s *server) start(ctx context.Context) (err error) {
 	if !s.config.GetBool("dogstatsd_experimental_http.enabled") {
 		s.log.Debug("dogstatsd http server disabled")
 		return nil
@@ -47,6 +50,21 @@ func (s *server) start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("error fetching hostname: %w", err)
 	}
+
+	capacity := s.config.GetInt64("dogstatsd_experimental_http.aggregation.spool.capacity")
+	if capacity < 0 {
+		return fmt.Errorf("dogstatsd http spool capacity %d is negative", capacity)
+	}
+	path := s.config.GetString("dogstatsd_experimental_http.aggregation.spool.path")
+	if s.spool, err = spool.New(path, spool.Options{Capacity: uint64(capacity)}); err != nil {
+		return fmt.Errorf("error opening the dogstatsd http spool at %q: %w", path, err)
+	}
+	defer func() {
+		// stop is not called after a failed start
+		if err != nil {
+			_ = s.spool.Close()
+		}
+	}()
 
 	// One semaphore shared by every handler, so the limit applies to the process
 	// rather than to each endpoint.
@@ -68,6 +86,7 @@ func (s *server) start(ctx context.Context) error {
 	mux := &http.ServeMux{}
 	mux.Handle("POST /series", &seriesHandler{newBase("series")})
 	mux.Handle("POST /sketches", &sketchesHandler{newBase("sketches")})
+	mux.Handle(aggregateURLPattern, &aggregateHandler{handlerBase: newBase("aggregate"), spool: s.spool})
 
 	var p http.Protocols
 	p.SetHTTP1(true)
@@ -103,5 +122,10 @@ func (s *server) stop(ctx context.Context) error {
 	if s.http == nil {
 		return nil
 	}
-	return s.http.Shutdown(ctx)
+	// If ctx expires, requests may still be using the spool, so it must stay open. The process
+	// is about to exit anyway.
+	if err := s.http.Shutdown(ctx); err != nil {
+		return err
+	}
+	return s.spool.Close()
 }

@@ -79,16 +79,17 @@ rust_binary(
     srcs = ["src/bins/dd-procmgrd.rs"],
     edition = "2024",
     link_deps = select({
-        "@platforms//os:windows": ["//pkg/procmgr/rust/windows_resources:rsrcd"],
+        "@platforms//os:windows": [
+            "//pkg/procmgr/rust/windows_resources:rsrcd",
+            # The MSI registers this binary as its own event message file.
+            "//pkg/util/winutil/messagestrings:messagetable",
+        ],
         "//conditions:default": [],
     }),
     rustc_flags = ["--cfg=bazel"],
     visibility = ["//visibility:public"],
     deps = [
         ":dd-procmgrd-lib",
-        "@crates//:anyhow",
-        "@crates//:log",
-        "@crates//:tokio",
     ],
 )
 

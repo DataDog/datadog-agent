@@ -68,3 +68,19 @@ func BenchmarkLogWithContext(b *testing.B) {
 		Infoc("this is a credential encoding uri: %s", "http://user:password@host:port", "extra", "context")
 	}
 }
+
+func BenchmarkLogParallelLevels(b *testing.B) {
+	var buff bytes.Buffer
+	w := bufio.NewWriter(&buff)
+
+	l, _ := LoggerFromWriterWithMinLevelAndLvlFuncMsgFormat(w, InfoLvl)
+	SetupLogger(l, "info")
+
+	// debug entries are suppressed at info level: every call still takes the
+	// logger lock, so this measures its contention under parallel logging
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			Debugf("this is a credential encoding uri: %s", "http://user:password@host:port")
+		}
+	})
+}

@@ -390,7 +390,7 @@ func (d *Directory) SizesBySelector() map[cgroupModel.WorkloadSelector]int64 {
 	result := make(map[cgroupModel.WorkloadSelector]int64, len(selectorByName))
 	files, err := os.ReadDir(d.directoryPath)
 	if err != nil {
-		seclog.Warnf("couldn't list files in %s, %s metric may be inaccurate: %v", d.directoryPath, metrics.MetricSecurityProfileV2ProfileSize, err)
+		seclog.Warnf("couldn't list files in %s, %s metric may be inaccurate: %v", d.directoryPath, metrics.MetricSecurityProfileProfileSize, err)
 		return result
 	}
 
@@ -426,26 +426,9 @@ func (d *Directory) ShortImagesBySelector() map[cgroupModel.WorkloadSelector]str
 	return result
 }
 
-// GetStorageType returns the storage type
-func (d *Directory) GetStorageType() config.StorageType {
-	return config.LocalStorage
-}
-
-// SendTelemetry sends telemetry for the current storage
-func (d *Directory) SendTelemetry(sender statsd.ClientInterface) {
-	d.profilesLock.RLock()
-	// send the count of dumps stored locally
-	if count := d.profiles.Len(); count > 0 {
-		_ = sender.Gauge(metrics.MetricActivityDumpLocalStorageCount, float64(count), nil, 1.0)
-	}
-	d.profilesLock.RUnlock()
-
-	d.SendDeletedTelemetry(sender, metrics.MetricActivityDumpLocalStorageDeleted)
-}
-
 // SendDeletedTelemetry sends the count of the profiles deleted from the local storage since the last call, per
-// workload and reason, under the provided metric name.
-func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface, metricName string) {
+// workload and reason.
+func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface) {
 	d.profilesLock.Lock()
 	deleted := d.deleted
 	d.deleted = make(map[deletedProfileKey]uint64)
@@ -459,7 +442,7 @@ func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface, metricNa
 				"profile_image_tag:"+key.selector.Tag,
 			), key.shortImage)
 		}
-		_ = sender.Count(metricName, int64(count), tags, 1.0)
+		_ = sender.Count(metrics.MetricSecurityProfileLocalStorageProfilesDeleted, int64(count), tags, 1.0)
 	}
 }
 
@@ -471,11 +454,11 @@ func compressWithGZip(filename string, rawBuf []byte) (*bytes.Buffer, error) {
 	zw.ModTime = time.Now()
 
 	if _, err := zw.Write(rawBuf); err != nil {
-		return nil, fmt.Errorf("couldn't compress activity dump: %w", err)
+		return nil, fmt.Errorf("couldn't compress security profile: %w", err)
 	}
 	// Closing the gzip stream also flushes it
 	if err := zw.Close(); err != nil {
-		return nil, fmt.Errorf("couldn't compress activity dump: %w", err)
+		return nil, fmt.Errorf("couldn't compress security profile: %w", err)
 	}
 
 	return &buf, nil

@@ -17,34 +17,9 @@ import (
 )
 
 func TestGetWorkloadSelector(t *testing.T) {
-	t.Run("no-container-or-cgroup-id", func(t *testing.T) {
+	t.Run("unset-selector", func(t *testing.T) {
 		p := New()
-		p.AddTags([]string{"image_name:img", "image_tag:v1"})
 		assert.Nil(t, p.GetWorkloadSelector())
-	})
-
-	t.Run("container-id-without-image-name", func(t *testing.T) {
-		p := New()
-		p.Metadata.ContainerID = "0123456789abcdef"
-		assert.Nil(t, p.GetWorkloadSelector())
-	})
-
-	t.Run("container-id-with-image-tags", func(t *testing.T) {
-		p := New()
-		p.Metadata.ContainerID = "0123456789abcdef"
-		p.AddTags([]string{"image_name:img", "image_tag:v1"})
-		selector := p.GetWorkloadSelector()
-		require.NotNil(t, selector)
-		assert.Equal(t, cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}, *selector)
-	})
-
-	t.Run("cgroup-id-with-service-tags", func(t *testing.T) {
-		p := New()
-		p.Metadata.CGroupContext.CGroupID = "/system.slice/app.service"
-		p.AddTags([]string{"service:app", "version:v2"})
-		selector := p.GetWorkloadSelector()
-		require.NotNil(t, selector)
-		assert.Equal(t, cgroupModel.WorkloadSelector{Image: "app", Tag: "v2"}, *selector)
 	})
 
 	t.Run("preset-selector-without-metadata", func(t *testing.T) {

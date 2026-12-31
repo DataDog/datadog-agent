@@ -15,7 +15,7 @@
     "gitIgnoredAuthors": ["200755185+dd-octo-sts[bot]@users.noreply.github.com"],
     "platformCommit": "enabled",
     "postUpdateOptions": ["gomodUpdateImportPaths"],
-    "baseBranchPatterns": ["$default", "7.87.x"],
+    "baseBranchPatterns": ["$default", "7.87.x", "7.88.x"],
     "osvVulnerabilityAlerts": true,
     "packageRules": [
       {

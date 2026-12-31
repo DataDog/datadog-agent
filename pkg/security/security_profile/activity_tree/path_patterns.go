@@ -16,13 +16,10 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
-	"github.com/DataDog/datadog-agent/pkg/security/utils/pathutils"
 )
 
 // PathPatternConfig controls path-pattern merging of sibling FileNodes.
-// Merging is opt-in per ActivityTree via Stats.SetPathPatternConfig; v2
-// security profiles enable it, v1 profiles and activity dumps leave it
-// off.
+// Merging is opt-in per ActivityTree via Stats.SetPathPatternConfig.
 type PathPatternConfig struct {
 	Enabled bool
 	// MaxChildren is the child count above which inserts run merge rounds
@@ -38,7 +35,7 @@ type PathPatternConfig struct {
 	MinDateGroupSize int
 }
 
-// DefaultPathPatternConfig returns the enabled configuration used by v2
+// DefaultPathPatternConfig returns the enabled configuration used by
 // security profiles.
 func DefaultPathPatternConfig() PathPatternConfig {
 	return PathPatternConfig{
@@ -872,12 +869,8 @@ func (fn *FileNode) mergeInto(src *FileNode, stats *Stats) {
 func generationPriority(t NodeGenerationType) int {
 	switch t {
 	case Snapshot:
-		return 4
-	case Runtime:
-		return 3
-	case WorkloadWarmup:
 		return 2
-	case ProfileDrift:
+	case Runtime:
 		return 1
 	}
 	return 0
@@ -1287,40 +1280,6 @@ func withPatternComponent(path, rest, name, owner string) string {
 		return path
 	}
 	return path[:start] + owner + path[start+len(name):]
-}
-
-// rulePathFromProfilePath converts a profile path to a SECL path value, globbing
-// the components flagged in isPattern (the flags of its last components).
-func rulePathFromProfilePath(path string, isPattern []bool) string {
-	components := strings.Split(path, "/")
-	offset := len(components) - len(isPattern)
-	globbed := false
-	for i, pattern := range isPattern {
-		if !pattern || offset+i < 0 {
-			continue
-		}
-		components[offset+i] = templateGlob(components[offset+i])
-		globbed = true
-	}
-	out := pathutils.CheckForPatterns(strings.Join(components, "/"))
-	if globbed && !strings.HasPrefix(out, "~") {
-		out = "~" + out
-	}
-	return out
-}
-
-// templateGlob turns the placeholders of template into "*" globs.
-func templateGlob(template string) string {
-	parts, _ := parseTemplate(template)
-	var glob strings.Builder
-	for _, p := range parts {
-		if p.literal != "" {
-			glob.WriteString(p.literal)
-		} else {
-			glob.WriteByte('*')
-		}
-	}
-	return glob.String()
 }
 
 func pathPatternCfgFrom(stats *Stats) PathPatternConfig {

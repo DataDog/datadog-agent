@@ -230,8 +230,7 @@ fn test_cli_condition_path_exists_not_met() {
         )
         .start();
 
-    env.daemon()
-        .wait_for_log_default("[missing-bin] condition_path_exists not met");
+    env.assert_condition_path_not_met_logged("missing-bin", "/nonexistent/binary");
 
     let json = env.cli_list_json().stdout_json();
     assert_eq!(json[0]["name"], "missing-bin");

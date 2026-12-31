@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    With ``serializer_compressor_kind: gzip``, the Agent now correctly
+    estimates the worst-case compressed size when it checks payloads against
+    ``serializer_max_payload_size`` and ``serializer_max_series_payload_size``.
+    Previously, this estimate could be too small, so a payload could exceed
+    its limit. With ``use_v3_api.compression_level`` values of 7 to 9, large
+    payloads can still exceed their limit by a small amount.
