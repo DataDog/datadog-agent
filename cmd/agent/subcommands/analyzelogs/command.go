@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -44,8 +45,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
-const defaultCoreConfigPath = "bin/agent/dist/datadog.yaml"
-
 // CliParams holds the command-line argument and dependencies for the analyze-logs subcommand.
 type CliParams struct {
 	*command.GlobalParams
@@ -53,7 +52,8 @@ type CliParams struct {
 	// LogConfigPath represents the path to the logs configuration file.
 	LogConfigPath string
 
-	// CoreConfigPath represents the path to the core configuration file.
+	// CoreConfigPath is the core Agent configuration file given by --core-config. When empty, the
+	// core configuration is found from the global --cfgpath option or in the default location.
 	CoreConfigPath string
 
 	// inactivityTimeout represents the time in seconds that the program will wait for new logs before exiting
@@ -63,24 +63,29 @@ type CliParams struct {
 // Commands returns a slice of subcommands for the 'agent' command.
 func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 	cliParams := &CliParams{
-		GlobalParams:   globalParams,
-		CoreConfigPath: defaultCoreConfigPath, // Set default path
+		GlobalParams: globalParams,
 	}
 
 	cmd := &cobra.Command{
 		Use:   "analyze-logs",
 		Short: "Analyze logs configuration in isolation",
 		Long:  `Run a Datadog agent logs configuration and print the results to stdout`,
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) < 1 {
 				return errors.New("log config file path is required")
 			}
 			cliParams.LogConfigPath = args[0]
+			// --cfgpath is a persistent flag of the agent command; it may also be given empty.
+			cfgpathSet := globalParams.ConfFilePath != "" || cmd.Flags().Changed("cfgpath")
+			configParams, err := coreConfigParams(globalParams, cmd.Flags().Changed("core-config"), cliParams.CoreConfigPath, cfgpathSet)
+			if err != nil {
+				return err
+			}
 			return fxutil.OneShot(runAnalyzeLogs,
 				core.Bundle(),
 				fx.Supply(cliParams),
 				fx.Supply(core.BundleParams{
-					ConfigParams: config.NewAgentParams(globalParams.ConfFilePath, config.WithFleetPoliciesDirPath(globalParams.FleetPoliciesDirPath)),
+					ConfigParams: configParams,
 					LogParams:    log.ForOneShot("", "off", true)}),
 				dualTaggerfx.Module(common.DualTaggerParams()),
 				workloadmetafx.Module(defaults.DefaultParams()),
@@ -94,11 +99,58 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 	}
 	defaultInactivityTimeout := time.Duration(1) * time.Second
 	// Add flag for core config (optional)
-	cmd.Flags().StringVarP(&cliParams.CoreConfigPath, "core-config", "C", defaultCoreConfigPath, "Path to the core configuration file (optional)")
+	cmd.Flags().StringVarP(&cliParams.CoreConfigPath, "core-config", "C", "", "Path to the core Agent configuration file (datadog.yaml) to use instead of the one found from --cfgpath or in the default location; cannot be combined with --cfgpath (optional)")
 	// Add flag for inactivity timeout (optional)
 	cmd.Flags().DurationVarP(&cliParams.inactivityTimeout, "inactivity-timeout", "t", defaultInactivityTimeout, "Time that the program will wait for new logs before exiting (optional)")
 
 	return []*cobra.Command{cmd}
+}
+
+// coreConfigParams returns the parameters of the config component. The core configuration is the
+// file given by --core-config when that flag is set, and otherwise the one found from the global
+// --cfgpath option or in the default location, as for the other agent subcommands. Both options
+// select the core configuration, so they cannot be combined, even when one of them is empty.
+func coreConfigParams(globalParams *command.GlobalParams, coreConfigSet bool, coreConfigPath string, cfgpathSet bool) (config.Params, error) {
+	confFilePath := globalParams.ConfFilePath
+	if coreConfigSet {
+		if coreConfigPath == "" {
+			return config.Params{}, errors.New("--core-config requires the path of a core configuration file")
+		}
+		if cfgpathSet {
+			return config.Params{}, errors.New("--core-config and --cfgpath both select the core Agent configuration: use only one of them")
+		}
+		if err := validateCoreConfigPath(coreConfigPath); err != nil {
+			return config.Params{}, err
+		}
+		confFilePath = coreConfigPath
+	}
+	return config.NewAgentParams(confFilePath, config.WithFleetPoliciesDirPath(globalParams.FleetPoliciesDirPath)), nil
+}
+
+// validateCoreConfigPath checks that the --core-config path is a readable regular YAML file. The
+// config component loads a path as a file only when its name ends in .yaml or .yml: it searches any
+// other path as a directory and can then fall back to the default configuration, which would
+// silently ignore the file given on the command line. The file type is checked before the file is
+// opened, because opening a named pipe blocks until a writer opens it.
+func validateCoreConfigPath(path string) error {
+	if !strings.HasSuffix(path, ".yaml") && !strings.HasSuffix(path, ".yml") {
+		return fmt.Errorf("invalid --core-config %q: the core configuration file name must end in .yaml or .yml", path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("cannot read the --core-config file: %w", err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("invalid --core-config %q: it is a directory, not a file; use --cfgpath to select a configuration directory", path)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("invalid --core-config %q: it is not a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("cannot read the --core-config file: %w", err)
+	}
+	return f.Close()
 }
 
 // runAnalyzeLogs initializes the launcher and sends the log config file path to the source provider.

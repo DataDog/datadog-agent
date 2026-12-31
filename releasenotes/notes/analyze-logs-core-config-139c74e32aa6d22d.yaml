@@ -1,0 +1,18 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+fixes:
+  - |
+    The ``agent analyze-logs`` command now loads the core Agent configuration
+    file given by ``--core-config``, which it used to ignore. The command
+    fails with a clear error when that path is empty, does not exist, cannot
+    be read, is not a regular file, or does not end in ``.yaml`` or ``.yml``,
+    and when it is combined with the global ``--cfgpath`` option, even an
+    empty one. Without ``--core-config``, the command still finds the core
+    configuration from ``--cfgpath`` or in the default location. As with
+    ``--cfgpath``, the Agent IPC files are read next to the selected file
+    unless it sets ``auth_token_file_path``.
