@@ -528,6 +528,71 @@ func TestAgentPolicyCannotWidenBeyondSignedTask(t *testing.T) {
 	require.Equal(t, []string{"/var/log"}, verified.AllowedPaths)
 }
 
+// TestVerifyDropsInvalidAndWildcardSignedCommands pins the stricter command
+// intersection in Verify: signed "rshell:*", bare "rshell:", and non-"rshell:"
+// entries are dropped even when the configured layer uses "rshell:*" or
+// contains the same invalid entry.
+func TestVerifyDropsInvalidAndWildcardSignedCommands(t *testing.T) {
+	tests := []struct {
+		name           string
+		useLocalPolicy bool
+		signed         []string
+		configured     []string
+		want           []string
+	}{
+		{
+			name:       "agent policy wildcard drops signed wildcard",
+			signed:     []string{"rshell:*", "rshell:echo"},
+			configured: []string{"rshell:*"},
+			want:       []string{"rshell:echo"},
+		},
+		{
+			name:           "local policy wildcard drops signed wildcard",
+			useLocalPolicy: true,
+			signed:         []string{"rshell:*", "rshell:echo"},
+			configured:     []string{"rshell:*"},
+			want:           []string{"rshell:echo"},
+		},
+		{
+			name:       "agent policy exact match drops invalid namespace and bare prefix",
+			signed:     []string{"evil:cat", "rshell:", "rshell:*", "rshell:echo"},
+			configured: []string{"evil:cat", "rshell:", "rshell:echo"},
+			want:       []string{"rshell:echo"},
+		},
+		{
+			name:           "local policy exact match drops invalid namespace and bare prefix",
+			useLocalPolicy: true,
+			signed:         []string{"evil:cat", "rshell:", "rshell:*", "rshell:echo"},
+			configured:     []string{"evil:cat", "rshell:", "rshell:echo"},
+			want:           []string{"rshell:echo"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				credential *Credential
+				private    ed25519.PrivateKey
+			)
+			if tc.useLocalPolicy {
+				credential, private = testCredential(t)
+				credential.AllowedCommands = tc.configured
+			} else {
+				credential, private = agentOnlyCredential(t)
+			}
+			req := signedRequest(t, private, func(task *PrivateActionTask) {
+				task.GetSystemInputs().GetRemoteAction().AllowedCommands = tc.signed
+			})
+			if !tc.useLocalPolicy {
+				req.AgentPolicy = &AgentPolicy{AllowedCommands: tc.configured}
+			}
+
+			verified, err := credential.Verify(req, time.Now())
+			require.NoError(t, err)
+			require.Equal(t, tc.want, verified.AllowedCommands)
+		})
+	}
+}
+
 func TestVerifyFailsClosed(t *testing.T) {
 	credential, private := testCredential(t)
 	tests := []struct {

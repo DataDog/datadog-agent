@@ -3,20 +3,16 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//go:build linux || darwin || windows
-
-package com_datadoghq_remoteaction_rshell
+package privilegedhelper
 
 import (
 	"slices"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// TestOnlyRshellPrefixedCommands pins the namespace-scoping applied to the
-// signed backend command list before it is handed to rshell.
-func TestOnlyRshellPrefixedCommands(t *testing.T) {
+func TestFilterRshellCommands(t *testing.T) {
 	cases := []struct {
 		name string
 		in   []string
@@ -48,32 +44,78 @@ func TestOnlyRshellPrefixedCommands(t *testing.T) {
 			want: []string{"rshell:cat", "rshell:ls"},
 		},
 		{
-			name: "the wildcard token itself is rshell-prefixed and would be admitted, note that this should never happen in practice",
-			in:   []string{rShellCommandAllowAllWildcard},
+			name: "wildcard token is rejected",
+			in:   []string{CommandAllowAllWildcard},
 			want: []string{},
 		},
 		{
-			name: "bare 'rshell' without colon is not admitted (the colon is part of the prefix)",
+			name: "bare rshell without colon is rejected",
 			in:   []string{"rshell"},
 			want: []string{},
 		},
 		{
-			name: "'rshell:' alone (empty name after prefix) is admitted by the prefix check",
+			name: "empty name after prefix is rejected",
 			in:   []string{"rshell:"},
 			want: []string{},
+		},
+		{
+			name: "duplicates removed preserving order",
+			in:   []string{"rshell:ls", "rshell:cat", "rshell:ls"},
+			want: []string{"rshell:ls", "rshell:cat"},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := onlyRshellPrefixedCommands(tc.in)
-			assert.Equal(t, tc.want, got)
+			require.Equal(t, tc.want, FilterRshellCommands(tc.in))
 		})
 	}
 }
 
-// TestCleanPathList covers the post-condition that every entry is
-// path.Clean-normalized AND ends with a single separator. Empty input must
-// not panic (this was a regression in an earlier draft).
+func TestIntersectAllowedCommands(t *testing.T) {
+	cases := []struct {
+		name       string
+		requested  []string
+		configured []string
+		want       []string
+	}{
+		{
+			name:       "wildcard admits all valid rshell commands",
+			requested:  []string{"rshell:echo", "evil:cat", "rshell:", CommandAllowAllWildcard, "rshell:cat", "rshell:echo"},
+			configured: []string{CommandAllowAllWildcard},
+			want:       []string{"rshell:echo", "rshell:cat"},
+		},
+		{
+			name:       "exact intersection preserves requested order",
+			requested:  []string{"rshell:echo", "rshell:grep", "rshell:cat"},
+			configured: []string{"rshell:cat", "rshell:grep"},
+			want:       []string{"rshell:grep", "rshell:cat"},
+		},
+		{
+			name:       "non-rshell commands are excluded even when present in both",
+			requested:  []string{"evil:cat", "rshell:", "rshell:cat"},
+			configured: []string{"evil:cat", "rshell:", "rshell:cat"},
+			want:       []string{"rshell:cat"},
+		},
+		{
+			name:       "explicit empty configured blocks all",
+			requested:  []string{"rshell:echo"},
+			configured: []string{},
+			want:       []string{},
+		},
+		{
+			name:       "unnamespaced configured does not match",
+			requested:  []string{"rshell:cat"},
+			configured: []string{"cat"},
+			want:       []string{},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, IntersectAllowedCommands(tc.requested, tc.configured))
+		})
+	}
+}
+
 func TestCleanPathList(t *testing.T) {
 	cases := []struct {
 		name string
@@ -126,7 +168,7 @@ func TestCleanPathList(t *testing.T) {
 			want: []string{"./"},
 		},
 		{
-			name: "parent (..) escape to root collapses to /",
+			name: "parent escape to root collapses to /",
 			in:   []string{"/.."},
 			want: []string{"/"},
 		},
@@ -158,27 +200,36 @@ func TestCleanPathList(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := cleanPathList(tc.in)
-			assert.Equal(t, tc.want, got)
+			require.Equal(t, tc.want, CleanPathList(tc.in))
 		})
 	}
 }
 
-// TestCleanPathListDoesNotMutateInput pins the API contract that cleanPathList
-// allocates a fresh output slice rather than rewriting in place.
 func TestCleanPathListDoesNotMutateInput(t *testing.T) {
 	in := []string{"/var/log", "/etc"}
 	original := slices.Clone(in)
 
-	cleanPathList(in)
+	CleanPathList(in)
 
-	assert.Equal(t, original, in, "input must not be mutated")
+	require.Equal(t, original, in)
 }
 
-func TestPathSpecPathStripsAccessSuffixForLocalStat(t *testing.T) {
-	assert.Equal(t, "/host/datadog/", pathSpecPath("/host/datadog/:rw"))
-	assert.Equal(t, "/host/var/log/", pathSpecPath("/host/var/log/:ro"))
-	assert.Equal(t, "/etc/", pathSpecPath("/etc/"))
+func TestSplitPathAccessSuffix(t *testing.T) {
+	pathPart, suffix := SplitPathAccessSuffix("/host/datadog/:rw")
+	require.Equal(t, "/host/datadog/", pathPart)
+	require.Equal(t, ":rw", suffix)
+
+	pathPart, suffix = SplitPathAccessSuffix("/host/var/log/:ro")
+	require.Equal(t, "/host/var/log/", pathPart)
+	require.Equal(t, ":ro", suffix)
+
+	pathPart, suffix = SplitPathAccessSuffix("/etc/")
+	require.Equal(t, "/etc/", pathPart)
+	require.Empty(t, suffix)
+
+	pathPart, suffix = SplitPathAccessSuffix("/p/tenant:rw:ro")
+	require.Equal(t, "/p/tenant:rw", pathPart)
+	require.Equal(t, ":ro", suffix)
 }
 
 func TestNarrowerPathWithSameAccessRootAllowsAbsolutePaths(t *testing.T) {
@@ -211,10 +262,9 @@ func TestNarrowerPathWithSameAccessRootAllowsAbsolutePaths(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			pathToKeep, ok := narrowerPathWithSameAccess("/", tc.path)
-
-			assert.Equal(t, tc.want, ok)
+			require.Equal(t, tc.want, ok)
 			if tc.want {
-				assert.Equal(t, tc.path, pathToKeep)
+				require.Equal(t, tc.path, pathToKeep)
 			}
 		})
 	}
@@ -254,7 +304,7 @@ func TestIsWindowsAbsolutePathSpecPath(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, isWindowsAbsolutePathSpecPath(tc.path))
+			require.Equal(t, tc.want, isWindowsAbsolutePathSpecPath(tc.path))
 		})
 	}
 }
@@ -396,7 +446,40 @@ func TestReducePathListToBroadest(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, reducePathListToBroadest(tc.in))
+			require.Equal(t, tc.want, ReducePathListToBroadest(tc.in))
+		})
+	}
+}
+
+func TestIntersectAllowedPathsByAccess(t *testing.T) {
+	cases := []struct {
+		name     string
+		operator []string
+		backend  []string
+		want     []string
+	}{
+		{
+			name:     "unsuffixed root preserves backend read-write and windows paths",
+			operator: []string{"/"},
+			backend:  CleanPathList([]string{"/var/log:rw", "C:/Temp/par:rw"}),
+			want:     []string{"/var/log/:rw", "C:/Temp/par/:rw"},
+		},
+		{
+			name:     "read-only and read-write do not cross-match",
+			operator: CleanPathList([]string{"/var/log/datadog:rw", "/opt/datadog:ro"}),
+			backend:  CleanPathList([]string{"/var/log:ro", "/opt:rw"}),
+			want:     []string{},
+		},
+		{
+			name:     "narrower matching path wins within same access group",
+			operator: CleanPathList([]string{"/var/log/datadog:ro", "/opt:rw"}),
+			backend:  CleanPathList([]string{"/var/log:ro", "/opt/datadog:rw"}),
+			want:     []string{"/opt/datadog/:rw", "/var/log/datadog/:ro"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, IntersectAllowedPathsByAccess(tc.operator, tc.backend))
 		})
 	}
 }
