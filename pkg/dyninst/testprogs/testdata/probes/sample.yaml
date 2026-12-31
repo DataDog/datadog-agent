@@ -1040,6 +1040,14 @@ probes:
           ref: "y"
         dsl: "y"
     captureSnapshot: true
+  - id: testStructWithFloatThenPointer
+    type: LOG_PROBE
+    where:
+      methodName: main.testStructWithFloatThenPointer
+    template: "testStructWithFloatThenPointer"
+    segments:
+      - str: "testStructWithFloatThenPointer"
+    captureSnapshot: true
   - id: testMultipleSimpleParams
     type: LOG_PROBE
     tags:

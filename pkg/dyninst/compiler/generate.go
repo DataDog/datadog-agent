@@ -1565,6 +1565,14 @@ outer:
 					if piece.Size > 8 {
 						return nil, fmt.Errorf("unsupported register size: %d", piece.Size)
 					}
+					// The stack machine reads only the general-purpose
+					// registers that Go passes arguments in (DWARF_ARG_REGS
+					// in ebpf/dwarf_regs.h). A value with a piece in a
+					// floating-point or other register is unavailable.
+					if p.RegNo >= numReadableRegisters {
+						ops = ops[:origLen]
+						break outer
+					}
 					ops = append(ops, ExprReadRegisterOp{
 						Register:     p.RegNo,
 						Size:         uint8(piece.Size),
@@ -1636,6 +1644,10 @@ func swissMapOps(op *ir.SwissMapLookupOp, exprStatusIdx uint32) []Op {
 }
 
 var errUnsupportedAddrLocationOp = errors.New("unsupported addr location op")
+
+// numReadableRegisters is the number of DWARF registers, starting from 0,
+// that ExprReadRegisterOp can read: those of DWARF_ARG_REGS.
+const numReadableRegisters = 16
 
 // appendExprLoadAddress lowers an ir.ExprLoadAddressOp to compiler ops.
 //

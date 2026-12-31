@@ -23,7 +23,7 @@
           {
             "function": "main.executeMultiParamFuncs",
             "fileName": "github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/multi_params.go",
-            "lineNumber": 109
+            "lineNumber": 128
           },
           {
             "function": "main.runAll",

@@ -145,9 +145,9 @@ Package: main
 			Var: i: int (declared at line 210, available: [210-210], [211-212], [214-214])
 			Scope: 210-212
 				Var: key: [4]int (declared at line 211, available: )
-	Function: executeMultiParamFuncs (main.executeMultiParamFuncs) in pkg/dyninst/testprogs/progs/sample/multi_params.go [92:127] injectible: [92-94], [96-96], [109-123], [127-127]
-		Arg: ctx: context.Context (declared at line 92, available: [92-94])
-		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 93, available: [94-96])
+	Function: executeMultiParamFuncs (main.executeMultiParamFuncs) in pkg/dyninst/testprogs/progs/sample/multi_params.go [107:146] injectible: [107-109], [111-112], [114-114], [128-142], [146-146]
+		Arg: ctx: context.Context (declared at line 107, available: [107-109])
+		Var: span: *github.com/DataDog/dd-trace-go/v2/ddtrace/tracer.Span (declared at line 108, available: [109-111])
 	Function: executeOther (main.executeOther) in pkg/dyninst/testprogs/progs/sample/other.go [54:62] injectible: [54-56], [58-62]
 		Arg: ctx: context.Context (declared at line 54, available: [54-56])
 		Var: x: chan bool (declared at line 58, available: [59-60])
@@ -477,6 +477,9 @@ Package: main
 		Field: C: int
 		Field: D: uint8
 		Field: E: string
+	Type: main.intAndFloat
+		Field: n: int
+		Field: f: float64
 	Type: main.interfaceComplexityA
 		Field: b: int
 		Field: c: main.interfaceComplexityB
@@ -1426,6 +1429,9 @@ Package: main
 		Arg: a: main.structWithCyclicMaps (declared at line 50, available: [50-50])
 	Function: testStructWithCyclicSlices (main.testStructWithCyclicSlices) in pkg/dyninst/testprogs/progs/sample/structs.go [37:37] injectible: [37-37]
 		Arg: a: main.structWithCyclicSlices (declared at line 37, available: [37-37])
+	Function: testStructWithFloatThenPointer (main.testStructWithFloatThenPointer) in pkg/dyninst/testprogs/progs/sample/multi_params.go [104:104] injectible: [104-104]
+		Arg: s: main.intAndFloat (declared at line 104, available: [104-104])
+		Arg: p: *main.nestedStruct (declared at line 104, available: [104-104])
 	Function: testStructWithMap (main.testStructWithMap) in pkg/dyninst/testprogs/progs/sample/maps.go [18:18] injectible: [18-18]
 		Arg: s: main.structWithMap (declared at line 18, available: [18-18])
 	Function: testStructWithPointer (main.testStructWithPointer) in pkg/dyninst/testprogs/progs/sample/pointers.go [84:84] injectible: [84-84]

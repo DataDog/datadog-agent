@@ -5138,6 +5138,11 @@ stack_machine_process_frame(global_ctx_t* ctx, frame_data_t* frame_data,
 __attribute__((always_inline)) int
 stack_machine_chase_pointers(global_ctx_t* ctx) {
   ctx->stack_machine->pc = chase_pointers_entrypoint;
+  // A frame's program that stopped early (an op returned 1) leaves its call
+  // stack behind. Without this reset, the chase's final return would resume
+  // the frame's program where it stopped, and evaluate the frame's remaining
+  // expressions after the pointers were chased.
+  ctx->stack_machine->pc_stack_pointer = 0;
   ctx->stack_machine->offset = scratch_buf_len(ctx->buf);
   ctx->stack_machine->condition_failed = false;
   ctx->stack_machine->condition_eval_error = false;

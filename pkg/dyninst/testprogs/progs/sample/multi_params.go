@@ -88,12 +88,31 @@ func testMultipleSimpleParams(a bool, b byte, c rune, d uint, e string) {}
 func testMultipleCompositeParams(a [3]string, b aStruct, c []int, d map[string]string, e []nestedStruct) {
 }
 
+// intAndFloat is passed in an integer register and a floating-point
+// register.
+type intAndFloat struct {
+	n int
+	f float64
+}
+
+// testStructWithFloatThenPointer takes a parameter that has a piece in a
+// floating-point register, followed by a pointer whose target is captured
+// too.
+//
+//nolint:all
+//go:noinline
+func testStructWithFloatThenPointer(s intAndFloat, p *nestedStruct) {}
+
 //nolint:all
 func executeMultiParamFuncs(ctx context.Context) {
 	span, _ := tracer.StartSpanFromContext(ctx, "sample.multi_params")
 	defer span.Finish()
 
 	testMultipleSimpleParams(false, 42, 'z', 1337, "xyz")
+	testStructWithFloatThenPointer(
+		intAndFloat{n: 7, f: 2.5},
+		&nestedStruct{anotherInt: 42, anotherString: "pointee"},
+	)
 
 	// fails because slices and maps are not supported
 	// also crashes because of stack overflow
