@@ -7,8 +7,10 @@
 package ciscosdwan
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -72,6 +74,10 @@ type CiscoSdwanCheck struct {
 	interval      time.Duration
 	config        checkCfg
 	metricsSender *report.SDWanSender
+	// client is reused across runs, so connections and rate limiting persist between them
+	client *client.Client
+	// caCert is the CA file content the client was created with, to recreate it when the file changes
+	caCert []byte
 	// ctx is cancelled when the check is stopped or unscheduled, to interrupt API requests
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -79,16 +85,17 @@ type CiscoSdwanCheck struct {
 
 // Run executes the check
 func (c *CiscoSdwanCheck) Run() error {
-	clientOptions, err := c.buildClientOptions()
+	client, err := c.getClient()
 	if err != nil {
 		return err
 	}
-
-	// Create Cisco SD-WAN API client
-	client, err := newClient(c.config.VManageEndpoint, c.config.Username, c.config.Password, c.config.UseHTTP, clientOptions...)
-	if err != nil {
-		return err
-	}
+	// Close the API session at the end of every run: Cisco Manager limits the number of
+	// concurrent sessions per user, and idle sessions only expire after a timeout
+	defer func() {
+		if err := client.Logout(c.ctx); err != nil {
+			log.Warnf("Error logging out from Cisco SD-WAN API: %s", err)
+		}
+	}()
 
 	devices, err := client.GetDevices(c.ctx)
 	if err != nil {
@@ -270,8 +277,41 @@ func (c *CiscoSdwanCheck) Configure(senderManager sender.SenderManager, integrat
 	}
 
 	c.metricsSender = report.NewSDWanSender(sender, c.config.Namespace)
+	// The client is built from the configuration, create it again on the next run
+	c.client = nil
+	c.caCert = nil
 
 	return nil
+}
+
+// getClient returns the Cisco SD-WAN API client, creating it on the first run. It is created
+// again when the configured CA file changes, so a CA rotated in place is picked up.
+func (c *CiscoSdwanCheck) getClient() (*client.Client, error) {
+	var caCert []byte
+	if c.config.CAFile != "" {
+		var err error
+		caCert, err = os.ReadFile(c.config.CAFile)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if c.client != nil && bytes.Equal(caCert, c.caCert) {
+		return c.client, nil
+	}
+
+	clientOptions, err := c.buildClientOptions()
+	if err != nil {
+		return nil, err
+	}
+
+	client, err := newClient(c.config.VManageEndpoint, c.config.Username, c.config.Password, c.config.UseHTTP, clientOptions...)
+	if err != nil {
+		return nil, err
+	}
+	c.client = client
+	c.caCert = caCert
+	return client, nil
 }
 
 func (c *CiscoSdwanCheck) buildClientOptions() ([]client.ClientOptions, error) {
