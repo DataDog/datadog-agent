@@ -16,6 +16,33 @@ setup_agent_version:
     - $S3_CP_CMD $CI_PROJECT_DIR/agent-version.cache $S3_ARTIFACTS_URI/agent-version.cache
   needs: []
 
+# Exercise the real main release task in a temporary repository with tagging stubbed out.
+agent6_build_rc_test:
+  stage: .pre
+  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux:v154724683-ae4099a8
+  tags: ["arch:amd64"]
+  needs: []
+  variables:
+    GIT_STRATEGY: fetch
+    GIT_DEPTH: 1
+    FF_KUBERNETES_HONOR_ENTRYPOINT: true
+  timeout: 20m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != "6.53.x"
+      changes:
+        compare_to: 6.53.x
+        paths:
+          - .gitlab/setup/setup.yml
+          - tools/ci/agent6_build_rc.py
+          - tools/ci/agent6_build_rc_integration_test.py
+          - tasks/unit-tests/agent6_build_rc_tests.py
+  script:
+    - WORKDIR=$(mktemp -d) && git clone --depth 1 --branch main https://github.com/DataDog/datadog-agent.git "$WORKDIR/datadog-agent" && cd "$WORKDIR/datadog-agent"
+    - dda self dep sync -f legacy-tasks
+    # Populate dda's separate legacy Invoke environment before running the offline test.
+    - dda inv -- --version
+    - python3 "$CI_PROJECT_DIR/tools/ci/agent6_build_rc_integration_test.py" "$WORKDIR/datadog-agent"
+
 # Builds the Agent 6 release candidate once the weekly RC PR (create-rc-pr.yml on main) is merged,
 # by running main's release tasks as on-call does by hand.
 agent6_build_rc:
@@ -30,7 +57,9 @@ agent6_build_rc:
     DDOCTOSTS_ID_TOKEN:
       aud: dd-octo-sts
   variables:
-    GIT_STRATEGY: none
+    # Check out this branch to run the confirmation helper from the job's commit.
+    GIT_STRATEGY: fetch
+    GIT_DEPTH: 1
     # 6.53.x doesn't set this globally; required so the linux buildimage's /entrypoint.sh activates conda (providing dda).
     FF_KUBERNETES_HONOR_ENTRYPOINT: true
   # build-rc follows the RC pipeline until it finishes (up to 5 hours).
@@ -43,7 +72,8 @@ agent6_build_rc:
     # build-rc clones its worktree from this checkout's origin and pushes the RC tag there, so origin must be GitHub.
     - WORKDIR=$(mktemp -d) && git clone --depth 1 --branch main https://github.com/DataDog/datadog-agent.git "$WORKDIR/datadog-agent" && cd "$WORKDIR/datadog-agent"
     - dda self dep sync -f legacy-tasks
-    # INVOKE_RUN_IN_STREAM='' answers build-rc's "create tags for <version> on the current commit" prompt:
-    # invoke copies stdin into every command it runs, so the piped y would be eaten by the git commands
-    # build-rc runs before prompting; an empty value disables that mirroring.
-    - echo y | INVOKE_RUN_IN_STREAM='' dda inv -- -e release.build-rc -r 6.53.x --patch-version
+    - dda inv -- --version
+    # Fail before touching the release if the current main task's confirmation flow changed.
+    - python3 "$CI_PROJECT_DIR/tools/ci/agent6_build_rc_integration_test.py" "$WORKDIR/datadog-agent"
+    # Send the answer only once the tag confirmation is displayed; earlier Invoke contexts may consume stdin.
+    - python3 "$CI_PROJECT_DIR/tools/ci/agent6_build_rc.py"
