@@ -45,6 +45,7 @@ var aggregatedResources = []corev1.ResourceName{corev1.ResourceCPU, corev1.Resou
 type Cluster struct {
 	target    discovery.Target
 	nodes     *Watcher
+	ownsNodes bool
 	client    kubernetes.Interface
 	clusterID string
 	// createdAt is the creation time of the kube-system namespace, the first one of the cluster.
@@ -61,9 +62,9 @@ type Cluster struct {
 var _ Collector = (*Cluster)(nil)
 
 // NewCluster returns the collector of the cluster, which reads the nodes of a watcher and asks the API server for the
-// rest.
-func NewCluster(target discovery.Target, nodes *Watcher, client kubernetes.Interface, clusterID string) *Cluster {
-	return &Cluster{target: target, nodes: nodes, client: client, clusterID: clusterID}
+// rest. ownsNodes reports that the cluster starts the watcher; otherwise the nodes collector shares it.
+func NewCluster(target discovery.Target, nodes *Watcher, ownsNodes bool, client kubernetes.Interface, clusterID string) *Cluster {
+	return &Cluster{target: target, nodes: nodes, ownsNodes: ownsNodes, client: client, clusterID: clusterID}
 }
 
 // Target returns the target of the cluster.
@@ -72,13 +73,21 @@ func (c *Cluster) Target() discovery.Target { return c.target }
 // Informer returns the informer of the nodes.
 func (c *Cluster) Informer() cache.SharedIndexInformer { return c.nodes.Informer() }
 
-// Start does nothing: the cluster has no deletions, and the check runs the shared informer of the nodes.
-func (c *Cluster) Start() {}
+// Start starts watching the nodes, unless the nodes collector does.
+func (c *Cluster) Start() {
+	if c.ownsNodes {
+		c.nodes.Start()
+	}
+}
 
-// Stop does nothing.
-func (c *Cluster) Stop() {}
+// Stop stops watching the nodes, unless the nodes collector does.
+func (c *Cluster) Stop() {
+	if c.ownsNodes {
+		c.nodes.Stop()
+	}
+}
 
-// QueueDeletions does nothing: the cluster is never deleted.
+// QueueDeletions does nothing: the deleted nodes do not change the cluster until the next run.
 func (c *Cluster) QueueDeletions(bool) {}
 
 // TakeDeleted returns nothing: the cluster is never deleted.
@@ -93,15 +102,12 @@ func (c *Cluster) Collect() (Collection, error) {
 	return Collection{Objects: []manifest.Object{&manifest.Derived{UID: types.UID(c.clusterID), ResourceVersion: cluster.ResourceVersion, Content: cluster}}}, nil
 }
 
-// cluster returns the cluster, rebuilt only when a node or the API server version changed. Like the existing cluster
-// processor, it asks the API server version at each run.
+// cluster returns the cluster, rebuilt only when a node or the API server version changed. Like the cluster processor
+// of the Agent, it asks the API server version at each run.
 func (c *Cluster) cluster() (*model.Cluster, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	nodes, err := c.nodes.List()
-	if err != nil {
-		return nil, err
-	}
+	nodes := c.nodes.List()
 	serverVersion, err := c.client.Discovery().ServerVersion()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get the API server version: %w", err)
@@ -140,11 +146,15 @@ func (c *Cluster) build(nodes []manifest.Object) (*model.Cluster, error) {
 		NodesInfo:                    make([]*model.ClusterNodeInfo, 0, len(nodes)),
 	}
 	for _, obj := range nodes {
-		node, err := toNode(obj)
-		if err != nil {
-			return nil, err
+		u, ok := obj.(*unstructured.Unstructured)
+		if !ok {
+			continue
 		}
-		addNode(cluster, node)
+		var node corev1.Node
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &node); err != nil {
+			return nil, fmt.Errorf("failed to read node %s: %w", u.GetName(), err)
+		}
+		addNode(cluster, &node)
 	}
 	// The informer store is not ordered, but the version must not change while the nodes do not.
 	slices.SortFunc(cluster.NodesInfo, func(a, b *model.ClusterNodeInfo) int { return strings.Compare(a.Name, b.Name) })
@@ -164,21 +174,6 @@ func (c *Cluster) build(nodes []manifest.Object) (*model.Cluster, error) {
 	}
 	cluster.ResourceVersion = strconv.FormatUint(murmur3.Sum64(content), 10)
 	return cluster, nil
-}
-
-// toNode returns a node of the informer store, which the typed informer stores as is and the dynamic one unstructured.
-func toNode(obj manifest.Object) (*corev1.Node, error) {
-	switch o := obj.(type) {
-	case *corev1.Node:
-		return o, nil
-	case *unstructured.Unstructured:
-		var node corev1.Node
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o.Object, &node); err != nil {
-			return nil, fmt.Errorf("failed to read node %s: %w", o.GetName(), err)
-		}
-		return &node, nil
-	}
-	return nil, fmt.Errorf("unexpected node type %T", obj)
 }
 
 func (c *Cluster) creationTime() (metav1.Time, error) {

@@ -16,7 +16,6 @@ go_library(
         "//pkg/config/setup",
         "//pkg/orchestrator",
         "//pkg/orchestrator/config",
-        "//pkg/orchestrator/model",
         "//pkg/util/hostname",
         "//pkg/util/kubernetes/apiserver",
         "//pkg/util/kubernetes/apiserver/common",
@@ -39,8 +38,6 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//comp/core/status",
-        "//pkg/orchestrator",
-        "//pkg/orchestrator/model",
         "@com_github_stretchr_testify//require",
     ],
 )

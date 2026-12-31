@@ -11,7 +11,7 @@ import (
 	"sync"
 )
 
-// ResourceStats holds what the Cluster Agent status shows for a resource of the dedicated manifest pipeline.
+// ResourceStats holds what the Cluster Agent status shows for a resource of the orchestrator check.
 type ResourceStats struct {
 	// Resource is the collected resource, such as "deployments.apps".
 	Resource string
@@ -29,13 +29,13 @@ type RunStats struct {
 	CacheMiss int
 }
 
-// resourceStats holds the statistics of the resources that the dedicated manifest pipeline collects.
+// resourceStats holds the statistics of the resources that the orchestrator check collects.
 var resourceStats = struct {
 	sync.Mutex
 	byResource map[string]ResourceStats
 }{byResource: map[string]ResourceStats{}}
 
-// RecordCollectors records the collectors that the dedicated manifest pipeline runs, by resource: a reason marks a
+// RecordCollectors records the collectors that the orchestrator check runs, by resource: a reason marks a
 // collector skipped and nil marks it running. It forgets the resources that are not listed.
 func RecordCollectors(collectors map[string]error) {
 	resourceStats.Lock()
@@ -60,8 +60,8 @@ func RecordCollectors(collectors map[string]error) {
 // removed collector does not add it back.
 func RecordRun(resource string, listed, sent int) {
 	hits := listed - sent
-	tlmCacheHits.Add(float64(hits), "k8s", strings.ToLower(resource))
-	tlmCacheMisses.Add(float64(sent), "k8s", strings.ToLower(resource))
+	tlmCacheHits.Add(float64(hits), kubernetes, strings.ToLower(resource))
+	tlmCacheMisses.Add(float64(sent), kubernetes, strings.ToLower(resource))
 
 	resourceStats.Lock()
 	defer resourceStats.Unlock()

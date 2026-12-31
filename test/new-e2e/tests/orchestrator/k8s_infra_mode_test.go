@@ -14,15 +14,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	agentmodel "github.com/DataDog/agent-payload/v5/process"
-
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/kubernetesagentparams"
 	scenariokindvm "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/kindvm"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	awskindvm "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
-	fakeintake "github.com/DataDog/datadog-agent/test/fakeintake/client"
 )
 
 //go:embed agent_infra_mode_values.yaml
@@ -34,7 +31,7 @@ var agentInfraModeValues string
 const infrastructureModeTag = "infra_mode:cloud_cost_only"
 
 // k8sInfraModeSuite covers the mark on the payloads the Cluster Agent emits:
-// orchestrator resources, their manifests, and Kubernetes events. Host tags,
+// orchestrator manifests and Kubernetes events. Host tags,
 // metrics, and containers are covered by tests/agent-runtimes/infra-mode and
 // tests/process.
 //
@@ -64,31 +61,20 @@ func TestKindInfraModeSuite(t *testing.T) {
 	)
 }
 
-// TestPodResourceCarriesInfraMode covers the resource payload, which the
-// Cluster Agent produces through the orchestrator check.
-func (suite *k8sInfraModeSuite) TestPodResourceCarriesInfraMode() {
-	expectAtLeastOneResource{
-		filter: &fakeintake.PayloadFilter{ResourceType: agentmodel.TypeCollectorPod},
-		test: func(payload *aggregator.OrchestratorPayload) bool {
-			return slices.Contains(payload.Tags, infrastructureModeTag)
-		},
-		message: "find a pod payload tagged " + infrastructureModeTag,
-		timeout: defaultTimeout,
-	}.Assert(suite.T(), suite.Env().FakeIntake.Client())
-}
-
-// TestManifestEnvelopeCarriesInfraMode covers the manifest envelope, which
-// carries its own tagset rather than inheriting the one on the resource.
-func (suite *k8sInfraModeSuite) TestManifestEnvelopeCarriesInfraMode() {
+// TestManifestsCarryInfraMode covers the manifest payloads of the node Agent, which sends the pods, and of the Cluster
+// Agent, which sends the nodes.
+func (suite *k8sInfraModeSuite) TestManifestsCarryInfraMode() {
 	suite.EventuallyWithT(func(c *assert.CollectT) {
 		payloads, err := suite.Env().FakeIntake.Client().GetOrchestratorManifests()
 		require.NoError(c, err)
 
-		marked := slices.ContainsFunc(payloads, func(payload *aggregator.OrchestratorManifestPayload) bool {
-			return payload.ManifestParentCollector != nil &&
-				slices.Contains(payload.ManifestParentCollector.Tags, infrastructureModeTag)
-		})
-		assert.Truef(c, marked, "no manifest envelope tagged %s among %d payloads", infrastructureModeTag, len(payloads))
+		for _, kind := range []string{"Pod", "Node"} {
+			marked := slices.ContainsFunc(payloads, func(payload *aggregator.OrchestratorManifestPayload) bool {
+				return payload.Manifest.Kind == kind &&
+					slices.Contains(payload.ManifestParentCollector.Tags, infrastructureModeTag)
+			})
+			assert.Truef(c, marked, "no %s manifest in a payload tagged %s among %d manifests", kind, infrastructureModeTag, len(payloads))
+		}
 	}, defaultTimeout, 15*time.Second)
 }
 

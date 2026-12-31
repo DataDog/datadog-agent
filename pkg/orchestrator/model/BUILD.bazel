@@ -2,10 +2,7 @@ load("@rules_go//go:def.bzl", "go_library")
 
 go_library(
     name = "model",
-    srcs = [
-        "stats.go",
-        "types.go",
-    ],
+    srcs = ["types.go"],
     importpath = "github.com/DataDog/datadog-agent/pkg/orchestrator/model",
     visibility = ["//visibility:public"],
     deps = [
