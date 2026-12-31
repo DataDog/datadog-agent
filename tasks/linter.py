@@ -1047,6 +1047,31 @@ def gitlab_ci_allow_failure(ctx, configs_file: str | None = None):
         raise Exit(code=1)
 
 
+@task
+def gitlab_ci_retry(ctx, configs_file: str | None = None):
+    """Checks that every job retried after its own failures is listed in .gitlab/retry.yaml.
+
+    Args:
+        configs_file: Path to a yaml file containing a full gitlabci config. Generated from the local files when omitted.
+    """
+    from tasks.libs.linter.gitlab_retry import (
+        KEY_FIELDS,
+        REGISTRY_PATH,
+        REPO_ROOT,
+        find_retried_jobs,
+        format_error,
+    )
+
+    registry = Registry.parse((REPO_ROOT / REGISTRY_PATH).read_text(encoding="utf-8"), KEY_FIELDS)
+    configs = load_or_generate_gitlab_ci_configs(ctx, configs_file)
+    errors = registry.errors + registry.check({(job,) for job in find_retried_jobs(configs)})
+    print(format_summary(registry.entries, "retry"))
+    if errors:
+        for error in errors:
+            print(color_message(format_error(error), Color.RED), file=sys.stderr)
+        raise Exit(code=1)
+
+
 @task(iterable=["path"])
 def ast_grep(_ctx, path=None):
     """Runs hermetic ast-grep rules from `internal/tools/ast-grep/sgconfig.yml`.
