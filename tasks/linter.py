@@ -35,10 +35,13 @@ from tasks.libs.common.git import (
     get_staged_files,
 )
 from tasks.libs.common.utils import gitlab_section, is_pr_context, running_in_ci
+from tasks.libs.linter.allowlist import Registry, format_summary
 from tasks.libs.linter.e2e_internet_access import (
+    KEY_FIELDS,
     REGISTRY_PATH,
     REPO_ROOT,
-    Registry,
+    check_usages,
+    format_error,
     normalize_paths,
     scan,
     select_scope,
@@ -1010,12 +1013,62 @@ def e2e_internet_access(_, path=None):
         path: File or directory to check (repeatable). Runs a full scan when omitted or when the registry is included.
     """
     scope = select_scope(normalize_paths(path or [], REPO_ROOT))
-    registry = Registry.parse((REPO_ROOT / REGISTRY_PATH).read_text())
-    errors = registry.errors + registry.check(scan(REPO_ROOT, scope), scope)
-    print(registry.summary())
+    registry = Registry.parse((REPO_ROOT / REGISTRY_PATH).read_text(), KEY_FIELDS)
+    errors = registry.errors + check_usages(registry, scan(REPO_ROOT, scope), scope)
+    print(format_summary(registry.entries, "Internet access"))
     if errors:
         for error in errors:
-            print(color_message(error, Color.RED), file=sys.stderr)
+            print(color_message(format_error(error), Color.RED), file=sys.stderr)
+        raise Exit(code=1)
+
+
+@task
+def gitlab_ci_allow_failure(ctx, configs_file: str | None = None):
+    """Checks that every job running automatically with `allow_failure` is listed in .gitlab/allow-failure.yaml.
+
+    Args:
+        configs_file: Path to a yaml file containing a full gitlabci config. Generated from the local files when omitted.
+    """
+    from tasks.libs.linter.gitlab_allow_failure import (
+        KEY_FIELDS,
+        REGISTRY_PATH,
+        REPO_ROOT,
+        find_silent_jobs,
+        format_error,
+    )
+
+    registry = Registry.parse((REPO_ROOT / REGISTRY_PATH).read_text(encoding="utf-8"), KEY_FIELDS)
+    configs = load_or_generate_gitlab_ci_configs(ctx, configs_file)
+    errors = registry.errors + registry.check({(job,) for job in find_silent_jobs(configs)})
+    print(format_summary(registry.entries, "allow_failure"))
+    if errors:
+        for error in errors:
+            print(color_message(format_error(error), Color.RED), file=sys.stderr)
+        raise Exit(code=1)
+
+
+@task
+def gitlab_ci_retry(ctx, configs_file: str | None = None):
+    """Checks that every job retried after its own failures is listed in .gitlab/retry.yaml.
+
+    Args:
+        configs_file: Path to a yaml file containing a full gitlabci config. Generated from the local files when omitted.
+    """
+    from tasks.libs.linter.gitlab_retry import (
+        KEY_FIELDS,
+        REGISTRY_PATH,
+        REPO_ROOT,
+        find_retried_jobs,
+        format_error,
+    )
+
+    registry = Registry.parse((REPO_ROOT / REGISTRY_PATH).read_text(encoding="utf-8"), KEY_FIELDS)
+    configs = load_or_generate_gitlab_ci_configs(ctx, configs_file)
+    errors = registry.errors + registry.check({(job,) for job in find_retried_jobs(configs)})
+    print(format_summary(registry.entries, "retry"))
+    if errors:
+        for error in errors:
+            print(color_message(format_error(error), Color.RED), file=sys.stderr)
         raise Exit(code=1)
 
 

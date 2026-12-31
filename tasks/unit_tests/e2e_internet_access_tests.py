@@ -5,12 +5,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tasks.libs.linter.allowlist import Entry, ErrorKind, LintError, Registry
 from tasks.libs.linter.e2e_internet_access import (
+    KEY_FIELDS,
     REGISTRY_PATH,
     REPO_ROOT,
-    Entry,
-    Registry,
     Usage,
+    check_usages,
+    format_error,
     normalize_paths,
     scan,
     select_scope,
@@ -248,52 +250,27 @@ class TestSelectScope(unittest.TestCase):
         self.assertEqual(select_scope([Path("pkg/c.go")]), [])
 
 
-class TestRegistryParse(unittest.TestCase):
-    def test_valid(self):
-        registry = Registry.parse("entries:\n- file: a.go\n  function: F\n  status: justified\n  reason: Needs it.\n")
+class TestRegistry(unittest.TestCase):
+    def test_paths_are_normalized(self):
+        registry = Registry.parse("entries:\n- {file: ./a.go, function: F, status: justified, reason: x}\n", KEY_FIELDS)
+        self.assertEqual(registry.entries, [Entry(("a.go", "F"), "justified", "x")])
+
+    def test_repository_registry_is_valid(self):
+        registry = Registry.parse((REPO_ROOT / REGISTRY_PATH).read_text(encoding="utf-8"), KEY_FIELDS)
         self.assertEqual(registry.errors, [])
-        self.assertEqual(registry.entries, [Entry(Path("a.go"), "F", "justified", "Needs it.")])
 
-    def test_missing_entries_list(self):
-        for text in ("", "foo: 1\n", "entries: foo\n"):
-            with self.subTest(text=text):
-                registry = Registry.parse(text)
-                self.assertEqual(registry.entries, [])
-                self.assertEqual(len(registry.errors), 1)
-
-    def test_invalid_entries(self):
-        for case in (
-            "- {file: a.go, function: F, status: justified}",
-            "- {file: a.go, function: F, status: justified, reason: x, extra: y}",
-            "- {file: a.go, function: F, status: justified, reason: '  '}",
-            "- {file: a.go, function: F, status: fine, reason: x}",
-            "- {file: a.go, function: 3, status: justified, reason: x}",
-            "- just-a-string",
-        ):
-            with self.subTest(case=case):
-                registry = Registry.parse("entries:\n" + case + "\n")
-                self.assertEqual(registry.entries, [])
-                self.assertEqual(len(registry.errors), 1)
-
-    def test_duplicate_entry(self):
-        registry = Registry.parse(
-            "entries:\n"
-            "- {file: a.go, function: F, status: justified, reason: x}\n"
-            "- {file: ./a.go, function: F, status: debt, reason: y}\n"
-        )
-        self.assertEqual(len(registry.entries), 1)
-        self.assertEqual(len(registry.errors), 1)
-        self.assertIn("duplicate", registry.errors[0])
+    def test_invalid_entry_message(self):
+        self.assertIn(REGISTRY_PATH.as_posix(), format_error(LintError(ErrorKind.INVALID_VALUE, entry=1)))
 
 
-class TestRegistryCheck(unittest.TestCase):
+class TestCheckUsages(unittest.TestCase):
     @staticmethod
     def check(usages, entries, scope=None):
-        return Registry(entries).check(usages, scope)
+        return [format_error(error) for error in check_usages(Registry(entries), usages, scope)]
 
     def test_registered_usages_pass(self):
         usages = [Usage(Path("a.go"), "F", 3), Usage(Path("a.go"), "F", 7)]
-        self.assertEqual(self.check(usages, [Entry(Path("a.go"), "F", "justified", "x")]), [])
+        self.assertEqual(self.check(usages, [Entry(("a.go", "F"), "justified", "x")]), [])
 
     def test_missing_entry_suggests_snippet(self):
         errors = self.check([Usage(Path("a.go"), "F", 3)], [])
@@ -302,16 +279,16 @@ class TestRegistryCheck(unittest.TestCase):
         self.assertIn("- file: a.go\n  function: F\n", errors[0])
 
     def test_stale_entry(self):
-        errors = self.check([], [Entry(Path("a.go"), "F", "debt", "x")])
+        errors = self.check([], [Entry(("a.go", "F"), "debt", "x")])
         self.assertEqual(len(errors), 1)
         self.assertIn("stale", errors[0])
 
     def test_renamed_function_reports_missing_and_stale(self):
-        errors = self.check([Usage(Path("a.go"), "G", 1)], [Entry(Path("a.go"), "F", "justified", "x")])
+        errors = self.check([Usage(Path("a.go"), "G", 1)], [Entry(("a.go", "F"), "justified", "x")])
         self.assertEqual(len(errors), 2)
 
     def test_same_function_name_in_other_file_is_not_covered(self):
-        errors = self.check([Usage(Path("b.go"), "F", 1)], [Entry(Path("a.go"), "F", "justified", "x")])
+        errors = self.check([Usage(Path("b.go"), "F", 1)], [Entry(("a.go", "F"), "justified", "x")])
         self.assertEqual(len(errors), 2)
 
     def test_usage_outside_function(self):
@@ -320,33 +297,25 @@ class TestRegistryCheck(unittest.TestCase):
         self.assertIn("outside a function", errors[0])
 
     def test_stale_only_reported_in_scope(self):
-        entries = [Entry(Path("a.go"), "F", "debt", "x"), Entry(Path("b.go"), "G", "debt", "y")]
+        entries = [Entry(("a.go", "F"), "debt", "x"), Entry(("b.go", "G"), "debt", "y")]
         errors = self.check([], entries, scope=[Path("a.go")])
         self.assertEqual(len(errors), 1)
         self.assertIn("a.go F", errors[0])
 
     def test_partial_scan_still_requires_entry(self):
-        errors = self.check(
-            [Usage(Path("a.go"), "F", 1)], [Entry(Path("b.go"), "G", "debt", "y")], scope=[Path("a.go")]
-        )
+        errors = self.check([Usage(Path("a.go"), "F", 1)], [Entry(("b.go", "G"), "debt", "y")], scope=[Path("a.go")])
         self.assertEqual(len(errors), 1)
         self.assertIn("not listed", errors[0])
 
     def test_directory_scope_catches_deleted_file(self):
         entries = [
-            Entry(Path("test/new-e2e/tests/apm/gone_test.go"), "F", "debt", "x"),
-            Entry(Path("test/new-e2e/tests/apmx/other_test.go"), "G", "debt", "y"),
+            Entry(("test/new-e2e/tests/apm/gone_test.go", "F"), "debt", "x"),
+            Entry(("test/new-e2e/tests/apmx/other_test.go", "G"), "debt", "y"),
         ]
         errors = self.check([], entries, scope=[Path("test/new-e2e/tests/apm")])
         self.assertEqual(len(errors), 1)
         self.assertIn("gone_test.go F", errors[0])
 
     def test_file_scope_does_not_match_lookalike(self):
-        entries = [Entry(Path("a_test.go.bak"), "F", "debt", "x")]
+        entries = [Entry(("a_test.go.bak", "F"), "debt", "x")]
         self.assertEqual(self.check([], entries, scope=[Path("a_test.go")]), [])
-
-
-class TestRegistrySummary(unittest.TestCase):
-    def test_summary(self):
-        entries = [Entry(Path("a.go"), "F", "debt", "x"), Entry(Path("b.go"), "G", "untriaged", "y")]
-        self.assertEqual(Registry(entries).summary(), "2 Internet access exceptions: 0 justified, 1 debt, 1 untriaged")

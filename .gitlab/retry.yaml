@@ -1,0 +1,1283 @@
+# Allowlist of GitLab CI jobs that are retried after their own failures, and not only after infrastructure failures.
+# Owned by @DataDog/agent-devx: adding an entry requires their review. Enforced by `dda inv linter.gitlab-ci-retry`.
+# status: justified (the whole job must be retried), debt (invalid reason, must be fixed), untriaged (not reviewed yet).
+# Policy: see "Job retries" in .gitlab/codereview_guideline.md.
+entries:
+- job: agent_deb-arm64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_deb-arm64-a7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_deb-x64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_deb-x64-a7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_dmg-arm64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_dmg-x64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_heroku_deb-x64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_rpm-arm64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_rpm-arm64-a7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_rpm-x64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_rpm-x64-a7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_suse-arm64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_suse-arm64-a7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_suse-x64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_suse-x64-a7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: agent_win_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/windows-products): remove the retry, or document why the whole job must be retried'
+- job: agent_win_oci_fips
+  status: untriaged
+  reason: 'TODO(@DataDog/windows-products): remove the retry, or document why the whole job must be retried'
+- job: agenttelemetry_metric_vm_reminder_linux
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-remediation): remove the retry, or document why the whole job must be retried'
+- job: agenttelemetry_metric_vm_reminder_pending
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-remediation): remove the retry, or document why the whole job must be retried'
+- job: all-artifacts
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:build:aix-ppc64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:lint
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:package:ddot:linux-amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:package:ddot:linux-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:package:dogstatsd:linux-amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:package:dogstatsd:linux-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:package:dogstatsd:suse-amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:package:fips:linux-amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:package:heroku:linux-amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:package:linux-amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:package:linux-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:package:suse-amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:package:suse-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:test:linux-amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:test:linux-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:test:macos-amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:test:macos-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:test:windows-amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel:test:windows-amd64:go
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: bazel_parity_check
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: benchmark_commenter
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-apm): remove the retry, or document why the whole job must be retried'
+- job: build-benchmark-ci-images
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-apm, @DataDog/apm-ecosystems-performance): remove the retry, or document why the whole job must be retried'
+- job: build_clang_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: build_clang_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: build_dogstatsd-binary_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: build_dogstatsd-binary_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: build_dogstatsd_static-binary_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: build_dogstatsd_static-binary_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: build_host_profiler_binary_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx, @DataDog/profiling-full-host): remove the retry, or document why the whole job must be retried'
+- job: build_host_profiler_binary_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx, @DataDog/profiling-full-host): remove the retry, or document why the whole job must be retried'
+- job: build_iot_agent-binary_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: build_iot_agent-binary_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: build_windows_container_entrypoint
+  status: untriaged
+  reason: 'TODO(@DataDog/windows-products): remove the retry, or document why the whole job must be retried'
+- job: cancel-prev-pipelines
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: check_already_deployed_version_7
+  status: untriaged
+  reason: 'TODO(@DataDog/do-not-notify): remove the retry, or document why the whole job must be retried'
+- job: check_modules_replace
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: check_pkg_size
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: cleanup_aix-ppc64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: close_failing_tests_stale_issues
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: cluster_agent-build_amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/container-integrations): remove the retry, or document why the whole job must be retried'
+- job: cluster_agent-build_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/container-integrations): remove the retry, or document why the whole job must be retried'
+- job: cluster_agent_cloudfoundry-build_amd64
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-integrations): remove the retry, or document why the whole job must be retried'
+- job: cluster_agent_fips-build_amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/container-integrations): remove the retry, or document why the whole job must be retried'
+- job: cluster_agent_fips-build_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/container-integrations): remove the retry, or document why the whole job must be retried'
+- job: compute_gitlab_ci_config
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: config_schema_review
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-automation): remove the retry, or document why the whole job must be retried'
+- job: config_schema_review_commenter
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-automation): remove the retry, or document why the whole job must be retried'
+- job: cws_instrumentation-build_amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-security): remove the retry, or document why the whole job must be retried'
+- job: cws_instrumentation-build_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-security): remove the retry, or document why the whole job must be retried'
+- job: cws_instrumentation-build_injector_amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-security): remove the retry, or document why the whole job must be retried'
+- job: cws_instrumentation-build_injector_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-security): remove the retry, or document why the whole job must be retried'
+- job: cws_instrumentation_dev_branch_multiarch
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-security): remove the retry, or document why the whole job must be retried'
+- job: datadog-agent-7-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-agent-7-arm64-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-agent-7-arm64-recorder
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-agent-7-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-agent-7-x64-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-agent-7-x64-recorder
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-agent-oci-arm64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-agent-oci-arm64-a7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-agent-oci-x64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-agent-oci-x64-a7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-otel-agent-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-otel-agent-arm64-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-otel-agent-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: datadog-otel-agent-x64-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: dca_dev_branch
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dca_dev_master
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dca_scan_master
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dca_scan_nightly
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: ddot_byoc_binary_build_test_ubuntu2004
+  status: untriaged
+  reason: 'TODO(@DataDog/opentelemetry-agent): remove the retry, or document why the whole job must be retried'
+- job: ddot_byoc_package_build_test_linux_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/opentelemetry-agent): remove the retry, or document why the whole job must be retried'
+- job: ddot_byoc_package_build_test_windows_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/opentelemetry-agent): remove the retry, or document why the whole job must be retried'
+- job: ddot_deb-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: ddot_deb-arm64-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: ddot_deb-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: ddot_deb-x64-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: ddot_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: ddot_rpm-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: ddot_rpm-arm64-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: ddot_rpm-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: ddot_rpm-x64-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: ddot_suse_rpm-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: ddot_suse_rpm-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: ddot_win_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/windows-products): remove the retry, or document why the whole job must be retried'
+- job: deploy_agent_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_aix_install_script
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_cluster_agent_cloudfoundry
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: deploy_ddot_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_deb_testing-a7_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_deb_testing-a7_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_dmg_testing-a7_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_dmg_testing-a7_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_fips_proxy_testing-a7_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: deploy_installer_install_scripts
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_installer_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_macos_install_script
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_aix-ppc64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_ddot_deb-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_ddot_deb-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_ddot_rpm-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_ddot_rpm-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_ddot_suse_rpm-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_ddot_suse_rpm-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_deb-arm64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_deb-arm64-7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_deb-x64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_deb-x64-7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_dmg-arm64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_dmg-x64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_dogstatsd_deb-arm64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_dogstatsd_deb-x64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_dogstatsd_rpm-x64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_dogstatsd_suse_rpm-x64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_heroku_deb-x64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_iot_deb-arm64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_iot_deb-armhf-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_iot_deb-x64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_iot_rpm-arm64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_iot_rpm-armhf-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_iot_rpm-x64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_iot_suse_rpm-x64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_rpm-arm64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_rpm-arm64-7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_rpm-x64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_rpm-x64-7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_suse_rpm-arm64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_suse_rpm-arm64-7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_suse_rpm-x64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_suse_rpm-x64-7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_tar-x64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_windows-x64-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_packages_windows-x64-7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_rpm_testing-a7_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_rpm_testing-a7_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_staging_dsd
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_staging_iot_agent
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_staging_windows_tags-7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_suse_rpm_testing_arm64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_suse_rpm_testing_x64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_windows_testing-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: deploy_windows_testing-a7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_branch-a7-windows
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_branch-dogstatsd
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_branch-fips-a7-windows
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_branch-full
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_branch-host-profiler-standalone
+  status: untriaged
+  reason: 'TODO(@DataDog/profiling-full-host): remove the retry, or document why the whole job must be retried'
+- job: dev_branch-ot-standalone
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_branch-recorder-full
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_branch_multiarch-a7
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_branch_multiarch-dogstatsd
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_branch_multiarch-fips
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_branch_multiarch-recorder-a7
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_deploy-host-profiler-devtest
+  status: untriaged
+  reason: 'TODO(@DataDog/profiling-full-host): remove the retry, or document why the whole job must be retried'
+- job: dev_master-a7
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_master-a7-windows
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_master-dogstatsd
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_master-fips
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_master-fips-a7-windows
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_nightly-a7
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_nightly-a7-full
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_nightly-a7-windows
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_nightly-a7-windows-commit
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_nightly-dogstatsd
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_nightly-fips-a7-windows
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: dev_nightly-host-profiler-standalone
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: do-not-merge
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: docker_build_agent7
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_agent7_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_agent7_fips_full
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_agent7_fips_full_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_agent7_full
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_agent7_full_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_agent7_jmx
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_agent7_jmx_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_agent7_recorder_full
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_agent7_recorder_full_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_agent7_windows
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: docker_build_base_image_amd64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_base_image_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_cluster_agent_amd64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_cluster_agent_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_cluster_agent_fips_amd64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_cluster_agent_fips_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_cws_instrumentation_amd64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_cws_instrumentation_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_dogstatsd_amd64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_dogstatsd_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_fakeintake
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: docker_build_fips_agent7
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_fips_agent7_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_fips_agent7_arm64_jmx
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_fips_agent7_jmx
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_fips_agent7_windows
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: docker_build_host_profiler_standalone_amd64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_host_profiler_standalone_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_ot_agent_standalone_amd64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_ot_agent_standalone_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_ot_agent_standalone_fips_amd64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_ot_agent_standalone_fips_arm64
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_build_secret_generic_connector_amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: docker_build_secret_generic_connector_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: docker_build_secret_generic_connector_fips_amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: docker_build_secret_generic_connector_fips_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: docker_image_build_otel
+  status: debt
+  reason: Works around temporary network failures.
+- job: docker_integration_tests
+  status: untriaged
+  reason: 'TODO(@DataDog/container-integrations): remove the retry, or document why the whole job must be retried'
+- job: docker_sign_agent7_windows
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: docker_sign_fips_agent7_windows
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: dogstatsd-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: dogstatsd-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: dogstatsd_deb-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: dogstatsd_deb-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: dogstatsd_rpm-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: dogstatsd_suse-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: dogstatsd_x64_size_test
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: export_testing_public_key
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: files_inventory_check
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: generate-fips-e2e-pipeline
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: generate-flakes-finder-pipeline
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: generate_config_json_schema
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-automation): remove the retry, or document why the whole job must be retried'
+- job: generate_config_templates
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-automation): remove the retry, or document why the whole job must be retried'
+- job: go_deps
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: go_mod_tidy_check
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: go_tools_deps
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: go_tools_deps_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: golang_deps_commenter
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-runtimes): remove the retry, or document why the whole job must be retried'
+- job: golang_deps_diff
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-runtimes): remove the retry, or document why the whole job must be retried'
+- job: golang_deps_send_count_metrics
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-runtimes): remove the retry, or document why the whole job must be retried'
+- job: index-consolidation
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: installer-amd64-oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: installer-arm64-oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: installer-fips-amd64-oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: installer-fips-arm64-oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: installer-install-scripts
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: installer_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: integration_tests_otel
+  status: untriaged
+  reason: 'TODO(@DataDog/opentelemetry-agent): remove the retry, or document why the whole job must be retried'
+- job: integration_tests_windows-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/windows-products): remove the retry, or document why the whole job must be retried'
+- job: invoke_unit_tests
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: iot-agent-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: iot-agent-armhf
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: iot-agent-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: kmt_run_secagent_tests_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_run_secagent_tests_arm64_docker
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_run_secagent_tests_arm64_ebpfless
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_run_secagent_tests_arm64_wprofiles
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_run_secagent_tests_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_run_secagent_tests_x64_docker
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_run_secagent_tests_x64_ebpfless
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_run_secagent_tests_x64_wprofiles
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_run_sysprobe_tests_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_run_sysprobe_tests_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_secagent_cleanup_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_secagent_cleanup_arm64_manual
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_secagent_cleanup_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_secagent_cleanup_x64_manual
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_secagent_tests_join1_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_secagent_tests_join1_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_secagent_tests_join2_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_secagent_tests_join2_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_sysprobe_cleanup_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_sysprobe_cleanup_arm64_manual
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_sysprobe_cleanup_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: kmt_sysprobe_cleanup_x64_manual
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: lint_ast_grep
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_check_specs
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_config_examples_not_edited
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-automation): remove the retry, or document why the whole job must be retried'
+- job: lint_config_schema
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-automation): remove the retry, or document why the whole job must be retried'
+- job: lint_cross_aix-ppc64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_cross_macos-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_cross_macos-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_cross_windows-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_flavor_dogstatsd_linux-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_flavor_heroku_linux-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_flavor_iot_linux-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_generatedsettings_not_edited
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-automation): remove the retry, or document why the whole job must be retried'
+- job: lint_github_actions_shellcheck
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_licenses
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_linux-arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_linux-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_most
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_releasenotes_reused_uids
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_releasenotes_rst
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: lint_releasenotes_unique_ids
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: logs_tokenizer_benchmark_check
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-log-pipelines): remove the retry, or document why the whole job must be retried'
+- job: manual_gate_threshold_update
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: new-e2e-agent-platform-aix-ppc64
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet): remove the retry, or document why the whole job must be retried'
+- job: new-e2e-cleanup-on-failure
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: new-e2e-containers-benchmarkeks-baseline
+  status: untriaged
+  reason: 'TODO(@DataDog/container-integrations, @DataDog/container-platform): remove the retry, or document why the whole job must be retried'
+- job: new-e2e-containers-benchmarkeks-instructions
+  status: untriaged
+  reason: 'TODO(@DataDog/container-integrations, @DataDog/container-platform): remove the retry, or document why the whole job must be retried'
+- job: new-e2e-containers-benchmarkeks-pr-comment
+  status: untriaged
+  reason: 'TODO(@DataDog/container-integrations, @DataDog/container-platform): remove the retry, or document why the whole job must be retried'
+- job: new-e2e-containers-benchmarkeks-pr-comment-on-failure
+  status: untriaged
+  reason: 'TODO(@DataDog/container-integrations, @DataDog/container-platform): remove the retry, or document why the whole job must be retried'
+- job: new_e2e_scenario_imports_check
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-remediation): remove the retry, or document why the whole job must be retried'
+- job: nosys_seccomp-build_amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx, @DataDog/container-integrations): remove the retry, or document why the whole job must be retried'
+- job: nosys_seccomp-build_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx, @DataDog/container-integrations): remove the retry, or document why the whole job must be retried'
+- job: notify-on-tagged-success
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: notify-slack
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: notify_ebpf_complexity_changes
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: notify_gitlab_ci_changes
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: observer-ablation-driver-tests
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-anomaly-detection): remove the retry, or document why the whole job must be retried'
+- job: oracle
+  status: untriaged
+  reason: 'TODO(@DataDog/database-monitoring): remove the retry, or document why the whole job must be retried'
+- job: package_aix-ppc64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: prebuild-workspace-image-check
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: prepare_secagent_ebpf_functional_tests_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-security): remove the retry, or document why the whole job must be retried'
+- job: prepare_secagent_ebpf_functional_tests_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-security): remove the retry, or document why the whole job must be retried'
+- job: prepare_sysprobe_ebpf_functional_tests_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: prepare_sysprobe_ebpf_functional_tests_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: profiler_deps_check
+  status: untriaged
+  reason: 'TODO(@DataDog/profiling-full-host): remove the retry, or document why the whole job must be retried'
+- job: publish_fakeintake
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: publish_fakeintake_latest
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: publish_fakeintake_pinned
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: publish_internal_container_image-fips
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: publish_internal_container_image-host_profiler_standalone
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: publish_internal_container_image-jmx
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: publish_internal_container_image-ot_standalone
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: publish_internal_container_image-ot_standalone-fips
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: publish_internal_container_image-recorder-jmx
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: publish_internal_dca_container_image
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: publish_internal_dca_container_image-fips
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: publish_winget_7_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/windows-products): remove the retry, or document why the whole job must be retried'
+- job: pull_test_dockers_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/universal-service-monitoring): remove the retry, or document why the whole job must be retried'
+- job: pull_test_dockers_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/universal-service-monitoring): remove the retry, or document why the whole job must be retried'
+- job: qa_agent
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_agent_fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_agent_fips_jmx
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_agent_fips_linux
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_agent_fips_linux_jmx
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_agent_full
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_agent_full_fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_agent_jmx
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_agent_linux
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_agent_linux_jmx
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_cws_instrumentation
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_dca
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_dca_fips
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_dogstatsd
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: qa_installer_script_linux
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: qa_installer_script_main
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: qa_ot_agent_standalone
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: revert_latest_7
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: revert_pr_noop
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: rshell:bash
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-remediation): remove the retry, or document why the whole job must be retried'
+- job: rshell:checks
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-remediation): remove the retry, or document why the whole job must be retried'
+- job: rshell:fuzz
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet-remediation): remove the retry, or document why the whole job must be retried'
+- job: run_codeql_scan
+  status: untriaged
+  reason: 'TODO(@DataDog/sdlc-security): remove the retry, or document why the whole job must be retried'
+- job: scan_master-a7
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: scan_master-dogstatsd
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: scan_nightly-a7
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: scan_nightly-dogstatsd
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: scan_packages_windows-fips-x64
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: scan_packages_windows-x64
+  status: untriaged
+  reason: 'TODO(@Datadog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: security_go_generate_check
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-security): remove the retry, or document why the whole job must be retried'
+- job: send_pkg_size
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: setup_agent_version
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: sign_agent_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: sign_ddot_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: sign_installer_oci
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-delivery): remove the retry, or document why the whole job must be retried'
+- job: single_machine_performance-cluster-agent-amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/single-machine-performance): remove the retry, or document why the whole job must be retried'
+- job: single_machine_performance-experiments-resolve
+  status: untriaged
+  reason: 'TODO(@DataDog/single-machine-performance): remove the retry, or document why the whole job must be retried'
+- job: single_machine_performance-full-amd64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/single-machine-performance): remove the retry, or document why the whole job must be retried'
+- job: single_machine_performance-regression_detector-merge_base_check
+  status: untriaged
+  reason: 'TODO(@DataDog/single-machine-performance): remove the retry, or document why the whole job must be retried'
+- job: skip-ci-check
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: slack_teams_channels_check
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: start_host_profiler_devtest
+  status: untriaged
+  reason: 'TODO(@DataDog/profiling-full-host): remove the retry, or document why the whole job must be retried'
+- job: test_and_lint_gitlab_configuration
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: test_ebpf_complexity_changes
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: test_fuzz
+  status: untriaged
+  reason: 'TODO(@DataDog/chaos-engineering): remove the retry, or document why the whole job must be retried'
+- job: test_gitlab_compare_to
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: test_install_script
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: test_kmt_local_setup_linux
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: test_kmt_local_setup_macos
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: tests_aix-ppc64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: tests_ebpf_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: tests_ebpf_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: tests_gpu
+  status: untriaged
+  reason: 'TODO(@DataDog/accelerator-telemetry): remove the retry, or document why the whole job must be retried'
+- job: tests_linux-arm64-py3
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: tests_linux-x64-py3
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: tests_macos_gitlab_amd64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: tests_macos_gitlab_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: tests_serverless-init
+  status: untriaged
+  reason: 'TODO(@DataDog/serverless-azure-and-gcp): remove the retry, or document why the whole job must be retried'
+- job: tests_serverless-init-logs
+  status: untriaged
+  reason: 'TODO(@DataDog/serverless-azure-and-gcp): remove the retry, or document why the whole job must be retried'
+- job: tests_windows-x64
+  status: untriaged
+  reason: 'TODO(@DataDog/windows-products): remove the retry, or document why the whole job must be retried'
+- job: trace-agent-v04-2cpus-normal_load-fixed_sps
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: trace-agent-v04-2cpus-stress_load-fixed_sps
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: trace-agent-v05-2cpus-normal_load-fixed_sps
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: trace-agent-v05-2cpus-stress_load-fixed_sps
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: trace_agent_integration_tests
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-apm): remove the retry, or document why the whole job must be retried'
+- job: trace_dupcheck_commenter
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-apm): remove the retry, or document why the whole job must be retried'
+- job: trace_dupcheck_diff
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-apm): remove the retry, or document why the whole job must be retried'
+- job: unit_tests_notify
+  status: untriaged
+  reason: 'TODO(@DataDog/agent-devx): remove the retry, or document why the whole job must be retried'
+- job: upload_dependencies_secagent_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: upload_dependencies_secagent_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: upload_dependencies_sysprobe_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: upload_dependencies_sysprobe_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: upload_secagent_tests_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: upload_secagent_tests_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: upload_sysprobe_tests_arm64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: upload_sysprobe_tests_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/ebpf-platform): remove the retry, or document why the whole job must be retried'
+- job: validate_experiment_systemd_units
+  status: untriaged
+  reason: 'TODO(@DataDog/fleet): remove the retry, or document why the whole job must be retried'
+- job: windows_choco_7_x64
+  status: debt
+  reason: Chocolatey is sometimes flaky.
+- job: windows_choco_7_x64-fips
+  status: debt
+  reason: Chocolatey is sometimes flaky.
+- job: windows_msi_and_bosh_zip_x64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/windows-products): remove the retry, or document why the whole job must be retried'
+- job: windows_msi_and_bosh_zip_x64-a7-fips
+  status: untriaged
+  reason: 'TODO(@DataDog/windows-products): remove the retry, or document why the whole job must be retried'
+- job: windows_zip_agent_binaries_x64-a7
+  status: untriaged
+  reason: 'TODO(@DataDog/windows-products): remove the retry, or document why the whole job must be retried'
+- job: windows_zip_ddot_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/windows-products): remove the retry, or document why the whole job must be retried'
+- job: windows_zip_eudm_x64
+  status: untriaged
+  reason: 'TODO(@DataDog/windows-products): remove the retry, or document why the whole job must be retried'
