@@ -21,6 +21,8 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	awsdocker "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/docker"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 )
 
 const (
@@ -72,9 +74,23 @@ func (s *dockerPARSplitSuite) TestAllInOneTopologyExecutesTask() {
 // Keeps the s6 path covered while ENTRYPOINT=s6-all-in-one is supported.
 func (s *dockerPARSplitSuite) TestS6AllInOneTopologyExecutesTask() {
 	t := s.T()
+	// Preserve the counters of the Agent that TestAllInOneTopologyExecutesTask exercised before
+	// stopping it, since the restart resets them.
+	coverageEnabled, _ := runner.GetProfile().ParamStore().GetBoolWithDefault(parameters.CoveragePipeline, false)
+	coverageDir, _ := runner.GetProfile().ParamStore().GetWithDefault(parameters.CoverageOutDir, "")
+	if coverageEnabled && coverageDir != "" {
+		s.Require().NoError(s.SaveCoverage(coverageDir), "save coverage before stopping the Agent")
+	}
 	// Register restoration before stopping so a mid-stop SSH failure still restarts the Agent.
 	t.Cleanup(func() {
 		s.Env().RemoteHost.MustExecuteOn(t, "docker start "+parSplitAgentContainer)
+		// docker start returns before the Agent serves its API, which coverage collection
+		// calls during suite teardown. Polling agent status directly keeps its stderr in the
+		// failure message.
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			_, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(parSplitAgentContainer, "agent", "status")
+			require.NoError(c, err, stderr)
+		}, 2*time.Minute, 2*time.Second, "Agent in %s should be ready after restart", parSplitAgentContainer)
 	})
 	// Both containers share one runner URN, so only one may poll fakeintake.
 	s.Env().RemoteHost.MustExecute("docker stop " + parSplitAgentContainer)
