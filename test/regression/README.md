@@ -46,3 +46,31 @@ The CI job (`.gitlab/childs/smp-regression-child-pipeline.yml`) produces:
 | `outputs/pr_report_comment.json` | complete PR-comment JSON payload; its message equals the Markdown exactly |
 | `outputs/smp-failed-flag` | zero-byte marker when `decision.job` is `failed`; not uploaded |
 | `outputs/junit.xml` | direct SMP built-in render, uploaded with `datadog-ci junit upload` |
+
+### Preview report template changes
+
+The `single_machine_performance-report-preview` job runs on PR changes to the report
+template, preview scripts, CI wrapper, or job configuration. This includes the
+synthetic cases in `tasks/libs/testing/smp_report_preview_cases.py`. It renders all
+synthetic reports with both the base and head templates, using the real SMP CLI.
+
+CI updates one **SMP report preview** comment with the report and change counts.
+Select **Download report preview (.html)**, then open the downloaded `index.html`
+in your browser. This single file includes every before/after report and Markdown
+diff. It needs no other files or applications. The download remains available for two weeks.
+
+The gallery shows cases with validation errors first, then changed cases, then
+unchanged cases. Each case includes a colored Markdown diff and line counts for
+both versions. Visible lines estimate nonblank content outside collapsed sections.
+Their summaries remain visible.
+
+To add an outcome, add a case to `tasks/libs/testing/smp_report_preview_cases.py`.
+To preview a template change locally, install SMP and `uv`, then run:
+
+```shell
+uv run --script tasks/libs/testing/smp_report_preview.py \
+  --smp "$(command -v smp)" --base-ref origin/main
+```
+
+Open `outputs/report-preview/index.html`. The gallery uses cmark-gfm for GitHub
+Flavored Markdown. GitHub styling and post-processing can differ.
