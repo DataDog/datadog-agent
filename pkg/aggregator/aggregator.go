@@ -887,6 +887,60 @@ func (agg *BufferedAggregator) Stop() {
 	<-stop
 }
 
+func (agg *BufferedAggregator) handleEvent(e event.Event) {
+	aggregatorEvent.Add(1)
+	tlmProcessed.Inc("", "events")
+	agg.addEvent(e)
+}
+
+func (agg *BufferedAggregator) handleEvents(events []*event.Event) {
+	aggregatorEvent.Add(int64(len(events)))
+	tlmProcessed.Add(float64(len(events)), "", "events")
+	for _, e := range events {
+		agg.addEvent(*e)
+	}
+}
+
+func (agg *BufferedAggregator) handleServiceCheck(serviceCheck servicecheck.ServiceCheck) {
+	aggregatorServiceCheck.Add(1)
+	tlmProcessed.Inc("", "service_checks")
+	agg.addServiceCheck(serviceCheck)
+}
+
+func (agg *BufferedAggregator) handleServiceChecks(serviceChecks []*servicecheck.ServiceCheck) {
+	aggregatorServiceCheck.Add(int64(len(serviceChecks)))
+	tlmProcessed.Add(float64(len(serviceChecks)), "", "service_checks")
+	for _, serviceCheck := range serviceChecks {
+		agg.addServiceCheck(*serviceCheck)
+	}
+}
+
+// drainQueuedInputs processes the check items, events, service checks and
+// orchestrator manifests already queued on the input channels. It only takes what is queued when it is
+// called, so it can't be starved by producers that keep sending. Must only be
+// called from run(), the channels' sole receiver.
+func (agg *BufferedAggregator) drainQueuedInputs() {
+	for n := len(agg.checkItems); n > 0; n-- {
+		(<-agg.checkItems).handle(agg)
+	}
+	for n := len(agg.eventIn); n > 0; n-- {
+		agg.handleEvent(<-agg.eventIn)
+	}
+	for n := len(agg.bufferedEventIn); n > 0; n-- {
+		agg.handleEvents(<-agg.bufferedEventIn)
+	}
+	for n := len(agg.serviceCheckIn); n > 0; n-- {
+		agg.handleServiceCheck(<-agg.serviceCheckIn)
+	}
+	for n := len(agg.bufferedServiceCheckIn); n > 0; n-- {
+		agg.handleServiceChecks(<-agg.bufferedServiceCheckIn)
+	}
+	for n := len(agg.orchestratorManifestIn); n > 0; n-- {
+		orchestratorManifest := <-agg.orchestratorManifestIn
+		agg.addOrchestratorManifest(&orchestratorManifest)
+	}
+}
+
 func (agg *BufferedAggregator) run() {
 	// ensures event platform errors are logged at most once per flush
 	aggregatorEventPlatformErrorLogged := false
@@ -899,6 +953,11 @@ func (agg *BufferedAggregator) run() {
 			close(stop)
 			return
 		case trigger := <-agg.flushChan:
+			if trigger.final {
+				// select picks randomly among ready cases, so inputs already queued
+				// could otherwise miss the last flush before shutdown.
+				agg.drainQueuedInputs()
+			}
 			agg.Flush(trigger)
 
 			// Do this here, rather than in the Flush():
@@ -916,25 +975,13 @@ func (agg *BufferedAggregator) run() {
 		case checkItem := <-agg.checkItems:
 			checkItem.handle(agg)
 		case event := <-agg.eventIn:
-			aggregatorEvent.Add(1)
-			tlmProcessed.Inc("", "events")
-			agg.addEvent(event)
+			agg.handleEvent(event)
 		case serviceCheck := <-agg.serviceCheckIn:
-			aggregatorServiceCheck.Add(1)
-			tlmProcessed.Inc("", "service_checks")
-			agg.addServiceCheck(serviceCheck)
+			agg.handleServiceCheck(serviceCheck)
 		case serviceChecks := <-agg.bufferedServiceCheckIn:
-			aggregatorServiceCheck.Add(int64(len(serviceChecks)))
-			tlmProcessed.Add(float64(len(serviceChecks)), "", "service_checks")
-			for _, serviceCheck := range serviceChecks {
-				agg.addServiceCheck(*serviceCheck)
-			}
+			agg.handleServiceChecks(serviceChecks)
 		case events := <-agg.bufferedEventIn:
-			aggregatorEvent.Add(int64(len(events)))
-			tlmProcessed.Add(float64(len(events)), "", "events")
-			for _, event := range events {
-				agg.addEvent(*event)
-			}
+			agg.handleEvents(events)
 		case orchestratorMetadata := <-agg.orchestratorMetadataIn:
 			aggregatorOrchestratorMetadata.Add(1)
 			// each resource has its own payload so we cannot aggregate
