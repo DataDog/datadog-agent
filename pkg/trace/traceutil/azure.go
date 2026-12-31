@@ -6,10 +6,12 @@
 package traceutil
 
 import (
-	"fmt"
 	"os"
 	"runtime"
-	"strings"
+	"sync"
+
+	"github.com/DataDog/datadog-agent/pkg/trace/log"
+	"github.com/DataDog/datadog-agent/pkg/util/azureserverless"
 )
 
 // Exported AAS tag keys form the contract other packages read out of the map
@@ -25,6 +27,7 @@ const (
 	AASResourceID       = "aas.resource.id"
 	AASSiteKind         = "aas.site.kind"
 	AASSiteName         = "aas.site.name"
+	AASSiteSlot         = "aas.site.slot"
 	AASSiteType         = "aas.site.type"
 	AASSubscriptionID   = "aas.subscription.id"
 
@@ -39,6 +42,9 @@ const (
 
 	appService = "app"
 )
+
+// slotErrorOnce limits the slot error to one log line for each process.
+var slotErrorOnce sync.Once
 
 // GetAppServicesTags returns the env vars pulled from the Azure App Service instance.
 // In some cases we will need to add extra tags for function apps.
@@ -55,8 +61,14 @@ func GetAppServicesTags() map[string]string {
 	websiteOS := runtime.GOOS
 
 	currentRuntime := getRuntime(websiteOS)
-	subscriptionID := parseAzureSubscriptionID(ownerName)
-	resourceID := compileAzureResourceID(subscriptionID, resourceGroup, siteName)
+	subscriptionID := azureserverless.SubscriptionID(ownerName)
+	slot, err := azureserverless.Slot()
+	if err != nil && log.IsSet() {
+		slotErrorOnce.Do(func() {
+			log.Warnf("Error getting the Azure App Service slot: %v", err)
+		})
+	}
+	resourceID := azureserverless.ResourceID(subscriptionID, resourceGroup, siteName, slot)
 
 	tags := map[string]string{
 		AASInstanceID:      instanceID,
@@ -69,6 +81,10 @@ func GetAppServicesTags() map[string]string {
 		AASSiteName:        siteName,
 		AASSiteType:        appService,
 		AASSubscriptionID:  subscriptionID,
+	}
+
+	if slot != "" {
+		tags[AASSiteSlot] = slot
 	}
 
 	// Remove the Java and .NET logic once non-universal extensions are deprecated
@@ -149,20 +165,4 @@ func getLinuxRuntime() (rt string) {
 	}
 
 	return rt
-}
-
-func parseAzureSubscriptionID(subID string) (id string) {
-	parsedSubID := strings.SplitN(subID, "+", 2)
-	if len(parsedSubID) > 1 {
-		id = parsedSubID[0]
-	}
-	return
-}
-
-func compileAzureResourceID(subID, resourceGroup, siteName string) (id string) {
-	if len(subID) > 0 && len(resourceGroup) > 0 && len(siteName) > 0 {
-		id = fmt.Sprintf("/subscriptions/%s/resourcegroups/%s/providers/microsoft.web/sites/%s",
-			subID, resourceGroup, siteName)
-	}
-	return
 }

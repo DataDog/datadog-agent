@@ -17,6 +17,7 @@ go_library(
         "//pkg/proto/pbgo/trace",
         "//pkg/proto/pbgo/trace/idx",
         "//pkg/trace/log",
+        "//pkg/util/azureserverless",
         "@com_github_tinylib_msgp//msgp",
     ],
 )
@@ -32,6 +33,8 @@ dd_agent_go_test(
     embed = [":traceutil"],
     deps = [
         "//pkg/proto/pbgo/trace",
+        "//pkg/trace/log",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )
