@@ -11,9 +11,51 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	demultiplexer "github.com/DataDog/datadog-agent/comp/aggregator/demultiplexer/def"
+	agentconfig "github.com/DataDog/datadog-agent/comp/core/config"
+	hostnamemock "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
+	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
+	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
+	"github.com/DataDog/datadog-agent/pkg/networkconfigmanagement/profile"
 )
+
+type senderOnlyDemux struct {
+	demultiplexer.Component
+	sender sender.Sender
+}
+
+func (d senderOnlyDemux) GetSender(checkid.ID) (sender.Sender, error) {
+	return d.sender, nil
+}
+
+// The Agent always builds this component, so the constructor must not load the
+// profiles: that would compile their regexes on hosts that do not use NCM.
+func TestNewComponentDoesNotLoadProfiles(t *testing.T) {
+	loads := 0
+	original := profile.DefaultProfiles
+	t.Cleanup(func() { profile.DefaultProfiles = original })
+	profile.DefaultProfiles = func() profile.Map {
+		loads++
+		return profile.TestProfiles
+	}
+
+	hostname, _ := hostnamemock.NewMock("test-agent-host")
+	comp, err := newComponent(Requires{
+		Config:          agentconfig.NewMock(t),
+		Logger:          logmock.New(t),
+		Demux:           senderOnlyDemux{sender: new(mocksender.MockSender)},
+		HostnameService: hostname,
+	})
+	require.NoError(t, err)
+	assert.Zero(t, loads)
+
+	require.NoError(t, comp.RegisterDevice(createTestDevice()))
+	assert.Equal(t, 1, loads)
+}
 
 func TestResolveConfigsPerDeviceLimits(t *testing.T) {
 	tests := []struct {

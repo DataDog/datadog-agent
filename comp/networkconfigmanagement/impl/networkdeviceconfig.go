@@ -36,7 +36,7 @@ func newNetworkDeviceConfigImpl(
 	store ncmstore.ConfigStore,
 	sender sender.Sender,
 	hostname string,
-	profiles ncmprofile.Map,
+	profiles func() (ncmprofile.Map, error),
 	connectFn connFn,
 	clock clock.Clock,
 ) *networkDeviceConfigImpl {
@@ -78,7 +78,9 @@ type networkDeviceConfigImpl struct {
 	inventoryLock         sync.Mutex
 	clock                 clock.Clock
 	hostname              string
-	profiles              ncmprofile.Map
+	// profiles is a function because the first call for the default profiles
+	// compiles all their regexes; call it only when a device needs a profile.
+	profiles func() (ncmprofile.Map, error)
 
 	connect connFn
 }
@@ -87,8 +89,12 @@ type networkDeviceConfigImpl struct {
 func (n *networkDeviceConfigImpl) RegisterDevice(device *ncmconfig.DeviceInstance) error {
 	var profile *ncmprofile.NCMProfile
 	if device.Profile != "" {
+		profiles, err := n.profiles()
+		if err != nil {
+			return err
+		}
 		var ok bool
-		profile, ok = n.profiles[ncmprofile.ProfileName(device.Profile)]
+		profile, ok = profiles[ncmprofile.ProfileName(device.Profile)]
 		if !ok {
 			return fmt.Errorf("nonexistent NCM profile %q specified for device %s", device.Profile, device.DeviceID())
 		}
@@ -301,8 +307,12 @@ const noMatchingProfileRetryInterval = time.Hour
 // match is not definitive.
 func (n *networkDeviceConfigImpl) findMatchingProfile(ctx context.Context, conn ncmremote.Connection) (_ *ncmprofile.NCMProfile, matched bool, retryErr error) {
 	logger := LoggerFromContext(ctx)
-	logger.Debugf("Testing %d profiles", len(n.profiles))
-	for profName, prof := range n.profiles {
+	profiles, err := n.profiles()
+	if err != nil {
+		return nil, false, err
+	}
+	logger.Debugf("Testing %d profiles", len(profiles))
+	for profName, prof := range profiles {
 		if prof.Commands.Verify == nil {
 			continue
 		}

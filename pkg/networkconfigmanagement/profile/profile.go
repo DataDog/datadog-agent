@@ -77,5 +77,5 @@ func GetProfileMap() (Map, error) {
 	if profilesOverride != nil {
 		return profilesOverride, nil
 	}
-	return DefaultProfiles, nil
+	return DefaultProfiles(), nil
 }
