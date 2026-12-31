@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    APM: Fix the legacy SQL obfuscator leaking string literal contents for
+    SQL Server queries when it misreads a backslash at the end of a string
+    and a later ``'#'`` string is then read as the start of a temp table name.

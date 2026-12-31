@@ -394,7 +394,12 @@ func (tkn *SQLTokenizer) Scan() (TokenKind, []byte) {
 		case '#':
 			switch tkn.cfg.DBMS {
 			case DBMSSQLServer:
-				return tkn.scanIdentifier()
+				// only a temp table name such as #t or ##t; a lone # must not swallow
+				// the next character, which may be a quote
+				if isLetter(tkn.lastChar) || isDigit(tkn.lastChar) {
+					return tkn.scanIdentifier()
+				}
+				return TokenKind(ch), tkn.bytes()
 			case DBMSPostgres:
 				switch tkn.lastChar {
 				case '>':
