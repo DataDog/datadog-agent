@@ -241,6 +241,8 @@ const (
 	TelemetryMap BPFMapName = "telemetry"
 	// TCPFailureTelemetry is the map storing telemetry for TCP Failures
 	TCPFailureTelemetry BPFMapName = "tcp_failure_telemetry"
+	// SKAcceptDropsMap counts accepted TCP sockets the SK tracer drops for lack of socket storage
+	SKAcceptDropsMap BPFMapName = "sk_accept_drops"
 	// ConntrackArgsMap is the map storing the arguments of the __nf_conntrack_confirm() and nf_conntrack_hash_check_insert() kernel functions
 	ConntrackArgsMap BPFMapName = "conntrack_args"
 	// ConntrackMap is the map storing conntrack entries

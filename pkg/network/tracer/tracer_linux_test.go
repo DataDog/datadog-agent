@@ -620,6 +620,19 @@ func (s *TracerSuite) TestTelemetryCountersAreRunningTotals() {
 	assert.GreaterOrEqual(t, collectCounter(t, tr.ebpfTracer, name), first)
 }
 
+func (s *TracerSuite) TestAcceptDropCounterReported() {
+	t := s.T()
+	tr := setupTracer(t, testConfig())
+	switch tr.ebpfTracer.Type() {
+	case connection.TracerTypeKProbePrebuilt, connection.TracerTypeKProbeRuntimeCompiled, connection.TracerTypeKProbeCORE, connection.TracerTypeFentry:
+		collectCounter(t, tr.ebpfTracer, "network_tracer__ebpf__tcp_accept_failed_tuple")
+	case connection.TracerTypeSK:
+		collectCounter(t, tr.ebpfTracer, "network_tracer__ebpf__tcp_accept_sk_storage_failed")
+	default:
+		t.Skipf("tracer type %v has no eBPF telemetry counters", tr.ebpfTracer.Type())
+	}
+}
+
 // collectCounter returns the value of the named counter reported by c, summed
 // over its label values. It gathers c through a pedantic registry, which also
 // checks that c only collects metrics it describes.

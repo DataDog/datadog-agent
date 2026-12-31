@@ -26,6 +26,7 @@ func initManager(mgr *ddebpf.Manager) {
 		{Name: "sk_udp_stats"},
 		{Name: "port_bindings"},
 		{Name: "udp_port_bindings"},
+		{Name: "sk_accept_drops"},
 	}
 	for funcName := range programs {
 		p := &manager.Probe{

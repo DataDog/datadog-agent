@@ -88,6 +88,8 @@ type EbpfTracerTelemetryData struct {
 	tlsAlertBeforeServerHello   *prometheus.Desc
 	tlsAlertAfterServerHello    *prometheus.Desc
 	tlsHelloContinued           *prometheus.Desc
+	tcpAcceptFailedTuple        *prometheus.Desc
+	tcpAcceptSkStorageFailed    *prometheus.Desc
 	ongoingConnectPidCleaned    telemetryComponent.Counter
 	PidCollisions               *telemetryComponent.StatCounterWrapper
 	iterationDups               telemetryComponent.Counter
@@ -122,6 +124,8 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tls_alert_before_server_hello", "Counter measuring the number of fatal TLS alerts seen before a ServerHello, i.e. rejected handshakes", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_alert_after_server_hello", "Counter measuring the number of plaintext fatal TLS alerts seen after a ServerHello, such as a rejected client certificate", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_continued", "Counter measuring the number of TLS Client/Server Hellos whose parse continued in a later segment; the outcome is counted once it ends", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tcp_accept_failed_tuple", "Counter measuring the number of accepted TCP connections dropped in inet_csk_accept because their tuple could not be read", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tcp_accept_sk_storage_failed", "Counter measuring the number of accepted TCP connections the SK tracer dropped because their socket storage could not be created", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "ongoing_connect_pid_cleaned", []string{}, "Counter measuring the number of tcp_ongoing_connect_pid entries cleaned in userspace"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), connTracerModuleName, "pid_collisions", []string{}, "Counter measuring number of process collisions"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_dups", []string{}, "Counter measuring the number of connections iterated more than once"),
@@ -144,6 +148,7 @@ type ebpfTracer struct {
 	tcpFailuresTelemetryMap *maps.GenericMap[int32, uint64]
 	sslCertInfoMap          *maps.GenericMap[uint64, netebpf.CertItem]
 	sslCertLastSeenMap      *maps.GenericMap[uint64, uint64]
+	skAcceptDropsMap        *maps.GenericMap[uint32, uint64]
 	config                  *config.Config
 
 	// tcp_close events
@@ -418,6 +423,10 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 	}
 
 	if tracerType == TracerTypeSK {
+		if tr.skAcceptDropsMap, err = maps.GetMap[uint32, uint64](m.Manager, probes.SKAcceptDropsMap); err != nil {
+			log.Warnf("error retrieving the bpf %s map: %s", probes.SKAcceptDropsMap, err)
+		}
+
 		var ok bool
 		tr.socketDumpIter, ok = m.Manager.GetProbe(manager.ProbeIdentificationPair{
 			EBPFFuncName: "bpf_iter__task_file_socket",
@@ -934,6 +943,8 @@ func (t *ebpfTracer) Describe(ch chan<- *prometheus.Desc) {
 	ch <- EbpfTracerTelemetry.tlsHelloContinued
 	ch <- EbpfTracerTelemetry.tlsCertInfoUpdateFailed
 	ch <- EbpfTracerTelemetry.tlsCertHandshakeUpdateFail
+	ch <- EbpfTracerTelemetry.tcpAcceptFailedTuple
+	ch <- EbpfTracerTelemetry.tcpAcceptSkStorageFailed
 	ch <- EbpfTracerTelemetry.tcpFailedConnections
 }
 
@@ -946,6 +957,14 @@ func (t *ebpfTracer) Describe(ch chan<- *prometheus.Desc) {
 func (t *ebpfTracer) Collect(ch chan<- prometheus.Metric) {
 	for k, v := range t.getTCPFailureTelemetry() {
 		ch <- prometheus.MustNewConstMetric(EbpfTracerTelemetry.tcpFailedConnections, prometheus.CounterValue, float64(v), strconv.Itoa(int(k)))
+	}
+
+	if t.skAcceptDropsMap != nil {
+		var zero uint32
+		var drops uint64
+		if err := t.skAcceptDropsMap.Lookup(&zero, &drops); err == nil {
+			ch <- prometheus.MustNewConstMetric(EbpfTracerTelemetry.tcpAcceptSkStorageFailed, prometheus.CounterValue, float64(drops))
+		}
 	}
 
 	ebpfTelemetry := t.getEBPFTelemetry()
@@ -979,6 +998,7 @@ func (t *ebpfTracer) Collect(ch chan<- prometheus.Metric) {
 		{EbpfTracerTelemetry.tlsHelloContinued, ebpfTelemetry.Tls_hello_continued},
 		{EbpfTracerTelemetry.tlsCertInfoUpdateFailed, ebpfTelemetry.Tls_cert_info_update_failed},
 		{EbpfTracerTelemetry.tlsCertHandshakeUpdateFail, ebpfTelemetry.Tls_cert_handshake_update_failed},
+		{EbpfTracerTelemetry.tcpAcceptFailedTuple, ebpfTelemetry.Tcp_accept_failed_tuple},
 	} {
 		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.CounterValue, float64(c.value))
 	}
