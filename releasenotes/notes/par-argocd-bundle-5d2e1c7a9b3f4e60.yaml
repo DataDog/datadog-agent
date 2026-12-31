@@ -1,0 +1,19 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+features:
+  - |
+    The Cluster Agent's Private Action Runner can now drive Argo CD
+    Applications through the new ``com.datadoghq.kubernetes.argocd`` action
+    bundle: get and list applications, sync, refresh, terminate a running
+    operation, turn auto-sync on or off, and roll back to a past deployment.
+    The actions work on the ``argoproj.io/v1alpha1`` Application resource, so
+    no Argo CD API token is needed. A rollback is refused while auto-sync is
+    on unless the application is rollback-aware or the caller asks to turn
+    auto-sync off, and the actions report when a parent application would
+    undo the change.
