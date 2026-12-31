@@ -117,6 +117,52 @@ int hook_netlink_capable(ctx_t *ctx) {
     return collect_host_userns_cap(CTX_PARM2(ctx));
 }
 
+#ifndef CAP_OPT_NOAUDIT
+#define CAP_OPT_NOAUDIT (1 << 1)
+#endif
+
+// get_or_create_capabilities_usage returns the capabilities usage entry of the process. The threads of a process share
+// it: a thread that loses the race to create it merges its capabilities into the entry of the winner. A new entry
+// isn't dirty, so the ticker can't send it before the caller sets its first capability.
+static __attribute__((always_inline)) struct capabilities_usage_entry_t *get_or_create_capabilities_usage(struct capabilities_usage_key_t *key) {
+    struct capabilities_usage_entry_t *entry = bpf_map_lookup_elem(&capabilities_usage, key);
+    if (entry) {
+        return entry;
+    }
+
+    struct capabilities_usage_entry_t new_entry = {0};
+    bpf_map_update_elem(&capabilities_usage, key, &new_entry, BPF_NOEXIST);
+    return bpf_map_lookup_elem(&capabilities_usage, key);
+}
+
+static __attribute__((always_inline)) void record_attempted_cap(struct capabilities_usage_key_t *key, u64 cap_as_mask, u64 host_userns_cap_as_mask) {
+    struct capabilities_usage_entry_t *entry = get_or_create_capabilities_usage(key);
+    if (!entry) {
+        return;
+    }
+
+    // a successful CAP_OPT_NOAUDIT check only sets used, which send_capabilities_usage_event reports as attempted
+    // too: such a capability is already part of the attempted capabilities sent, so checking it again isn't new
+    u64 attempted = entry->usage.attempted | entry->usage.used;
+    u64 attempted_host_userns = entry->usage.attempted_host_userns | entry->usage.used_host_userns;
+    int is_new = (attempted & cap_as_mask) == 0 || (host_userns_cap_as_mask && (attempted_host_userns & cap_as_mask) == 0);
+    entry->usage.attempted |= cap_as_mask; // Mark the capability as checked
+    if (host_userns_cap_as_mask) {
+        // skip the write otherwise: storing back a stale mask could drop a bit set by another thread
+        entry->usage.attempted_host_userns |= host_userns_cap_as_mask;
+    }
+    update_dirty(entry, is_new);
+}
+
+static __attribute__((always_inline)) void record_used_cap(struct capabilities_usage_entry_t *entry, u64 cap_as_mask, u64 host_userns_check) {
+    int is_new = (entry->usage.used & cap_as_mask) == 0 || (host_userns_check && (entry->usage.used_host_userns & cap_as_mask) == 0);
+    entry->usage.used |= cap_as_mask;
+    if (host_userns_check) {
+        entry->usage.used_host_userns |= cap_as_mask;
+    }
+    update_dirty(entry, is_new);
+}
+
 HOOK_ENTRY("security_capable")
 int hook_security_capable(ctx_t *ctx) {
     u64 tgid_tid = bpf_get_current_pid_tgid();
@@ -182,30 +228,24 @@ int hook_security_capable(ctx_t *ctx) {
         host_userns_cap_as_mask = cap_as_mask;
     }
 
-    // Look up the capabilities usage entry for this process
-    struct capabilities_usage_entry_t *entry = bpf_map_lookup_elem(&capabilities_usage, &key);
-    if (!entry) {
-        struct capabilities_usage_entry_t new_entry = {0};
-        new_entry.usage.attempted = cap_as_mask;
-        new_entry.usage.used = 0;
-        new_entry.usage.attempted_host_userns = host_userns_cap_as_mask;
-        update_dirty(&new_entry, 1); // Mark as dirty since we are creating a new entry
-        bpf_map_update_elem(&capabilities_usage, &key, &new_entry, BPF_ANY);
-    } else {
-        int is_new = (entry->usage.attempted & cap_as_mask) == 0 || (host_userns_cap_as_mask && (entry->usage.attempted_host_userns & cap_as_mask) == 0);
-        update_dirty(entry, is_new);
-        entry->usage.attempted |= cap_as_mask; // Mark the capability as checked
-        entry->usage.attempted_host_userns |= host_userns_cap_as_mask;
+    // the kernel makes CAP_OPT_NOAUDIT checks speculatively, expecting that they may fail without the operation
+    // failing (fallback paths, opportunistic checks), so they are only recorded once they succeed, from the return hook
+    u64 noaudit_check = (CTX_PARM4(ctx) & CAP_OPT_NOAUDIT) != 0;
+
+    if (!noaudit_check) {
+        record_attempted_cap(&key, cap_as_mask, host_userns_cap_as_mask);
     }
 
     if (cap_context) {
         cap_context->cap_as_mask = cap_as_mask;
         cap_context->host_userns_check = host_userns_cap_as_mask;
+        cap_context->noaudit_check = noaudit_check;
     } else {
         // If no context exists, we create a new one
         struct capabilities_context_t new_context = {
             .cap_as_mask = cap_as_mask,
             .host_userns_check = host_userns_cap_as_mask,
+            .noaudit_check = noaudit_check,
         };
         new_capabilities_context(tid, &new_context);
     }
@@ -226,6 +266,7 @@ int rethook_security_capable(ctx_t *ctx) {
     u64 cap_as_mask = cap_context->cap_as_mask; // The capability being checked as a bitmask
     u64 override_creds_depth = cap_context->override_creds_depth;
     u64 host_userns_check = cap_context->host_userns_check;
+    u64 noaudit_check = cap_context->noaudit_check;
     int retval = CTX_PARMRET(ctx); // The return value of the capability check, (0 for success, !0 for failure)
 
     // the entry only keeps a collected capability pending for the socket opener check of netlink_capable():
@@ -243,6 +284,7 @@ int rethook_security_capable(ctx_t *ctx) {
         // reset the caps in case of override_creds or a pending host_userns cap
         cap_context->cap_as_mask = 0;
         cap_context->host_userns_check = 0;
+        cap_context->noaudit_check = 0;
         // the depth counter has to outlive the call
     }
 
@@ -271,19 +313,15 @@ int rethook_security_capable(ctx_t *ctx) {
         .tgid = tgid,
     };
 
-    // Look up the capabilities usage entry for this process
-    struct capabilities_usage_entry_t *entry = bpf_map_lookup_elem(&capabilities_usage, &key);
+    // a successful CAP_OPT_NOAUDIT check is only recorded as used: hook_security_capable skipped it, and
+    // send_capabilities_usage_event reports the capabilities used as attempted too
+    struct capabilities_usage_entry_t *entry = noaudit_check ? get_or_create_capabilities_usage(&key) : bpf_map_lookup_elem(&capabilities_usage, &key);
     if (!entry) {
-        // unexpected, we should have an entry at this point since we created one in hook_security_capable
+        // unexpected for an audited check, as hook_security_capable created the entry
         return 0;
     }
 
-    int is_new = (entry->usage.used & cap_as_mask) == 0 || (host_userns_check && (entry->usage.used_host_userns & cap_as_mask) == 0);
-    update_dirty(entry, is_new);
-    entry->usage.used |= cap_as_mask;
-    if (host_userns_check) {
-        entry->usage.used_host_userns |= cap_as_mask;
-    }
+    record_used_cap(entry, cap_as_mask, host_userns_check);
 
     return 0;
 }

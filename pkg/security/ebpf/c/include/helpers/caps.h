@@ -25,6 +25,12 @@ static __attribute__((always_inline)) void send_capabilities_usage_event(void *c
         .caps_usage = entry->usage,
         .cookie = key->cookie,
     };
+    // the threads of the process update the masks without atomics, so a concurrent update can lose a bit. A capability
+    // used was attempted first, and a capability checked in the host user namespace was checked: restoring these
+    // implications keeps used_host_userns a subset of used and of attempted_host_userns, and both a subset of attempted.
+    event.caps_usage.used |= event.caps_usage.used_host_userns;
+    event.caps_usage.attempted_host_userns |= event.caps_usage.used_host_userns;
+    event.caps_usage.attempted |= event.caps_usage.used | event.caps_usage.attempted_host_userns;
 
     u64 pid_tgid = ((u64)key->tgid << 32) | (u64)key->tgid; // Use tgid as tid
     struct proc_cache_t *proc_entry = fill_process_context_with_pid_tgid(&event.process, pid_tgid);

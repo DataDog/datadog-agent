@@ -6,6 +6,7 @@ struct capabilities_context_t {
     u64 override_creds_depth; // depth of override_creds calls; used on kernels where override_creds/revert_creds are still hookable (< 6.13)
     u64 host_userns_cap_as_mask; // bitmask of capability checked against the initial user namespace
     u64 host_userns_check; // set when the security_capable hook was reached through one of the collect_host_userns_cap callers
+    u64 noaudit_check; // set when the capability is checked with CAP_OPT_NOAUDIT
 };
 
 struct capabilities_usage_t {
