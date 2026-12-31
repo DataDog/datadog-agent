@@ -18,13 +18,14 @@ type Preprocessor struct {
 	outputChan           chan *message.Message
 	jsonAggregator       JSONAggregator
 	stackTraceAggregator StackTraceAggregator
+	labelerTokenizer     *Tokenizer // keeps the labeler window independent in shadow mode
 	tokenizer            *Tokenizer
 	labeler              Labeler
 	aggregator           Aggregator
 	sampler              Sampler
 	flushTimeout         time.Duration
 	flushTimer           *time.Timer
-	labelerMaxBytes      int // tokens beyond this byte offset are not passed to the labeler; 0 = no limit
+	labelerMaxBytes      int
 }
 
 // NewPreprocessor creates a new Preprocessor.
@@ -37,7 +38,13 @@ type Preprocessor struct {
 func NewPreprocessor(aggregator Aggregator, tokenizer *Tokenizer, labeler Labeler, sampler Sampler,
 	outputChan chan *message.Message, jsonAggregator JSONAggregator, stackTraceAggregator StackTraceAggregator,
 	flushTimeout time.Duration, labelerMaxBytes int) *Preprocessor {
+	var labelerTokenizer *Tokenizer
+	if adaptive, ok := sampler.(*AdaptiveSampler); ok && adaptive.config.Shadow && labelerMaxBytes > 0 && tokenizer.MaxInputBytes() > labelerMaxBytes {
+		labelerTokenizer = NewTokenizer(labelerMaxBytes)
+	}
 	return &Preprocessor{
+		labelerTokenizer:     labelerTokenizer,
+		labelerMaxBytes:      labelerMaxBytes,
 		outputChan:           outputChan,
 		jsonAggregator:       jsonAggregator,
 		stackTraceAggregator: stackTraceAggregator,
@@ -46,7 +53,6 @@ func NewPreprocessor(aggregator Aggregator, tokenizer *Tokenizer, labeler Labele
 		aggregator:           aggregator,
 		sampler:              sampler,
 		flushTimeout:         flushTimeout,
-		labelerMaxBytes:      labelerMaxBytes,
 	}
 }
 
@@ -82,8 +88,13 @@ func (p *Preprocessor) tokenizeLabelAndAggregate(msg *message.Message) {
 		// label and lets a blank line fold into the current group.
 		label = aggregate
 	default:
-		// The labeler sees a narrower window than the sampler (labelerMaxBytes).
-		label = p.labeler.Label(msg.GetContent(), tokens.Limit(p.labelerMaxBytes))
+		labelTokens := tokens.Limit(p.labelerMaxBytes)
+		if p.labelerTokenizer != nil {
+			// Token shapes depend on where the input ends. A wide-pass D5 token,
+			// for example, cannot be limited into the D2 from a shorter prefix.
+			labelTokens = p.labelerTokenizer.TokenizeBorrowed(msg.GetContent())
+		}
+		label = p.labeler.Label(msg.GetContent(), labelTokens)
 	}
 
 	for _, completed := range p.aggregator.Process(msg, label, tokens) {

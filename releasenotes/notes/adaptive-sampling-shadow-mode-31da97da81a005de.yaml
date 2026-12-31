@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    The Agent runs the adaptive log sampler in shadow mode by default when
+    Agent telemetry is enabled. In shadow mode, the sampler forwards each log
+    unchanged and reports how many logs and source bytes it would have sampled
+    out. Set ``logs_config.experimental_noisy_log_detection_shadow_enabled`` to
+    ``false`` to disable shadow mode.

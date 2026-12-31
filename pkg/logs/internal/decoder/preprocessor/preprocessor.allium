@@ -251,10 +251,11 @@ contract Preprocessor {
         --    b. Labeler.label(content, label_tokens,
         --       label_indices) — yields one of {start_group,
         --       aggregate, no_aggregate}. label_tokens /
-        --       label_indices are the PREFIX of the step-3a
-        --       tokens whose start byte offset is less than
-        --       labeler_max_bytes (a Preprocessor construction
-        --       parameter; 0 means no limit). This allows the
+        --       label_indices come from the tokens within labeler_max_bytes
+        --       (0 means no limit). With shadow sampling, independently
+        --       tokenize that prefix when the sampler window is wider.
+        --       Token shapes are not prefix-stable across a
+        --       byte-window boundary. This allows the
         --       tokenizer to produce a wider token window for
         --       the sampler while keeping the labeler focused
         --       on the log header it actually needs (e.g.

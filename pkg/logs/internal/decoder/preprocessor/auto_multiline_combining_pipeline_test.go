@@ -354,20 +354,22 @@ func TestPathCPipeline_SampledCheckpointConservation(t *testing.T) {
 	const leader = "2024-01-15 10:30:45 routine request"
 	const continuation = "request details"
 	const checkpoint = 137
-	for _, mode := range []string{"sampling", "detection only", "no-op"} {
+	for _, mode := range []string{"sampling", "detection only", "shadow", "no-op"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := AdaptiveSamplerConfig{
 				MaxPatterns:    10,
 				BurstSize:      1,
 				MatchThreshold: 1,
 				DetectionOnly:  mode == "detection only",
+				Shadow:         mode == "shadow",
+				TagPatternHash: mode == "shadow",
 			}
 			pipeline, output := newPathCPipeline(t, 100_000, cfg)
 			if mode == "no-op" {
 				pipeline.sampler = NewNoopSampler()
 			}
-			dropped := tlmAdaptiveSamplerDropped.WithValues("pathc-test", strconv.FormatBool(cfg.DetectionOnly))
-			droppedBytes := tlmAdaptiveSamplerBytesDropped.WithValues("pathc-test", strconv.FormatBool(cfg.DetectionOnly))
+			dropped := tlmAdaptiveSamplerDropped.WithValues("pathc-test", strconv.FormatBool(cfg.DetectionOnly || cfg.Shadow), cfg.mode())
+			droppedBytes := tlmAdaptiveSamplerBytesDropped.WithValues("pathc-test", strconv.FormatBool(cfg.DetectionOnly || cfg.Shadow), cfg.mode())
 			kept := tlmAdaptiveSamplerKept.WithValues("pathc-test")
 			beforeDrops, beforeBytes, beforeKeeps := dropped.Get(), droppedBytes.Get(), kept.Get()
 
@@ -410,7 +412,12 @@ func TestPathCPipeline_SampledCheckpointConservation(t *testing.T) {
 				require.Equal(t, message.StatusWarning, m.Status)
 				require.EqualValues(t, 42, m.IngestionTimestamp)
 				require.True(t, m.ParsingExtra.IsMultiLine)
-				if cfg.DetectionOnly {
+				if cfg.Shadow {
+					require.Equal(t, []string{"user:tag"}, m.ParsingExtra.Tags)
+					require.Equal(t, beforeDrops+1, dropped.Get())
+					require.Equal(t, beforeBytes+float64(raw), droppedBytes.Get())
+					require.Equal(t, beforeKeeps+2, kept.Get())
+				} else if cfg.DetectionOnly {
 					require.Equal(t, []string{"user:tag", "noisy_log:true"}, m.ParsingExtra.Tags)
 					require.Equal(t, beforeDrops+1, dropped.Get())
 					require.Equal(t, beforeBytes+float64(raw), droppedBytes.Get())

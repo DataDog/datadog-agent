@@ -89,6 +89,33 @@ profiles:
       - name: logs.bytes_missed
       - name: logs.bytes_sent
         aggregate_total: true
+      # Aggregate away customer-controlled log_source; only bounded modes leave the Agent.
+      - name: logs_adaptive_sampler.observed_logs
+        preserve_tags:
+          - mode
+      - name: logs_adaptive_sampler.observed_bytes
+        preserve_tags:
+          - mode
+      - name: logs_adaptive_sampler.observed_tag_bytes
+        preserve_tags:
+          - mode
+      - name: logs_adaptive_sampler.dropped
+        preserve_tags:
+          - mode
+      - name: logs_adaptive_sampler.bytes_dropped
+        preserve_tags:
+          - mode
+      - name: logs_adaptive_sampler.tag_bytes_dropped
+        preserve_tags:
+          - mode
+      - name: logs_adaptive_sampler.kept
+      - name: logs_adaptive_sampler.new_patterns
+      - name: logs_adaptive_sampler.evictions
+      - name: logs_adaptive_sampler.protected
+      - name: logs_adaptive_sampler.outcomes
+        preserve_tags:
+          - severity
+          - outcome
       - name: logs.decoded
       - name: logs.dropped
       - name: logs.encoded_bytes_sent

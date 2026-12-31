@@ -39,6 +39,7 @@ go_library(
         "//comp/logs/severityprovider/def",
         "//pkg/config/setup",
         "//pkg/config/structure",
+        "//pkg/config/utils",
         "//pkg/logs/internal/decoder/preprocessor",
         "//pkg/logs/internal/framer",
         "//pkg/logs/internal/parsers",
