@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -294,6 +296,76 @@ func TestGetClusterIDClusterAgent(t *testing.T) {
 			assert.Equal(t, tc.id, id)
 		})
 	}
+}
+
+func TestGetClusterNameNodeLabelRetry(t *testing.T) {
+	tests := []struct {
+		name         string
+		nodeName     string
+		clusterAgent bool
+		clusterName  string
+		customLabel  string
+		// readyAfter is when the label lookup starts to succeed.
+		readyAfter time.Duration
+		want       string
+		wantWait   time.Duration
+	}{
+		{name: "succeeds after a failure", nodeName: "node", clusterAgent: true, readyAfter: 5 * time.Second, want: "from-label", wantWait: 5 * time.Second},
+		{name: "gives up", nodeName: "node", clusterAgent: true, readyAfter: time.Hour, wantWait: nodeLabelTimeout},
+		{name: "single attempt when the cluster name is known", nodeName: "node", clusterAgent: true, clusterName: "known", readyAfter: time.Hour, want: "known"},
+		{name: "retries when a custom label overrides the known cluster name", nodeName: "node", clusterAgent: true, clusterName: "known", customLabel: "label", readyAfter: 5 * time.Second, want: "from-label", wantWait: 5 * time.Second},
+		{name: "single attempt without a Cluster Agent", nodeName: "node", readyAfter: time.Hour},
+		{name: "single attempt without a configured node name", clusterAgent: true, readyAfter: time.Hour},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env.SetFeatures(t, env.Kubernetes)
+			mockConfig := configmock.New(t)
+			mockConfig.SetInTest("cloud_provider_metadata", []string{})
+			mockConfig.SetInTest("kubernetes_kubelet_nodename", tt.nodeName)
+			mockConfig.SetInTest("cluster_agent.enabled", tt.clusterAgent)
+			mockConfig.SetInTest("cluster_name", tt.clusterName)
+			mockConfig.SetInTest("kubernetes_node_label_as_cluster_name", tt.customLabel)
+
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				stubNodeClusterNameLabel(t, func(ctx context.Context, _ string) (string, error) {
+					_, hasDeadline := ctx.Deadline()
+					assert.Equal(t, tt.nodeName != "", hasDeadline)
+					if time.Since(start) < tt.readyAfter {
+						return "", errors.New("not ready")
+					}
+					return "from-label", nil
+				})
+
+				assert.Equal(t, tt.want, getClusterName(context.Background(), newClusterNameData(), "node"))
+				assert.Equal(t, tt.wantWait, time.Since(start))
+			})
+		})
+	}
+}
+
+// Some requests of the lookup don't use its context: they must not hold the
+// hostname past the timeout.
+func TestGetClusterNameNodeLabelStalled(t *testing.T) {
+	env.SetFeatures(t, env.Kubernetes)
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("cloud_provider_metadata", []string{})
+	mockConfig.SetInTest("kubernetes_kubelet_nodename", "node")
+	mockConfig.SetInTest("cluster_agent.enabled", true)
+
+	synctest.Test(t, func(t *testing.T) {
+		stubNodeClusterNameLabel(t, func(context.Context, string) (string, error) {
+			time.Sleep(2 * nodeLabelTimeout)
+			return "", errors.New("timeout")
+		})
+		start := time.Now()
+		assert.Empty(t, getClusterName(context.Background(), newClusterNameData(), "node"))
+		assert.Equal(t, nodeLabelTimeout, time.Since(start))
+
+		// Let the stalled lookup end: synctest fails when a goroutine outlives the test.
+		time.Sleep(2 * nodeLabelTimeout)
+	})
 }
 
 // stubNodeClusterNameLabel replaces the node-label discovery with stub for the

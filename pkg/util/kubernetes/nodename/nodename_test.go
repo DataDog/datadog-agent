@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
 func TestFromEnv(t *testing.T) {
@@ -69,6 +71,25 @@ func TestFromEnv(t *testing.T) {
 			}
 			assert.Equal(t, tt.wantNodeName, nodeName)
 			assert.Equal(t, tt.wantEnvVar, envVar)
+		})
+	}
+}
+
+func TestFromConfig(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{name: "unset"},
+		{name: "blank", value: "  "},
+		{name: "valid, trimmed", value: " ip-10-0-0-1.ec2.internal ", want: "ip-10-0-0-1.ec2.internal"},
+		{name: "invalid", value: "$(NODE_NAME)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DD_KUBERNETES_KUBELET_NODENAME", tt.value)
+			assert.Equal(t, tt.want, FromConfig(configmock.New(t)))
 		})
 	}
 }

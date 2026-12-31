@@ -18,7 +18,7 @@ func apiserverNodeLabels(ctx context.Context, nodeName string) (map[string]strin
 	if err != nil {
 		return nil, err
 	}
-	return client.NodeLabels(nodeName)
+	return client.NodeLabels(ctx, nodeName)
 }
 
 func apiserverNodeAnnotations(ctx context.Context, nodeName string) (map[string]string, error) {

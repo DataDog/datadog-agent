@@ -25,5 +25,5 @@ func (_ *NodeInfo) getANodeLabels(ctx context.Context) (map[string]string, error
 		return nil, err
 	}
 
-	return client.NodeLabels(aRandomNodeName)
+	return client.NodeLabels(ctx, aRandomNodeName)
 }

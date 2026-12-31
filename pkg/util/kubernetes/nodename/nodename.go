@@ -14,7 +14,27 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/DataDog/datadog-agent/pkg/config/model"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
+
+const configKey = "kubernetes_kubelet_nodename"
+
+// FromConfig returns the local node's name, read from
+// kubernetes_kubelet_nodename, or an empty string when callers have to ask the
+// kubelet instead: the setting is empty, or isn't a valid node name.
+func FromConfig(cfg model.Reader) string {
+	nodeName := strings.TrimSpace(cfg.GetString(configKey))
+	if nodeName == "" {
+		return ""
+	}
+	if problems := validation.IsDNS1123Subdomain(nodeName); len(problems) > 0 {
+		log.Warnf("Ignoring %s: %q isn't a valid node name: %s", configKey, nodeName, strings.Join(problems, "; "))
+		return ""
+	}
+	return nodeName
+}
 
 // FromEnv returns the local node's name, read from the first set environment
 // variable among envVars, a comma-separated list of names, and the name of

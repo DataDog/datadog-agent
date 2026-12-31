@@ -22,6 +22,7 @@ go_library(
         "//pkg/util/kubernetes/apiserver",
         "//pkg/util/kubernetes/clusterid",
         "//pkg/util/kubernetes/hostinfo",
+        "//pkg/util/kubernetes/nodename",
         "//pkg/util/log",
     ],
 )

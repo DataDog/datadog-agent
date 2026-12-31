@@ -24,6 +24,9 @@ type kubeUtilGetter func() (k.KubeUtilInterface, error)
 
 var kubeUtilGet kubeUtilGetter = k.GetKubeUtil
 
+// clusterNameGet is replaced in tests.
+var clusterNameGet = clustername.GetClusterName
+
 // GetHostname builds a hostname from the kubernetes nodename and an optional cluster-name
 func GetHostname(ctx context.Context) (string, error) {
 	if !env.IsFeaturePresent(env.Kubernetes) {
@@ -47,6 +50,11 @@ func GetHostname(ctx context.Context) (string, error) {
 }
 
 // getNodename returns the name of the node the agent runs on.
+//
+// It prefers kubernetes_kubelet_nodename, which deployments set through the
+// downward API, to the kubelet: on a new node, the kubelet can't be queried
+// until its serving certificate is approved, and the Agent can't start without
+// a hostname.
 //
 // otel-agent in DDOT standalone mode first reads it from the environment
 // variables listed in otelcollector.standalone.node_from_env_var, as its
@@ -72,6 +80,11 @@ func getNodename(ctx context.Context) (string, error) {
 		log.Debugf("Couldn't read the host nodename from the environment, falling back to the kubelet: %s", err)
 	}
 
+	if nodeName := nodename.FromConfig(cfg); nodeName != "" {
+		log.Debugf("Using kubernetes nodename %q from kubernetes_kubelet_nodename", nodeName)
+		return nodeName, nil
+	}
+
 	ku, err := kubeUtilGet()
 	if err != nil {
 		return "", err
@@ -90,7 +103,7 @@ func getRFC1123CompliantClusterName(ctx context.Context, hostname string) (strin
 	if !env.IsFeaturePresent(env.Kubernetes) {
 		return "", ""
 	}
-	clusterName := clustername.GetClusterName(ctx, hostname)
+	clusterName := clusterNameGet(ctx, hostname)
 	return makeClusterNameRFC1123Compliant(clusterName)
 }
 

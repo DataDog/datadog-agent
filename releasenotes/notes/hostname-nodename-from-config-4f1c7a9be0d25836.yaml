@@ -1,0 +1,19 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    On Kubernetes, the Agent uses the node name in ``kubernetes_kubelet_nodename``
+    (``DD_KUBERNETES_KUBELET_NODENAME``), when it is set to a valid node name, to
+    resolve its hostname and cluster name, instead of querying the kubelet. Set
+    the environment variable from ``spec.nodeName`` through the downward API to
+    keep the Agent from exiting at startup on new nodes whose kubelet isn't
+    reachable yet, for example because its serving certificate isn't approved.
+    When the Cluster Agent is enabled but not reachable yet, the Agent retries to
+    read the cluster name from the node labels for up to 30 seconds, if it found
+    no cluster name elsewhere or ``kubernetes_node_label_as_cluster_name`` is set.

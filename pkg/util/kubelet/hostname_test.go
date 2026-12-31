@@ -167,7 +167,7 @@ func Test_makeClusterNameRFC1123Compliant(t *testing.T) {
 // the kubelet only when it may use it, and the cluster name from
 // OTEL_RESOURCE_ATTRIBUTES, and that otel-agent in connected mode and other
 // flavors keep using the kubelet.
-func TestHostnameProviderOTelStandalone(t *testing.T) {
+func TestHostnameProviderNodename(t *testing.T) {
 	tests := []struct {
 		name   string
 		flavor string
@@ -178,8 +178,10 @@ func TestHostnameProviderOTelStandalone(t *testing.T) {
 		// kubeletNodename is what the kubelet reports. An empty one fails the
 		// test if the kubelet is queried.
 		kubeletNodename string
-		want            string
-		wantErr         bool
+		// clusterName, when set, replaces the cluster name discovery.
+		clusterName string
+		want        string
+		wantErr     bool
 	}{
 		{
 			name:   "node name from the environment, cluster name from the resource attributes",
@@ -250,6 +252,23 @@ func TestHostnameProviderOTelStandalone(t *testing.T) {
 			kubeletNodename: "kubelet-node",
 			want:            "kubelet-node",
 		},
+		{
+			name:   "other flavors prefer kubernetes_kubelet_nodename to the kubelet",
+			flavor: flavor.DefaultAgent,
+			env: map[string]string{
+				"K8S_NODE_NAME":                  "env-node",
+				"DD_KUBERNETES_KUBELET_NODENAME": "downward-api-node",
+			},
+			clusterName: "demo",
+			want:        "downward-api-node-demo",
+		},
+		{
+			name:            "invalid kubernetes_kubelet_nodename, falls back to the kubelet",
+			flavor:          flavor.DefaultAgent,
+			env:             map[string]string{"DD_KUBERNETES_KUBELET_NODENAME": "Not a node name"},
+			kubeletNodename: "kubelet-node",
+			want:            "kubelet-node",
+		},
 	}
 
 	for _, tt := range tests {
@@ -265,6 +284,12 @@ func TestHostnameProviderOTelStandalone(t *testing.T) {
 			}
 			clustername.ResetClusterName()
 			t.Cleanup(clustername.ResetClusterName)
+
+			if tt.clusterName != "" {
+				previousClusterNameGet := clusterNameGet
+				t.Cleanup(func() { clusterNameGet = previousClusterNameGet })
+				clusterNameGet = func(context.Context, string) string { return tt.clusterName }
+			}
 
 			previousKubeUtilGet := kubeUtilGet
 			t.Cleanup(func() { kubeUtilGet = previousKubeUtilGet })

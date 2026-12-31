@@ -72,5 +72,6 @@ dd_agent_go_test(
         "//pkg/util/kubernetes/kubelet",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//mock",
+        "@com_github_stretchr_testify//require",
     ],
 )

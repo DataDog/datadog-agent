@@ -17,7 +17,9 @@ import (
 
 // NodeInfo is used to get Kubernetes Node metadata information
 type NodeInfo struct {
-	// client use to get NodeName from the "/pods" kubelet api.
+	// nodeName is the node name, when it is known without the kubelet. When empty, client provides it.
+	nodeName string
+	// client use to get NodeName from the "/pods" kubelet api. It is nil when nodeName is set.
 	client kubelet.KubeUtilInterface
 	// getClusterAgentFunc get Cluster-Agent client to get Node Labels with the Cluster-Agent api.
 	getClusterAgentFunc func() (*clusteragent.DCAClient, error)
@@ -42,9 +44,20 @@ func NewNodeInfo() (*NodeInfo, error) {
 	return nodeInfo, nil
 }
 
+// NewNodeInfoWithName returns a NodeInfo for the node called nodeName, which
+// doesn't query the kubelet. Without a Cluster Agent, GetNodeLabels waits for
+// the API server until its context is done: give it a deadline.
+func NewNodeInfoWithName(nodeName string) *NodeInfo {
+	return &NodeInfo{
+		nodeName:                nodeName,
+		getClusterAgentFunc:     clusteragent.GetClusterAgentClient,
+		apiserverNodeLabelsFunc: apiserverNodeLabels,
+	}
+}
+
 // GetNodeLabels returns node labels for this host
 func (n *NodeInfo) GetNodeLabels(ctx context.Context) (map[string]string, error) {
-	nodeName, err := n.client.GetNodename(ctx)
+	nodeName, err := n.GetNodeName(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -61,5 +74,8 @@ func (n *NodeInfo) GetNodeLabels(ctx context.Context) (map[string]string, error)
 
 // GetNodeName returns the node name for this host
 func (n *NodeInfo) GetNodeName(ctx context.Context) (string, error) {
+	if n.nodeName != "" {
+		return n.nodeName, nil
+	}
 	return n.client.GetNodename(ctx)
 }
