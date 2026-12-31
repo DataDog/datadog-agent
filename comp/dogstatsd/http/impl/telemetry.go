@@ -49,6 +49,8 @@ type endpointTelemetry struct {
 	requestNotOpen      telemetry.SimpleCounter
 	requestSpoolFull    telemetry.SimpleCounter
 	requestSpoolError   telemetry.SimpleCounter
+	requestInProgress   telemetry.SimpleCounter
+	requestTrackerFull  telemetry.SimpleCounter
 
 	requestBytes    telemetry.SimpleCounter
 	requestDuration telemetry.SimpleCounter
@@ -72,6 +74,8 @@ func (s *telemetryStore) forEndpoint(endpoint string) endpointTelemetry {
 		requestNotOpen:      s.requests.WithValues(endpoint, "window_not_open"),
 		requestSpoolFull:    s.requests.WithValues(endpoint, "spool_full"),
 		requestSpoolError:   s.requests.WithValues(endpoint, "spool_error"),
+		requestInProgress:   s.requests.WithValues(endpoint, "in_progress"),
+		requestTrackerFull:  s.requests.WithValues(endpoint, "tracker_full"),
 
 		requestBytes:    s.requestBytes.WithValues(endpoint),
 		requestDuration: s.requestDuration.WithValues(endpoint),
