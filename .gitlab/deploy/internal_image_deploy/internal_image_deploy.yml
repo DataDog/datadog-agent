@@ -156,9 +156,13 @@ publish_internal_container_image-host_profiler_standalone:
   extends: .docker_trigger_base
   rules:
     - !reference [.except_light_pipeline]
-    # Set by `dda inv host-profiler.publish`.
-    - if: $PUBLISH_HOST_PROFILER_INTERNAL == "true"
+    # Explicit opt-in (`dda inv host-profiler.publish --via-images`) for full ddoghq/images pipeline (Nydus / PCI).
+    - if: $PUBLISH_HOST_PROFILER_INTERNAL_VIA_IMAGES == "true"
       when: on_success
+    # Fast dev publish (`publish_internal_container_image-host_profiler_standalone_dev`) handles `--internal` directly.
+    - if: '$BUCKET_BRANCH == "dev" && $PUBLISH_HOST_PROFILER_INTERNAL == "true"'
+      when: manual
+      allow_failure: true
     - !reference [.on_deploy_internal_or_internal_image_change_or_manual]
   needs:
     - job: docker_build_host_profiler_standalone_amd64
@@ -168,6 +172,67 @@ publish_internal_container_image-host_profiler_standalone:
   variables:
     <<: *host_profiler_standalone_variables
     TMPL_SRC_IMAGE_SUFFIX: "-7"
+
+# Fast internal dev publish: assembles and signs a multi-arch OCI index directly in
+# registry.ddbuild.io/ddot-ebpf without triggering the ~8m ddoghq/images child pipeline.
+# Release, nightly, main, and PCI/Nydus builds continue to use publish_internal_container_image-host_profiler_standalone.
+publish_internal_container_image-host_profiler_standalone_dev:
+  stage: internal_image_deploy
+  image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
+  tags: ["arch:amd64", "specific:true"]
+  timeout: 15m
+  retry: 2
+  rules:
+    - !reference [.except_light_pipeline]
+    - if: '$BUCKET_BRANCH == "dev" && $PUBLISH_HOST_PROFILER_INTERNAL == "true"'
+      when: on_success
+    - if: '$BUCKET_BRANCH == "dev"'
+      when: manual
+      allow_failure: true
+    - when: never
+  needs:
+    - job: docker_build_host_profiler_standalone_amd64
+      artifacts: false
+    - job: docker_build_host_profiler_standalone_arm64
+      artifacts: false
+  id_tokens:
+    # A job's own id_tokens replace the default ones: keep the CI identities token.
+    CI_IDENTITIES_GITLAB_ID_TOKEN:
+      aud: ci-identities
+    DDSIGN_ID_TOKEN:
+      aud: image-integrity
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - |
+      set -euo pipefail
+
+      # 63-char k8s label cap for dev-<base>-<sha> (matches .docker_trigger_base).
+      base="${CI_COMMIT_REF_NAME//\//-}"
+      budget=$((58 - ${#CI_COMMIT_SHORT_SHA}))
+      [ "${#base}" -le "${budget}" ] || base=$(printf '%s' "${base:0:budget}" | sed 's/[-._]*$//')
+
+      SRC_BASE="registry.ddbuild.io/ci/datadog-agent/ddot-ebpf:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7"
+      DEST_REPO="registry.ddbuild.io/ddot-ebpf"
+      DEST_TAG="${DEST_REPO}:dev-${base}-${CI_COMMIT_SHORT_SHA}"
+
+      # Re-label each arch manifest (replacing CI's target=none) and sign each child for artifact-gateway.
+      refs=()
+      for arch in amd64 arm64; do
+        ref=$(crane mutate -l target=staging --repo "${DEST_REPO}" "${SRC_BASE}-${arch}")
+        ddsign sign "${ref}"
+        refs+=(-m "${ref}")
+      done
+
+      # Assemble an OCI index and stamp index annotations (crane mutate -a does not support indexes).
+      crane index append "${refs[@]}" -t "${DEST_TAG}"
+      crane manifest "${DEST_TAG}" \
+        | jq --arg s "https://github.com/${CI_PROJECT_PATH}" --arg r "${CI_COMMIT_SHA}" \
+          '.annotations += {"target":"staging","org.opencontainers.image.source":$s,"org.opencontainers.image.revision":$r}' \
+        | crane edit manifest "${DEST_TAG}"
+      DIGEST=$(crane digest "${DEST_TAG}")
+      ddsign sign "${DEST_TAG}@${DIGEST}"
+      echo "Published internal host-profiler image: ${DEST_TAG}@${DIGEST}"
 
 # DCA publish jobs
 publish_internal_dca_container_image:

@@ -63,7 +63,7 @@ class TestGetProfilerAgentVersion(unittest.TestCase):
 
 
 class TestHostProfilerPublish(unittest.TestCase):
-    def test_publish_skips_windows(self):
+    def test_publish_skips_windows_and_uses_fast_internal_by_default(self):
         with (
             patch("tasks.libs.ciproviders.gitlab_api.get_gitlab_repo"),
             patch("tasks.libs.common.git.get_current_branch"),
@@ -71,7 +71,23 @@ class TestHostProfilerPublish(unittest.TestCase):
         ):
             host_profiler.publish(MockContext())
 
-        self.assertEqual(mock_trigger.call_args.kwargs["variables"]["SKIP_WINDOWS"], "true")
+        variables = mock_trigger.call_args.kwargs["variables"]
+        self.assertEqual(variables["SKIP_WINDOWS"], "true")
+        self.assertEqual(variables["PUBLISH_HOST_PROFILER_INTERNAL"], "true")
+        self.assertNotIn("PUBLISH_HOST_PROFILER_INTERNAL_VIA_IMAGES", variables)
+
+    def test_publish_via_images_opts_into_images_pipeline(self):
+        with (
+            patch("tasks.libs.ciproviders.gitlab_api.get_gitlab_repo"),
+            patch("tasks.libs.common.git.get_current_branch"),
+            patch("tasks.libs.pipeline.tools.trigger_agent_pipeline") as mock_trigger,
+        ):
+            host_profiler.publish(MockContext(), via_images=True)
+
+        variables = mock_trigger.call_args.kwargs["variables"]
+        self.assertEqual(variables["SKIP_WINDOWS"], "true")
+        self.assertEqual(variables["PUBLISH_HOST_PROFILER_INTERNAL_VIA_IMAGES"], "true")
+        self.assertNotIn("PUBLISH_HOST_PROFILER_INTERNAL", variables)
 
 
 class TestHostProfilerBuild(unittest.TestCase):
