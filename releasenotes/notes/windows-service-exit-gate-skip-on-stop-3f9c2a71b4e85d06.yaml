@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    On Windows, Agent services no longer wait up to 5 seconds before
+    stopping when they are stopped shortly after starting, for example by
+    ``Restart-Service`` or an installer rollback.

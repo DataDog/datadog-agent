@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "servicemain",
@@ -15,6 +16,19 @@ go_library(
             "//pkg/util/winutil/messagestrings",
             "@org_golang_x_sys//windows",
             "@org_golang_x_sys//windows/svc",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+dd_agent_go_test(
+    name = "servicemain_test",
+    srcs = ["servicemain_test.go"],
+    embed = [":servicemain"],
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = select({
+        "@rules_go//go/platform:windows": [
+            "@com_github_stretchr_testify//assert",
         ],
         "//conditions:default": [],
     }),

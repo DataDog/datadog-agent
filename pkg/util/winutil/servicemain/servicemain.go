@@ -230,9 +230,20 @@ func Run(service Service) {
 // To avoid the error on a successful exit we must ensure that we are in the RUNNING state long enough for `Restart-Service` or other
 // tools to consider the restart successful.
 //
+// The gate only matters when the service exits on its own. When the service manager asked the service to
+// stop, there is no start to protect, so waitExitGate returns as soon as the stop is requested.
+//
 // See also ErrCleanStopAfterInit
 func runTimeExitGate() <-chan time.Time {
 	return time.After(5 * time.Second)
+}
+
+// waitExitGate blocks until exitGate fires, or returns early once stopRequested is closed.
+func waitExitGate(exitGate <-chan time.Time, stopRequested <-chan struct{}) {
+	select {
+	case <-exitGate:
+	case <-stopRequested:
+	}
 }
 
 func (s *controlHandler) eventlog(msgnum uint32, arg string) {
@@ -324,7 +335,8 @@ func (s *controlHandler) Execute(args []string, r <-chan svc.ChangeRequest, chan
 	}
 
 	// Run was skipped or returned success, block to ensure the service is alive long enough to be considered successful.
-	<-exitGate
+	// ctx is cancelled only by a stop/shutdown control request, in which case there is no start to protect.
+	waitExitGate(exitGate, ctx.Done())
 
 	// golang sets the status to SERVICE_STOPPED with ssec,errno before returning from svc.Run()
 	// so we don't need to do so here.
