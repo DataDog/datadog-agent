@@ -216,30 +216,6 @@ func (i *installerImpl) Install(ctx context.Context, url string, args []string) 
 	})
 }
 
-// PackagesDBInUse reports whether another installer process holds the packages database,
-// waiting at most timeout for it to be released. A missing database is not in use.
-//
-// An installer process that runs the Agent MSI (install, setup, remove, purge) holds the
-// database for the whole operation and owns the Agent package state, so an MSI rollback
-// run underneath it must not restore the package. Checking with a short timeout also
-// avoids blocking the MSI rollback on NewInstaller's much longer lock wait.
-func PackagesDBInUse(ctx context.Context, timeout time.Duration) (bool, error) {
-	dbPath := filepath.Join(paths.PackagesPath, "packages.db")
-	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	} else if err != nil {
-		return false, err
-	}
-	packagesDB, err := db.New(ctx, dbPath, db.WithTimeout(timeout))
-	if db.IsLockTimeout(err) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return false, packagesDB.Close()
-}
-
 // SetupInstallerRollback restores the Agent package from the MSI that remains installed
 // after an MSI upgrade or uninstall rolls back.
 //

@@ -9,13 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/Microsoft/go-winio"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/db"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/fixtures"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/version"
@@ -151,28 +149,6 @@ func TestSetupInstallerRollbackSkipsDuringAgentExperiment(t *testing.T) {
 	payload, err := os.ReadFile(filepath.Join(paths.PackagesPath, packageDatadogAgent, "stable", "datadog-agent-7.85.0-1-x86_64.msi"))
 	require.NoError(t, err)
 	assert.Equal(t, "stable MSI", string(payload))
-}
-
-func TestPackagesDBInUse(t *testing.T) {
-	paths.SetupTestPaths(t)
-	require.NoError(t, os.MkdirAll(paths.PackagesPath, 0755))
-
-	// A missing database doesn't indicate that Fleet owns package state (full
-	// uninstall purge removes it before the MSI rollback action runs).
-	inUse, err := PackagesDBInUse(t.Context(), 50*time.Millisecond)
-	require.NoError(t, err)
-	assert.False(t, inUse)
-
-	packagesDB, err := db.New(t.Context(), filepath.Join(paths.PackagesPath, "packages.db"))
-	require.NoError(t, err)
-	inUse, err = PackagesDBInUse(t.Context(), 50*time.Millisecond)
-	require.NoError(t, err)
-	assert.True(t, inUse)
-	require.NoError(t, packagesDB.Close())
-
-	inUse, err = PackagesDBInUse(t.Context(), 50*time.Millisecond)
-	require.NoError(t, err)
-	assert.False(t, inUse)
 }
 
 func TestSetupInstallerRollbackRestoresWithoutExperiment(t *testing.T) {

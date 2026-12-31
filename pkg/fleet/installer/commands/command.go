@@ -383,10 +383,6 @@ func installCommand() *cobra.Command {
 	return cmd
 }
 
-// setupInstallerRollbackLockTimeout bounds how long setup-installer --rollback waits for
-// the packages database before deciding another installer process owns it.
-const setupInstallerRollbackLockTimeout = 2 * time.Second
-
 func setupInstallerCommand() *cobra.Command {
 	var rollback bool
 	cmd := &cobra.Command{
@@ -395,20 +391,6 @@ func setupInstallerCommand() *cobra.Command {
 		GroupID: "installer",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) (err error) {
-			if rollback {
-				// Checked before newInstallerCmd, which would wait minutes for the lock.
-				inUse, probeErr := installer.PackagesDBInUse(context.Background(), setupInstallerRollbackLockTimeout)
-				if inUse {
-					fmt.Fprintln(os.Stderr, "skipping installer setup rollback: another installer process holds the packages database and owns the Agent package state")
-					return nil
-				}
-				if probeErr != nil {
-					// Fail closed: without a reliable lock check, do not overwrite package
-					// state that may be owned by a concurrent installer process.
-					fmt.Fprintf(os.Stderr, "skipping installer setup rollback: could not check whether the packages database is in use: %v\n", probeErr)
-					return nil
-				}
-			}
 			i, err := newInstallerCmd("setup_installer")
 			if err != nil {
 				return err

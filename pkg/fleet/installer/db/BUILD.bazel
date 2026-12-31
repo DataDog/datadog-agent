@@ -6,10 +6,7 @@ go_library(
     srcs = ["db.go"],
     importpath = "github.com/DataDog/datadog-agent/pkg/fleet/installer/db",
     visibility = ["//visibility:public"],
-    deps = [
-        "@io_etcd_go_bbolt//:bbolt",
-        "@io_etcd_go_bbolt//errors",
-    ],
+    deps = ["@io_etcd_go_bbolt//:bbolt"],
 )
 
 dd_agent_go_test(
