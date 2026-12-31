@@ -442,3 +442,15 @@ func TestShouldInstrumentDocker(t *testing.T) {
 		})
 	}
 }
+
+func TestSetDotnetLogDirPermissions(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o755))
+
+	require.NoError(t, setDotnetLogDirPermissions(dir))
+
+	info, err := os.Stat(dir)
+	require.NoError(t, err)
+	assert.NotZero(t, info.Mode()&os.ModeSticky, "the dotnet log directory must be sticky")
+	assert.Equal(t, os.FileMode(0o777), info.Mode().Perm())
+}
