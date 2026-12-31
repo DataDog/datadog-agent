@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    The Cluster Agent readiness probe no longer succeeds before startup completes
+    and the initial Kubernetes resources are loaded.
