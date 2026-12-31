@@ -107,6 +107,7 @@
     <Compile Include="InstallStateCustomActions.cs" />
     <Compile Include="SessionWrapper.cs" />
     <Compile Include="ProcessUserCustomActions.cs" />
+    <Compile Include="Native\LongPathDirectory.cs" />
     <Compile Include="Native\NativeMethods.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

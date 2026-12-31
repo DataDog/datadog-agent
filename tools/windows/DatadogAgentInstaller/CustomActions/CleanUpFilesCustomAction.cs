@@ -1,5 +1,6 @@
 using Datadog.CustomActions.Extensions;
 using Datadog.CustomActions.Interfaces;
+using Datadog.CustomActions.Native;
 using WixToolset.Dtf.WindowsInstaller;
 using System;
 using System.IO;
@@ -73,7 +74,7 @@ namespace Datadog.CustomActions
                     if (Directory.Exists(path))
                     {
                         session.Log($"Deleting directory \"{path}\"");
-                        Directory.Delete(path, true);
+                        LongPathDirectory.DeleteRecursive(path);
                     }
                     else if (File.Exists(path))
                     {

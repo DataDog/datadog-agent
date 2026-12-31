@@ -290,6 +290,48 @@ namespace CustomActions.Tests.PythonDistributionCustomAction
         }
 
         [Fact]
+        public void LongPathDirectory_DoesNotRecurseIntoJunction()
+        {
+            var externalTarget = Path.Combine(_rootDir, "external-target");
+            Directory.CreateDirectory(externalTarget);
+            var externalFile = Path.Combine(externalTarget, "keep.txt");
+            File.WriteAllText(externalFile, "untouched");
+
+            var dirWithJunction = Path.Combine(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}{Guid.NewGuid():N}");
+            Directory.CreateDirectory(dirWithJunction);
+            var junction = Path.Combine(dirWithJunction, "link");
+            var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/c mklink /J \"{junction}\" \"{externalTarget}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            proc.WaitForExit();
+            proc.ExitCode.Should().Be(0);
+
+            Datadog.CustomActions.Native.LongPathDirectory.DeleteRecursive(dirWithJunction);
+
+            Directory.Exists(dirWithJunction).Should().BeFalse();
+            Directory.Exists(externalTarget).Should().BeTrue();
+            File.ReadAllText(externalFile).Should().Be("untouched");
+        }
+
+        [Fact]
+        public void LongPathDirectory_DeletesReadOnlyFile()
+        {
+            var dir = Path.Combine(_projectLocation, $"{Datadog.CustomActions.PythonDistributionCustomAction.StagingDirPrefix}{Guid.NewGuid():N}");
+            Directory.CreateDirectory(dir);
+            var roFile = Path.Combine(dir, "readonly.txt");
+            File.WriteAllText(roFile, "ro");
+            File.SetAttributes(roFile, System.IO.FileAttributes.ReadOnly);
+
+            Datadog.CustomActions.Native.LongPathDirectory.DeleteRecursive(dir);
+
+            Directory.Exists(dir).Should().BeFalse();
+        }
+
+        [Fact]
         public void CleanupFiles_DeletesEmbedded3()
         {
             var embedded3 = CreateEmbeddedDir("embedded3");

@@ -97,7 +97,7 @@ namespace Datadog.CustomActions
                 if (Directory.Exists(outputPath))
                 {
                     session.Log($"Deleting directory \"{outputPath}\"");
-                    Directory.Delete(outputPath, true);
+                    LongPathDirectory.DeleteRecursive(outputPath);
                 }
                 else
                 {
@@ -638,25 +638,6 @@ namespace Datadog.CustomActions
             }
         }
 
-        /// <summary>
-        /// Converts a local or UNC path to a Win32 extended-length path (<c>\\?\</c>) so recursive
-        /// deletion on .NET Framework 4.7.2 does not fail when deeply nested files (e.g. pip/wheel
-        /// artifacts inside <c>.dd-remove-&lt;guid&gt;\embedded3</c>) exceed MAX_PATH (260 chars).
-        /// </summary>
-        private static string ToExtendedLengthPath(string path)
-        {
-            if (string.IsNullOrEmpty(path) || path.StartsWith(@"\\?\", StringComparison.Ordinal))
-            {
-                return path;
-            }
-            var fullPath = Path.GetFullPath(path);
-            if (fullPath.StartsWith(@"\\", StringComparison.Ordinal))
-            {
-                return @"\\?\UNC\" + fullPath.Substring(2);
-            }
-            return @"\\?\" + fullPath;
-        }
-
         private static void TryDeleteDirectory(ISession session, string path)
         {
             if (string.IsNullOrEmpty(path) || !Directory.Exists(path))
@@ -666,7 +647,7 @@ namespace Datadog.CustomActions
             try
             {
                 session.Log($"Deleting staged directory \"{path}\"");
-                Directory.Delete(ToExtendedLengthPath(path), true);
+                LongPathDirectory.DeleteRecursive(path);
             }
             catch (Exception e)
             {
