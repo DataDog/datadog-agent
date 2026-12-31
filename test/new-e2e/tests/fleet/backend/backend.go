@@ -78,8 +78,25 @@ func (c *Catalog) LatestMinus(branch Branch, pkg string, minus int) string {
 // 7.86.1-2). RC and development builds must not become upgrade baselines.
 var releasedPackageVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$`)
 
+// After a final tag (for example 7.87.0), release-branch pipelines build
+// versions such as 7.87.0.git.46.bead97f.pipeline.164304073-1: the git suffix
+// follows X.Y.Z with a dot rather than the "-" that main (X.Y.Z-devel.git...)
+// and RC (X.Y.Z-rc.N.git...) pipelines carry, and go-version rejects it.
+var postTagPipelineVersion = regexp.MustCompile(`^(v?[0-9]+\.[0-9]+\.[0-9]+)\.(git\..+)$`)
+
+// parsePackageVersion parses a package version, treating the git suffix of a
+// post-tag release-branch pipeline as a prerelease, so that
+// 7.87.0.git.46... parses as 7.87.0-git.46.... Only the parsed value changes:
+// callers keep the original string, which is what the installer expects.
+func parsePackageVersion(version string) (*goversion.Version, error) {
+	if m := postTagPipelineVersion.FindStringSubmatch(version); m != nil {
+		version = m[1] + "-" + m[2]
+	}
+	return goversion.NewVersion(version)
+}
+
 func validPackageVersion(version string) bool {
-	_, err := goversion.NewVersion(version)
+	_, err := parsePackageVersion(version)
 	return err == nil
 }
 
@@ -94,7 +111,7 @@ var ErrNoReleasedVersions = errors.New("no released package versions")
 // preserving their original spelling. A missing minor is an error, not a reason
 // to substitute another release or silently omit upgrade coverage.
 func (c *Catalog) PreviousMinorVersions(branch Branch, pkg, currentVersion string, minus int) ([]string, error) {
-	current, err := goversion.NewVersion(currentVersion)
+	current, err := parsePackageVersion(currentVersion)
 	if err != nil {
 		return nil, fmt.Errorf("invalid current package version %q", currentVersion)
 	}
@@ -112,7 +129,7 @@ func (c *Catalog) PreviousMinorVersions(branch Branch, pkg, currentVersion strin
 		if entry.Package != pkg || entry.branch != branch {
 			continue
 		}
-		packageVersion, err := goversion.NewVersion(entry.Version)
+		packageVersion, err := parsePackageVersion(entry.Version)
 		if err != nil {
 			return nil, fmt.Errorf("invalid catalog package version %q for package %s on branch %s", entry.Version, pkg, branch)
 		}
@@ -141,7 +158,7 @@ func (c *Catalog) PreviousMinorVersions(branch Branch, pkg, currentVersion strin
 		versions = append(versions, version)
 	}
 	sort.Slice(versions, func(i, j int) bool {
-		return goversion.Must(goversion.NewVersion(versions[i])).GreaterThan(goversion.Must(goversion.NewVersion(versions[j])))
+		return goversion.Must(parsePackageVersion(versions[i])).GreaterThan(goversion.Must(parsePackageVersion(versions[j])))
 	})
 	return versions, nil
 }
