@@ -5,9 +5,11 @@ exports_files(
         "Dockerfile",
         "entrypoint.sh",
         "entrypoint.d/_default",
+        "entrypoint.d/agent-data-plane",
         "entrypoint.d/privateactionrunner",
         "entrypoint.d/procmgr-all-in-one",
         "entrypoint.d/s6-all-in-one",
+        "s6-services/data-plane/run",
     ],
     visibility = ["//pkg/procmgr/rust:__pkg__"],
 )

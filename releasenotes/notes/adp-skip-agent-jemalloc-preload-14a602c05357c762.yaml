@@ -1,9 +1,8 @@
 ---
 enhancements:
   - |
-    In Linux Agent container images, the Agent Data Plane now starts with
-    ``LD_PRELOAD=/opt/lib/nosys.so`` instead of the image's ``LD_PRELOAD``,
-    which also preloads the Agent's jemalloc. The Agent Data Plane uses its
-    own allocator, so the preloaded copy only added an idle allocator and a
-    background thread to the process. Other entries added to ``LD_PRELOAD``
-    no longer reach the Agent Data Plane.
+    When an entrypoint of the Linux Agent container image starts the Agent Data
+    Plane, it no longer preloads the Agent's jemalloc through ``LD_PRELOAD``.
+    The Agent Data Plane links its own allocator, so the preloaded copy only
+    added an idle allocator and a background thread to the process. Other
+    ``LD_PRELOAD`` entries still apply.

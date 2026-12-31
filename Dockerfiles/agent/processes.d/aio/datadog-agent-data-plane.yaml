@@ -1,11 +1,8 @@
 # Matches the s6 data-plane service: restarts every 2 seconds without a limit, because
 # DogStatsD is not served while ADP is down.
 description: Datadog Agent Data Plane
-command: /opt/datadog-agent/embedded/bin/agent-data-plane
-args:
-  - --config
-  - /etc/datadog-agent/datadog.yaml
-  - run
+# Drops the Agent's jemalloc from LD_PRELOAD, then execs agent-data-plane.
+command: /opt/entrypoints/agent-data-plane
 auto_start: true
 condition_path_exists: /opt/datadog-agent/embedded/bin/agent-data-plane
 condition_config_any:
@@ -18,7 +15,3 @@ restart_max_delay_sec: 2
 start_limit_interval_sec: 0
 stdout: inherit
 stderr: inherit
-# agent-data-plane links its own allocator, so the Agent's jemalloc from the image's LD_PRELOAD
-# would only add an idle allocator and its background thread. Keep nosys.so.
-env:
-  LD_PRELOAD: /opt/lib/nosys.so
