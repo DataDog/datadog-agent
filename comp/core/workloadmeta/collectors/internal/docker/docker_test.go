@@ -9,6 +9,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -33,6 +34,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
+	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/util/docker"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
@@ -446,6 +448,25 @@ func alpineImage(id string, tags ...string) *image.InspectResponse {
 	return &image.InspectResponse{ID: id, RepoTags: tags, RepoDigests: []string{"alpine@" + id}}
 }
 
+// onPlatform puts img on platform p.
+func onPlatform(img *image.InspectResponse, p v1.Platform) *image.InspectResponse {
+	img.Os, img.Architecture, img.Variant = p.OS, p.Architecture, p.Variant
+	return img
+}
+
+// platformOf returns the platform of img.
+func platformOf(img *workloadmeta.ContainerImageMetadata) v1.Platform {
+	return v1.Platform{OS: img.OS, Architecture: img.Architecture, Variant: img.Variant}
+}
+
+// scanOf returns a scan that made bom of img.
+func scanOf(img *image.InspectResponse, bom *workloadmeta.SBOM) *imageScan {
+	return &imageScan{
+		sbom:  bom,
+		image: &workloadmeta.ContainerImageMetadata{OS: img.Os, Architecture: img.Architecture, Variant: img.Variant},
+	}
+}
+
 // inBubble runs f in a synctest bubble, with a function that moves the fake
 // clock of the bubble on by d and waits for the reads due by then.
 func inBubble(t *testing.T, f func(t *testing.T, advance func(time.Duration))) {
@@ -645,13 +666,15 @@ func TestHandleImageEventRefreshAfterCancel(t *testing.T) {
 }
 
 // TestHandleImageEventPullKeepsSBOM checks that a pull, whose event names the
-// pulled reference, keeps the SBOM of the image and reads its history by ID.
+// pulled reference and whose image keeps its platform, keeps the SBOM of the
+// image and reads its history by ID.
 func TestHandleImageEventPullKeepsSBOM(t *testing.T) {
 	images := &fakeImages{}
 	c := newImageCollector(t, images)
 	inBubble(t, func(t *testing.T, advance func(time.Duration)) {
-		images.set(oldImageID, alpineImage(oldImageID, "alpine:3"))
-		require.NoError(t, c.handleImageEvent(t.Context(), &docker.ImageEvent{ImageID: oldImageID, Action: imageEventActionSbom}, &workloadmeta.SBOM{Status: workloadmeta.Failed, Error: "scan failed"}))
+		arm := onPlatform(alpineImage(oldImageID, "alpine:3"), armPlatform)
+		images.set(oldImageID, arm)
+		require.NoError(t, c.handleImageEvent(t.Context(), &docker.ImageEvent{ImageID: oldImageID, Action: imageEventActionSbom}, scanOf(arm, &workloadmeta.SBOM{Status: workloadmeta.Failed, Error: "scan failed"})))
 		require.NoError(t, c.handleImageEvent(t.Context(), &docker.ImageEvent{ImageID: "alpine:3", Action: events.ActionPull}, nil))
 
 		img, err := c.store.GetImage(oldImageID)
@@ -661,6 +684,170 @@ func TestHandleImageEventPullKeepsSBOM(t *testing.T) {
 		assert.False(t, images.readHistoryOf("alpine:3"), "the collector read the history of the pulled reference")
 		assertReadsAt(t, images, 0, advance)
 	})
+}
+
+var (
+	armPlatform  = v1.Platform{OS: "linux", Architecture: "arm64", Variant: "v8"}
+	hostPlatform = v1.Platform{OS: "linux", Architecture: "amd64"}
+)
+
+// platformChanges are the changes of platform the tests make to an image, with
+// the event that reads the new platform. On Docker's containerd image store, a
+// pull that adds the host platform to an image keeps its ID, and so does docker
+// image rm --force --platform, which logs no event. While the host platform is
+// missing, Docker 28 reports the best platform the image has, and Docker 29.8
+// an empty one.
+var platformChanges = []struct {
+	name          string
+	before, after v1.Platform
+	event         docker.ImageEvent
+}{
+	{"pull after arm64", armPlatform, hostPlatform, docker.ImageEvent{ImageID: "alpine:3", Action: events.ActionPull}},
+	{"pull after none", v1.Platform{}, hostPlatform, docker.ImageEvent{ImageID: "alpine:3", Action: events.ActionPull}},
+	{"tag after rm", hostPlatform, v1.Platform{}, docker.ImageEvent{ImageID: oldImageID, Action: events.ActionTag}},
+	{"pull after variant", v1.Platform{OS: "linux", Architecture: "arm", Variant: "v6"}, v1.Platform{OS: "linux", Architecture: "arm", Variant: "v7"}, docker.ImageEvent{ImageID: "alpine:3", Action: events.ActionPull}},
+}
+
+// TestHandleImageEventNewPlatform checks that an event that reads another
+// platform for an image sets its SBOM back to pending.
+func TestHandleImageEventNewPlatform(t *testing.T) {
+	for _, tt := range platformChanges {
+		for _, status := range []workloadmeta.SBOMStatus{workloadmeta.Failed, workloadmeta.Success} {
+			t.Run(tt.name+"/"+string(status), func(t *testing.T) {
+				images := &fakeImages{}
+				c := newImageCollector(t, images)
+				inBubble(t, func(t *testing.T, advance func(time.Duration)) {
+					before := onPlatform(alpineImage(oldImageID, "alpine:3"), tt.before)
+					images.set(oldImageID, before)
+					require.NoError(t, c.handleImageEvent(t.Context(), &docker.ImageEvent{ImageID: oldImageID, Action: imageEventActionSbom}, scanOf(before, &workloadmeta.SBOM{Status: status})))
+					stored, err := c.store.GetImage(oldImageID)
+					require.NoError(t, err)
+					require.Equal(t, status, stored.SBOM.Status, "SBOM before the change")
+
+					images.set(oldImageID, onPlatform(alpineImage(oldImageID, "alpine:3"), tt.after))
+					require.NoError(t, c.handleImageEvent(t.Context(), &tt.event, nil))
+
+					img, err := c.store.GetImage(oldImageID)
+					require.NoError(t, err)
+					assert.Equal(t, tt.after, platformOf(img))
+					assert.Equal(t, workloadmeta.Pending, img.SBOM.Status)
+					assertReadsAt(t, images, 0, advance)
+				})
+			})
+		}
+	}
+}
+
+// TestHandleImageEventLateScan checks that the result of a scan that began
+// before a change of platform leaves the SBOM of the image pending, whether the
+// collector handles the result before the event of the change or after it.
+func TestHandleImageEventLateScan(t *testing.T) {
+	for _, tt := range platformChanges {
+		for _, order := range []string{"result first", "event first"} {
+			for _, status := range []workloadmeta.SBOMStatus{workloadmeta.Failed, workloadmeta.Success} {
+				t.Run(tt.name+"/"+order+"/"+string(status), func(t *testing.T) {
+					images := &fakeImages{}
+					c := newImageCollector(t, images)
+					inBubble(t, func(t *testing.T, advance func(time.Duration)) {
+						images.set(oldImageID, onPlatform(alpineImage(oldImageID, "alpine:3"), tt.before))
+						require.NoError(t, c.handleImageEvent(t.Context(), &docker.ImageEvent{ImageID: "alpine:3", Action: events.ActionPull}, nil))
+						scanned, err := c.store.GetImage(oldImageID)
+						require.NoError(t, err)
+						result := &docker.ImageEvent{ImageID: oldImageID, Action: imageEventActionSbom}
+						scan := &imageScan{sbom: &workloadmeta.SBOM{Status: status}, image: scanned}
+
+						images.set(oldImageID, onPlatform(alpineImage(oldImageID, "alpine:3"), tt.after))
+						if order == "result first" {
+							require.NoError(t, c.handleImageEvent(t.Context(), result, scan))
+							require.NoError(t, c.handleImageEvent(t.Context(), &tt.event, nil))
+						} else {
+							require.NoError(t, c.handleImageEvent(t.Context(), &tt.event, nil))
+							require.NoError(t, c.handleImageEvent(t.Context(), result, scan))
+						}
+
+						img, err := c.store.GetImage(oldImageID)
+						require.NoError(t, err)
+						assert.Equal(t, tt.after, platformOf(img))
+						assert.Equal(t, workloadmeta.Pending, img.SBOM.Status)
+						assertReadsAt(t, images, 0, advance)
+					})
+				})
+			}
+		}
+	}
+}
+
+// TestHandleScanResult checks that the collector stores the SBOM of a scan
+// result when the image still has the platform the scan began with, and keeps
+// the SBOM the image holds otherwise.
+func TestHandleScanResult(t *testing.T) {
+	pull := &docker.ImageEvent{ImageID: "alpine:3", Action: events.ActionPull}
+	for _, tt := range []struct {
+		name      string
+		after     v1.Platform
+		rescanned bool
+		want      workloadmeta.SBOMStatus
+	}{
+		{"same platform", armPlatform, false, workloadmeta.Failed},
+		{"new platform", hostPlatform, false, workloadmeta.Pending},
+		{"new platform scanned", hostPlatform, true, workloadmeta.Success},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			images := &fakeImages{}
+			c := newImageCollector(t, images)
+			inBubble(t, func(t *testing.T, advance func(time.Duration)) {
+				images.set(oldImageID, onPlatform(alpineImage(oldImageID, "alpine:3"), armPlatform))
+				require.NoError(t, c.handleImageEvent(t.Context(), pull, nil))
+				scanned, err := c.store.GetImage(oldImageID)
+				require.NoError(t, err)
+
+				after := onPlatform(alpineImage(oldImageID, "alpine:3"), tt.after)
+				images.set(oldImageID, after)
+				if tt.rescanned {
+					require.NoError(t, c.handleImageEvent(t.Context(), pull, nil))
+					require.NoError(t, c.handleImageEvent(t.Context(), &docker.ImageEvent{ImageID: oldImageID, Action: imageEventActionSbom}, scanOf(after, &workloadmeta.SBOM{Status: workloadmeta.Success})))
+				}
+				c.handleScanResult(t.Context(), &sbompkg.ScanResult{Error: errors.New("scan failed"), ImgMeta: scanned})
+
+				img, err := c.store.GetImage(oldImageID)
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, img.SBOM.Status)
+				assertReadsAt(t, images, 0, advance)
+			})
+		})
+	}
+}
+
+// TestSamePlatform checks that each of the OS, the architecture and the
+// variant tells two platforms apart.
+func TestSamePlatform(t *testing.T) {
+	img := &workloadmeta.ContainerImageMetadata{OS: "linux", Architecture: "arm", Variant: "v7"}
+	for _, tt := range []struct {
+		inspect image.InspectResponse
+		want    bool
+	}{
+		{image.InspectResponse{Os: "linux", Architecture: "arm", Variant: "v7"}, true},
+		{image.InspectResponse{Os: "windows", Architecture: "arm", Variant: "v7"}, false},
+		{image.InspectResponse{Os: "linux", Architecture: "arm64", Variant: "v7"}, false},
+		{image.InspectResponse{Os: "linux", Architecture: "arm", Variant: "v6"}, false},
+	} {
+		assert.Equalf(t, tt.want, samePlatform(img, tt.inspect), "%s/%s/%s", tt.inspect.Os, tt.inspect.Architecture, tt.inspect.Variant)
+	}
+}
+
+// TestHandleImageEventResultReplacesSBOM checks that a scan result replaces the
+// SBOM the image holds, as the retry of a failed scan does.
+func TestHandleImageEventResultReplacesSBOM(t *testing.T) {
+	images := &fakeImages{}
+	c := newImageCollector(t, images)
+	alpine := alpineImage(oldImageID, "alpine:3")
+	images.set(oldImageID, alpine)
+	for _, status := range []workloadmeta.SBOMStatus{workloadmeta.Failed, workloadmeta.Success} {
+		require.NoError(t, c.handleImageEvent(t.Context(), &docker.ImageEvent{ImageID: oldImageID, Action: imageEventActionSbom}, scanOf(alpine, &workloadmeta.SBOM{Status: status})))
+	}
+	img, err := c.store.GetImage(oldImageID)
+	require.NoError(t, err)
+	assert.Equal(t, workloadmeta.Success, img.SBOM.Status)
 }
 
 // TestHandleImageEventPullRenames checks that a pull, whose event names the
