@@ -77,6 +77,8 @@ func (s *testDDOTExtensionSubcommand) TestInstallDDOTSubcommand() {
 	output, err = s.Env().RemoteHost.Execute(cmd)
 	s.Require().NoErrorf(err, "failed to remove ddot extension via subcommand: %s", output)
 	s.Require().Host(s.Env().RemoteHost).NoDirExists(ddotExtDir, "ddot extension should be removed after remove command")
+	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"dd-procmgr-service", "datadogagent"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
+	s.assertRemovedFromProcmgr(ddotProcmgrProcess)
 	s.Require().Host(s.Env().RemoteHost).HasNoService("datadog-otel-agent")
 }
 
