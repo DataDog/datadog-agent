@@ -28,6 +28,8 @@ const (
 	ManagementModeSystemd ManagementMode = "systemd"
 	// ManagementModeWindowsService means the service is running under a legacy Windows service.
 	ManagementModeWindowsService ManagementMode = "windows_service"
+	// ManagementModeS6 means the service is running under s6 in an all-in-one container.
+	ManagementModeS6 ManagementMode = "s6"
 )
 
 var managementModes = []ManagementMode{
@@ -35,6 +37,7 @@ var managementModes = []ManagementMode{
 	ManagementModeProcmgr,
 	ManagementModeSystemd,
 	ManagementModeWindowsService,
+	ManagementModeS6,
 }
 
 // serviceSupervisors are the tags emitted on agent_service_running. ManagementModeNone is
@@ -43,6 +46,7 @@ var serviceSupervisors = []string{
 	string(ManagementModeProcmgr),
 	string(ManagementModeSystemd),
 	string(ManagementModeWindowsService),
+	string(ManagementModeS6),
 }
 
 // serviceRunningUnder reports whether agent_service_running for supervisor should be set for
@@ -53,7 +57,7 @@ func serviceRunningUnder(service ServiceSnapshot, supervisor string) bool {
 	case ManagementModeProcmgr:
 		return service.ManagementMode == ManagementModeProcmgr &&
 			service.ProcmgrState == ProcessStateRunning
-	case ManagementModeSystemd, ManagementModeWindowsService:
+	case ManagementModeSystemd, ManagementModeWindowsService, ManagementModeS6:
 		return service.ManagementMode == ManagementMode(supervisor)
 	default:
 		return false

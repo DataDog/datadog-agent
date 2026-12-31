@@ -542,3 +542,81 @@ func TestCollectInvalidConfigDoesNotSetProcmgrManagement(t *testing.T) {
 	assert.Equal(t, ProcessStateInvalidConfig, snapshot.ServiceProcessState("ddot"))
 	assert.True(t, procmgrStateIsActive(service, ProcessStateInvalidConfig))
 }
+
+func TestCollectAllInOneContainerProcessNames(t *testing.T) {
+	client := &mockClient{
+		daemon: DaemonSnapshot{Reachable: true, Ready: true},
+		processes: map[string]ProcessSnapshot{
+			"datadog-agent-otel": {Name: "datadog-agent-otel", State: ProcessStateRunning},
+			"datadog-agent-par":  {Name: "datadog-agent-par", State: ProcessStateSkipped},
+		},
+	}
+	states := map[string]string{"ddot": ProcessStateRunning, "action": ProcessStateSkipped}
+
+	t.Run("installed", func(t *testing.T) {
+		root := t.TempDir()
+		for id := range states {
+			spec, ok := serviceByID(id)
+			require.True(t, ok)
+			marker := installMarkerForTest(t, root, spec, 0)
+			require.NoError(t, os.MkdirAll(filepath.Dir(marker), 0o755))
+			require.NoError(t, os.WriteFile(marker, []byte("bin"), 0o644))
+		}
+
+		snapshot := NewCollectorWithClient(root, client).Collect(t.Context())
+		for id, state := range states {
+			service := serviceSnapshotByID(t, snapshot, id)
+			assert.Equal(t, ManagementModeProcmgr, service.ManagementMode, id)
+			assert.Equal(t, state, service.ProcmgrState, id)
+		}
+	})
+
+	// The container catalog lists DDOT even in images that do not ship it.
+	t.Run("not in the image", func(t *testing.T) {
+		root := t.TempDir()
+		ddot, ok := serviceByID("ddot")
+		require.True(t, ok)
+		requireNoInstallMarkers(t, root, ddot)
+
+		service := serviceSnapshotByID(t, NewCollectorWithClient(root, client).Collect(t.Context()), "ddot")
+		assert.False(t, service.Installed)
+		assert.Equal(t, ManagementModeNone, service.ManagementMode)
+	})
+}
+
+// The core Agent stays on systemd or SCM on hosts. Reporting that would count every host as not migrated.
+func TestCoreAgentHasNoHostLegacySupervisor(t *testing.T) {
+	agent, ok := serviceByID("agent")
+	require.True(t, ok)
+	assert.Empty(t, agent.LegacySystemdUnits)
+	assert.Empty(t, agent.LegacyWindowsService)
+	assert.Equal(t, "agent", agent.S6Service)
+}
+
+func TestCoreAgentInstallMarkers(t *testing.T) {
+	agent, ok := serviceByID(coreAgentServiceID)
+	require.True(t, ok)
+
+	t.Run("directory", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "bin", "agent"), 0o755))
+		snapshot := NewCollectorWithClient(root, &mockClient{}).Collect(t.Context())
+		assert.False(t, serviceSnapshotByID(t, snapshot, coreAgentServiceID).Installed)
+	})
+
+	for i, rel := range agent.InstallMarkerRels {
+		t.Run(rel, func(t *testing.T) {
+			root := t.TempDir()
+			marker := installMarkerForTest(t, root, agent, i)
+			require.NoError(t, os.MkdirAll(filepath.Dir(marker), 0o755))
+			require.NoError(t, os.WriteFile(marker, []byte("bin"), 0o644))
+			snapshot := NewCollectorWithClient(root, &mockClient{}).Collect(t.Context())
+			assert.True(t, serviceSnapshotByID(t, snapshot, coreAgentServiceID).Installed)
+		})
+	}
+}
+
+// The reporter only sets the modes in this list, so a missing one is never emitted.
+func TestManagementModesIncludeS6(t *testing.T) {
+	assert.Contains(t, managementModes, ManagementModeS6)
+}

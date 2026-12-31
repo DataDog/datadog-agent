@@ -920,8 +920,25 @@ func TestReportYieldsAReportWhenTheCallerIsAlmostOutOfTime(t *testing.T) {
 		"with less than the write margin left there is no time to collect, so the budget is already spent on arrival")
 	assert.NotEmpty(t, report.DaemonError, "the report has to say why it is empty")
 	assert.NotEmpty(t, report.Notes, "and still carry the guidance for reading it")
-	assert.Len(t, report.Services, len(migratableServices),
-		"the catalog is read from disk, so it survives a daemon that never answered")
+	assert.Len(t, report.Services, len(migratableServices)-1,
+		"the catalog is read from disk, so it survives a daemon that never answered. Only the core Agent is left out")
+	for _, service := range report.Services {
+		assert.NotEqual(t, coreAgentServiceID, service.ID, "mode none would be misleading for the core Agent on a host")
+	}
+}
+
+func TestReportKeepsTheCoreAgentWhenProcmgrRunsIt(t *testing.T) {
+	collector := NewCollectorWithClient(t.TempDir(), &mockClient{
+		daemon: DaemonSnapshot{Reachable: true, Ready: true},
+		processes: map[string]ProcessSnapshot{
+			"datadog-agent": {Name: "datadog-agent", State: ProcessStateRunning},
+		},
+	})
+
+	report := collector.Report(t.Context(), ScrubOptions{})
+
+	agent := serviceSnapshotByID(t, Snapshot{Services: report.Services}, coreAgentServiceID)
+	assert.Equal(t, ManagementModeProcmgr, agent.ManagementMode)
 }
 
 func TestSelectProcmgrSocketPath(t *testing.T) {

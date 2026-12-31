@@ -139,6 +139,8 @@ func (s *procmgrAIODockerSuite) TestSupervisorRunsTheAgent() {
 		require.NoError(c, err)
 		assert.NotEmpty(c, metrics, "the supervised Agent has not reported yet")
 	}, 3*time.Minute, 10*time.Second)
+
+	s.requireAgentSupervisorTelemetry(s.T(), aioAgentContainer, "procmgr")
 }
 
 func (s *procmgrAIODockerSuite) TestDockerStopShutsDownGracefully() {
@@ -1340,6 +1342,22 @@ func (s *procmgrAIODockerSuite) TestRollbackEntrypointRunsS6() {
 		assert.NotEmpty(c, agent, "the core Agent should run under s6")
 	}, 2*time.Minute, 2*time.Second)
 	common.AssertADPRunningDocker(t, s.Env().RemoteHost, name)
+	s.requireAgentSupervisorTelemetry(t, name, "s6")
+}
+
+// requireAgentSupervisorTelemetry checks that COAT attributes the core Agent in container to supervisor
+// and to no other. The reporter refreshes every 5 minutes once its startup refreshes are done.
+func (s *procmgrAIODockerSuite) requireAgentSupervisorTelemetry(t *testing.T, container, supervisor string) {
+	t.Helper()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+			container, "agent", "diagnose", "show-metadata", "agent-full-telemetry")
+		require.NoError(c, err, stderr)
+		assertAgentServiceRunningExclusive(c, stdout, "agent", supervisor)
+		assert.True(c, telemetryGaugeIsTrue(stdout, "runtime__agent_service_management_mode", map[string]string{
+			"service": "agent", "mode": supervisor,
+		}), "agent_service_management_mode should be 1 for service=agent mode=%s: %s", supervisor, stdout)
+	}, 7*time.Minute, 10*time.Second)
 }
 
 func (s *procmgrAIODockerSuite) waitForAgentRunning(t require.TestingT, timeout time.Duration) {

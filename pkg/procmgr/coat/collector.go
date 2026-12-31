@@ -127,6 +127,22 @@ func debugProcmgrClientErr(err error) bool {
 	return false
 }
 
+// findProcmgrProcess returns the process dd-procmgrd lists for service, under its host name or, in an
+// all-in-one container, the name that catalog uses. That catalog also lists services the image does not
+// ship (DDOT in the default image), so the container name only counts when the service is installed.
+// Names that both catalogs share are not covered: a process skipped because its binary is missing still
+// counts as managed by dd-procmgrd.
+func findProcmgrProcess(processes map[string]ProcessSnapshot, service MigratableService, installed bool) (ProcessSnapshot, bool) {
+	if process, ok := processes[service.ProcmgrProcessName]; ok {
+		return process, true
+	}
+	if service.ContainerProcmgrProcessName == "" || !installed {
+		return ProcessSnapshot{}, false
+	}
+	process, ok := processes[service.ContainerProcmgrProcessName]
+	return process, ok
+}
+
 func (c *Collector) collectService(ctx context.Context, service MigratableService, processes map[string]ProcessSnapshot) ServiceSnapshot {
 	status := ServiceSnapshot{
 		ID:             service.ID,
@@ -138,7 +154,7 @@ func (c *Collector) collectService(ctx context.Context, service MigratableServic
 		if marker == "" {
 			continue
 		}
-		if _, err := os.Stat(marker); err == nil {
+		if info, err := os.Stat(marker); err == nil && !info.IsDir() {
 			status.Installed = true
 			break
 		}
@@ -148,7 +164,7 @@ func (c *Collector) collectService(ctx context.Context, service MigratableServic
 		status.ProcmgrConfigured = true
 	}
 
-	if process, ok := processes[service.ProcmgrProcessName]; ok {
+	if process, ok := findProcmgrProcess(processes, service, status.Installed); ok {
 		status.ProcmgrState = process.State
 		if process.State != ProcessStateInvalidConfig {
 			// Install marker may be missing for layouts the marker paths don't cover
