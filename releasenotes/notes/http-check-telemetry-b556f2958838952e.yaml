@@ -1,0 +1,6 @@
+---
+enhancements:
+  - |
+    Add internal Agent counters for opt-in HTTP telemetry from Python integrations.
+    The counters distinguish backend attempts from final outcomes and do not include
+    request data or instance identifiers.

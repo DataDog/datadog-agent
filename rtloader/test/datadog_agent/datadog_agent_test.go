@@ -748,6 +748,18 @@ func TestEmitAgentTelemetry(t *testing.T) {
 	helpers.AssertMemoryUsage(t)
 }
 
+func TestEmitHTTPTelemetry(t *testing.T) {
+	helpers.ResetMemoryStats()
+	out, err := run(`datadog_agent.emit_http_telemetry("attempts", "sonatype_nexus", "httpx2", "2xx")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "attempts/sonatype_nexus/httpx2/2xx" {
+		t.Fatalf("expected the callback to receive all four strings, got %q", out)
+	}
+	helpers.AssertMemoryUsage(t)
+}
+
 func TestReportIssue(t *testing.T) {
 	helpers.ResetMemoryStats()
 

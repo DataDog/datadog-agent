@@ -3817,6 +3817,56 @@ func TestShippedTroubleshootingProfileIsGated(t *testing.T) {
 	assert.Contains(t, names, "transactions.retries")
 }
 
+func TestChecksProfileExportsBoundedHTTPTelemetry(t *testing.T) {
+	tel := makeTelMock(t)
+	attemptTags := []string{"integration", "path", "outcome", "producer_only"}
+	attempts := tel.NewCounter("integration_http", "attempts", attemptTags, "")
+	attempts.Inc("sonatype_nexus", "httpx2", "connection_error", "not-exported")
+	attempts.Inc("sonatype_nexus", "requests_fallback", "2xx", "not-exported")
+	tel.NewCounter("integration_http", "requests", attemptTags, "").Inc("sonatype_nexus", "requests_fallback", "2xx", "not-exported")
+	tel.NewCounter("integration_http", "opt_ins", []string{"integration", "outcome", "producer_only"}, "").
+		Inc("sonatype_nexus", "accepted", "not-exported")
+
+	sndr := &senderMock{}
+	a := getTestAtel(t, tel, getCommonYAMLConfig(true, ""), sndr, nil, nil)
+	require.True(t, a.enabled)
+	var checks *Profile
+	for _, p := range a.atelCfg.Profiles {
+		if p.Name == "checks" {
+			checks = p
+			break
+		}
+	}
+	require.NotNil(t, checks)
+	require.Equal(t, &Schedule{StartAfter: 30, Period: 900}, checks.Schedule)
+	_, err := a.loadPayloads([]*Profile{checks})
+	require.NoError(t, err)
+
+	want := map[string][]map[string]string{
+		"integration_http.attempts": {
+			{"integration": "sonatype_nexus", "path": "httpx2", "outcome": "connection_error", "emitter": "agent"},
+			{"integration": "sonatype_nexus", "path": "requests_fallback", "outcome": "2xx", "emitter": "agent"},
+		},
+		"integration_http.requests": {
+			{"integration": "sonatype_nexus", "path": "requests_fallback", "outcome": "2xx", "emitter": "agent"},
+		},
+		"integration_http.opt_ins": {
+			{"integration": "sonatype_nexus", "outcome": "accepted", "emitter": "agent"},
+		},
+	}
+	got := map[string][]map[string]string{}
+	for _, family := range sndr.sentMetrics {
+		for _, point := range family.metrics {
+			got[family.name] = append(got[family.name], metricLabels(point))
+			assert.Equal(t, float64(1), point.GetCounter().GetValue())
+		}
+	}
+	require.Len(t, got, len(want))
+	for name, series := range want {
+		assert.ElementsMatch(t, series, got[name], name)
+	}
+}
+
 type checksExecutionTimeSeries struct {
 	labels map[string]string
 	value  float64

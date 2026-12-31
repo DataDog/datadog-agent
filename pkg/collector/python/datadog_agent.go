@@ -28,6 +28,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/externalhost"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/config/structure"
+	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/obfuscate"
 	"github.com/DataDog/datadog-agent/pkg/persistentcache"
 	hostnameUtil "github.com/DataDog/datadog-agent/pkg/util/hostname"
@@ -678,6 +679,16 @@ func EmitAgentTelemetry(checkName *C.char, metricName *C.char, metricValue C.dou
 	default:
 		log.Warnf("EmitAgentTelemetry: unsupported metric type %s requested by %s for %s", goMetricType, goCheckName, goMetricName)
 	}
+}
+
+// EmitHTTPTelemetry records a bounded Python HTTP counter when Agent Telemetry is enabled.
+//
+//export EmitHTTPTelemetry
+func EmitHTTPTelemetry(family, integration, path, outcome *C.char) {
+	if !configutils.IsAgentTelemetryEnabled(pkgconfigsetup.Datadog()) {
+		return
+	}
+	pythonHTTPTelemetry().record(C.GoString(family), C.GoString(integration), C.GoString(path), C.GoString(outcome))
 }
 
 func parseIssueJSON(payload string) (*healthplatformpayload.Issue, error) {
