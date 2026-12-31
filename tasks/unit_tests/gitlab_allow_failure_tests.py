@@ -96,11 +96,12 @@ class TestFindSilentJobs(unittest.TestCase):
                 "default": {"retry": 1},
                 ".template": silent,
                 "silent": silent,
+                "silent_steps": {"run": [{"name": "a", "script": "true"}], "allow_failure": True},
                 "loud": {"script": ["true"]},
             },
             "child.yml": {"trigger_job": {"trigger": {"project": "p"}, "allow_failure": True}},
         }
-        self.assertEqual(find_silent_jobs(configs), {"silent", "trigger_job"})
+        self.assertEqual(find_silent_jobs(configs), {"silent", "silent_steps", "trigger_job"})
 
     def test_config_without_jobs_is_rejected(self):
         for configs in (None, {}, {".gitlab-ci.yml": {"stages": ["test"]}}):
