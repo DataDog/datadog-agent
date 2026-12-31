@@ -163,6 +163,12 @@ func (c *Collector) collectService(ctx context.Context, service MigratableServic
 	if _, err := os.Stat(procmgrConfigPath(c.installRoot, service.ProcmgrConfigFile)); err == nil {
 		status.ProcmgrConfigured = true
 	}
+	// In an all-in-one container the definitions are under processes.d/aio. The image ships that catalog
+	// to every container, including s6 images and Kubernetes pods that dd-procmgrd never loads, so the
+	// file alone does not say procmgr is configured. dd-procmgrd listing the process does.
+	if _, ok := findProcmgrProcess(processes, service, status.Installed); ok {
+		status.ProcmgrConfigured = true
+	}
 
 	if process, ok := findProcmgrProcess(processes, service, status.Installed); ok {
 		status.ProcmgrState = process.State

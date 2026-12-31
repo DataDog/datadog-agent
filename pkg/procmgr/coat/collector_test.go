@@ -616,6 +616,60 @@ func TestCoreAgentInstallMarkers(t *testing.T) {
 	}
 }
 
+// In an all-in-one container dd-procmgrd loads processes.d/aio, and that catalog is in every image.
+// Configured means dd-procmgrd lists the service, so the file on disk alone does not count.
+func TestProcmgrConfiguredFromDaemonListing(t *testing.T) {
+	tests := []struct {
+		name      string
+		listed    string
+		installed bool
+		file      bool
+		want      bool
+	}{
+		{"agent listed by procmgr", "datadog-agent", true, false, true},
+		{"ddot listed under the container name", "datadog-agent-otel", true, false, true},
+		{"action listed under the container name", "datadog-agent-par", true, false, true},
+		{"ddot listed but not installed", "datadog-agent-otel", false, false, false},
+		{"catalog file on disk only, as in s6 images", "", true, true, false},
+		{"nothing listed or on disk", "", true, false, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			service := MigratableService{}
+			switch test.listed {
+			case "datadog-agent":
+				service, _ = serviceByID(coreAgentServiceID)
+			case "datadog-agent-otel":
+				service, _ = serviceByID("ddot")
+			case "datadog-agent-par":
+				service, _ = serviceByID("action")
+			default:
+				service, _ = serviceByID(coreAgentServiceID)
+			}
+			if test.file {
+				catalog := filepath.Join(root, processesDirRel, "aio")
+				require.NoError(t, os.MkdirAll(catalog, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(catalog, service.ProcmgrConfigFile), []byte("command: x\n"), 0o644))
+			}
+			if test.installed {
+				marker := installMarkerForTest(t, root, service, 0)
+				require.NoError(t, os.MkdirAll(filepath.Dir(marker), 0o755))
+				require.NoError(t, os.WriteFile(marker, []byte("bin"), 0o644))
+			} else {
+				requireNoInstallMarkers(t, root, service)
+			}
+			client := &mockClient{daemon: DaemonSnapshot{Reachable: true, Ready: true}, processes: map[string]ProcessSnapshot{}}
+			if test.listed != "" {
+				client.processes[test.listed] = ProcessSnapshot{Name: test.listed, State: ProcessStateRunning}
+			}
+
+			snapshot := NewCollectorWithClient(root, client).Collect(t.Context())
+			assert.Equal(t, test.want, serviceSnapshotByID(t, snapshot, service.ID).ProcmgrConfigured)
+		})
+	}
+}
+
 // The reporter only sets the modes in this list, so a missing one is never emitted.
 func TestManagementModesIncludeS6(t *testing.T) {
 	assert.Contains(t, managementModes, ManagementModeS6)

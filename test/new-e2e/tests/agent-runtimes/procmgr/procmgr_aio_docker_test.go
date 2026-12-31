@@ -1357,6 +1357,10 @@ func (s *procmgrAIODockerSuite) requireAgentSupervisorTelemetry(t *testing.T, co
 		assert.True(c, telemetryGaugeIsTrue(stdout, "runtime__agent_service_management_mode", map[string]string{
 			"service": "agent", "mode": supervisor,
 		}), "agent_service_management_mode should be 1 for service=agent mode=%s: %s", supervisor, stdout)
+		// dd-procmgrd lists the core Agent only when it supervises it. The catalog is in the image under s6 too.
+		assert.Equal(c, supervisor == "procmgr", telemetryGaugeIsTrue(stdout, "runtime__agent_service_procmgr_configured", map[string]string{
+			"service": "agent",
+		}), "agent_service_procmgr_configured for service=agent should be %t under %s: %s", supervisor == "procmgr", supervisor, stdout)
 	}, 7*time.Minute, 10*time.Second)
 }
 
