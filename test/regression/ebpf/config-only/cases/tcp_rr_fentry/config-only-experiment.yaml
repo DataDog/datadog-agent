@@ -1,0 +1,31 @@
+# Network tracer on in both variants: kprobe (baseline) vs fentry (comparison).
+# egress_throughput is rate(total_bytes_received) from the VM-side blackhole.
+# ingress_throughput (bytes_written, which both lading instances emit in split
+# mode) gave SMP no usable goal data.
+optimization_goal: egress_throughput
+erratic: false
+
+target:
+  name: datadog-agent
+  cpu_allotment: 4
+  memory_allotment: 660 MiB
+
+  environment:
+    DD_API_KEY: a0000001
+    DD_HOSTNAME: smp-regression
+    # Fail instead of silently loading kprobe when fentry can't load. No effect
+    # on the baseline, which doesn't try fentry.
+    DD_NETWORK_CONFIG_ALLOW_KPROBE_FALLBACK: "false"
+
+# Check that fentry loaded in the comparison: ebpf.programs.run_count for
+# module:network should carry program_type:tracing (kprobe in the baseline),
+# and system-probe logs "fentry tracer loaded successfully".
+config_only:
+  baseline:
+    DD_NETWORK_CONFIG_ENABLE_FENTRY: "false"
+  comparison:
+    DD_NETWORK_CONFIG_ENABLE_FENTRY: "true"
+
+report_links:
+  - text: "bounds checks dashboard"
+    link: "https://app.datadoghq.com/dashboard/vz3-jd5-bdi?fromUser=true&refresh_mode=paused&tpl_var_experiment%5B0%5D={{ experiment }}&tpl_var_job_id%5B0%5D={{ job_id }}&view=spans&from_ts={{ start_time_ms }}&to_ts={{ end_time_ms }}&live=false"
