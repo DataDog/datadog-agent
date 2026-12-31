@@ -374,7 +374,10 @@ func (m *defaultMapper) getSketchBuckets(
 	// From the spec (https://github.com/open-telemetry/opentelemetry-specification/blob/v1.29.0/specification/metrics/data-model.md#histogram):
 	// > A Histogram without buckets conveys a population in terms of only the sum and count,
 	// > and may be interpreted as a histogram with single bucket covering (-Inf, +Inf).
+	cumulativeBuckets := !delta
 	if bucketCounts.Len() == 0 && histInfo.ok {
+		// histInfo.count is a delta for both temporalities, so the synthetic bucket is never diffed.
+		cumulativeBuckets = false
 		bucketCounts = pcommon.NewUInt64Slice()
 		explicitBounds = pcommon.NewFloat64Slice()
 
@@ -440,7 +443,7 @@ func (m *defaultMapper) getSketchBuckets(
 		// A cumulative point contributes the delta from the previous point. A delta
 		// that is absent or negative, the latter being a reset, contributes nothing.
 		count := float64(bucketCounts.At(j))
-		if !delta {
+		if cumulativeBuckets {
 			var ok bool
 			if count, ok = m.bucketPts.Diff(bucketDims, startTs, ts, count); !ok || count < 0 {
 				continue
