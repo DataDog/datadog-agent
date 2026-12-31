@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"testing/iotest"
 	"testing/synctest"
@@ -28,6 +29,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetaimpl "github.com/DataDog/datadog-agent/comp/core/workloadmeta/impl"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/spool"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 	filterlistimpl "github.com/DataDog/datadog-agent/comp/filterlist/impl"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
@@ -460,29 +462,58 @@ func aggregateTestPayload() *pb.Payload {
 	}
 }
 
+// aggregateTS is the window of aggregatePath.
+const aggregateTS = 1700000000
+
 type aggregateFixture struct {
-	mux *http.ServeMux
-	tlm telemetry.Mock
-	sem semaphore
+	mux   *http.ServeMux
+	tlm   telemetry.Mock
+	sem   semaphore
+	spool *spool.Spool
 }
 
-func newAggregateFixture(t *testing.T, maxPayloadSize int64) *aggregateFixture {
+// newAggregateFixture returns a handler with a spool of spoolCapacity bytes,
+// where the window of aggregatePath is open.
+func newAggregateFixture(t *testing.T, maxPayloadSize int64, spoolCapacity uint64) *aggregateFixture {
 	t.Helper()
+	sp, err := spool.New(t.TempDir(), spool.Options{Capacity: spoolCapacity})
+	require.NoError(t, err)
+	t.Cleanup(func() { sp.Close() })
+	require.NoError(t, sp.OpenWindow(aggregateTS))
 	f := &aggregateFixture{
-		mux: http.NewServeMux(),
-		tlm: telemetrymock.New(t),
-		sem: newSemaphore(1),
+		mux:   http.NewServeMux(),
+		tlm:   telemetrymock.New(t),
+		sem:   newSemaphore(1),
+		spool: sp,
 	}
-	f.mux.Handle(aggregateURLPattern, &aggregateHandler{handlerBase{
-		log:            logmock.New(t),
-		tagger:         newFakeTagger(t),
-		hostname:       "default",
-		filterList:     filterlistimpl.NewNoopFilterList(),
-		tlm:            newTelemetryStore(f.tlm).forEndpoint("aggregate"),
-		sem:            f.sem,
-		maxPayloadSize: maxPayloadSize,
-	}})
+	f.mux.Handle(aggregateURLPattern, &aggregateHandler{
+		handlerBase: handlerBase{
+			log:            logmock.New(t),
+			tagger:         newFakeTagger(t),
+			hostname:       "default",
+			filterList:     filterlistimpl.NewNoopFilterList(),
+			tlm:            newTelemetryStore(f.tlm).forEndpoint("aggregate"),
+			sem:            f.sem,
+			maxPayloadSize: maxPayloadSize,
+		},
+		spool: sp,
+	})
 	return f
+}
+
+// payloads closes the window of aggregatePath and returns the names of its
+// payloads, as <client>.<seq>.
+func (f *aggregateFixture) payloads(t *testing.T) []string {
+	t.Helper()
+	w, err := f.spool.CloseWindow(aggregateTS)
+	require.NoError(t, err)
+	payloads, err := w.Payloads()
+	require.NoError(t, err)
+	var names []string
+	for _, p := range payloads {
+		names = append(names, p.Client()+"."+strconv.FormatUint(p.Seq(), 10))
+	}
+	return names
 }
 
 func (f *aggregateFixture) post(path string, header http.Header, body []byte) *httptest.ResponseRecorder {
@@ -502,14 +533,70 @@ func marshal(t *testing.T, p *pb.Payload) []byte {
 
 func TestAggregateHandler(t *testing.T) {
 	t.Run("accepted", func(t *testing.T) {
-		f := newAggregateFixture(t, 1024)
+		f := newAggregateFixture(t, 1024, 1<<20)
 		w := f.post(aggregatePath, http.Header{"X-Dsd-Ld": {"123456789"}}, marshal(t, aggregateTestPayload()))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		require.Equal(t, 1.0, requestCount(t, f.tlm, "aggregate", "ok"))
+		require.Equal(t, []string{"0f8fad5b-d9cb-469f-a165-70867728950e.0"}, f.payloads(t))
 	})
 
+	spoolRejected := map[string]struct {
+		capacity uint64
+		prepare  func(t *testing.T, f *aggregateFixture)
+		path     string
+		code     int
+		status   string
+		msg      string
+	}{
+		"window not open": {
+			path: "/dogstatsd/aggregate/0f8fad5b-d9cb-469f-a165-70867728950e/1700000010/10/0",
+			code: http.StatusUnprocessableEntity, status: "window_not_open", msg: "window not open",
+		},
+		"larger than the spool": {
+			capacity: 10,
+			code:     http.StatusRequestEntityTooLarge, status: "too_large", msg: "payload larger than the spool",
+		},
+		"spool full": {
+			capacity: 1000,
+			prepare: func(t *testing.T, f *aggregateFixture) {
+				// leaves one byte
+				tmp, err := f.spool.CreateTmp("0f8fad5b-d9cb-469f-a165-70867728950e")
+				require.NoError(t, err)
+				_, err = tmp.Write(make([]byte, 999))
+				require.NoError(t, err)
+				require.NoError(t, tmp.Commit(aggregateTS, 1))
+			},
+			code: http.StatusServiceUnavailable, status: "spool_full", msg: "spool full",
+		},
+		"spool error": {
+			prepare: func(t *testing.T, f *aggregateFixture) { require.NoError(t, f.spool.Close()) },
+			code:    http.StatusInternalServerError, status: "spool_error", msg: "error storing payload",
+		},
+	}
+	for name, c := range spoolRejected {
+		t.Run(name, func(t *testing.T) {
+			capacity := c.capacity
+			if capacity == 0 {
+				capacity = 1 << 20
+			}
+			f := newAggregateFixture(t, 1024, capacity)
+			if c.prepare != nil {
+				c.prepare(t, f)
+			}
+			path := c.path
+			if path == "" {
+				path = aggregatePath
+			}
+			w := f.post(path, nil, marshal(t, aggregateTestPayload()))
+			require.Equal(t, c.code, w.Code)
+			require.Contains(t, w.Body.String(), c.msg)
+			require.Equal(t, 1.0, requestCount(t, f.tlm, "aggregate", c.status))
+			require.Zero(t, requestCount(t, f.tlm, "aggregate", "ok"))
+		})
+	}
+
 	t.Run("overloaded", func(t *testing.T) {
-		f := newAggregateFixture(t, 1024)
+		f := newAggregateFixture(t, 1024, 1<<20)
 		require.True(t, f.sem.acquire())
 		w := f.post(aggregatePath, nil, marshal(t, aggregateTestPayload()))
 		require.Equal(t, http.StatusServiceUnavailable, w.Code)
@@ -560,7 +647,7 @@ func TestAggregateHandler(t *testing.T) {
 	}
 	for name, c := range rejected {
 		t.Run(name, func(t *testing.T) {
-			f := newAggregateFixture(t, 1024)
+			f := newAggregateFixture(t, 1024, 1<<20)
 			path := c.path
 			if path == "" {
 				path = aggregatePath
@@ -570,11 +657,12 @@ func TestAggregateHandler(t *testing.T) {
 			require.Contains(t, w.Body.String(), c.msg)
 			require.Equal(t, 1.0, requestCount(t, f.tlm, "aggregate", c.status))
 			require.Zero(t, requestCount(t, f.tlm, "aggregate", "ok"))
+			require.Empty(t, f.payloads(t))
 		})
 	}
 
 	t.Run("unrouted", func(t *testing.T) {
-		f := newAggregateFixture(t, 1024)
+		f := newAggregateFixture(t, 1024, 1<<20)
 		w := f.post("/dogstatsd/aggregate/0f8fad5b-d9cb-469f-a165-70867728950e/1700000000/10", nil, nil)
 		require.Equal(t, http.StatusNotFound, w.Code)
 	})

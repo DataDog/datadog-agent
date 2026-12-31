@@ -70,6 +70,15 @@ func rankTags(clientTags []string, originTags OriginTags) (rankedTags, tagRemap)
 	return ranked, m
 }
 
+// appendTagsOf appends to tags the strings that correspond to each rank in
+// ranks, and returns the extended slice.
+func (t rankedTags) appendTagsOf(tags []string, ranks []rankedTagRef) []string {
+	for _, r := range ranks {
+		tags = append(tags, t[r])
+	}
+	return tags
+}
+
 func last[T any](s []T) T {
 	return s[len(s)-1]
 }

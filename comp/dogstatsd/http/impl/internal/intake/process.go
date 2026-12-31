@@ -6,11 +6,16 @@
 package intake
 
 import (
+	"io"
+
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 )
 
-// Process ingests a client payload.
-func Process(reader *stream.Reader, originTags OriginTags) error {
+// Process ingests a client payload and writes it to out in the spool format.
+func Process(reader *stream.Reader, originTags OriginTags, out io.Writer) error {
 	var p payload
-	return p.ingest(reader, originTags)
+	if err := p.ingest(reader, originTags); err != nil {
+		return err
+	}
+	return p.writeTo(out, reader)
 }

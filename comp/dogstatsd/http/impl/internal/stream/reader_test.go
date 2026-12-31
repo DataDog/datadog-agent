@@ -483,6 +483,13 @@ func TestReaderSketchBins(t *testing.T) {
 	keys, cnts = r.SketchBins()
 	assert.Equal(t, Region{3, 1}, keys)
 	assert.Equal(t, Region{3, 1}, cnts)
+
+	// SketchColsAt decodes the bins of the first sketch from its regions while
+	// the reader is on the second
+	k, n, err := r.SketchColsAt(Region{0, 3}, Region{0, 3}, 2, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []int32{-1, 199}, k)
+	assert.Equal(t, []uint32{1, 300}, n)
 }
 
 func TestReaderSketchKeyRange(t *testing.T) {
