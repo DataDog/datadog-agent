@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,7 +26,9 @@ import (
 	serverlessdef "github.com/DataDog/datadog-agent/comp/metadata/serverlessinit/def"
 	logscompression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/fx-mock"
 	metricscompression "github.com/DataDog/datadog-agent/comp/serializer/metricscompression/fx-mock"
+	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
 	serverlessMetrics "github.com/DataDog/datadog-agent/pkg/serverless/metrics"
+	"github.com/DataDog/datadog-agent/pkg/trace/agent"
 	"github.com/DataDog/datadog-agent/pkg/trace/api"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
@@ -446,6 +449,60 @@ func TestCloudRunJobsCompleteAndSubmitJobSpanWithNilSpan(t *testing.T) {
 	assert.False(t, mockAgent.processCalled)
 }
 
+// convertingAgent behaves like the trace agent on the V1 path: it converts the
+// submitted payload, which reads every map on the submitted span.
+type convertingAgent struct {
+	mockTraceProcessor
+	modifier agent.SpanModifierWithV1
+}
+
+func (a *convertingAgent) SetSpanModifier(m agent.SpanModifierWithV1) { a.modifier = m }
+
+func (a *convertingAgent) Process(p *api.Payload) {
+	api.ConvertToIdx(p.TracerPayload, "")
+	a.mockTraceProcessor.Process(p)
+}
+
+// Run with -race: V1 spans are reparented through ModifySpanV1 on other
+// goroutines while Shutdown finalizes the job span and the agent converts the
+// submitted copy.
+func TestCloudRunJobsShutdownWhileV1SpansAreModified(t *testing.T) {
+	skipOnWindows(t)
+	t.Setenv("CLOUD_RUN_JOB", "race-job-v1")
+
+	mockAgent := &convertingAgent{}
+	jobs := &CloudRunJobs{}
+	jobs.Init(&TracingContext{TraceAgent: mockAgent, SpanTags: map[string]string{"job_name": "race-job-v1"}})
+	require.NotNil(t, mockAgent.modifier)
+	modifier := mockAgent.modifier
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				legacy := &pb.TracerPayload{Chunks: []*pb.TraceChunk{{Spans: []*pb.Span{{
+					Name:    "user.operation",
+					TraceID: 1,
+					SpanID:  uint64(j + 1),
+					Meta:    map[string]string{"_dd.p.tid": "0000000000000001"},
+				}}}}}
+				chunk := api.ConvertToIdx(legacy, "").Chunks[0]
+				modifier.ModifySpanV1(chunk, chunk.Spans[0])
+			}
+		}()
+	}
+
+	jobs.Shutdown(nil, true, errors.New("task failed"))
+	wg.Wait()
+
+	require.NotNil(t, mockAgent.lastPayload)
+	submitted := mockAgent.lastPayload.TracerPayload.Chunks[0].Spans[0]
+	assert.Equal(t, "task failed", submitted.Meta["error.msg"])
+	assert.Equal(t, int32(1), submitted.Error)
+}
+
 func createDemultiplexer(t *testing.T) demultiplexer.FakeSamplerMock {
 	return fxutil.Test[demultiplexer.FakeSamplerMock](t,
 		fx.Provide(func() log.Component { return logmock.New(t) }),
@@ -454,4 +511,79 @@ func createDemultiplexer(t *testing.T) demultiplexer.FakeSamplerMock {
 		demultiplexerimpl.FakeSamplerMockModule(),
 		hostnameimpl.MockModule(),
 	)
+}
+
+// modifierCapturingAgent behaves like the trace agent for the job span: it hands
+// back the span modifier it was given and changes submitted spans in place.
+type modifierCapturingAgent struct {
+	mockTraceProcessor
+	modifier agent.SpanModifierWithV1
+}
+
+func (a *modifierCapturingAgent) SetSpanModifier(m agent.SpanModifierWithV1) { a.modifier = m }
+
+func (a *modifierCapturingAgent) Process(p *api.Payload) {
+	a.mockTraceProcessor.Process(p)
+	for _, chunk := range p.TracerPayload.Chunks {
+		for _, span := range chunk.Spans {
+			span.Meta["_dd.agent.normalized"] = "true"
+		}
+	}
+}
+
+func TestCloudRunJobsSubmitsCopyOfJobSpan(t *testing.T) {
+	skipOnWindows(t)
+	t.Setenv("CLOUD_RUN_JOB", "copy-job")
+
+	mockAgent := &modifierCapturingAgent{}
+	jobs := &CloudRunJobs{}
+	jobs.Init(&TracingContext{TraceAgent: mockAgent, SpanTags: map[string]string{"job_name": "copy-job"}})
+	require.NotNil(t, mockAgent.modifier)
+
+	jobs.Shutdown(nil, true, errors.New("task failed"))
+
+	require.NotNil(t, mockAgent.lastPayload)
+	submitted := mockAgent.lastPayload.TracerPayload.Chunks[0].Spans[0]
+	assert.NotSame(t, jobs.jobSpan, submitted)
+	assert.Equal(t, "task failed", submitted.Meta["error.msg"])
+	assert.Equal(t, int32(1), submitted.Error)
+	assert.Equal(t, "true", submitted.Meta["_dd.agent.normalized"])
+	// What the agent does to the submitted span must not reach the span the
+	// modifier keeps reading for the rest of the run.
+	assert.NotContains(t, jobs.jobSpan.Meta, "_dd.agent.normalized")
+}
+
+// Run with -race: user spans that are still being flushed after the user process
+// exits go through the modifier on other goroutines while Shutdown submits the
+// job span.
+func TestCloudRunJobsShutdownWhileSpansAreModified(t *testing.T) {
+	skipOnWindows(t)
+	t.Setenv("CLOUD_RUN_JOB", "race-job")
+
+	mockAgent := &modifierCapturingAgent{}
+	jobs := &CloudRunJobs{}
+	jobs.Init(&TracingContext{TraceAgent: mockAgent, SpanTags: map[string]string{"job_name": "race-job"}})
+	require.NotNil(t, mockAgent.modifier)
+	modifier := mockAgent.modifier
+	traceID := jobs.jobSpan.TraceID
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				span := &pb.Span{
+					Name:    "user.operation",
+					TraceID: traceID,
+					SpanID:  uint64(j + 1),
+					Meta:    map[string]string{"_dd.p.tid": "0123456789abcdef"},
+				}
+				modifier.ModifySpan(nil, span)
+			}
+		}()
+	}
+
+	jobs.Shutdown(nil, true, errors.New("task failed"))
+	wg.Wait()
 }

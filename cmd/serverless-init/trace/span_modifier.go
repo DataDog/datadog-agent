@@ -7,6 +7,7 @@ package trace
 
 import (
 	"fmt"
+	"maps"
 	"sync"
 
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
@@ -41,6 +42,30 @@ func NewCloudRunJobsSpanModifier(jobSpan *pb.Span) *CloudRunJobsSpanModifier {
 	return &CloudRunJobsSpanModifier{
 		jobSpan: jobSpan,
 	}
+}
+
+// UpdateJobSpan applies update to the job span while holding the modifier lock
+// and returns a copy of the result that is safe to hand to the trace agent.
+//
+// The job span is shared with ModifySpan, which reads and upgrades its meta from
+// the trace agent workers. Mutating it from another goroutine, or letting the
+// trace agent normalize it in place, races with those workers and can crash the
+// process with a concurrent map access. The returned span owns its own Meta and
+// Metrics maps, so the agent can change it freely.
+func (m *CloudRunJobsSpanModifier) UpdateJobSpan(update func(*pb.Span)) *pb.Span {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.jobSpan == nil {
+		return nil
+	}
+	if update != nil {
+		update(m.jobSpan)
+	}
+	snapshot := m.jobSpan.ShallowCopy()
+	snapshot.Meta = maps.Clone(m.jobSpan.Meta)
+	snapshot.Metrics = maps.Clone(m.jobSpan.Metrics)
+	return snapshot
 }
 
 // ModifySpan reparents user spans under the Cloud Run Job span
