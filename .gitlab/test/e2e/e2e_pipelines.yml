@@ -118,6 +118,8 @@ new-e2e-adp-preflight-mode:
     TARGETS: ./tests/agent-data-plane/preflight-mode
     TEAM: agent-data-plane
     EXTRA_PARAMS: --run "TestPreflightModeLinuxSuite"
+    # The flake finder drops the manual rule above and runs the job anyway.
+    SHOULD_RUN_IN_FLAKES_FINDER: "false"
 # Agent Data Plane startup on macOS. The host comes from the shared macOS pool, which decides the
 # macOS version and architecture (Sonoma on Intel today), like the other macOS e2e jobs. Without the
 # pool, every run would get its own Dedicated Host, which bills at least 24 hours, so the job skips
