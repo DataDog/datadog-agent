@@ -12,6 +12,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/rshell/builtins",
+        "//pkg/rshell/builtins/internal/flagparser",
         "@org_golang_x_term//:term",
     ] + select({
         "@rules_go//go/platform:aix": [

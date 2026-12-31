@@ -82,6 +82,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // Cmd is the uniq builtin command descriptor.
@@ -123,12 +124,12 @@ const (
 )
 
 func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	help := fs.BoolP("help", "h", false, "print usage and exit")
-	count := fs.BoolP("count", "c", false, "prefix lines by the number of occurrences")
-	repeated := fs.BoolP("repeated", "d", false, "only print duplicate lines, one for each group")
-	unique := fs.BoolP("unique", "u", false, "only print unique lines")
-	ignoreCase := fs.BoolP("ignore-case", "i", false, "ignore differences in case when comparing")
-	zeroTerminated := fs.BoolP("zero-terminated", "z", false, "line delimiter is NUL, not newline")
+	help := flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit")
+	count := flagparser.RegisterNoArgBool(fs, "count", "c", "prefix lines by the number of occurrences")
+	repeated := flagparser.RegisterNoArgBool(fs, "repeated", "d", "only print duplicate lines, one for each group")
+	unique := flagparser.RegisterNoArgBool(fs, "unique", "u", "only print unique lines")
+	ignoreCase := flagparser.RegisterNoArgBool(fs, "ignore-case", "i", "ignore differences in case when comparing")
+	zeroTerminated := flagparser.RegisterNoArgBool(fs, "zero-terminated", "z", "line delimiter is NUL, not newline")
 
 	var firstInvalidCount invalidCount
 	skipFieldsFlag := newCountFlag("0", 0, "invalid number of fields to skip", &firstInvalidCount)
@@ -164,7 +165,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Filter adjacent matching lines from INPUT (or stdin),\n")
 			callCtx.Out("writing to standard output.\n\n")
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 

@@ -666,3 +666,52 @@ func TestHelpFieldOnlyOnNoFlagsCommands(t *testing.T) {
 		}
 	}
 }
+
+// --- Invariant: All boolean flags reject --flag=value and --help leaks no NUL ---
+
+func TestAllBoolFlagsRejectExplicitValues(t *testing.T) {
+	// Trigger registration so Names()/Meta() are populated.
+	_, _ = interp.New()
+
+	dir := t.TempDir()
+	for _, name := range builtins.Names() {
+		fs, _, err := builtins.InspectArgs(name, nil)
+		require.NoError(t, err, "InspectArgs(%q, nil)", name)
+
+		fs.VisitAll(func(flag *builtins.Flag) {
+			if flag.Value.Type() != "bool" {
+				return
+			}
+			assert.Equal(t, "\x00", flag.NoOptDefVal,
+				"%s flag %q/%q must use flagparser.RegisterNoArgBool / flagparser.NoArgSentinel",
+				name, flag.Name, flag.Shorthand)
+
+			if flag.Name != "" {
+				for _, val := range []string{"true", "false"} {
+					_, _, parseErr := builtins.InspectArgs(name, []string{"--" + flag.Name + "=" + val})
+					require.Error(t, parseErr, "%s --%s=%s must be rejected", name, flag.Name, val)
+					assert.Equal(t, "option '--"+flag.Name+"' doesn't allow an argument", parseErr.Error(),
+						"%s --%s=%s error wording", name, flag.Name, val)
+				}
+			}
+			if flag.Shorthand != "" {
+				require.Same(t, flag, fs.ShorthandLookup(flag.Shorthand),
+					"%s flag %q/%q shorthand must be registered in FlagSet", name, flag.Name, flag.Shorthand)
+				_, _, parseErr := builtins.InspectArgs(name, []string{"-" + flag.Shorthand + "=true"})
+				require.Error(t, parseErr, "%s -%s=true must be rejected", name, flag.Shorthand)
+				assert.Equal(t, "invalid option -- '='", parseErr.Error(),
+					"%s -%s=true error wording", name, flag.Shorthand)
+			}
+		})
+
+		if fs.Lookup("help") != nil {
+			stdout, stderr, code := runScript(t, name+" --help", dir,
+				interpoption.AllowAllCommands().(interp.RunnerOption),
+				interp.WithMode(interp.ModeRemediation),
+				interp.AllowedPaths([]string{dir + ":rw"}),
+			)
+			assert.Equal(t, 0, code, "%s --help stderr=%q", name, stderr)
+			assert.NotContains(t, stdout, "\x00", "%s --help leaked NUL sentinel", name)
+		}
+	}
+}

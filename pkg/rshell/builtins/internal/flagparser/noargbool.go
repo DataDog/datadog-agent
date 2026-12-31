@@ -62,3 +62,23 @@ func RegisterNoArgBool(fs *pflag.FlagSet, name, shorthand, usage string) *bool {
 	flag.NoOptDefVal = NoArgSentinel
 	return target
 }
+
+// PrintDefaults writes fs's flag usage to fs's configured output (set via
+// fs.SetOutput), clearing [NoArgSentinel] from each flag's NoOptDefVal while
+// rendering so pflag does not print a NUL byte into the help text. The
+// original sentinel values are restored before returning.
+func PrintDefaults(fs *pflag.FlagSet) {
+	var saved []*pflag.Flag
+	fs.VisitAll(func(flag *pflag.Flag) {
+		if flag.NoOptDefVal == NoArgSentinel {
+			saved = append(saved, flag)
+			flag.NoOptDefVal = ""
+		}
+	})
+	defer func() {
+		for _, flag := range saved {
+			flag.NoOptDefVal = NoArgSentinel
+		}
+	}()
+	fs.PrintDefaults()
+}

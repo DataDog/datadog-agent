@@ -53,6 +53,7 @@ import (
 	"strconv"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/meminfo"
 )
 
@@ -63,46 +64,9 @@ var Cmd = builtins.Command{
 	MakeFlags:   makeFlags,
 }
 
-// noArgSentinel is the NoOptDefVal used for -h/--human and --help so that
-// explicit-value forms (--human=true) are rejected, matching GNU getopt's
-// no-argument behaviour. See builtins/df/df.go's noArgBool for the full
-// rationale: a NUL byte cannot appear in argv (execve rejects it), so any
-// non-sentinel value passed to Set means the user wrote "=value" and must
-// be refused.
-const noArgSentinel = "\x00"
-
-// noArgBool mirrors df.noArgBool. Duplicated locally (rather than shared)
-// because it is a small, self-contained pflag.Value and df's copy is
-// unexported.
-type noArgBool struct {
-	target *bool
-}
-
-func (b *noArgBool) String() string {
-	if b.target != nil && *b.target {
-		return "true"
-	}
-	return "false"
-}
-func (b *noArgBool) Type() string { return "bool" }
-func (b *noArgBool) Set(s string) error {
-	if s != noArgSentinel {
-		return errors.New("flag does not allow an argument")
-	}
-	*b.target = true
-	return nil
-}
-
-func registerNoArgBool(fs *builtins.FlagSet, name, shorthand, usage string) *bool {
-	target := new(bool)
-	flag := fs.VarPF(&noArgBool{target: target}, name, shorthand, usage)
-	flag.NoOptDefVal = noArgSentinel
-	return target
-}
-
 func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	help := registerNoArgBool(fs, "help", "", "print usage and exit")
-	human := registerNoArgBool(fs, "human", "h", "print sizes in human-readable form (e.g. 1.5Gi)")
+	help := flagparser.RegisterNoArgBool(fs, "help", "", "print usage and exit")
+	human := flagparser.RegisterNoArgBool(fs, "human", "h", "print sizes in human-readable form (e.g. 1.5Gi)")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 		if *help {
@@ -379,18 +343,6 @@ func printHelp(callCtx *builtins.CallContext, fs *builtins.FlagSet) {
 	callCtx.Out("Usage: free [-h] [--help]\n")
 	callCtx.Out("Display total, used, free, shared, buffer/cache, and available\n")
 	callCtx.Out("memory, plus swap usage.\n\n")
-	saved := make(map[*builtins.Flag]string)
-	fs.VisitAll(func(flag *builtins.Flag) {
-		if flag.NoOptDefVal == noArgSentinel {
-			saved[flag] = flag.NoOptDefVal
-			flag.NoOptDefVal = ""
-		}
-	})
-	defer func() {
-		for f, v := range saved {
-			f.NoOptDefVal = v
-		}
-	}()
 	fs.SetOutput(callCtx.Stdout)
-	fs.PrintDefaults()
+	flagparser.PrintDefaults(fs)
 }

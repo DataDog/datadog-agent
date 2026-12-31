@@ -9,6 +9,7 @@ go_library(
     deps = [
         "//pkg/rshell/builtins",
         "//pkg/rshell/builtins/internal/diskstats",
+        "//pkg/rshell/builtins/internal/flagparser",
     ],
 )
 

@@ -5,7 +5,10 @@ go_library(
     srcs = ["uname.go"],
     importpath = "github.com/DataDog/datadog-agent/pkg/rshell/builtins/uname",
     visibility = ["//visibility:public"],
-    deps = ["//pkg/rshell/builtins"],
+    deps = [
+        "//pkg/rshell/builtins",
+        "//pkg/rshell/builtins/internal/flagparser",
+    ],
 )
 
 filegroup(

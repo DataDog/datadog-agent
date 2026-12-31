@@ -202,7 +202,7 @@ func TestBoolSeqFlagRejectsExplicitValue(t *testing.T) {
 	// the explicit value, but our boolSeqFlag.Set rejects it.
 	err := fs.Parse([]string{"--physical=false"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "doesn't allow an argument")
+	assert.Contains(t, err.Error(), "flag does not allow an argument")
 }
 
 func TestBoolSeqFlagRejectsExplicitTrueValue(t *testing.T) {
@@ -215,7 +215,7 @@ func TestBoolSeqFlagRejectsExplicitTrueValue(t *testing.T) {
 	makeFlags(fs)
 	err := fs.Parse([]string{"--logical=true"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "doesn't allow an argument")
+	assert.Contains(t, err.Error(), "flag does not allow an argument")
 }
 
 func TestBoolSeqFlagRejectsExplicitTrueLikeValue(t *testing.T) {
@@ -224,7 +224,7 @@ func TestBoolSeqFlagRejectsExplicitTrueLikeValue(t *testing.T) {
 	makeFlags(fs)
 	err := fs.Parse([]string{"--logical=TRUE"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "doesn't allow an argument")
+	assert.Contains(t, err.Error(), "flag does not allow an argument")
 }
 
 func TestBoolSeqFlagBareFormAccepted(t *testing.T) {

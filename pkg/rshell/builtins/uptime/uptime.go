@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/sysinfo"
 )
 
@@ -59,9 +60,9 @@ func New(getInfo func() (sysinfo.Info, error)) builtins.Command {
 }
 
 func makeFlags(fs *builtins.FlagSet, getInfo func() (sysinfo.Info, error)) builtins.HandlerFunc {
-	help := fs.BoolP("help", "h", false, "display this help and exit")
-	pretty := fs.BoolP("pretty", "p", false, "show uptime in pretty format")
-	since := fs.BoolP("since", "s", false, "system up since, in yyyy-mm-dd HH:MM:SS format")
+	help := flagparser.RegisterNoArgBool(fs, "help", "h", "display this help and exit")
+	pretty := flagparser.RegisterNoArgBool(fs, "pretty", "p", "show uptime in pretty format")
+	since := flagparser.RegisterNoArgBool(fs, "since", "s", "system up since, in yyyy-mm-dd HH:MM:SS format")
 
 	return func(_ context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 		if *help {

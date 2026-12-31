@@ -100,6 +100,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/boundedreplace"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // Cmd is the xargs builtin command descriptor.
@@ -160,7 +161,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	// rather than re-interpreted by xargs.
 	fs.SetInterspersed(false)
 
-	help := fs.BoolP("help", "h", false, "print usage and exit")
+	help := flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit")
 	argFile := fs.StringP("arg-file", "a", "", "read items from FILE instead of stdin")
 	eofStr := fs.StringP("eof", "E", "", "treat EOF-STR as a logical end-of-input marker")
 
@@ -169,14 +170,15 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	var sep sepTracker
 	null := new(bool)
 	fs.VarP(&trackedBool{p: null, key: sepNull, t: &sep}, "null", "0", "input items are separated by a NUL character")
-	// Mark as a no-argument boolean flag so `-0` (no value) is accepted.
-	fs.Lookup("null").NoOptDefVal = "true"
+	// Mark as a GNU no-argument boolean flag: bare `-0` is accepted while
+	// `--null=value` is rejected.
+	fs.Lookup("null").NoOptDefVal = flagparser.NoArgSentinel
 	delim := new(string)
 	fs.VarP(&trackedString2{p: delim, key: sepDelim, t: &sep}, "delimiter", "d", "use DELIM as the single-byte item separator")
-	noRunIfEmpty := fs.BoolP("no-run-if-empty", "r", false, "do not run command if input is empty")
+	noRunIfEmpty := flagparser.RegisterNoArgBool(fs, "no-run-if-empty", "r", "do not run command if input is empty")
 	maxChars := fs.IntP("max-chars", "s", 0, "limit a single command line to N characters")
-	verbose := fs.BoolP("verbose", "t", false, "print the command line on stderr before running")
-	exitOnSize := fs.BoolP("exit", "x", false, "abort if -s is too small to fit a -n/-L batch")
+	verbose := flagparser.RegisterNoArgBool(fs, "verbose", "t", "print the command line on stderr before running")
+	exitOnSize := flagparser.RegisterNoArgBool(fs, "exit", "x", "abort if -s is too small to fit a -n/-L batch")
 
 	// -n / -L / -I are mutually exclusive (GNU "last-wins" + warning). A
 	// single tracker lets us tell which of the three was set most recently.
@@ -193,7 +195,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Usage: xargs [OPTION]... [COMMAND [INITIAL-ARGS]...]\n")
 			callCtx.Out("Build and execute commands from standard input.\n\n")
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 
@@ -354,14 +356,11 @@ type trackedBool struct {
 
 func (b *trackedBool) String() string { return strconv.FormatBool(*b.p) }
 func (b *trackedBool) Set(s string) error {
-	v, err := strconv.ParseBool(s)
-	if err != nil {
-		return err
+	if s != flagparser.NoArgSentinel {
+		return errors.New("flag does not allow an argument")
 	}
-	*b.p = v
-	if v {
-		b.t.last = b.key
-	}
+	*b.p = true
+	b.t.last = b.key
 	return nil
 }
 func (b *trackedBool) Type() string     { return "bool" }

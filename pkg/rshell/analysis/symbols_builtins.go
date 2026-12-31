@@ -173,7 +173,6 @@ var builtinPerCommandSymbols = map[string][]string{
 		"math.Ceil",          // 🟢 pure arithmetic; rounds float up to nearest integer.
 		"math.MaxInt64",      // 🟢 integer constant; used for overflow clamping.
 		"strconv.FormatBool", // 🟢 bool→string conversion for pflag.Value; pure function.
-		"strconv.ParseBool",  // 🟢 string→bool conversion for pflag.Value; pure function.
 		"syscall.Stat_t",     // 🟢 Unix file stat struct for extracting Blocks/Nlink; read-only type, no I/O.
 		"strconv.FormatInt",  // 🟢 formats byte counts; pure function, no I/O.
 	},
@@ -225,7 +224,6 @@ var builtinPerCommandSymbols = map[string][]string{
 	"free": {
 		"context.Context",    // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
 		"errors.Is",          // 🟢 error comparison via chain (meminfo.ErrNotSupported); pure function, no I/O.
-		"errors.New",         // 🟢 creates a sentinel error (noArgBool.Set rejects explicit values); pure function, no I/O.
 		"fmt.Sprintf",        // 🟢 formats human-readable size strings; pure function, no I/O.
 		"strconv.FormatUint", // 🟢 uint-to-string conversion; pure function, no I/O.
 		"strconv.ParseFloat", // 🟢 re-parses an already-formatted size string to detect 1024-boundary promotion; pure function, no I/O.
@@ -234,24 +232,23 @@ var builtinPerCommandSymbols = map[string][]string{
 		// builtinAllowedSymbols test).
 	},
 	"grep": {
-		"bufio.NewScanner",  // 🟢 line-by-line input reading (e.g. head, cat); no write or exec capability.
-		"bytes.IndexByte",   // 🟢 finds a byte in a byte slice; pure function, no I/O.
-		"bytes.NewReader",   // 🟢 wraps a byte slice as an io.Reader; pure in-memory, no I/O.
-		"context.Context",   // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
-		"errors.New",        // 🟢 creates a simple error value; pure function, no I/O.
-		"io.MultiReader",    // 🟢 combines multiple Readers into one sequential Reader; no I/O side effects.
-		"io.NopCloser",      // 🟢 wraps a Reader with a no-op Close; no side effects.
-		"io.ReadCloser",     // 🟢 interface type; no side effects.
-		"io.Reader",         // 🟢 interface type; no side effects.
-		"os.O_RDONLY",       // 🟢 read-only file flag constant; cannot open files by itself.
-		"regexp.Compile",    // 🟢 compiles a regular expression; pure function, no I/O. Uses RE2 engine (linear-time, no backtracking).
-		"regexp.QuoteMeta",  // 🟢 escapes all special regex characters in a string; pure function, no I/O.
-		"regexp.Regexp",     // 🟢 compiled regular expression type; no I/O side effects. All matching methods are linear-time (RE2).
-		"strconv.Itoa",      // 🟢 int-to-string conversion; pure function, no I/O.
-		"strconv.ParseBool", // 🟢 string-to-bool conversion; pure function, no I/O.
-		"strings.Builder",   // 🟢 efficient string concatenation; pure in-memory buffer, no I/O.
-		"strings.Join",      // 🟢 concatenates a slice of strings with a separator; pure function, no I/O.
-		"strings.Split",     // 🟢 splits a string by separator into a slice; pure function, no I/O.
+		"bufio.NewScanner", // 🟢 line-by-line input reading (e.g. head, cat); no write or exec capability.
+		"bytes.IndexByte",  // 🟢 finds a byte in a byte slice; pure function, no I/O.
+		"bytes.NewReader",  // 🟢 wraps a byte slice as an io.Reader; pure in-memory, no I/O.
+		"context.Context",  // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
+		"errors.New",       // 🟢 creates a simple error value; pure function, no I/O.
+		"io.MultiReader",   // 🟢 combines multiple Readers into one sequential Reader; no I/O side effects.
+		"io.NopCloser",     // 🟢 wraps a Reader with a no-op Close; no side effects.
+		"io.ReadCloser",    // 🟢 interface type; no side effects.
+		"io.Reader",        // 🟢 interface type; no side effects.
+		"os.O_RDONLY",      // 🟢 read-only file flag constant; cannot open files by itself.
+		"regexp.Compile",   // 🟢 compiles a regular expression; pure function, no I/O. Uses RE2 engine (linear-time, no backtracking).
+		"regexp.QuoteMeta", // 🟢 escapes all special regex characters in a string; pure function, no I/O.
+		"regexp.Regexp",    // 🟢 compiled regular expression type; no I/O side effects. All matching methods are linear-time (RE2).
+		"strconv.Itoa",     // 🟢 int-to-string conversion; pure function, no I/O.
+		"strings.Builder",  // 🟢 efficient string concatenation; pure in-memory buffer, no I/O.
+		"strings.Join",     // 🟢 concatenates a slice of strings with a separator; pure function, no I/O.
+		"strings.Split",    // 🟢 splits a string by separator into a slice; pure function, no I/O.
 	},
 	"help": {
 		"bytes.Buffer",    // 🟢 in-memory buffer to capture --help output from commands; no I/O side effects.
@@ -365,7 +362,6 @@ var builtinPerCommandSymbols = map[string][]string{
 	},
 	"lsof": {
 		"context.Context",                 // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
-		"errors.New",                      // 🟢 creates a sentinel error (noArgBool.Set rejects explicit values); pure function, no I/O.
 		"fmt.Errorf",                      // 🟢 error formatting; pure function, no I/O.
 		"path/filepath.Clean",             // 🟢 normalizes a path lexically; pure function, no I/O.
 		"path/filepath.Join",              // 🟢 lexically joins path components with the OS separator; pure function, no I/O.
@@ -802,7 +798,6 @@ var builtinPerCommandSymbols = map[string][]string{
 		"os.O_RDONLY",         // 🟢 read-only file flag constant; cannot open files by itself.
 		"strconv.Atoi",        // 🟢 parses int flag values for the custom -n/-L pflag.Value type; pure parsing.
 		"strconv.FormatBool",  // 🟢 stringifies the -0 flag's stored bool value; pure formatting, no I/O.
-		"strconv.ParseBool",   // 🟢 parses bool flag values for the custom -0 pflag.Value type; pure parsing.
 		"strconv.ParseUint",   // 🟢 parses hex/octal -d delimiter escapes (\xNN, \NNN); pure parsing, no I/O.
 		"strings.Builder",     // 🟢 efficient string concatenation; pure in-memory buffer, no I/O.
 		"strings.ReplaceAll",  // 🟢 replaces all occurrences of REPLSTR in -I templates; pure function, no I/O.
@@ -1269,7 +1264,6 @@ var builtinAllowedSymbols = []string{
 	"strconv.IntSize",                                                      // 🟢 platform int size constant (32 or 64); pure constant, no I/O.
 	"strconv.Itoa",                                                         // 🟢 int-to-string conversion; pure function, no I/O.
 	"strconv.NumError",                                                     // 🟢 error type for numeric conversion failures; pure type.
-	"strconv.ParseBool",                                                    // 🟢 string-to-bool conversion; pure function, no I/O.
 	"strconv.ParseFloat",                                                   // 🟢 string-to-float conversion; pure function, no I/O.
 	"strconv.ParseInt",                                                     // 🟢 string-to-int conversion with base/bit-size; pure function, no I/O.
 	"strconv.ParseUint",                                                    // 🟢 string-to-unsigned-int conversion; pure function, no I/O.

@@ -84,7 +84,6 @@ package lsof
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -95,6 +94,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/procfd"
 )
 
@@ -105,51 +105,12 @@ var Cmd = builtins.Command{
 	MakeFlags:   registerFlags,
 }
 
-// noArgSentinel is the NoOptDefVal used for -a/--and and --help so that
-// explicit-value forms (--and=true) are rejected, matching GNU getopt's
-// no-argument behaviour. See builtins/df/df.go's noArgBool for the full
-// rationale: a NUL byte cannot appear in argv (execve rejects it), so any
-// non-sentinel value passed to Set means the user wrote "=value" and must
-// be refused.
-const noArgSentinel = "\x00"
-
-// noArgBool mirrors df.noArgBool/free.noArgBool. Duplicated locally (rather
-// than shared) because it is a small, self-contained pflag.Value and the
-// existing copies are unexported.
-type noArgBool struct {
-	target *bool
-}
-
-func (b *noArgBool) String() string {
-	if b.target != nil && *b.target {
-		return "true"
-	}
-	return "false"
-}
-
-func (b *noArgBool) Type() string { return "bool" }
-func (b *noArgBool) Set(s string) error {
-	if s != noArgSentinel {
-		return errors.New("flag does not allow an argument")
-	}
-	*b.target = true
-	return nil
-}
-
-// registerNoArgBool installs a noArgBool flag and returns the *bool target.
-func registerNoArgBool(fs *builtins.FlagSet, name, shorthand, usage string) *bool {
-	target := new(bool)
-	flag := fs.VarPF(&noArgBool{target: target}, name, shorthand, usage)
-	flag.NoOptDefVal = noArgSentinel
-	return target
-}
-
 func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	pidList := fs.StringP("pid", "p", "", "select by PID list (comma or space separated)")
 	cmdPrefix := fs.StringP("command", "c", "", "select by command-name prefix (literal, no regex)")
 	uidList := fs.StringP("user", "u", "", "select by numeric UID list (comma or space separated)")
-	and := registerNoArgBool(fs, "and", "a", "AND the selection criteria instead of OR")
-	help := registerNoArgBool(fs, "help", "h", "print usage and exit")
+	and := flagparser.RegisterNoArgBool(fs, "and", "a", "AND the selection criteria instead of OR")
+	help := flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 		if *help {
@@ -393,20 +354,8 @@ func parseUIDs(s string) ([]string, error) {
 func printHelp(callCtx *builtins.CallContext, fs *builtins.FlagSet) {
 	callCtx.Out("Usage: lsof [-p PIDLIST] [-c NAME] [-u UIDLIST] [-a] [-h] [--help]\n")
 	callCtx.Out("List open files, including files still open after being deleted.\n\n")
-	saved := make(map[*builtins.Flag]string)
-	fs.VisitAll(func(flag *builtins.Flag) {
-		if flag.NoOptDefVal == noArgSentinel {
-			saved[flag] = flag.NoOptDefVal
-			flag.NoOptDefVal = ""
-		}
-	})
-	defer func() {
-		for f, v := range saved {
-			f.NoOptDefVal = v
-		}
-	}()
 	fs.SetOutput(callCtx.Stdout)
-	fs.PrintDefaults()
+	flagparser.PrintDefaults(fs)
 }
 
 // sortOpenFiles orders files deterministically by PID, then by descriptor

@@ -1,0 +1,13 @@
+# xargs -0 / --null is a no-argument option implemented via trackedBool.
+description: xargs rejects --null=true (GNU no-argument refusal).
+input:
+  script: |+
+    printf 'a\n' | xargs --null=true echo; echo "code:$?"
+expect:
+  stdout: |+
+    code:1
+  stderr: |+
+    xargs: option '--null' doesn't allow an argument
+    Try 'xargs --help' for more information.
+  exit_code: 0
+skip_assert_against_bash: true

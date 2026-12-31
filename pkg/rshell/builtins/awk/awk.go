@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // Cmd is the awk builtin command descriptor.
@@ -74,7 +75,7 @@ func (a *assignmentOption) Type() string { return "string" }
 
 func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	fs.SetInterspersed(false)
-	help := fs.BoolP("help", "h", false, "print usage and exit")
+	help := flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit")
 	var orderedOptions []orderedOption
 	fieldSep := fieldSeparatorOption{options: &orderedOptions}
 	fs.VarP(&fieldSep, "field-separator", "F", "use an input field separator regular expression")
@@ -169,7 +170,7 @@ func printHelp(callCtx *builtins.CallContext, fs *builtins.FlagSet) {
 	callCtx.Out("  - Math/time/random helpers, bitwise functions, typeof, and i18n functions.\n\n")
 
 	fs.SetOutput(callCtx.Stdout)
-	fs.PrintDefaults()
+	flagparser.PrintDefaults(fs)
 }
 
 func loadProgram(ctx context.Context, callCtx *builtins.CallContext, args []string, programFiles []string) (string, []string, error) {

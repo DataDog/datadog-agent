@@ -61,6 +61,7 @@ import (
 	"strconv"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/procmaps"
 )
 
@@ -71,46 +72,9 @@ var Cmd = builtins.Command{
 	MakeFlags:   makeFlags,
 }
 
-// noArgSentinel is the NoOptDefVal used for --help and -x/--extended so that
-// explicit-value forms (--extended=true) are rejected, matching GNU getopt's
-// no-argument behaviour. See builtins/df/df.go's noArgBool for the full
-// rationale: a NUL byte cannot appear in argv (execve rejects it), so any
-// non-sentinel value passed to Set means the user wrote "=value" and must
-// be refused.
-const noArgSentinel = "\x00"
-
-// noArgBool mirrors df.noArgBool. Duplicated locally (rather than shared)
-// because it is a small, self-contained pflag.Value and df's copy is
-// unexported.
-type noArgBool struct {
-	target *bool
-}
-
-func (b *noArgBool) String() string {
-	if b.target != nil && *b.target {
-		return "true"
-	}
-	return "false"
-}
-func (b *noArgBool) Type() string { return "bool" }
-func (b *noArgBool) Set(s string) error {
-	if s != noArgSentinel {
-		return errors.New("flag does not allow an argument")
-	}
-	*b.target = true
-	return nil
-}
-
-func registerNoArgBool(fs *builtins.FlagSet, name, shorthand, usage string) *bool {
-	target := new(bool)
-	flag := fs.VarPF(&noArgBool{target: target}, name, shorthand, usage)
-	flag.NoOptDefVal = noArgSentinel
-	return target
-}
-
 func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	help := registerNoArgBool(fs, "help", "h", "print usage and exit")
-	extended := registerNoArgBool(fs, "extended", "x", "show RSS and Dirty per mapping (Linux only)")
+	help := flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit")
+	extended := flagparser.RegisterNoArgBool(fs, "extended", "x", "show RSS and Dirty per mapping (Linux only)")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 		if *help {
@@ -238,18 +202,6 @@ func mappingTotals(mappings []procmaps.Mapping) (size, rss, dirty uint64, ok boo
 func printHelp(callCtx *builtins.CallContext, fs *builtins.FlagSet) {
 	callCtx.Out("Usage: pmap [-x] [-h|--help] PID...\n")
 	callCtx.Out("Report the virtual memory mappings of one or more processes.\n\n")
-	saved := make(map[*builtins.Flag]string)
-	fs.VisitAll(func(flag *builtins.Flag) {
-		if flag.NoOptDefVal == noArgSentinel {
-			saved[flag] = flag.NoOptDefVal
-			flag.NoOptDefVal = ""
-		}
-	})
-	defer func() {
-		for f, v := range saved {
-			f.NoOptDefVal = v
-		}
-	}()
 	fs.SetOutput(callCtx.Stdout)
-	fs.PrintDefaults()
+	flagparser.PrintDefaults(fs)
 }

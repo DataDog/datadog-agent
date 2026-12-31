@@ -8,6 +8,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/rshell/builtins",
+        "//pkg/rshell/builtins/internal/flagparser",
         "@com_github_prometheus_community_pro_bing//:pro-bing",
     ],
 )

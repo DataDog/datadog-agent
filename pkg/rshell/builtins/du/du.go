@@ -124,6 +124,7 @@ import (
 	"strconv"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // Cmd is the du builtin command descriptor.
@@ -179,39 +180,30 @@ type options struct {
 }
 
 // seqBool is a pflag.Value that records the sequence number of the most
-// recent Set(true) call. Multiple invocations of the same flag
+// recent bare-flag invocation. Multiple invocations of the same flag
 // (e.g. `-P -L -P`) each increment the shared counter, so the largest
 // lastSet across a group of mutually-exclusive flags identifies the
 // user's final choice.
 //
-// Set(false) — invoked via `--flag=false` — clears lastSet so the
-// resolver does not pick this flag based on position alone.
+// Flags are registered with NoOptDefVal = flagparser.NoArgSentinel; any
+// explicit `--flag=<value>` (including `=true` or `=false`) is rejected
+// by Set before modifying state.
 //
 // pflag.Visit only reports each flag once (at its first-set position),
 // which loses repeated occurrences. seqBool is the workaround.
 type seqBool struct {
 	val     bool
 	seq     *int // shared counter across all flags in this invocation
-	lastSet int  // 0 = never set, or explicitly cleared via `--flag=false`
+	lastSet int  // 0 = never set
 }
 
 func (b *seqBool) Set(s string) error {
-	v, err := strconv.ParseBool(s)
-	if err != nil {
-		return err
+	if s != flagparser.NoArgSentinel {
+		return errors.New("flag does not allow an argument")
 	}
-	b.val = v
-	if v {
-		*b.seq++
-		b.lastSet = *b.seq
-	} else {
-		// Explicit `--flag=false` clears any prior position so the
-		// resolver does not select this flag based solely on parse
-		// order. Without this, `du --dereference=false link` would
-		// still enable dereference-equivalent behaviour because
-		// derefL.lastSet would be the highest in the group.
-		b.lastSet = 0
-	}
+	b.val = true
+	*b.seq++
+	b.lastSet = *b.seq
 	return nil
 }
 
@@ -224,40 +216,36 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	// shape rather than alphabetical.
 	fs.SortFlags = false
 
-	all := fs.BoolP("all", "a", false, "write counts for all files, not just directories")
-	summarize := fs.BoolP("summarize", "s", false, "display only a total for each argument")
-	total := fs.BoolP("total", "c", false, "produce a grand total")
-	separateDirs := fs.BoolP("separate-dirs", "S", false, "for directories, do not include size of subdirectories")
+	all := flagparser.RegisterNoArgBool(fs, "all", "a", "write counts for all files, not just directories")
+	summarize := flagparser.RegisterNoArgBool(fs, "summarize", "s", "display only a total for each argument")
+	total := flagparser.RegisterNoArgBool(fs, "total", "c", "produce a grand total")
+	separateDirs := flagparser.RegisterNoArgBool(fs, "separate-dirs", "S", "for directories, do not include size of subdirectories")
 
 	// Mutually-exclusive last-wins groups (-L vs -P, and the size-format
 	// flags -b/-h/--si/-k/-m). Each Set() call increments a shared
 	// sequence counter, so the largest lastSet across the group identifies
 	// the user's final choice — including repetitions like `du -P -L -P`
 	// which pflag's Visit collapses to a single occurrence.
-	//
-	// Helper: register a custom Var-based bool flag with the parser-side
-	// NoOptDefVal="true" trick that BoolP sets internally, so pflag treats
-	// `-L`/`-P`/etc. as no-argument flags.
 	seqCounter := new(int)
 	registerSeq := func(name, shorthand, usage string) *seqBool {
 		v := &seqBool{seq: seqCounter}
 		f := fs.VarPF(v, name, shorthand, usage)
-		f.NoOptDefVal = "true"
+		f.NoOptDefVal = flagparser.NoArgSentinel
 		return v
 	}
 	derefL := registerSeq("dereference", "L", "dereference all symbolic links")
 	derefP := registerSeq("no-dereference", "P", "don't follow any symbolic links (default)")
 
-	apparentSize := fs.Bool("apparent-size", false, "print apparent sizes rather than device usage")
+	apparentSize := flagparser.RegisterNoArgBool(fs, "apparent-size", "", "print apparent sizes rather than device usage")
 	bytesFlag := registerSeq("bytes", "b", "equivalent to --apparent-size --block-size=1")
 	humanFlag := registerSeq("human-readable", "h", "print sizes in human-readable format")
 	siFlag := registerSeq("si", "", "like -h, but use powers of 1000")
 	kiloFlag := registerSeq("kilobytes", "k", "use 1024-byte blocks (default)")
 	megaFlag := registerSeq("megabytes", "m", "use 1 MiB (1024*1024) blocks")
 
-	null := fs.BoolP("null", "0", false, "end each output line with NUL, not newline")
+	null := flagparser.RegisterNoArgBool(fs, "null", "0", "end each output line with NUL, not newline")
 	maxDepth := fs.IntP("max-depth", "d", -1, "print the total for a directory only if it is N or fewer levels deep")
-	helpFlag := fs.Bool("help", false, "print usage and exit")
+	helpFlag := flagparser.RegisterNoArgBool(fs, "help", "", "print usage and exit")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, paths []string) builtins.Result {
 		if *helpFlag {
@@ -265,7 +253,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Usage: du [OPTION]... [FILE]...\n")
 			callCtx.Out("Summarize device usage of the set of FILEs, recursively for directories.\n")
 			callCtx.Out("With no FILE, du operates on the current directory.\n\n")
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 

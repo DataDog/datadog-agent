@@ -57,6 +57,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/procinfo"
 )
 
@@ -68,16 +69,13 @@ var Cmd = builtins.Command{
 }
 
 func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	// Both -e/--all and -A/--All write to the same bool so that
-	// last-flag-wins order is preserved (e.g. ps -A --all=false → false).
-	var showAll bool
-	fs.BoolVarP(&showAll, "all", "e", false, "select all processes")
-	fs.BoolVarP(&showAll, "All", "A", false, "select all processes (same as -e)")
-	fullFmt := fs.BoolP("full", "f", false, "full-format listing")
+	allFlag := flagparser.RegisterNoArgBool(fs, "all", "e", "select all processes")
+	allUpperFlag := flagparser.RegisterNoArgBool(fs, "All", "A", "select all processes (same as -e)")
+	fullFmt := flagparser.RegisterNoArgBool(fs, "full", "f", "full-format listing")
 	pidList := fs.StringP("pid", "p", "", "select by PID list (comma or space separated)")
 	formats := fs.StringArrayP("format", "o", nil, "select output columns from FORMAT (repeatable)")
 	sortSpec := fs.String("sort", "", "sort by [+|-]FIELD[,FIELD...] (comma or space separated)")
-	help := fs.Bool("help", false, "print usage and exit")
+	help := flagparser.RegisterNoArgBool(fs, "help", "", "print usage and exit")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 		if *help {
@@ -86,11 +84,11 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Safe format fields: pid,ppid,uid,state,tty,stime,time,comm,rss,vsz,pmem,pcpu,etime\n\n")
 			callCtx.Out("Field aliases: %cpu=pcpu, %mem=pmem\n\n")
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 
-		// showAll is set by BoolVarP; both -e/--all and -A/--All share it.
+		showAll := *allFlag || *allUpperFlag
 
 		full := *fullFmt
 

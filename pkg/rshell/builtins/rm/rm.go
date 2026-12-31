@@ -156,24 +156,8 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("files in total per script run (shared across all commands, loops,\n")
 			callCtx.Out("and subshells).\n\n")
 
-			// RegisterNoArgBool uses an unforgeable NUL sentinel for bare
-			// flags. Clear it while rendering defaults so help output
-			// contains no NUL byte.
-			var saved []*builtins.Flag
-			fs.VisitAll(func(flag *builtins.Flag) {
-				if flag.NoOptDefVal == flagparser.NoArgSentinel {
-					saved = append(saved, flag)
-					flag.NoOptDefVal = ""
-				}
-			})
-			defer func() {
-				for _, flag := range saved {
-					flag.NoOptDefVal = flagparser.NoArgSentinel
-				}
-			}()
-
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 

@@ -82,6 +82,7 @@ import (
 	"strconv"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/internal/flagparser"
 )
 
 // Cmd is the tail builtin command descriptor.
@@ -137,8 +138,8 @@ type countMode struct {
 // returns a bound handler whose flag variables are captured by closure. The
 // framework calls Parse and passes positional arguments to the handler.
 func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
-	help := fs.BoolP("help", "h", false, "print usage and exit")
-	zeroTerminated := fs.BoolP("zero-terminated", "z", false, "use NUL as line delimiter")
+	help := flagparser.RegisterNoArgBool(fs, "help", "h", "print usage and exit")
+	zeroTerminated := flagparser.RegisterNoArgBool(fs, "zero-terminated", "z", "use NUL as line delimiter")
 
 	// quietFlag, silentFlag, and verboseFlag share a sequence counter so that
 	// after parsing we can tell which appeared last on the command line and
@@ -150,16 +151,9 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	fs.VarP(quietFlag, "quiet", "q", "never print file name headers")
 	fs.Var(silentFlag, "silent", "alias for --quiet")
 	fs.VarP(verboseFlag, "verbose", "v", "always print file name headers")
-	// Mark the header flags as boolean so pflag does not consume the next
-	// positional argument as a value when the flag appears without "=…".
-	// Use a non-printable sentinel (headerFlagSentinel) so that Set can
-	// distinguish "flag appeared without a value" (pflag passes the sentinel)
-	// from "flag appeared with an explicit =value" (pflag passes the typed
-	// string). This lets us reject --quiet=true and --quiet=false alike,
-	// matching GNU tail which does not allow any argument for these flags.
-	fs.Lookup("quiet").NoOptDefVal = headerFlagSentinel
-	fs.Lookup("silent").NoOptDefVal = headerFlagSentinel
-	fs.Lookup("verbose").NoOptDefVal = headerFlagSentinel
+	fs.Lookup("quiet").NoOptDefVal = flagparser.NoArgSentinel
+	fs.Lookup("silent").NoOptDefVal = flagparser.NoArgSentinel
+	fs.Lookup("verbose").NoOptDefVal = flagparser.NoArgSentinel
 
 	// linesFlag and bytesFlag share a sequence counter so that after parsing
 	// we can compare their pos fields to determine which appeared last on the
@@ -201,7 +195,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			callCtx.Out("Print the last 10 lines of each FILE to standard output.\n")
 			callCtx.Out("With no FILE, or when FILE is -, read standard input.\n\n")
 			fs.SetOutput(callCtx.Stdout)
-			fs.PrintDefaults()
+			flagparser.PrintDefaults(fs)
 			return builtins.Result{}
 		}
 
@@ -839,18 +833,12 @@ type headerFlag struct {
 	pos int
 }
 
-// headerFlagSentinel is the NoOptDefVal used for --quiet/--silent/--verbose.
-// pflag passes this value to Set when the flag appears without "=…" on the
-// command line. Any other value means the user supplied an explicit argument
-// (e.g. --quiet=false or --quiet=true), which GNU tail does not allow.
-const headerFlagSentinel = "\x01"
-
 func newHeaderFlag(seq *int) *headerFlag { return &headerFlag{seq: seq} }
 
 func (f *headerFlag) String() string { return "false" }
 func (f *headerFlag) Set(s string) error {
-	if s != headerFlagSentinel {
-		return errors.New("does not take a value")
+	if s != flagparser.NoArgSentinel {
+		return errors.New("flag does not allow an argument")
 	}
 	*f.seq++
 	f.pos = *f.seq
