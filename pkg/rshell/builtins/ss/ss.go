@@ -58,7 +58,10 @@
 //	    Suppress the column header line.
 //
 //	-o, --options
-//	    Show per-socket timer information as a timer:(...) suffix.
+//	    Show per-socket timer information as a timer:(...) suffix when
+//	    populated by the platform collector. Currently none of the Linux,
+//	    macOS, or Windows collectors populate timer data, so -o is accepted
+//	    for compatibility and emits no extra output.
 //
 //	-e, --extended
 //	    Show extended socket information: UID and inode number per socket.
@@ -101,6 +104,8 @@ package ss
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
 )
@@ -143,7 +148,9 @@ type socketEntry struct {
 	uid         uint32
 	inode       uint64
 	hasExtended bool
-	// Timer info (populated when -o is set).
+	// Timer info rendered as timer:(...) when -o is set. Only emitted when
+	// non-empty; currently none of the Linux, macOS, or Windows collectors
+	// populate this field.
 	timer string
 }
 
@@ -162,7 +169,7 @@ type options struct {
 	ipv6Only     bool // -6
 	summary      bool // -s
 	noHeader     bool // -H
-	showOptions  bool // -o
+	showOptions  bool // -o: emit timer:(...) when populated (currently unused by platform collectors)
 	extended     bool // -e
 }
 
@@ -181,7 +188,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	ipv6 := fs.BoolP("ipv6", "6", false, "display only IPv6 sockets")
 	summary := fs.BoolP("summary", "s", false, "print summary statistics only")
 	noHeader := fs.BoolP("no-header", "H", false, "suppress column header")
-	showOpts := fs.BoolP("options", "o", false, "show timer information")
+	showOpts := fs.BoolP("options", "o", false, "show timer information when available (currently not populated by platform collectors)")
 	extended := fs.BoolP("extended", "e", false, "show extended socket info (uid, inode)")
 
 	return func(ctx context.Context, callCtx *builtins.CallContext, _ []string) builtins.Result {
@@ -276,54 +283,217 @@ func filterEntry(opts options, e socketEntry) bool {
 	return !listening
 }
 
-// formatAddrPort returns a formatted "addr:port" string. When port is "0" or
-// empty the port is shown as "*".
-func formatAddrPort(addr, port string) string {
-	if port == "" || port == "0" {
-		return addr + ":*"
+// showNetid reports whether the Netid column should be rendered.
+// Matches iproute2 ss: Netid is omitted when a single transport protocol
+// (TCP only or UDP only) is selected, and shown for Unix (-x covers multiple
+// Unix socket types) or when multiple protocols are selected.
+func showNetid(opts options) bool {
+	if opts.showUnix {
+		return true
 	}
-	return addr + ":" + port
+	return opts.showTCP && opts.showUDP
 }
 
-// printHeader writes the column header to stdout unless -H was given.
-func printHeader(callCtx *builtins.CallContext, opts options) {
-	if opts.noHeader {
-		return
-	}
-	hdr := fmt.Sprintf("%-5s  %-10s  %6s  %6s  %-28s %-28s",
-		"Netid", "State", "Recv-Q", "Send-Q",
-		"Local Address:Port", "Peer Address:Port")
-	if opts.extended {
-		hdr += "  Extended"
-	}
-	if opts.showOptions {
-		hdr += "  Timer"
-	}
-	callCtx.Out(hdr + "\n")
-}
-
-// printEntry writes one socket row to stdout.
-func printEntry(callCtx *builtins.CallContext, opts options, e socketEntry) {
-	local := formatAddrPort(e.localAddr, e.localPort)
-	peer := formatAddrPort(e.peerAddr, e.peerPort)
-
-	line := fmt.Sprintf("%-5s  %-10s  %6d  %6d  %-28s %-28s",
-		netidStr(e), e.state,
-		e.recvQ, e.sendQ,
-		local, peer)
-
-	if opts.extended && e.hasExtended {
-		line += fmt.Sprintf("  uid:%d inode:%d", e.uid, e.inode)
-	}
-	if opts.showOptions {
-		timer := e.timer
-		if timer == "" {
-			timer = "off"
+// formatEndpoint formats an address and port into separate address (including
+// its trailing separator) and port strings matching Linux iproute2 ss.
+func formatEndpoint(kind socketType, addr, port string, inode uint64, isPeer bool) (string, string) {
+	if kind == sockUnix {
+		if addr == "" {
+			addr = "*"
 		}
-		line += fmt.Sprintf("  timer:(%s)", timer)
+		if port == "" {
+			if isPeer {
+				port = "0"
+			} else if inode != 0 {
+				port = strconv.FormatUint(inode, 10)
+			} else {
+				port = "*"
+			}
+		}
+		return addr + " ", port
 	}
 
-	callCtx.Out(line + "\n")
+	if port == "" || port == "0" {
+		port = "*"
+	}
+	if kind == sockTCP6 || kind == sockUDP6 {
+		if addr == "" || addr == "::" || addr == "*" {
+			return "*:", port
+		}
+		if len(addr) >= 2 && addr[0] == '[' && addr[len(addr)-1] == ']' {
+			return addr + ":", port
+		}
+		return "[" + addr + "]:", port
+	}
+	if addr == "" {
+		addr = "*"
+	}
+	return addr + ":", port
+}
+
+type formattedRow struct {
+	netid     string
+	state     string
+	recvQ     string
+	sendQ     string
+	localAddr string
+	localPort string
+	peerAddr  string
+	peerPort  string
+	suffix    string
+}
+
+type colWidths struct {
+	netid     int
+	state     int
+	recvQ     int
+	sendQ     int
+	localAddr int
+	localPort int
+	peerAddr  int
+	peerPort  int
+}
+
+func writePadLeft(sb *strings.Builder, s string, width int) {
+	sb.WriteString(s)
+	for i := len(s); i < width; i++ {
+		sb.WriteByte(' ')
+	}
+}
+
+func writePadRight(sb *strings.Builder, s string, width int) {
+	for i := len(s); i < width; i++ {
+		sb.WriteByte(' ')
+	}
+	sb.WriteString(s)
+}
+
+func writeRow(sb *strings.Builder, withNetid bool, r formattedRow, w colWidths) {
+	if withNetid {
+		writePadLeft(sb, r.netid, w.netid)
+		sb.WriteByte(' ')
+	}
+	writePadLeft(sb, r.state, w.state)
+	sb.WriteByte(' ')
+	writePadLeft(sb, r.recvQ, w.recvQ)
+	sb.WriteByte(' ')
+	writePadLeft(sb, r.sendQ, w.sendQ)
+	sb.WriteByte(' ')
+	writePadRight(sb, r.localAddr, w.localAddr)
+	writePadLeft(sb, r.localPort, w.localPort)
+	sb.WriteByte(' ')
+	writePadRight(sb, r.peerAddr, w.peerAddr)
+	if r.suffix != "" {
+		writePadLeft(sb, r.peerPort, w.peerPort)
+		sb.WriteByte(' ')
+		sb.WriteString(r.suffix)
+	} else {
+		sb.WriteString(r.peerPort)
+	}
+	sb.WriteByte('\n')
+}
+
+// printTable filters entries and renders the aligned socket listing table
+// matching Linux iproute2 ss column layout.
+func printTable(callCtx *builtins.CallContext, opts options, entries []socketEntry) {
+	writeTable(callCtx.Out, opts, entries)
+}
+
+func writeTable(emit func(string), opts options, entries []socketEntry) {
+	withNetid := showNetid(opts)
+
+	var w colWidths
+	if !opts.noHeader {
+		if withNetid {
+			w.netid = len("Netid")
+		}
+		w.state = len("State")
+		w.recvQ = len("Recv-Q")
+		w.sendQ = len("Send-Q")
+		w.localAddr = len("Local Address:")
+		w.localPort = len("Port")
+		w.peerAddr = len("Peer Address:")
+		w.peerPort = len("Port")
+	}
+
+	rows := make([]formattedRow, 0, len(entries))
+	for _, e := range entries {
+		if !filterEntry(opts, e) {
+			continue
+		}
+		localAddr, localPort := formatEndpoint(e.kind, e.localAddr, e.localPort, e.inode, false)
+		peerAddr, peerPort := formatEndpoint(e.kind, e.peerAddr, e.peerPort, e.inode, true)
+
+		var suffix string
+		if opts.extended && e.hasExtended {
+			suffix = fmt.Sprintf("uid:%d inode:%d", e.uid, e.inode)
+		}
+		if opts.showOptions && e.timer != "" {
+			timerPart := fmt.Sprintf("timer:(%s)", e.timer)
+			if suffix != "" {
+				suffix += " " + timerPart
+			} else {
+				suffix = timerPart
+			}
+		}
+
+		r := formattedRow{
+			netid:     netidStr(e),
+			state:     e.state,
+			recvQ:     strconv.FormatUint(e.recvQ, 10),
+			sendQ:     strconv.FormatUint(e.sendQ, 10),
+			localAddr: localAddr,
+			localPort: localPort,
+			peerAddr:  peerAddr,
+			peerPort:  peerPort,
+			suffix:    suffix,
+		}
+		if withNetid && len(r.netid) > w.netid {
+			w.netid = len(r.netid)
+		}
+		if len(r.state) > w.state {
+			w.state = len(r.state)
+		}
+		if len(r.recvQ) > w.recvQ {
+			w.recvQ = len(r.recvQ)
+		}
+		if len(r.sendQ) > w.sendQ {
+			w.sendQ = len(r.sendQ)
+		}
+		if len(r.localAddr) > w.localAddr {
+			w.localAddr = len(r.localAddr)
+		}
+		if len(r.localPort) > w.localPort {
+			w.localPort = len(r.localPort)
+		}
+		if len(r.peerAddr) > w.peerAddr {
+			w.peerAddr = len(r.peerAddr)
+		}
+		if len(r.peerPort) > w.peerPort {
+			w.peerPort = len(r.peerPort)
+		}
+		rows = append(rows, r)
+	}
+
+	var sb strings.Builder
+	if !opts.noHeader {
+		writeRow(&sb, withNetid, formattedRow{
+			netid:     "Netid",
+			state:     "State",
+			recvQ:     "Recv-Q",
+			sendQ:     "Send-Q",
+			localAddr: "Local Address:",
+			localPort: "Port",
+			peerAddr:  "Peer Address:",
+			peerPort:  "Port",
+		}, w)
+		emit(sb.String())
+	}
+	for _, r := range rows {
+		sb.Reset()
+		writeRow(&sb, withNetid, r, w)
+		emit(sb.String())
+	}
 }
 
 // printSummary writes a summary of socket counts derived from the provided

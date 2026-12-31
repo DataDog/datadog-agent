@@ -81,12 +81,7 @@ func run(ctx context.Context, callCtx *builtins.CallContext, opts options) built
 		return builtins.Result{}
 	}
 
-	printHeader(callCtx, opts)
-	for _, e := range entries {
-		if filterEntry(opts, e) {
-			printEntry(callCtx, opts, e)
-		}
-	}
+	printTable(callCtx, opts, entries)
 	return builtins.Result{}
 }
 

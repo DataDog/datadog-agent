@@ -6,7 +6,10 @@ input:
     ss -uan
 expect:
   stdout_contains:
-    - "Netid"
     - "State"
+    - "Recv-Q"
+    - "Send-Q"
+    - "Local Address:Port"
+    - "Peer Address:Port"
   stderr: |+
   exit_code: 0
