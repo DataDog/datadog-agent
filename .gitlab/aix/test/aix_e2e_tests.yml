@@ -57,10 +57,12 @@ new-e2e-agent-platform-aix-ppc64:
     E2E_PROFILE: "ci"
     TARGETS: "./tests/agent-platform/tests"
     E2E_OUTPUT_DIR: "$CI_PROJECT_DIR/e2e-output"
-    # TESTING ONLY (revert before merging): pinned to the latest main package
-    # (pipeline 164563122, commit 0c58d14) to check if the Go 1.27 aix/ppc64
-    # moduledata bug reproduces on that commit.
-    AIX_TEST_VERSION: "7.89.0-devel.git.104.0c58d14.pipeline.164563122"
+    # TESTING ONLY (revert before merging): pinned to the pre-merge package from
+    # PR #62639 (pipeline 162345101, commit 39a178c, Go 1.26.11 — before the
+    # Go 1.27 bump). This is a known-working package to validate that the
+    # e2e test infrastructure (SSH, fakeintake, install) works when the
+    # package isn’t broken.
+    AIX_TEST_VERSION: "7.88.0-devel.git.806.39a178c.pipeline.162345101"
     AIX_TEST_BUILD: "1"
   script:
     - shopt -s nullglob
