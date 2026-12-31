@@ -32,6 +32,11 @@ const DATA_PLANE: &str = "/opt/datadog-agent/embedded/bin/agent-data-plane";
 const PAR_CONTROL: &str = "/opt/datadog-agent/embedded/bin/par-control";
 const PRIVATE_ACTION_RUNNER: &str = "/opt/datadog-agent/embedded/bin/privateactionrunner";
 
+#[cfg(unix)]
+const ENTRYPOINT_AGENT_DATA_PLANE: &str =
+    include_str!("../../../../Dockerfiles/agent/entrypoint.d/agent-data-plane");
+const S6_DATA_PLANE_RUN: &str =
+    include_str!("../../../../Dockerfiles/agent/s6-services/data-plane/run");
 const ENTRYPOINT_DEFAULT: &str =
     include_str!("../../../../Dockerfiles/agent/entrypoint.d/_default");
 const ENTRYPOINT_PRIVATE_ACTION_RUNNER: &str =
@@ -421,16 +426,77 @@ fn aio_commands_match_s6_run_scripts() {
     );
 
     let data_plane = configs.get("datadog-agent-data-plane").unwrap();
-    assert_eq!(data_plane.command, DATA_PLANE);
+    assert_eq!(data_plane.command, "/opt/entrypoints/agent-data-plane");
+    assert!(data_plane.args.is_empty(), "args: {:?}", data_plane.args);
     assert_eq!(
-        data_plane.args,
-        ["--config", "/etc/datadog-agent/datadog.yaml", "run"]
+        S6_DATA_PLANE_RUN.lines().last().map(str::trim),
+        Some("/opt/entrypoints/agent-data-plane")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn data_plane_entrypoint_drops_only_the_agent_jemalloc_from_ld_preload() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const JEMALLOC: &str = "/opt/datadog-agent/embedded/lib/libjemalloc.so.2";
     assert!(
-        !data_plane.args.iter().any(|arg| arg == "--pidfile"),
-        "s6 does not pass --pidfile: {:?}",
-        data_plane.args
+        AGENT_DOCKERFILE.contains(&format!("ENV LD_PRELOAD=/opt/lib/nosys.so:{JEMALLOC}\n")),
+        "the entrypoint must drop the jemalloc path that the image preloads"
     );
+
+    let dir = private_tempdir();
+    let binary = dir.path().join("agent-data-plane");
+    fs::write(
+        &binary,
+        "#!/bin/sh\nprintf '%s\\n' \"$$\" \"${LD_PRELOAD-unset}\" \"$*\"\nexit 7\n",
+    )
+    .expect("stub");
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let script = ENTRYPOINT_AGENT_DATA_PLANE.replace(DATA_PLANE, binary.to_str().expect("utf8"));
+    assert!(!script.contains(DATA_PLANE));
+
+    let image_default = format!("/opt/lib/nosys.so:{JEMALLOC}");
+    let cases = [
+        (None, "unset"),
+        (Some(""), ""),
+        (Some(image_default.as_str()), "/opt/lib/nosys.so:"),
+        (Some(JEMALLOC), ""),
+        (Some("/opt/lib/nosys.so"), "/opt/lib/nosys.so"),
+        (
+            Some(&format!("/a.so:{image_default}:/b.so")),
+            "/a.so:/opt/lib/nosys.so::/b.so",
+        ),
+        (
+            Some(&format!("/a.so {JEMALLOC} {JEMALLOC}: /et*")),
+            "/a.so  : /et*",
+        ),
+        (
+            Some("/usr/lib/libjemalloc.so.2:libjemalloc.so.2"),
+            "/usr/lib/libjemalloc.so.2:libjemalloc.so.2",
+        ),
+    ];
+    for (preload, expected) in cases {
+        let mut command = std::process::Command::new("bash");
+        command
+            .env_remove("BASH_ENV")
+            .env_remove("ENV")
+            .env_remove("LD_PRELOAD")
+            .args(["-c", &script])
+            .stdout(std::process::Stdio::piped());
+        if let Some(preload) = preload {
+            command.env("LD_PRELOAD", preload);
+        }
+        let child = command.spawn().expect("bash runs");
+        let pid = child.id();
+        let output = child.wait_with_output().expect("bash exits");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!("{pid}\n{expected}\n--config /etc/datadog-agent/datadog.yaml run\n"),
+            "LD_PRELOAD={preload:?}"
+        );
+        assert_eq!(output.status.code(), Some(7), "LD_PRELOAD={preload:?}");
+    }
 }
 
 fn catalog_yaml_files() -> (Vec<PathBuf>, Vec<PathBuf>) {

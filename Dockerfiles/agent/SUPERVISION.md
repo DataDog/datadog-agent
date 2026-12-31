@@ -47,6 +47,9 @@ so automatic restarts continue, up to 60 seconds apart (300 seconds for `datadog
 no backoff and no burst limit, and still stay stopped on exit 0.
 `datadog-agent` and `datadog-agent-action-executor` never restart.
 
+`datadog-agent-data-plane` starts through `/opt/entrypoints/agent-data-plane`, which removes the
+Agent's jemalloc from `LD_PRELOAD` and keeps every other entry.
+
 Every process inherits the container `PATH`, except `datadog-agent-par-control` and `datadog-agent-action-executor`, which pin a narrower `PATH`. `DD_PM_*` variables are not passed to the processes, except `DD_PM_SOCKET_PATH`.
 
 By default, `procmgr-all-in-one` binds `/var/run/datadog-procmgrd/dd-procmgrd.sock`, which is

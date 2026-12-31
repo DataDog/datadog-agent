@@ -8,4 +8,5 @@ ifelse -n
         foreground { /bin/s6-svc -d /var/run/s6/services/data-plane/ }
     }
     foreground { /initlog.sh "starting agent-data-plane" }
-    /opt/datadog-agent/embedded/bin/agent-data-plane --config /etc/datadog-agent/datadog.yaml run
+    # Drops the Agent's jemalloc from LD_PRELOAD, then execs agent-data-plane.
+    /opt/entrypoints/agent-data-plane

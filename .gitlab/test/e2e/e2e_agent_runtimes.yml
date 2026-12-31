@@ -44,6 +44,7 @@ new-e2e-agent-runtimes:
         - Dockerfiles/agent/entrypoint.sh
         - Dockerfiles/agent/cont-init.d/**/*
         - Dockerfiles/agent/entrypoint.d/_default
+        - Dockerfiles/agent/entrypoint.d/agent-data-plane
         - Dockerfiles/agent/entrypoint.d/procmgr-all-in-one
         - Dockerfiles/agent/probe.sh
         - Dockerfiles/agent/entrypoint.d/s6-all-in-one

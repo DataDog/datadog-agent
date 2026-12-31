@@ -1,11 +1,8 @@
 # Matches the s6 data-plane service: restarts every 2 seconds without a limit, because
 # DogStatsD is not served while ADP is down.
 description: Datadog Agent Data Plane
-command: /opt/datadog-agent/embedded/bin/agent-data-plane
-args:
-  - --config
-  - /etc/datadog-agent/datadog.yaml
-  - run
+# Drops the Agent's jemalloc from LD_PRELOAD, then execs agent-data-plane.
+command: /opt/entrypoints/agent-data-plane
 auto_start: true
 condition_path_exists: /opt/datadog-agent/embedded/bin/agent-data-plane
 condition_config_any:
