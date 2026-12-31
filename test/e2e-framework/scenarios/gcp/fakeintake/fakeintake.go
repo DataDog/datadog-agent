@@ -52,9 +52,14 @@ func NewVMInstance(e gcp.Environment, option ...Option) (*fakeintake.Fakeintake,
 
 		cmdArgs = append(cmdArgs, "--rc-key-data="+fakeintake.DefaultRCSigningKeySeed)
 
+		port, err := fakeintake.NewRandomPort(&e, "fakeintake", pulumi.Parent(fi))
+		if err != nil {
+			return err
+		}
+
 		_, err = vm.OS.Runner().Command("docker_run_fakeintake", &command.Args{
-			Create: pulumi.Sprintf("docker run --restart unless-stopped --name fakeintake -d -p 80:80 -e DD_API_KEY=%s %s %s", e.AgentAPIKey(), params.ImageURL, strings.Join(cmdArgs, " ")),
-			Delete: pulumi.String("docker stop fakeintake"),
+			Create: pulumi.Sprintf("docker rm -f fakeintake 2>/dev/null || true && docker run --restart unless-stopped --name fakeintake -d -p %[1]d:%[1]d -e DD_API_KEY=%[2]s %[3]s %[4]s -port=%[1]d", port, e.AgentAPIKey(), params.ImageURL, strings.Join(cmdArgs, " ")),
+			Delete: pulumi.String("docker rm -f fakeintake"),
 		}, utils.PulumiDependsOn(manager), pulumi.DeleteBeforeReplace(true))
 		if err != nil {
 			return err
@@ -62,7 +67,7 @@ func NewVMInstance(e gcp.Environment, option ...Option) (*fakeintake.Fakeintake,
 
 		fi.Host = vm.Address
 		fi.Scheme = pulumi.Sprintf("%s", "http")
-		fi.Port = pulumi.Int(80).ToIntOutput()
+		fi.Port = port
 		fi.URL = pulumi.Sprintf("%s://%s:%v", fi.Scheme, vm.Address, fi.Port)
 
 		return nil

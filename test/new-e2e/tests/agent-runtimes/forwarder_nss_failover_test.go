@@ -128,13 +128,13 @@ func multiFakeIntakeAWS(agentOptions ...agentparams.Option) provisioners.Provisi
 		}
 		agent.Export(ctx, &env.Agent.HostAgentOutput)
 
-		fakeIntake1, err := fakeintake.NewECSFargateInstance(awsEnv, fakeintake1Name, fakeintake.WithTaskFamilyName("fakeintake-"+fakeintake1Name+"-ecs"))
+		fakeIntake1, err := fakeintake.NewECSFargateInstance(awsEnv, fakeintake1Name, fakeintake.WithTaskFamilyName("fakeintake-"+fakeintake1Name+"-ecs"), fakeintake.WithPort(80))
 		if err != nil {
 			return err
 		}
 		fakeIntake1.Export(ctx, &env.Fakeintake1.FakeintakeOutput)
 
-		fakeIntake2, err := fakeintake.NewECSFargateInstance(awsEnv, fakeintake2Name, fakeintake.WithTaskFamilyName("fakeintake-"+fakeintake2Name+"-ecs"))
+		fakeIntake2, err := fakeintake.NewECSFargateInstance(awsEnv, fakeintake2Name, fakeintake.WithTaskFamilyName("fakeintake-"+fakeintake2Name+"-ecs"), fakeintake.WithPort(80))
 		if err != nil {
 			return err
 		}

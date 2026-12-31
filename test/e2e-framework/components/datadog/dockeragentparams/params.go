@@ -266,10 +266,11 @@ func WithAdditionalFakeintake(fakeintake *fakeintake.Fakeintake) func(*Params) e
 		return string(jsonContent), err
 	}).(pulumi.StringOutput)
 
-	additionalLogsEndpointsContentInput := fakeintake.Host.ToStringOutput().ApplyT(func(host string) (string, error) {
+	additionalLogsEndpointsContentInput := pulumi.All(fakeintake.Host, fakeintake.Port).ApplyT(func(args []any) (string, error) {
 		endpoints := []additionalLogEndpointInput{
 			{
-				Hostname: host,
+				Hostname: args[0].(string),
+				Port:     fmt.Sprintf("%d", args[1].(int)),
 			},
 		}
 		jsonContent, err := json.Marshal(endpoints)
