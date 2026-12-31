@@ -9,7 +9,10 @@ package ksm
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,6 +78,7 @@ func newNodeTagsTestCheck(t *testing.T, source nodeMetadataSource, config *KSMCo
 
 	config.NodeTagsFromClusterAgent = true
 	config.PodCollectionMode = nodeKubeletPodCollection
+	config.Collectors = []string{"pods"}
 	config.LabelsMapper = defaultLabelsMapper()
 	config.LabelJoins = defaultLabelJoins()
 	config.LabelsAsTags = map[string]map[string]string{"node": {"example.com/nodePool": "node_pool"}}
@@ -271,13 +275,12 @@ func TestSetupNodeTags(t *testing.T) {
 		expectedFallback    time.Duration
 	}{
 		{"flag off", KSMConfig{PodCollectionMode: nodeKubeletPodCollection}, true, true, false, 0},
-		{"withhold by default", KSMConfig{PodCollectionMode: nodeKubeletPodCollection, NodeTagsFromClusterAgent: true}, true, true, true, 0},
-		{"timeout without fallback", KSMConfig{PodCollectionMode: nodeKubeletPodCollection, NodeTagsFromClusterAgent: true, NodeTagsFallbackTimeout: 60}, true, true, true, 0},
-		{"fallback with default timeout", KSMConfig{PodCollectionMode: nodeKubeletPodCollection, NodeTagsFromClusterAgent: true, NodeTagsFallback: true}, true, true, true, 5 * time.Minute},
-		{"fallback with timeout", KSMConfig{PodCollectionMode: nodeKubeletPodCollection, NodeTagsFromClusterAgent: true, NodeTagsFallback: true, NodeTagsFallbackTimeout: 60}, true, true, true, time.Minute},
-		{"other pod collection mode", KSMConfig{PodCollectionMode: defaultPodCollection, NodeTagsFromClusterAgent: true}, true, true, false, 0},
-		{"not on a node agent", KSMConfig{PodCollectionMode: nodeKubeletPodCollection, NodeTagsFromClusterAgent: true}, false, true, false, 0},
-		{"no cluster agent", KSMConfig{PodCollectionMode: nodeKubeletPodCollection, NodeTagsFromClusterAgent: true}, true, false, false, 0},
+		{"withhold by default", KSMConfig{PodCollectionMode: nodeKubeletPodCollection, Collectors: []string{"pods"}, NodeTagsFromClusterAgent: true}, true, true, true, 0},
+		{"timeout without fallback", KSMConfig{PodCollectionMode: nodeKubeletPodCollection, Collectors: []string{"pods"}, NodeTagsFromClusterAgent: true, NodeTagsFallbackTimeout: 60}, true, true, true, 0},
+		{"fallback with default timeout", KSMConfig{PodCollectionMode: nodeKubeletPodCollection, Collectors: []string{"pods"}, NodeTagsFromClusterAgent: true, NodeTagsFallback: true}, true, true, true, 5 * time.Minute},
+		{"fallback with timeout", KSMConfig{PodCollectionMode: nodeKubeletPodCollection, Collectors: []string{"pods"}, NodeTagsFromClusterAgent: true, NodeTagsFallback: true, NodeTagsFallbackTimeout: 60}, true, true, true, time.Minute},
+		{"on the cluster agent", KSMConfig{PodCollectionMode: nodeKubeletPodCollection, Collectors: []string{"pods"}, NodeTagsFromClusterAgent: true}, false, true, false, 0},
+		{"no cluster agent", KSMConfig{PodCollectionMode: nodeKubeletPodCollection, Collectors: []string{"pods"}, NodeTagsFromClusterAgent: true}, true, false, false, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -291,6 +294,151 @@ func TestSetupNodeTags(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSetupNodeTags_ClusterCheckRunner(t *testing.T) {
+	tests := []struct {
+		name          string
+		mode          podCollectionMode
+		collectors    []string
+		expectEnabled bool
+	}{
+		{"pods shard", defaultPodCollection, []string{"pods"}, true},
+		{"nodes shard", defaultPodCollection, []string{"nodes"}, false},
+		{"others shard", defaultPodCollection, []string{"deployments", "services"}, false},
+		{"not sharded", defaultPodCollection, []string{"nodes", "pods"}, false},
+		{"default collectors", defaultPodCollection, nil, false},
+		{"unassigned pods shard", clusterUnassignedPodCollection, []string{"pods"}, false},
+		{"aggregates", clusterAggregatesOnlyPodCollection, []string{"pods"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configmock.New(t).SetInTest("cluster_agent.enabled", true)
+			check := newKSMCheck(core.NewCheckBase(CheckName), &KSMConfig{
+				PodCollectionMode:        tt.mode,
+				Collectors:               tt.collectors,
+				NodeTagsFromClusterAgent: true,
+			}, taggerfxmock.SetupFakeTagger(t), nil)
+			check.isRunningOnNodeAgent = false
+			check.isCLCRunner = true
+			check.setupNodeTags()
+			assert.Equal(t, tt.expectEnabled, check.nodeTags != nil)
+		})
+	}
+}
+
+// manyNodesSource serves any node, and records which ones were read.
+type manyNodesSource struct {
+	mutex   sync.Mutex
+	delay   time.Duration
+	read    []string
+	failing string
+}
+
+func (s *manyNodesSource) nodeMetadata(name string, _ []string) (*nodeMetadata, error) {
+	time.Sleep(s.delay)
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.read = append(s.read, name)
+	if name == s.failing {
+		return nil, errors.New("unknown node")
+	}
+	return &nodeMetadata{labels: map[string]string{"name": name}}, nil
+}
+
+func nodeSet(count int) map[string]struct{} {
+	names := make(map[string]struct{}, count)
+	for i := range count {
+		names[fmt.Sprintf("node-%d", i)] = struct{}{}
+	}
+	return names
+}
+
+var nameLabelJoin = map[string]*joinsConfig{
+	nodeLabelsFamily: {labelsToMatch: []string{"node"}, labelsToGet: map[string]string{"label_name": "node_name"}},
+}
+
+func TestNodeTagsCache_ManyNodes(t *testing.T) {
+	source := &manyNodesSource{failing: "node-7"}
+	cache := newNodeTagsCache(source, 0)
+	cache.readBudget = time.Hour
+	names := nodeSet(500)
+
+	cache.update(names, nameLabelJoin, time.Now())
+
+	assert.Len(t, source.read, 500, "each node is read once")
+	lj := newLabelJoiner(nameLabelJoin)
+	cache.insertInto(lj)
+	for name := range names {
+		labels := map[string]string{"node": name}
+		// A node that can't be read only affects its own series
+		assert.Equal(t, name == "node-7", cache.shouldWithhold(labels), name)
+		if name != "node-7" {
+			assert.Equal(t, []label{{"node_name", name}}, lj.getLabelsToAdd(labels))
+		}
+	}
+}
+
+func TestNodeTagsCache_ReadBudget(t *testing.T) {
+	source := &manyNodesSource{delay: time.Millisecond}
+	cache := newNodeTagsCache(source, 0)
+	cache.readBudget = 0
+	names := nodeSet(5)
+	now := time.Now()
+
+	// Without budget a run reads a single node, and the runs reach every node
+	for i := range 5 {
+		cache.update(names, nameLabelJoin, now)
+		assert.Len(t, source.read, i+1)
+	}
+	slices.Sort(source.read)
+	assert.Equal(t, slices.Sorted(maps.Keys(names)), source.read)
+}
+
+func TestReportWithheld_OnlyWarnsAboutErrors(t *testing.T) {
+	source := &manyNodesSource{}
+	cache := newNodeTagsCache(source, 0)
+	cache.readBudget = 0
+	check := newKSMCheck(core.NewCheckBase(CheckName), &KSMConfig{}, taggerfxmock.SetupFakeTagger(t), nil)
+	check.nodeTags = cache
+
+	// One of the two nodes is still waiting to be read
+	cache.update(nodeSet(2), nameLabelJoin, time.Now())
+	withheld := 0
+	for name := range nodeSet(2) {
+		if check.shouldWithhold(map[string]string{"node": name}) {
+			withheld++
+		}
+	}
+	assert.Equal(t, 1, withheld)
+	check.reportWithheld()
+	assert.Empty(t, check.GetWarnings())
+}
+
+func TestNodeTagsCache_ForgetsNodesWithoutPods(t *testing.T) {
+	cache := newNodeTagsCache(&manyNodesSource{}, 0)
+	now := time.Now()
+	cache.update(nodeSet(3), nameLabelJoin, now)
+	require.Len(t, cache.nodes, 3)
+
+	cache.update(nodeSet(1), nameLabelJoin, now.Add(nodeTagsRetention-time.Second))
+	assert.Len(t, cache.nodes, 3)
+	cache.update(nodeSet(1), nameLabelJoin, now.Add(nodeTagsRetention))
+	assert.Equal(t, []string{"node-0"}, slices.Collect(maps.Keys(cache.nodes)))
+}
+
+func TestNodeFamilies_KeepsOnlyJoinedLabels(t *testing.T) {
+	metadata := &nodeMetadata{labels: map[string]string{"a": "1", "b": "2"}}
+
+	families := nodeFamilies("n", metadata, map[string]*joinsConfig{nodeLabelsFamily: {labelsToGet: map[string]string{"label_a": "a"}}})
+	require.Len(t, families, 1)
+	assert.Equal(t, map[string]string{"node": "n", "label_a": "1"}, families[0].ListMetrics[0].Labels)
+
+	families = nodeFamilies("n", metadata, map[string]*joinsConfig{nodeLabelsFamily: {getAllLabels: true}})
+	require.Len(t, families, 1)
+	assert.Equal(t, map[string]string{"node": "n", "label_a": "1", "label_b": "2"}, families[0].ListMetrics[0].Labels)
+
+	assert.NotNil(t, nodeFamilies("n", metadata, nil), "nil means that the node was never read")
 }
 
 func TestSetupNodeMetadataAsTags(t *testing.T) {

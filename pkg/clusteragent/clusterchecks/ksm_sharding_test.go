@@ -368,6 +368,23 @@ func TestCreateShardedKSMConfigs_PreservesTags(t *testing.T) {
 // config directly (it's not a template), passing these two fields into
 // secrets.Component.Resolve for its namespace/image ACL checks — dropping
 // them makes that check fail open on the runner instead of enforcing it.
+// The pods shard reads the node tags from the Cluster Agent with these options.
+func TestCreateShardedKSMConfigs_PreservesNodeTagsOptions(t *testing.T) {
+	config := createKSMConfig([]string{"pods", "nodes"})
+	config.Instances[0] = append(config.Instances[0], []byte("\nnode_tags_from_cluster_agent: true\nnode_tags_fallback: true\nnode_tags_fallback_timeout: 60\n")...)
+
+	configs, err := newKSMShardingManager(true).createShardedKSMConfigs(config)
+	require.NoError(t, err)
+	require.Len(t, configs, 2)
+	for _, shard := range configs {
+		var instance map[string]interface{}
+		require.NoError(t, yaml.Unmarshal(shard.Instances[0], &instance))
+		assert.Equal(t, true, instance["node_tags_from_cluster_agent"])
+		assert.Equal(t, true, instance["node_tags_fallback"])
+		assert.Equal(t, 60, instance["node_tags_fallback_timeout"])
+	}
+}
+
 func TestCreateShardedKSMConfigs_PreservesSecretResolutionContext(t *testing.T) {
 	manager := newKSMShardingManager(true)
 

@@ -13,6 +13,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	ksmstore "github.com/DataDog/datadog-agent/pkg/kubestatemetrics/store"
@@ -35,6 +36,14 @@ const (
 	// backoff between failed reads of a node.
 	nodeTagsMinRetryDelay = 15 * time.Second
 	nodeTagsMaxRetryDelay = time.Minute
+	// nodeTagsRetention is how long a node is kept once it has no more pods.
+	nodeTagsRetention = 10 * time.Minute
+
+	// nodeTagsMaxReaders is the number of nodes read at the same time.
+	nodeTagsMaxReaders = 16
+	// nodeTagsReadBudget is how long a check run can start new reads. The nodes
+	// that are left are read by the next runs.
+	nodeTagsReadBudget = 5 * time.Second
 
 	defaultNodeTagsFallbackTimeout = 5 * time.Minute
 )
@@ -47,16 +56,26 @@ type nodeMetadata struct {
 }
 
 // nodeMetadataSource reads the metadata of a node. annotationKeys are the only
-// annotations to return.
+// annotations to return. It must be safe for concurrent use.
 type nodeMetadataSource interface {
 	nodeMetadata(nodeName string, annotationKeys []string) (*nodeMetadata, error)
 }
 
 // clusterAgentNodeSource reads the metadata of nodes from the Cluster Agent.
-type clusterAgentNodeSource struct{}
+type clusterAgentNodeSource struct {
+	clientMutex sync.Mutex
+}
 
-func (clusterAgentNodeSource) nodeMetadata(nodeName string, annotationKeys []string) (*nodeMetadata, error) {
-	client, err := clusteragent.GetClusterAgentClient()
+// client serializes GetClusterAgentClient, whose first call is not safe for
+// concurrent use.
+func (s *clusterAgentNodeSource) client() (*clusteragent.DCAClient, error) {
+	s.clientMutex.Lock()
+	defer s.clientMutex.Unlock()
+	return clusteragent.GetClusterAgentClient()
+}
+
+func (s *clusterAgentNodeSource) nodeMetadata(nodeName string, annotationKeys []string) (*nodeMetadata, error) {
+	client, err := s.client()
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +111,9 @@ type nodeTagsEntry struct {
 	// successful read. They are kept when a later read fails.
 	families []ksmstore.DDMetricsFam
 	// firstSeen is when the node was first requested.
-	firstSeen  time.Time
+	firstSeen time.Time
+	// lastSeen is when the node last had pods.
+	lastSeen   time.Time
 	nextRead   time.Time
 	retryDelay time.Duration
 	lastErr    error
@@ -110,6 +131,7 @@ type nodeTagsCache struct {
 	// fallbackTimeout is how long the series of a node without metadata are
 	// withheld. 0 withholds them until the metadata is available.
 	fallbackTimeout time.Duration
+	readBudget      time.Duration
 
 	nodes map[string]*nodeTagsEntry
 	// withheld is whether series were withheld since the last takeWithheld.
@@ -120,29 +142,94 @@ func newNodeTagsCache(source nodeMetadataSource, fallbackTimeout time.Duration) 
 	return &nodeTagsCache{
 		source:          source,
 		fallbackTimeout: fallbackTimeout,
+		readBudget:      nodeTagsReadBudget,
 		nodes:           make(map[string]*nodeTagsEntry),
 	}
 }
 
-// update reads the metadata of the nodes that are new or due for a refresh.
-func (c *nodeTagsCache) update(nodeNames map[string]struct{}, now time.Time) {
+// update reads the metadata of the nodes that are new or due for a refresh, and
+// forgets the nodes that are gone. joins are the label joins to prepare.
+func (c *nodeTagsCache) update(nodeNames map[string]struct{}, joins map[string]*joinsConfig, now time.Time) {
+	var due []string
 	for name := range nodeNames {
 		entry, found := c.nodes[name]
 		if !found {
 			entry = &nodeTagsEntry{firstSeen: now}
 			c.nodes[name] = entry
 		}
+		entry.lastSeen = now
 		if !now.Before(entry.nextRead) {
-			c.read(name, entry, now)
+			due = append(due, name)
+		}
+	}
+
+	// The most overdue nodes first, starting with the ones never read, so that
+	// every node gets its turn when they can't all be read in a run
+	slices.SortFunc(due, func(a, b string) int {
+		return c.nodes[a].nextRead.Compare(c.nodes[b].nextRead)
+	})
+	for name, result := range c.readAll(due) {
+		c.nodes[name].store(name, result, joins, now)
+	}
+
+	for name, entry := range c.nodes {
+		if now.Sub(entry.lastSeen) >= nodeTagsRetention {
+			delete(c.nodes, name)
+			continue
 		}
 		entry.sendWithoutTags = entry.families == nil &&
 			c.fallbackTimeout > 0 && now.Sub(entry.firstSeen) >= c.fallbackTimeout
 	}
 }
 
-func (c *nodeTagsCache) read(name string, entry *nodeTagsEntry, now time.Time) {
-	metadata, err := c.source.nodeMetadata(name, c.annotationKeys)
-	if err != nil {
+type nodeReadResult struct {
+	metadata *nodeMetadata
+	err      error
+}
+
+// readAll reads nodes concurrently, in order. It stops starting new reads once
+// the read budget is spent, so the result can be incomplete.
+func (c *nodeTagsCache) readAll(names []string) map[string]nodeReadResult {
+	results := make(map[string]nodeReadResult, len(names))
+	if len(names) == 0 {
+		return results
+	}
+
+	var mutex sync.Mutex
+	var wg sync.WaitGroup
+	start := time.Now()
+	next := 0
+	for range min(nodeTagsMaxReaders, len(names)) {
+		wg.Go(func() {
+			for {
+				mutex.Lock()
+				// The first read is always done, to make progress
+				if next == len(names) || (next > 0 && time.Since(start) >= c.readBudget) {
+					mutex.Unlock()
+					return
+				}
+				name := names[next]
+				next++
+				mutex.Unlock()
+
+				metadata, err := c.source.nodeMetadata(name, c.annotationKeys)
+
+				mutex.Lock()
+				results[name] = nodeReadResult{metadata, err}
+				mutex.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+
+	if len(results) < len(names) {
+		log.Debugf("Read the metadata of %d nodes out of %d from the Cluster Agent, the others will be read by the next check runs", len(results), len(names))
+	}
+	return results
+}
+
+func (entry *nodeTagsEntry) store(name string, result nodeReadResult, joins map[string]*joinsConfig, now time.Time) {
+	if err := result.err; err != nil {
 		entry.retryDelay = min(max(2*entry.retryDelay, nodeTagsMinRetryDelay), nodeTagsMaxRetryDelay)
 		entry.nextRead = now.Add(entry.retryDelay)
 		entry.lastErr = err
@@ -150,7 +237,7 @@ func (c *nodeTagsCache) read(name string, entry *nodeTagsEntry, now time.Time) {
 		return
 	}
 
-	entry.families = nodeFamilies(name, metadata)
+	entry.families = nodeFamilies(name, result.metadata, joins)
 	entry.nextRead = now.Add(nodeTagsRefreshInterval)
 	entry.retryDelay = 0
 	entry.lastErr = nil
@@ -161,9 +248,7 @@ func (c *nodeTagsCache) read(name string, entry *nodeTagsEntry, now time.Time) {
 func (c *nodeTagsCache) insertInto(lj *labelJoiner) {
 	for _, entry := range c.nodes {
 		for _, family := range entry.families {
-			if _, joined := lj.metricsToJoin[family.Name]; joined {
-				lj.insertFamily(family)
-			}
+			lj.insertFamily(family)
 		}
 	}
 }
@@ -200,26 +285,40 @@ func (c *nodeTagsCache) takeWithheld() (bool, error) {
 }
 
 // nodeFamilies returns the metadata of a node in the form kube-state-metrics
-// exposes it, so the label joins configuration applies unchanged.
-func nodeFamilies(nodeName string, metadata *nodeMetadata) []ksmstore.DDMetricsFam {
-	family := func(name string, labels map[string]string) ksmstore.DDMetricsFam {
+// exposes it, so the label joins configuration applies unchanged. Only what the
+// label joins use is returned, because it is kept for every node of the cluster.
+// The result is never nil.
+func nodeFamilies(nodeName string, metadata *nodeMetadata, joins map[string]*joinsConfig) []ksmstore.DDMetricsFam {
+	families := make([]ksmstore.DDMetricsFam, 0, 3)
+	add := func(name string, labels map[string]string) {
+		config, joined := joins[name]
+		if !joined {
+			return
+		}
+		if !config.getAllLabels {
+			maps.DeleteFunc(labels, func(label, _ string) bool {
+				_, used := config.labelsToGet[label]
+				return !used
+			})
+			// Give back the memory of the deleted labels
+			labels = maps.Collect(maps.All(labels))
+		}
 		labels[nodeKey] = nodeName
-		return ksmstore.DDMetricsFam{
+		families = append(families, ksmstore.DDMetricsFam{
 			Name:        name,
 			ListMetrics: []ksmstore.DDMetric{{Labels: labels, Val: 1}},
-		}
+		})
 	}
 
-	return []ksmstore.DDMetricsFam{
-		family(nodeInfoFamily, map[string]string{
-			"kernel_version":            metadata.info.KernelVersion,
-			"os_image":                  metadata.info.OSImage,
-			"container_runtime_version": metadata.info.ContainerRuntimeVersion,
-			"kubelet_version":           metadata.info.KubeletVersion,
-		}),
-		family(nodeLabelsFamily, toKSMLabels("label", metadata.labels)),
-		family(nodeAnnotationsFamily, toKSMLabels("annotation", metadata.annotations)),
-	}
+	add(nodeInfoFamily, map[string]string{
+		"kernel_version":            metadata.info.KernelVersion,
+		"os_image":                  metadata.info.OSImage,
+		"container_runtime_version": metadata.info.ContainerRuntimeVersion,
+		"kubelet_version":           metadata.info.KubeletVersion,
+	})
+	add(nodeLabelsFamily, toKSMLabels("label", metadata.labels))
+	add(nodeAnnotationsFamily, toKSMLabels("annotation", metadata.annotations))
+	return families
 }
 
 // toKSMLabels names Kubernetes labels or annotations the way kube-state-metrics
@@ -251,8 +350,19 @@ func (k *KSMCheck) setupNodeTags() {
 	if !k.instance.NodeTagsFromClusterAgent || k.nodeTags != nil {
 		return
 	}
-	if !k.isRunningOnNodeAgent || k.instance.PodCollectionMode != nodeKubeletPodCollection {
-		log.Warnf("node_tags_from_cluster_agent is only supported on node agents with pod_collection_mode: %s, so the option will be ignored", nodeKubeletPodCollection)
+	// Sharded instances all get the option, but only the one with the pods needs
+	// it. An empty list of collectors enables both pods and nodes.
+	if !slices.Contains(k.instance.Collectors, "pods") || slices.Contains(k.instance.Collectors, "nodes") {
+		log.Debugf("node_tags_from_cluster_agent is not needed by the check instance %s: it doesn't collect pods without nodes", k.ID())
+		return
+	}
+	switch k.instance.PodCollectionMode {
+	case clusterUnassignedPodCollection, clusterAggregatesOnlyPodCollection:
+		// These modes don't send series with a node
+		return
+	}
+	if !k.isRunningOnNodeAgent && !k.isCLCRunner {
+		log.Warn("node_tags_from_cluster_agent is only supported on node agents and cluster check runners, so the option will be ignored")
 		return
 	}
 	if !k.agentConfig.GetBool("cluster_agent.enabled") {
@@ -267,7 +377,7 @@ func (k *KSMCheck) setupNodeTags() {
 			fallbackTimeout = time.Duration(k.instance.NodeTagsFallbackTimeout) * time.Second
 		}
 	}
-	k.nodeTags = newNodeTagsCache(clusterAgentNodeSource{}, fallbackTimeout)
+	k.nodeTags = newNodeTagsCache(&clusterAgentNodeSource{}, fallbackTimeout)
 }
 
 // setupNodeMetadataAsTags applies the node labels and annotations as tags of the
@@ -311,7 +421,7 @@ func (k *KSMCheck) joinNodeTags(lj *labelJoiner, nodeNames map[string]struct{}, 
 	if k.nodeTags == nil {
 		return
 	}
-	k.nodeTags.update(nodeNames, now)
+	k.nodeTags.update(nodeNames, k.instance.labelJoins, now)
 	k.nodeTags.insertInto(lj)
 }
 
@@ -327,7 +437,8 @@ func (k *KSMCheck) reportWithheld() {
 	if k.nodeTags == nil {
 		return
 	}
-	if withheld, err := k.nodeTags.takeWithheld(); withheld {
+	// Without an error the nodes are only waiting for their turn to be read
+	if withheld, err := k.nodeTags.takeWithheld(); withheld && err != nil {
 		_ = k.Warnf("The pod metrics that have a node tag were not sent because the node is not available from the Cluster Agent (7.87 or later is required): %v", err)
 	}
 }

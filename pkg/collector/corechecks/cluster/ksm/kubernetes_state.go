@@ -340,7 +340,8 @@ type KSMConfig struct {
 	// when the check collects pods but not nodes. The node is read from the
 	// Cluster Agent (7.87 or later). These series are withheld until the node is
 	// known, to avoid sending them first without the tags. Default false.
-	// Only supported with the "node_kubelet" pod collection mode.
+	// Used on node agents with the "node_kubelet" pod collection mode, and on
+	// cluster check runners by the pods shard when KSM sharding is enabled.
 	NodeTagsFromClusterAgent bool `yaml:"node_tags_from_cluster_agent"`
 
 	// NodeTagsFallback sends the series withheld by NodeTagsFromClusterAgent
