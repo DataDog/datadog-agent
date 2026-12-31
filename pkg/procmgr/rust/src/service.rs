@@ -260,13 +260,10 @@ impl crate::DaemonHost for ConsoleFallbackHost {
     }
 
     fn before_runtime(&mut self) -> Result<()> {
-        use std::io::Write as _;
-
         // Before the runtime so an early Ctrl+C or Ctrl+Break is kept.
         install_console_ctrl_handler(SetConsoleCtrlHandler)?;
-        // Not a log line, so it shows at any log level. `tests/console_ctrl_break.rs` waits for it.
-        // A failed write is ignored: the daemon can run without stderr.
-        let _ = writeln!(std::io::stderr(), "Press Ctrl+C or Ctrl+Break to stop");
+        #[cfg(test)]
+        tests::on_console_handler_installed();
         Ok(())
     }
 }
@@ -473,16 +470,12 @@ mod tests {
         assert!(!is_notified(&notify));
     }
 
-    const MANAGED_CHILD_ENV: &str = "PROCMGR_CTRL_BREAK_DAEMON";
-    const MANAGED_CHILD_STOPPED: &str = "managed process stopped cleanly";
-
-    /// Ctrl+Break must run the ordered shutdown, which stops a managed process without killing it.
+    /// Runs `test` again in a process of its own, with `role` set so that it acts as the daemon.
+    /// Checks that it succeeds and prints `sentinel`.
     ///
-    /// The daemon is this test binary run again, because only `cfg(test)` builds can start a
-    /// process without an installed Agent. It gets a console and a process group of its own, so
-    /// the event reaches neither this process nor its console.
-    #[test]
-    fn ctrl_break_stops_a_managed_process_cleanly() {
+    /// The process gets its own console and process group, so a Ctrl+Break sent to that group
+    /// reaches neither this process nor its console.
+    fn run_as_daemon(test: &str, role: &str, sentinel: &str) {
         use std::os::windows::io::AsRawHandle as _;
         use std::os::windows::process::CommandExt as _;
         use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
@@ -491,25 +484,24 @@ mod tests {
         };
         const TIMEOUT_MS: u32 = 30_000;
 
-        if std::env::var_os(MANAGED_CHILD_ENV).is_some() {
-            daemon_stopped_by_ctrl_break();
-            return;
-        }
-
-        // A file rather than pipes, so a full pipe cannot block the daemon.
+        // Empty directories, so the daemon does not manage the processes of an installed Agent. It
+        // can still read that Agent's log settings.
         let dir = tempfile::tempdir().unwrap();
+        let config_dir = dir.path().join("processes.d");
+        let fleet_dir = dir.path().join("fleet");
+        std::fs::create_dir(&config_dir).unwrap();
+        std::fs::create_dir(&fleet_dir).unwrap();
+        // A file rather than pipes, so a full pipe cannot block the daemon.
         let log_path = dir.path().join("daemon.log");
         let log = std::fs::File::create(&log_path).unwrap();
         let mut daemon = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "service::tests::ctrl_break_stops_a_managed_process_cleanly",
-                "--nocapture",
-            ])
-            .env(MANAGED_CHILD_ENV, "1")
+            .args(["--exact", test, "--nocapture"])
+            .env(role, "1")
+            .env("DD_PM_CONFIG_DIR", &config_dir)
+            .env("DD_FLEET_POLICIES_DIR", &fleet_dir)
             .env(
                 "DD_PM_SOCKET_PATH",
-                format!(r"\\.\pipe\dd-procmgrd-ctrl-break-{}", std::process::id()),
+                format!(r"\\.\pipe\dd-procmgrd-{role}-{}", std::process::id()),
             )
             .env_remove("DD_PM_CLEANUP_DIR")
             .env_remove("DD_PM_CLEANUP_TOKEN")
@@ -532,7 +524,59 @@ mod tests {
             "the daemon failed with {status}:\n{output}"
         );
         // Without it, a filter that matches no test would pass.
-        assert!(output.contains(MANAGED_CHILD_STOPPED), "{output}");
+        assert!(output.contains(sentinel), "{output}");
+    }
+
+    const CONSOLE_DAEMON_ENV: &str = "PROCMGR_CTRL_BREAK_CONSOLE_DAEMON";
+    const CONSOLE_DAEMON_STOPPED: &str = "console daemon stopped cleanly";
+
+    /// Called by `ConsoleFallbackHost` in test builds. Sends Ctrl+Break to this process if it is
+    /// the daemon side of `ctrl_break_stops_the_console_daemon_cleanly`.
+    pub(super) fn on_console_handler_installed() {
+        use windows_sys::Win32::System::Console::GenerateConsoleCtrlEvent;
+
+        if std::env::var_os(CONSOLE_DAEMON_ENV).is_none() {
+            return;
+        }
+        // SAFETY: takes no pointer. This process leads its own group.
+        let sent = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, std::process::id()) };
+        assert_ne!(sent, 0, "{}", std::io::Error::last_os_error());
+    }
+
+    /// Ctrl+Break must stop the daemon cleanly in console mode, even while it is starting. This
+    /// goes through the daemon entry point, so it covers the fallback from SCM to console mode.
+    #[test]
+    fn ctrl_break_stops_the_console_daemon_cleanly() {
+        if std::env::var_os(CONSOLE_DAEMON_ENV).is_some() {
+            assert_eq!(crate::run().unwrap(), 0);
+            println!("{CONSOLE_DAEMON_STOPPED}");
+            return;
+        }
+        run_as_daemon(
+            "service::tests::ctrl_break_stops_the_console_daemon_cleanly",
+            CONSOLE_DAEMON_ENV,
+            CONSOLE_DAEMON_STOPPED,
+        );
+    }
+
+    const MANAGED_CHILD_ENV: &str = "PROCMGR_CTRL_BREAK_DAEMON";
+    const MANAGED_CHILD_STOPPED: &str = "managed process stopped cleanly";
+
+    /// Ctrl+Break must run the ordered shutdown, which stops a managed process without killing it.
+    ///
+    /// The daemon is this test binary, because only `cfg(test)` builds can start a process without
+    /// an installed Agent.
+    #[test]
+    fn ctrl_break_stops_a_managed_process_cleanly() {
+        if std::env::var_os(MANAGED_CHILD_ENV).is_some() {
+            daemon_stopped_by_ctrl_break();
+            return;
+        }
+        run_as_daemon(
+            "service::tests::ctrl_break_stops_a_managed_process_cleanly",
+            MANAGED_CHILD_ENV,
+            MANAGED_CHILD_STOPPED,
+        );
     }
 
     /// The daemon side of `ctrl_break_stops_a_managed_process_cleanly`: manages one process, sends
@@ -561,11 +605,7 @@ mod tests {
             fn flush(&self) {}
         }
 
-        let (sender, logs) = channel();
-        log::set_logger(Box::leak(Box::new(ForwardLogs(sender)))).unwrap();
-        log::set_max_level(log::LevelFilter::Info);
-        install_console_ctrl_handler(SetConsoleCtrlHandler).unwrap();
-
+        let (sender, logs) = channel::<String>();
         let ctrl_break = std::thread::spawn(move || {
             let pid: u32 = logs
                 .iter()
@@ -597,10 +637,17 @@ mod tests {
             ])),
             Arc::new(crate::uuid_gen::V4UuidGenerator),
         );
-        let code = tokio::runtime::Runtime::new()
-            .unwrap()
-            .block_on(manager.run_with_shutdown(platform::shutdown_signal()))
-            .unwrap();
+        // The host installs the console handler, as in the daemon.
+        let code = crate::run_with_host_inner(
+            &mut ConsoleFallbackHost,
+            |_| {
+                log::set_logger(Box::leak(Box::new(ForwardLogs(sender)))).unwrap();
+                log::set_max_level(log::LevelFilter::Info);
+                Ok(())
+            },
+            |runtime| runtime.block_on(manager.run_with_shutdown(platform::shutdown_signal())),
+        )
+        .unwrap();
         assert_eq!(code, 0);
 
         let process = ctrl_break.join().unwrap();
