@@ -13,7 +13,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestDiffEvents(t *testing.T) {
@@ -30,78 +29,56 @@ func TestDiffEvents(t *testing.T) {
 		{
 			caseName: "2 new events",
 			listEvents: []*v1.Event{{
-				Reason: "OOM",
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "43",
-				},
+				Reason:          "OOM",
+				ResourceVersion: "43",
 			},
 				{
-					Reason: "Create",
-					ObjectMeta: metav1.ObjectMeta{
-						ResourceVersion: "52",
-					},
+					Reason:          "Create",
+					ResourceVersion: "52",
 				},
 				{
-					Reason: "Scheduled",
-					ObjectMeta: metav1.ObjectMeta{
-						ResourceVersion: "21",
-					},
+					Reason:          "Scheduled",
+					ResourceVersion: "21",
 				},
 			},
 			resver: 22,
 			expected: []*v1.Event{{
-				Reason: "OOM",
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "43",
-				},
+				Reason:          "OOM",
+				ResourceVersion: "43",
 			},
 				{
-					Reason: "Create",
-					ObjectMeta: metav1.ObjectMeta{
-						ResourceVersion: "52",
-					},
+					Reason:          "Create",
+					ResourceVersion: "52",
 				},
 			},
 		},
 		{
 			caseName: "all new events",
 			listEvents: []*v1.Event{{
-				Reason: "OOM",
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "43",
-				},
+				Reason:          "OOM",
+				ResourceVersion: "43",
 			},
 				{
-					Reason: "Create",
-					ObjectMeta: metav1.ObjectMeta{
-						ResourceVersion: "52",
-					},
+					Reason:          "Create",
+					ResourceVersion: "52",
 				},
 				{
-					Reason: "Scheduled",
-					ObjectMeta: metav1.ObjectMeta{
-						ResourceVersion: "21",
-					},
+					Reason:          "Scheduled",
+					ResourceVersion: "21",
 				},
 			},
 			resver: 15,
 			expected: []*v1.Event{{
-				Reason: "OOM",
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "43",
-				},
+				Reason:          "OOM",
+				ResourceVersion: "43",
 			},
 				{
-					Reason: "Create",
-					ObjectMeta: metav1.ObjectMeta{
-						ResourceVersion: "52",
-					},
+					Reason:          "Create",
+					ResourceVersion: "52",
 				},
 				{
-					Reason: "Scheduled",
-					ObjectMeta: metav1.ObjectMeta{
-						ResourceVersion: "21",
-					},
+					Reason:          "Scheduled",
+					ResourceVersion: "21",
 				},
 			},
 		},
@@ -109,22 +86,16 @@ func TestDiffEvents(t *testing.T) {
 			caseName: "no new events",
 			listEvents: []*v1.Event{
 				{
-					Reason: "OOM",
-					ObjectMeta: metav1.ObjectMeta{
-						ResourceVersion: "43",
-					},
+					Reason:          "OOM",
+					ResourceVersion: "43",
 				},
 				{
-					Reason: "Create",
-					ObjectMeta: metav1.ObjectMeta{
-						ResourceVersion: "52",
-					},
+					Reason:          "Create",
+					ResourceVersion: "52",
 				},
 				{
-					Reason: "Scheduled",
-					ObjectMeta: metav1.ObjectMeta{
-						ResourceVersion: "21",
-					},
+					Reason:          "Scheduled",
+					ResourceVersion: "21",
 				},
 			},
 			resver:   52,

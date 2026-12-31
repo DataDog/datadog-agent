@@ -18,10 +18,10 @@ func TestShortImageIsLearnedOnce(t *testing.T) {
 	p := New()
 	assert.Empty(t, p.ShortImage())
 
-	p.PrepareNewVersion("v1", []string{"image_name:gcr.io/org/app"}, 4, 1)
+	p.EnsureVersion("v1", []string{"image_name:gcr.io/org/app"}, 4)
 	assert.Empty(t, p.ShortImage())
 
-	p.PrepareNewVersion("v1", []string{"image_tag:v1", "short_image:app"}, 4, 2)
+	p.EnsureVersion("v1", []string{"image_tag:v1", "short_image:app"}, 4)
 	assert.Equal(t, "app", p.ShortImage())
 
 	// The cached value stays even if the version tags are later rewritten.
@@ -30,7 +30,7 @@ func TestShortImageIsLearnedOnce(t *testing.T) {
 	}
 	assert.Equal(t, "app", p.ShortImage())
 
-	p.PrepareNewVersion("v2", []string{"short_image:other"}, 4, 3)
+	p.EnsureVersion("v2", []string{"short_image:other"}, 4)
 	assert.Equal(t, "app", p.ShortImage())
 }
 
@@ -45,7 +45,7 @@ func TestShortImageLearnedFromAddedVersionContext(t *testing.T) {
 
 func TestShortImageRestoredFromProtobuf(t *testing.T) {
 	p := newProfileWithSelector(t)
-	p.PrepareNewVersion("1.2.3", []string{"short_image:nginx", "image_tag:1.2.3"}, 4, 1)
+	p.EnsureVersion("1.2.3", []string{"short_image:nginx", "image_tag:1.2.3"}, 4)
 
 	buf, err := p.EncodeSecurityProfileProtobuf()
 	require.NoError(t, err)

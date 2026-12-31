@@ -51,10 +51,7 @@ func (r *payloadReporter) ReportDevices(namespace string, run metadata.Autodisco
 	// One collect time for every batch of a single call.
 	collectTime := r.now()
 	for start := 0; start < len(devices); start += metadata.PayloadMetadataBatchSize {
-		end := start + metadata.PayloadMetadataBatchSize
-		if end > len(devices) {
-			end = len(devices)
-		}
+		end := min(start+metadata.PayloadMetadataBatchSize, len(devices))
 		payload := metadata.NetworkDevicesMetadata{
 			Namespace:         namespace,
 			Integration:       integrations.Autodiscovery,

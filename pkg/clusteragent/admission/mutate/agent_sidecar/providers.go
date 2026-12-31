@@ -16,7 +16,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
 	configWebhook "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/config"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 ////////////////////////////////
@@ -103,7 +102,7 @@ func applyFargateOverrides(pod *corev1.Pod) (bool, error) {
 
 	// ShareProcessNamespace is required for the process collection feature
 	if pod.Spec.ShareProcessNamespace == nil || !*pod.Spec.ShareProcessNamespace {
-		pod.Spec.ShareProcessNamespace = pointer.Ptr(true)
+		pod.Spec.ShareProcessNamespace = new(true)
 		mutated = true
 	}
 
@@ -162,10 +161,8 @@ func applyOverridesAppContainer(container *corev1.Container) (bool, error) {
 // DogStatsD sockets.
 func socketsVolume() (corev1.Volume, corev1.VolumeMount) {
 	volume := corev1.Volume{
-		Name: ddSocketsVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
+		Name:     ddSocketsVolumeName,
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	}
 
 	volumeMount := corev1.VolumeMount{

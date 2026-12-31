@@ -17,6 +17,15 @@ fn list_empty_when_no_processes() {
     let json = out.stdout_json();
     let arr = json.as_array().expect("expected JSON array");
     assert!(arr.is_empty(), "expected empty array, got {json}");
+
+    // The text table has no rows to print, so the CLI says so in words.
+    let text = procmgr.cli_list();
+    text.assert_success();
+    assert_eq!(
+        text.stdout.trim(),
+        "No processes",
+        "unexpected text output for an empty list"
+    );
 }
 
 #[test]
@@ -85,7 +94,7 @@ fn list_json() {
         .with_config("sleeper", test_helpers::sleep_config_yaml())
         .start();
 
-    env.daemon().wait_for_log_default("[sleeper] spawned");
+    env.assert_process_running("sleeper");
 
     let out = env.cli_list_json();
     out.assert_success();

@@ -62,10 +62,8 @@ func GetOrCreateClusterID(coreClient corev1.CoreV1Interface) (string, error) {
 			return "", err
 		}
 		cm = &v1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      defaultClusterIDMap,
-				Namespace: myNS,
-			},
+			Name:      defaultClusterIDMap,
+			Namespace: myNS,
 			Data: map[string]string{
 				"id": clusterID,
 			},

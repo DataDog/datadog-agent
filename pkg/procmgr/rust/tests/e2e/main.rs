@@ -13,7 +13,8 @@ mod crashed_state;
 mod create;
 #[cfg(unix)]
 mod critical_exit;
-mod daemon;
+mod daemon_shutdown;
+mod daemon_startup;
 mod ddot;
 mod describe;
 mod env_files;

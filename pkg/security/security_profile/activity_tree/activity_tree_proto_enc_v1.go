@@ -17,7 +17,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // tagEncoding is the image tags of an encoding of an activity tree.
@@ -385,11 +384,11 @@ func fileInfoToProto(fi *FileInfo) *adproto.FileInfo {
 		Filesystem:        escape(fi.Filesystem),
 		PackageName:       fi.PkgName,
 		PackageVersion:    fi.PkgVersion,
-		PackageEpoch:      pointer.Ptr(uint32(fi.PkgEpoch)),
-		PackageRelease:    pointer.Ptr(fi.PkgRelease),
+		PackageEpoch:      new(uint32(fi.PkgEpoch)),
+		PackageRelease:    new(fi.PkgRelease),
 		PackageSrcVersion: fi.PkgSrcVersion,
-		PackageSrcEpoch:   pointer.Ptr(uint32(fi.PkgSrcEpoch)),
-		PackageSrcRelease: pointer.Ptr(fi.PkgSrcRelease),
+		PackageSrcEpoch:   new(uint32(fi.PkgSrcEpoch)),
+		PackageSrcRelease: new(fi.PkgSrcRelease),
 		Hashes:            make([]string, len(fi.Hashes)),
 		HashState:         adproto.HashState(fi.HashState),
 	}
@@ -651,8 +650,7 @@ func nodeBaseToProto(nb *NodeBase, enc tagEncoding) *adproto.NodeBase {
 	}
 
 	// each image tag carries its own last anomaly sent; the node one is the most recent of the image tags it holds.
-	// A last anomaly sent without image tag applies to every image tag.
-	lastAnomalySent := nb.lastAnomalySent
+	var lastAnomalySent int64
 	pnb := &adproto.NodeBase{
 		Seen: make(map[string]*adproto.ImageTagTimes, nb.SeenLen()),
 	}
@@ -664,13 +662,12 @@ func nodeBaseToProto(nb *NodeBase, enc tagEncoding) *adproto.NodeBase {
 			// single image tag; skip to avoid writing an empty key into the proto map.
 			continue
 		}
-		tagLastAnomalySent := max(nb.lastAnomalySent, entry.lastAnomalySent)
 		pnb.Seen[tag] = &adproto.ImageTagTimes{
 			FirstSeen:       uint64(entry.firstSeen),
 			LastSeen:        uint64(entry.lastSeen),
-			LastAnomalySent: uint64(tagLastAnomalySent),
+			LastAnomalySent: uint64(entry.lastAnomalySent),
 		}
-		lastAnomalySent = max(lastAnomalySent, tagLastAnomalySent)
+		lastAnomalySent = max(lastAnomalySent, entry.lastAnomalySent)
 	}
 	pnb.LastAnomalySent = uint64(lastAnomalySent)
 

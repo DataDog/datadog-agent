@@ -21,20 +21,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // getTestPod generates a new instance of an empty test Pod
 func getTestPod(annotations map[string]string, podPriority *int32) *v1.Pod {
 	pod := v1.Pod{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "Pod",
-			APIVersion: "v1",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "foo",
-			Namespace: "default",
-		},
+		Kind:       "Pod",
+		APIVersion: "v1",
+		Name:       "foo",
+		Namespace:  "default",
 	}
 	// Set pod Priority in Spec if exists
 	if podPriority != nil {

@@ -30,9 +30,9 @@ func UpdateEventMonitorOpts(opts *eventmonitor.Opts, config *config.Config) {
 // DisableRuntimeSecurity disables all the runtime security features
 func DisableRuntimeSecurity(config *config.Config) {
 	config.Probe.NetworkEnabled = false
-	config.RuntimeSecurity.ActivityDumpEnabled = false
+	// NewConfig turns capabilities monitoring on for security profiles, before CWS is known to be off.
+	config.Probe.CapabilitiesMonitoringEnabled = false
 	config.RuntimeSecurity.SecurityProfileEnabled = false
-	config.RuntimeSecurity.SecurityProfileV2Enabled = false
 	config.RuntimeSecurity.SysCtlEnabled = false
 	// The SBOM resolver serves the package fields of CWS alone.
 	config.RuntimeSecurity.SBOMResolverEnabled = false

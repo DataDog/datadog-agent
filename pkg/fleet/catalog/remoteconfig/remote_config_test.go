@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/catalog"
@@ -152,12 +153,7 @@ func rawCatalog(t *testing.T, c catalog.Catalog) state.RawConfig {
 }
 
 func containsPackage(packages []catalog.Package, want catalog.Package) bool {
-	for _, pkg := range packages {
-		if pkg == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(packages, want)
 }
 
 func assertErrorStatus(t *testing.T, statuses map[string]state.ApplyStatus, path string) {

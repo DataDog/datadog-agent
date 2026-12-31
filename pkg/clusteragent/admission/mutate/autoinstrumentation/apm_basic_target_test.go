@@ -8,12 +8,12 @@
 package autoinstrumentation
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/dd-policy-engine/go/policies"
 
@@ -159,7 +159,7 @@ gpu:
 func TestAPMBasicTargetInjection(t *testing.T) {
 	const cfg = `{}`
 	m := newMatchMutator(t, cfg, newMatchTestWmeta(t))
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "web", Labels: apmBasicPodLabels}}
+	pod := &corev1.Pod{Namespace: "web", Labels: apmBasicPodLabels}
 
 	resolved := m.resolveTarget(pod)
 
@@ -207,9 +207,7 @@ gpu:
 `
 	optedIn := func(extra map[string]string) map[string]string {
 		labels := map[string]string{apmBasicEnabledLabelKey: "true"}
-		for k, v := range extra {
-			labels[k] = v
-		}
+		maps.Copy(labels, extra)
 		return labels
 	}
 	enabled := map[string]string{admissioncommon.EnabledLabelKey: "true"}

@@ -10,7 +10,6 @@ package pipelineimpl
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -100,7 +99,7 @@ func fillTestFlare(t *testing.T) *helpers.FlareBuilderMock {
 		Client: ipcmock.New(t).GetClient(),
 	})
 	f := helpers.NewFlareBuilderMock(t, false)
-	require.NoError(t, provs.Comp.(*collectorImpl).fillFlare(context.Background(), f))
+	require.NoError(t, provs.Comp.(*collectorImpl).fillFlare(t.Context(), f))
 	return f
 }
 
@@ -177,21 +176,15 @@ func TestOTelExtFlareBuilder(t *testing.T) {
 	var response extensiontypes.Response
 	require.NoError(t, json.Unmarshal(rawResponse, &response))
 	assert.Equal(t, extensiontypes.Response{
-		BuildInfoResponse: extensiontypes.BuildInfoResponse{
-			AgentVersion: "0.0.1",
-			AgentCommand: cmdline,
-		},
-		ConfigResponse: extensiontypes.ConfigResponse{
-			CustomerConfig:        toJSON(customerConfig),
-			RuntimeOverrideConfig: toJSON(overrideConfig),
-		},
-		DebugSourceResponse: extensiontypes.DebugSourceResponse{
-			Sources: map[string]extensiontypes.OTelFlareSource{
-				"prometheus":   {URLs: []string{localServerURL + "/one"}},
-				"health_check": {URLs: []string{localServerURL + "/two"}},
-				"zpages":       {URLs: []string{localServerURL + "/three"}},
-				"pprof":        {URLs: []string{localServerURL + "/four", localServerURL + "/five/six"}},
-			},
+		AgentVersion:          "0.0.1",
+		AgentCommand:          cmdline,
+		CustomerConfig:        toJSON(customerConfig),
+		RuntimeOverrideConfig: toJSON(overrideConfig),
+		Sources: map[string]extensiontypes.OTelFlareSource{
+			"prometheus":   {URLs: []string{localServerURL + "/one"}},
+			"health_check": {URLs: []string{localServerURL + "/two"}},
+			"zpages":       {URLs: []string{localServerURL + "/three"}},
+			"pprof":        {URLs: []string{localServerURL + "/four", localServerURL + "/five/six"}},
 		},
 		Environment: expectedEnvironment,
 	}, response)
@@ -207,12 +200,10 @@ func TestOTelExtFlareBuilder(t *testing.T) {
 func TestOTelExtFlareResponseKeepsFieldsAfterAScrubbedLine(t *testing.T) {
 	collectorConfig := "receivers:\n  postgresql:\n    password: hunter2\n"
 	response := extensiontypes.Response{
-		BuildInfoResponse: extensiontypes.BuildInfoResponse{AgentCommand: "otel-agent"},
-		ConfigResponse: extensiontypes.ConfigResponse{
-			CustomerConfig: collectorConfig,
-			RuntimeConfig:  collectorConfig,
-		},
-		Environment: environment,
+		AgentCommand:   "otel-agent",
+		CustomerConfig: collectorConfig,
+		RuntimeConfig:  collectorConfig,
+		Environment:    environment,
 	}
 	// Same format as the ddflare extension
 	responseBytes, err := json.MarshalIndent(response, "", "  ")

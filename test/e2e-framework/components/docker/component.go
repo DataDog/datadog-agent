@@ -233,7 +233,7 @@ EOF`),
 	// its nftables firewall backend or the daemon cannot program bridge NAT.
 	daemonOpts := `"storage-driver": "overlay2", "registry-mirrors": ["https://mirror.gcr.io"], "bip": "192.168.16.1/24", "default-address-pools":[{"base":"192.168.32.0/24", "size":24}], "max-download-attempts": 10`
 	desc := d.Host.OS.Descriptor()
-	majorVersion := strings.Split(desc.Version, "-")[0]
+	majorVersion, _, _ := strings.Cut(desc.Version, "-")
 	if (desc.Flavor == os.RedHat || desc.Flavor == os.AlmaLinux || desc.Flavor == os.RockyLinux) &&
 		(majorVersion == "9" || majorVersion == "10") {
 		daemonOpts += `, "firewall-backend": "nftables"`

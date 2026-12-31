@@ -1,0 +1,20 @@
+---
+name: "Upload datadog.dd Ansible collection"
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - test/new-e2e/tests/installer/unix/all_packages_test.go
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  upload:
+    if: ${{ github.repository == 'DataDog/datadog-agent' }}
+    uses: ./.github/workflows/upload-datadog-dd-collection-reusable.yml
+    permissions:
+      contents: read
+      id-token: write # Required for GitHub Actions OIDC to assume the writer role

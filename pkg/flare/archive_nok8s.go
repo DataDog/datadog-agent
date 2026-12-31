@@ -7,10 +7,12 @@
 
 package flare
 
-func getKubeletConfig() (data []byte, err error) {
+import "github.com/DataDog/datadog-agent/pkg/config/model"
+
+func getKubeletConfig(_ model.Reader) (data []byte, err error) {
 	return nil, nil
 }
 
-func getKubeletPods() (data []byte, err error) {
+func getKubeletPods(_ model.Reader) (data []byte, err error) {
 	return nil, nil
 }

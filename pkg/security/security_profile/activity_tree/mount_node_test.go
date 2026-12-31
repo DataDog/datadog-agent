@@ -25,7 +25,7 @@ const (
 )
 
 func newMountTestTree() *ActivityTree {
-	return NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	return NewActivityTree(activityTreeInsertTestValidator{}, nil)
 }
 
 func findMount(at *ActivityTree, mountPoint string, mountFlags uint32) *MountNode {
@@ -53,11 +53,11 @@ func TestInsertMountDedup(t *testing.T) {
 	t1 := time.Unix(0, 2000)
 
 	// first insert creates a node
-	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", model.MountAttrReadOnly, tagID, Runtime, t0, false))
+	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", model.MountAttrReadOnly, tagID, Runtime, t0))
 	require.Len(t, at.Mounts, 1)
 
 	// identical mount dedups and only bumps last-seen
-	require.False(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", model.MountAttrReadOnly, tagID, Runtime, t1, false))
+	require.False(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", model.MountAttrReadOnly, tagID, Runtime, t1))
 	require.Len(t, at.Mounts, 1)
 
 	firstSeen, lastSeen, ok := at.Mounts[0].GetSeenTimes(tagID)
@@ -71,9 +71,9 @@ func TestInsertMountDifferentRootDedups(t *testing.T) {
 	tagID := at.GetOrInsertImageTag("img:v1")
 	now := time.Unix(0, 1000)
 
-	require.True(t, at.InsertMount(testCgroupA, testNsA, "/merged", "/run/a", "overlay", 0, tagID, Runtime, now, false))
+	require.True(t, at.InsertMount(testCgroupA, testNsA, "/merged", "/run/a", "overlay", 0, tagID, Runtime, now))
 	// same point/fs/flags but a different (per-run) root dedups and refreshes the root
-	require.False(t, at.InsertMount(testCgroupA, testNsA, "/merged", "/run/b", "overlay", 0, tagID, Runtime, now, false))
+	require.False(t, at.InsertMount(testCgroupA, testNsA, "/merged", "/run/b", "overlay", 0, tagID, Runtime, now))
 	require.Len(t, at.Mounts, 1)
 	assert.Equal(t, "/run/b", at.Mounts[0].MountRoot)
 }
@@ -83,9 +83,9 @@ func TestInsertMountFlagDifferenceKeepsBoth(t *testing.T) {
 	tagID := at.GetOrInsertImageTag("img:v1")
 	now := time.Unix(0, 1000)
 
-	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", model.MountAttrReadOnly, tagID, Runtime, now, false))
+	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", model.MountAttrReadOnly, tagID, Runtime, now))
 	// same point/root/fs but writable+executable => new entry
-	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, tagID, Runtime, now, false))
+	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, tagID, Runtime, now))
 	assert.Len(t, at.Mounts, 2)
 }
 
@@ -94,9 +94,9 @@ func TestInsertMountAppendOnly(t *testing.T) {
 	tagID := at.GetOrInsertImageTag("img:v1")
 	now := time.Unix(0, 1000)
 
-	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, tagID, Runtime, now, false))
+	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, tagID, Runtime, now))
 	// there is no removal on unmount: re-observing the mount keeps a single entry
-	require.False(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, tagID, Runtime, now, false))
+	require.False(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, tagID, Runtime, now))
 	assert.Len(t, at.Mounts, 1)
 }
 
@@ -107,8 +107,8 @@ func TestInsertMountFlatUnionAcrossNamespaces(t *testing.T) {
 
 	// the same mount observed in two different namespaces collapses into a single
 	// deduplicated entry (flat union)
-	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, tagID, Runtime, now, false))
-	require.False(t, at.InsertMount(testCgroupA, testNsB, "/data", "/", "ext4", 0, tagID, Runtime, now, false))
+	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, tagID, Runtime, now))
+	require.False(t, at.InsertMount(testCgroupA, testNsB, "/data", "/", "ext4", 0, tagID, Runtime, now))
 	assert.Len(t, at.Mounts, 1)
 }
 
@@ -119,8 +119,8 @@ func TestInsertMountBaseNamespaceFlag(t *testing.T) {
 
 	at.SetBaseMountNamespace(testCgroupA, testNsA)
 
-	at.InsertMount(testCgroupA, testNsA, "/base", "/", "ext4", 0, tagID, Runtime, now, false)
-	at.InsertMount(testCgroupA, testNsB, "/late", "/", "ext4", 0, tagID, Runtime, now, false)
+	at.InsertMount(testCgroupA, testNsA, "/base", "/", "ext4", 0, tagID, Runtime, now)
+	at.InsertMount(testCgroupA, testNsB, "/late", "/", "ext4", 0, tagID, Runtime, now)
 
 	base := findMount(at, "/base", 0)
 	require.NotNil(t, base)
@@ -130,7 +130,7 @@ func TestInsertMountBaseNamespaceFlag(t *testing.T) {
 	require.NotNil(t, late)
 	assert.Nil(t, findMountWithBase(at, "/late", 0, true))
 
-	require.True(t, at.InsertMount(testCgroupA, testNsA, "/late", "/", "ext4", 0, tagID, Runtime, now, false))
+	require.True(t, at.InsertMount(testCgroupA, testNsA, "/late", "/", "ext4", 0, tagID, Runtime, now))
 	assert.NotNil(t, findMountWithBase(at, "/late", 0, false))
 	assert.NotNil(t, findMountWithBase(at, "/late", 0, true))
 }
@@ -144,8 +144,8 @@ func TestInsertMountBaseNamespacePerImageTag(t *testing.T) {
 	at.SetBaseMountNamespace(testCgroupA, testNsA)
 	at.SetBaseMountNamespace(testCgroupB, testNsA)
 
-	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, v1, Runtime, now, false))
-	require.True(t, at.InsertMount(testCgroupB, testNsB, "/data", "/", "ext4", 0, v2, Runtime, now, false))
+	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, v1, Runtime, now))
+	require.True(t, at.InsertMount(testCgroupB, testNsB, "/data", "/", "ext4", 0, v2, Runtime, now))
 
 	baseNode := findMountWithBase(at, "/data", 0, true)
 	require.NotNil(t, baseNode)
@@ -169,7 +169,7 @@ func TestInsertMountNoBaseNamespacePinned(t *testing.T) {
 
 	// with no base namespace pinned, mounts are never flagged as base regardless
 	// of insertion order (the base is no longer inferred from the first mount)
-	at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, tagID, Runtime, now, false)
+	at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, tagID, Runtime, now)
 	require.Len(t, at.Mounts, 1)
 	assert.False(t, at.Mounts[0].InBaseNamespace)
 }
@@ -183,9 +183,9 @@ func TestMultipleBaseMountNamespaces(t *testing.T) {
 	at.SetBaseMountNamespace(testCgroupA, testNsA)
 	at.SetBaseMountNamespace(testCgroupB, testNsB)
 
-	at.InsertMount(testCgroupA, testNsA, "/a", "/", "ext4", 0, tagID, Runtime, now, false)
-	at.InsertMount(testCgroupB, testNsB, "/b", "/", "ext4", 0, tagID, Runtime, now, false)
-	at.InsertMount(testCgroupA, testNsB, "/cross", "/", "ext4", 0, tagID, Runtime, now, false)
+	at.InsertMount(testCgroupA, testNsA, "/a", "/", "ext4", 0, tagID, Runtime, now)
+	at.InsertMount(testCgroupB, testNsB, "/b", "/", "ext4", 0, tagID, Runtime, now)
+	at.InsertMount(testCgroupA, testNsB, "/cross", "/", "ext4", 0, tagID, Runtime, now)
 
 	a := findMount(at, "/a", 0)
 	require.NotNil(t, a)
@@ -211,7 +211,7 @@ func TestRemoveBaseMountNamespaceIsIndependentPerCgroup(t *testing.T) {
 
 	// one unlinks: the inode is still a base namespace for the other
 	at.RemoveBaseMountNamespace(testCgroupA)
-	at.InsertMount(testCgroupB, testNsA, "/shared", "/", "ext4", 0, tagID, Runtime, now, false)
+	at.InsertMount(testCgroupB, testNsA, "/shared", "/", "ext4", 0, tagID, Runtime, now)
 	shared := findMount(at, "/shared", 0)
 	require.NotNil(t, shared)
 	assert.True(t, shared.InBaseNamespace)
@@ -220,19 +220,10 @@ func TestRemoveBaseMountNamespaceIsIndependentPerCgroup(t *testing.T) {
 	at.RemoveBaseMountNamespace(testCgroupB)
 	assert.Zero(t, at.baseMountNSByCgroup[testCgroupB])
 
-	at.InsertMount(testCgroupB, testNsA, "/after", "/", "ext4", 0, tagID, Runtime, now, false)
+	at.InsertMount(testCgroupB, testNsA, "/after", "/", "ext4", 0, tagID, Runtime, now)
 	after := findMount(at, "/after", 0)
 	require.NotNil(t, after)
 	assert.False(t, after.InBaseNamespace)
-}
-
-func TestInsertMountDryRun(t *testing.T) {
-	at := newMountTestTree()
-	tagID := at.GetOrInsertImageTag("img:v1")
-	now := time.Unix(0, 1000)
-
-	require.True(t, at.InsertMount(testCgroupA, testNsA, "/data", "/", "ext4", 0, tagID, Runtime, now, true))
-	assert.Empty(t, at.Mounts)
 }
 
 func TestEvictImageTagRemovesOrphanMountsAndClearsSharedTag(t *testing.T) {
@@ -241,9 +232,9 @@ func TestEvictImageTagRemovesOrphanMountsAndClearsSharedTag(t *testing.T) {
 	v2 := at.GetOrInsertImageTag("img:v2")
 	now := time.Unix(0, 1000)
 
-	at.InsertMount(testCgroupA, testNsA, "/only-v1", "/", "ext4", 0, v1, Runtime, now, false)
-	at.InsertMount(testCgroupA, testNsA, "/shared", "/", "ext4", 0, v1, Runtime, now, false)
-	at.InsertMount(testCgroupA, testNsA, "/shared", "/", "ext4", 0, v2, Runtime, now, false)
+	at.InsertMount(testCgroupA, testNsA, "/only-v1", "/", "ext4", 0, v1, Runtime, now)
+	at.InsertMount(testCgroupA, testNsA, "/shared", "/", "ext4", 0, v1, Runtime, now)
+	at.InsertMount(testCgroupA, testNsA, "/shared", "/", "ext4", 0, v2, Runtime, now)
 
 	at.EvictImageTag("img:v1")
 
@@ -266,12 +257,12 @@ func TestMountsProtoRoundTrip(t *testing.T) {
 	last := time.Unix(0, 5000)
 
 	src.SetBaseMountNamespace(testCgroupA, testNsA)
-	src.InsertMount(testCgroupA, testNsA, "/", "/", "overlay", 0, tagID, Snapshot, first, false)
+	src.InsertMount(testCgroupA, testNsA, "/", "/", "overlay", 0, tagID, Snapshot, first)
 	src.Mounts[0].RecordWithTimestamps(tagID, first, last)
-	src.InsertMount(testCgroupA, testNsA, "/proc", "/", "proc", model.MountAttrReadOnly|model.MountAttrNoExec, tagID, Runtime, first, false)
-	src.InsertMount(testCgroupA, testNsB, "/sys", "/", "sysfs", model.MountAttrNoSUID, tagID, Runtime, first, false)
-	src.InsertMount(testCgroupA, testNsA, "/both", "/", "tmpfs", 0, tagID, Runtime, first, false)
-	src.InsertMount(testCgroupA, testNsB, "/both", "/", "tmpfs", 0, tagID, Runtime, first, false)
+	src.InsertMount(testCgroupA, testNsA, "/proc", "/", "proc", model.MountAttrReadOnly|model.MountAttrNoExec, tagID, Runtime, first)
+	src.InsertMount(testCgroupA, testNsB, "/sys", "/", "sysfs", model.MountAttrNoSUID, tagID, Runtime, first)
+	src.InsertMount(testCgroupA, testNsA, "/both", "/", "tmpfs", 0, tagID, Runtime, first)
+	src.InsertMount(testCgroupA, testNsB, "/both", "/", "tmpfs", 0, tagID, Runtime, first)
 
 	proto := MountsToProto(src)
 
@@ -304,23 +295,23 @@ func TestInsertMountEventReturnsExistingNode(t *testing.T) {
 	at := newMountTestTree()
 	tagID := at.GetOrInsertImageTag("v1")
 	ev := &model.Event{
-		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		FieldHandlers: &model.FakeFieldHandlers{},
 	}
 	ev.Mount.Mount.Path = "/tmp/wp-mount-dst"
 	ev.Mount.Mount.RootStr = "/"
 	ev.Mount.Mount.FSType = "ext4"
 
-	inserted, node := at.insertMountEvent(ev, tagID, Runtime, nil, false)
+	inserted, node := at.insertMountEvent(ev, tagID, Runtime, nil)
 	require.True(t, inserted)
 	require.Len(t, at.Mounts, 1)
 	require.Same(t, &at.Mounts[0].NodeBase, node)
 
-	inserted, node = at.insertMountEvent(ev, tagID, Runtime, nil, false)
+	inserted, node = at.insertMountEvent(ev, tagID, Runtime, nil)
 	assert.False(t, inserted)
 	assert.Same(t, &at.Mounts[0].NodeBase, node)
 
 	ev.Mount.Mount.MountFlags = 1
-	inserted, other := at.insertMountEvent(ev, tagID, Runtime, nil, false)
+	inserted, other := at.insertMountEvent(ev, tagID, Runtime, nil)
 	assert.True(t, inserted)
 	require.NotNil(t, other)
 	assert.NotSame(t, node, other)

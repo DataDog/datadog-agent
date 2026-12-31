@@ -305,13 +305,11 @@ func (c *collector) parsePods(
 		seen[entityID] = struct{}{}
 
 		entity := &workloadmeta.KubernetesPod{
-			EntityID: entityID,
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        pod.Metadata.Name,
-				Namespace:   pod.Metadata.Namespace,
-				Annotations: pod.Metadata.Annotations,
-				Labels:      pod.Metadata.Labels,
-			},
+			EntityID:             entityID,
+			Name:                 pod.Metadata.Name,
+			Namespace:            pod.Metadata.Namespace,
+			Annotations:          pod.Metadata.Annotations,
+			Labels:               pod.Metadata.Labels,
 			KubeServices:         services,
 			NamespaceLabels:      nsLabels,
 			NamespaceAnnotations: nsAnnotations,
@@ -388,15 +386,11 @@ func createNamespaceEntity(namespaceName string, metadata namespaceMetadata) *wo
 	}
 
 	return &workloadmeta.KubernetesMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesMetadata,
-			ID:   string(util.GenerateKubeMetadataEntityID("", "namespaces", "", namespaceName)),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        namespaceName,
-			Labels:      labels,
-			Annotations: annotations,
-		},
+		Kind:        workloadmeta.KindKubernetesMetadata,
+		ID:          string(util.GenerateKubeMetadataEntityID("", "namespaces", "", namespaceName)),
+		Name:        namespaceName,
+		Labels:      labels,
+		Annotations: annotations,
 		GVR: &schema.GroupVersionResource{
 			Group:    "",
 			Version:  "v1",

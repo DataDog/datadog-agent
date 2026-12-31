@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/httpclient"
 )
@@ -43,10 +44,8 @@ func (p parAuthorizer) IsNetworkAddressAuthorized(network, address string) (bool
 	if parsedIP.IsLinkLocalUnicast() {
 		return false, fmt.Errorf("ip address %s is blocked", address)
 	}
-	for _, ip := range blockedIPs {
-		if ip == parsedIP {
-			return false, fmt.Errorf("ip address %s is blocked", address)
-		}
+	if slices.Contains(blockedIPs, parsedIP) {
+		return false, fmt.Errorf("ip address %s is blocked", address)
 	}
 	return true, nil
 }

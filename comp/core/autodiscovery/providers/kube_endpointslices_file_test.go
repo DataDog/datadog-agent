@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
 	discv1 "k8s.io/api/discovery/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	adtypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
@@ -157,13 +156,11 @@ func TestStoreInsertEndpointSlice(t *testing.T) {
 	}
 
 	slice1 := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "ep1-abc",
-			Namespace: "ns1",
-			UID:       types.UID("slice-uid"),
-			Labels: map[string]string{
-				"kubernetes.io/service-name": "ep1",
-			},
+		Name:      "ep1-abc",
+		Namespace: "ns1",
+		UID:       types.UID("slice-uid"),
+		Labels: map[string]string{
+			"kubernetes.io/service-name": "ep1",
 		},
 		Endpoints: []discv1.Endpoint{
 			{Addresses: []string{"10.0.0.1"}},
@@ -292,52 +289,44 @@ func TestEndpointSlices_CELSelector(t *testing.T) {
 	portName := "http"
 
 	prodRedis := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			UID:       types.UID("prod-redis-uid"),
-			Name:      "redis-abc",
-			Namespace: "production",
-			Labels: map[string]string{
-				"kubernetes.io/service-name": "redis",
-			},
+		UID:       types.UID("prod-redis-uid"),
+		Name:      "redis-abc",
+		Namespace: "production",
+		Labels: map[string]string{
+			"kubernetes.io/service-name": "redis",
 		},
 		Endpoints: []discv1.Endpoint{{Addresses: []string{"10.0.0.1"}}},
 		Ports:     []discv1.EndpointPort{{Name: &portName, Port: &port80}},
 	}
 
 	devRedis := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			UID:       types.UID("dev-redis-uid"),
-			Name:      "redis-xyz",
-			Namespace: "development",
-			Labels: map[string]string{
-				"kubernetes.io/service-name": "redis",
-			},
+		UID:       types.UID("dev-redis-uid"),
+		Name:      "redis-xyz",
+		Namespace: "development",
+		Labels: map[string]string{
+			"kubernetes.io/service-name": "redis",
 		},
 		Endpoints: []discv1.Endpoint{{Addresses: []string{"10.0.0.2"}}},
 		Ports:     []discv1.EndpointPort{{Name: &portName, Port: &port80}},
 	}
 
 	prodMongo := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			UID:       types.UID("prod-mongo-uid"),
-			Name:      "mongo-abc",
-			Namespace: "production",
-			Labels: map[string]string{
-				"kubernetes.io/service-name": "mongo",
-			},
+		UID:       types.UID("prod-mongo-uid"),
+		Name:      "mongo-abc",
+		Namespace: "production",
+		Labels: map[string]string{
+			"kubernetes.io/service-name": "mongo",
 		},
 		Endpoints: []discv1.Endpoint{{Addresses: []string{"10.0.0.3"}}},
 		Ports:     []discv1.EndpointPort{{Name: &portName, Port: &port80}},
 	}
 
 	devMongo := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			UID:       types.UID("dev-mongo-uid"),
-			Name:      "mongo-xyz",
-			Namespace: "development",
-			Labels: map[string]string{
-				"kubernetes.io/service-name": "mongo",
-			},
+		UID:       types.UID("dev-mongo-uid"),
+		Name:      "mongo-xyz",
+		Namespace: "development",
+		Labels: map[string]string{
+			"kubernetes.io/service-name": "mongo",
 		},
 		Endpoints: []discv1.Endpoint{{Addresses: []string{"10.0.0.4"}}},
 		Ports:     []discv1.EndpointPort{{Name: &portName, Port: &port80}},
@@ -396,13 +385,11 @@ func TestEndpointSlices_StoreGenerateConfigs(t *testing.T) {
 
 	node1, node2 := "node1", "node2"
 	slice1 := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "ep1-abc",
-			Namespace: "ns1",
-			UID:       types.UID("slice-1-uid"),
-			Labels: map[string]string{
-				"kubernetes.io/service-name": "ep1",
-			},
+		Name:      "ep1-abc",
+		Namespace: "ns1",
+		UID:       types.UID("slice-1-uid"),
+		Labels: map[string]string{
+			"kubernetes.io/service-name": "ep1",
 		},
 		Endpoints: []discv1.Endpoint{
 			{
@@ -422,13 +409,11 @@ func TestEndpointSlices_StoreGenerateConfigs(t *testing.T) {
 	}
 
 	slice2 := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "ep2-xyz",
-			Namespace: "ns2",
-			UID:       types.UID("slice-2-uid"),
-			Labels: map[string]string{
-				"kubernetes.io/service-name": "ep2",
-			},
+		Name:      "ep2-xyz",
+		Namespace: "ns2",
+		UID:       types.UID("slice-2-uid"),
+		Labels: map[string]string{
+			"kubernetes.io/service-name": "ep2",
 		},
 		Endpoints: []discv1.Endpoint{
 			{
@@ -574,12 +559,10 @@ func TestEndpointSliceChecksFromTemplateWithResolveMode(t *testing.T) {
 
 	node1, node2 := "node1", "node2"
 	slice := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "ep1-abc",
-			Namespace: "ns1",
-			Labels: map[string]string{
-				"kubernetes.io/service-name": "ep1",
-			},
+		Name:      "ep1-abc",
+		Namespace: "ns1",
+		Labels: map[string]string{
+			"kubernetes.io/service-name": "ep1",
 		},
 		Endpoints: []discv1.Endpoint{
 			{

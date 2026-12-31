@@ -36,7 +36,6 @@ dd_agent_go_test(
     ]],
     include_default = False,
     deps = [
-        "//comp/core/autodiscovery/common/types",
         "//comp/core/config",
         "//comp/core/log/def",
         "//comp/core/log/mock",

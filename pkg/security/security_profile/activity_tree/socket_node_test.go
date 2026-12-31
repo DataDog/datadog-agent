@@ -21,7 +21,7 @@ import (
 func TestSocketNodeRoundTrip(t *testing.T) {
 	bind := &BindNode{NodeBase: NewNodeBase(), IP: "0.0.0.0", Port: 6379}
 	bind.RecordWithTimestamps(1, time.Unix(100, 0), time.Unix(900, 0))
-	bind.RecordAnomalySent(time.Unix(950, 0))
+	bind.RecordAnomalySentForImageTag(1, time.Unix(950, 0))
 	conn := &ConnectNode{NodeBase: NewNodeBase(), IP: "10.0.1.8", Port: 6379}
 	conn.RecordWithTimestamps(1, time.Unix(500, 0), time.Unix(500, 0))
 	conn.RecordWithTimestamps(2, time.Unix(1000, 0), time.Unix(2000, 0))

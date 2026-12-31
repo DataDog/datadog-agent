@@ -7,6 +7,7 @@ package zlibimpl
 
 import (
 	"bytes"
+	"math/rand/v2"
 	"testing"
 )
 
@@ -58,4 +59,28 @@ func FuzzZlibCompressBound(f *testing.F) {
 			t.Errorf("CompressBound violated: len(compress(b))=%d > CompressBound(len(b))=%d", len(compressed), bound)
 		}
 	})
+}
+
+// Asserts the bound holds for small inputs written with Write, Flush and Close.
+func TestZlibCompressBoundSmallInputsWithFlush(t *testing.T) {
+	data := make([]byte, 64)
+	rng := rand.NewChaCha8([32]byte{})
+	c := New()
+	for n := 0; n <= 64; n++ {
+		rng.Read(data[:n])
+		var out bytes.Buffer
+		w := c.NewStreamCompressor(&out)
+		if _, err := w.Write(data[:n]); err != nil {
+			t.Fatalf("Write failed: %v", err)
+		}
+		if err := w.Flush(); err != nil {
+			t.Fatalf("Flush failed: %v", err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+		if bound := c.CompressBound(n); out.Len() > bound {
+			t.Errorf("CompressBound violated: stream output %d > CompressBound(%d)=%d", out.Len(), n, bound)
+		}
+	}
 }

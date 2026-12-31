@@ -24,7 +24,6 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	k8sutils "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/k8s"
 	sshutils "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/ssh"
 )
@@ -113,15 +112,15 @@ func DumpKindClusterStateOfScenario(ctx context.Context, stackName, scenarioName
 	instancesDescription, err := ec2Client.DescribeInstances(ctx, &awsec2.DescribeInstancesInput{
 		Filters: []awsec2types.Filter{
 			{
-				Name:   pointer.Ptr("tag:managed-by"),
+				Name:   new("tag:managed-by"),
 				Values: []string{"pulumi"},
 			},
 			{
-				Name:   pointer.Ptr("tag:username"),
+				Name:   new("tag:username"),
 				Values: []string{user.Username},
 			},
 			{
-				Name:   pointer.Ptr("tag:Name"),
+				Name:   new("tag:Name"),
 				Values: []string{instanceName},
 			},
 		},
@@ -241,9 +240,9 @@ func DumpKubeadmClusterState(ctx context.Context, name string) (ret string, err 
 	instanceName := name + "-aws-kubeadm"
 	instancesDescription, err := ec2Client.DescribeInstances(ctx, &awsec2.DescribeInstancesInput{
 		Filters: []awsec2types.Filter{
-			{Name: pointer.Ptr("tag:managed-by"), Values: []string{"pulumi"}},
-			{Name: pointer.Ptr("tag:username"), Values: []string{currentUser.Username}},
-			{Name: pointer.Ptr("tag:Name"), Values: []string{instanceName}},
+			{Name: new("tag:managed-by"), Values: []string{"pulumi"}},
+			{Name: new("tag:username"), Values: []string{currentUser.Username}},
+			{Name: new("tag:Name"), Values: []string{instanceName}},
 		},
 	})
 	if err != nil {

@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "card.go",
         "payload.go",
+        "process.go",
         "rank.go",
         "sort.go",
         "tagsets.go",

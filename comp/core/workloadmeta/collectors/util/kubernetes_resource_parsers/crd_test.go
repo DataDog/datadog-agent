@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/stretchr/testify/require"
 
@@ -27,13 +26,11 @@ func TestNewCRDParser(t *testing.T) {
 		{
 			name: "single_version_with_storage",
 			crd: &apiextensionsv1.CustomResourceDefinition{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:        "datadogagents.datadoghq.com",
-					Namespace:   "datadog",
-					Labels:      map[string]string{"app": "datadog", "app.kubernetes.io/name": "datadogCRDs"},
-					Annotations: map[string]string{"annotation-key": "annotation-value"},
-					UID:         "12345",
-				},
+				Name:        "datadogagents.datadoghq.com",
+				Namespace:   "datadog",
+				Labels:      map[string]string{"app": "datadog", "app.kubernetes.io/name": "datadogCRDs"},
+				Annotations: map[string]string{"annotation-key": "annotation-value"},
+				UID:         "12345",
 				Spec: apiextensionsv1.CustomResourceDefinitionSpec{
 					Group: "datadoghq.com",
 					Names: apiextensionsv1.CustomResourceDefinitionNames{
@@ -52,28 +49,24 @@ func TestNewCRDParser(t *testing.T) {
 					Kind: workloadmeta.KindCRD,
 					ID:   "datadogagents.datadoghq.com",
 				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "datadogagents.datadoghq.com",
-					Namespace:   "datadog",
-					Labels:      map[string]string{"app": "datadog", "app.kubernetes.io/name": "datadogCRDs"},
-					Annotations: map[string]string{"annotation-key": "annotation-value"},
-					UID:         "12345",
-				},
-				Group:   "datadoghq.com",
-				Kind:    "DatadogAgent",
-				Version: "v2alpha1",
+				Name:        "datadogagents.datadoghq.com",
+				Namespace:   "datadog",
+				Labels:      map[string]string{"app": "datadog", "app.kubernetes.io/name": "datadogCRDs"},
+				Annotations: map[string]string{"annotation-key": "annotation-value"},
+				UID:         "12345",
+				Group:       "datadoghq.com",
+				Kind:        "DatadogAgent",
+				Version:     "v2alpha1",
 			},
 		},
 		{
 			name: "multiple_versions_with_storage",
 			crd: &apiextensionsv1.CustomResourceDefinition{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:        "datadogagents.datadoghq.com",
-					Namespace:   "datadog",
-					Labels:      map[string]string{"app": "datadog", "app.kubernetes.io/name": "datadogCRDs"},
-					Annotations: map[string]string{"annotation-key": "annotation-value"},
-					UID:         "12345",
-				},
+				Name:        "datadogagents.datadoghq.com",
+				Namespace:   "datadog",
+				Labels:      map[string]string{"app": "datadog", "app.kubernetes.io/name": "datadogCRDs"},
+				Annotations: map[string]string{"annotation-key": "annotation-value"},
+				UID:         "12345",
 				Spec: apiextensionsv1.CustomResourceDefinitionSpec{
 					Group: "datadoghq.com",
 					Names: apiextensionsv1.CustomResourceDefinitionNames{
@@ -96,28 +89,24 @@ func TestNewCRDParser(t *testing.T) {
 					Kind: workloadmeta.KindCRD,
 					ID:   "datadogagents.datadoghq.com",
 				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "datadogagents.datadoghq.com",
-					Namespace:   "datadog",
-					Labels:      map[string]string{"app": "datadog", "app.kubernetes.io/name": "datadogCRDs"},
-					Annotations: map[string]string{"annotation-key": "annotation-value"},
-					UID:         "12345",
-				},
-				Group:   "datadoghq.com",
-				Kind:    "DatadogAgent",
-				Version: "v1",
+				Name:        "datadogagents.datadoghq.com",
+				Namespace:   "datadog",
+				Labels:      map[string]string{"app": "datadog", "app.kubernetes.io/name": "datadogCRDs"},
+				Annotations: map[string]string{"annotation-key": "annotation-value"},
+				UID:         "12345",
+				Group:       "datadoghq.com",
+				Kind:        "DatadogAgent",
+				Version:     "v1",
 			},
 		},
 		{
 			name: "multiple_versions_without_storage",
 			crd: &apiextensionsv1.CustomResourceDefinition{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:        "datadogagents.datadoghq.com",
-					Namespace:   "datadog",
-					Labels:      map[string]string{"app": "datadog", "app.kubernetes.io/name": "datadogCRDs"},
-					Annotations: map[string]string{"annotation-key": "annotation-value"},
-					UID:         "12345",
-				},
+				Name:        "datadogagents.datadoghq.com",
+				Namespace:   "datadog",
+				Labels:      map[string]string{"app": "datadog", "app.kubernetes.io/name": "datadogCRDs"},
+				Annotations: map[string]string{"annotation-key": "annotation-value"},
+				UID:         "12345",
 				Spec: apiextensionsv1.CustomResourceDefinitionSpec{
 					Group: "datadoghq.com",
 					Names: apiextensionsv1.CustomResourceDefinitionNames{
@@ -140,16 +129,14 @@ func TestNewCRDParser(t *testing.T) {
 					Kind: workloadmeta.KindCRD,
 					ID:   "datadogagents.datadoghq.com",
 				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:        "datadogagents.datadoghq.com",
-					Namespace:   "datadog",
-					Labels:      map[string]string{"app": "datadog", "app.kubernetes.io/name": "datadogCRDs"},
-					Annotations: map[string]string{"annotation-key": "annotation-value"},
-					UID:         "12345",
-				},
-				Group:   "datadoghq.com",
-				Kind:    "DatadogAgent",
-				Version: "v1alpha1",
+				Name:        "datadogagents.datadoghq.com",
+				Namespace:   "datadog",
+				Labels:      map[string]string{"app": "datadog", "app.kubernetes.io/name": "datadogCRDs"},
+				Annotations: map[string]string{"annotation-key": "annotation-value"},
+				UID:         "12345",
+				Group:       "datadoghq.com",
+				Kind:        "DatadogAgent",
+				Version:     "v1alpha1",
 			},
 		},
 	}

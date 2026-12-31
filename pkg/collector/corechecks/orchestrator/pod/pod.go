@@ -189,22 +189,20 @@ func (c *Check) Run() error {
 
 	groupID := nextGroupID()
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              c.config,
-			Clock:            clock.New(),
-			MsgGroupID:       groupID,
-			NodeType:         orchestrator.K8sPod,
-			ClusterID:        c.clusterID,
-			ManifestProducer: c.manifestBuilder == nil,
-			Kind:             kubernetes.PodKind,
-			APIVersion:       utilTypes.PodVersion,
-			CollectorGroup:   utilTypes.PodGroup,
-			CollectorName:    utilTypes.PodName,
-			CollectorTags:    []string{"kube_api_version:" + utilTypes.PodVersion},
-			AgentVersion:     c.agentVersion,
-		},
-		HostName:   c.hostName,
-		SystemInfo: c.systemInfo,
+		Cfg:              c.config,
+		Clock:            clock.New(),
+		MsgGroupID:       groupID,
+		NodeType:         orchestrator.K8sPod,
+		ClusterID:        c.clusterID,
+		ManifestProducer: c.manifestBuilder == nil,
+		Kind:             kubernetes.PodKind,
+		APIVersion:       utilTypes.PodVersion,
+		CollectorGroup:   utilTypes.PodGroup,
+		CollectorName:    utilTypes.PodName,
+		CollectorTags:    []string{"kube_api_version:" + utilTypes.PodVersion},
+		AgentVersion:     c.agentVersion,
+		HostName:         c.hostName,
+		SystemInfo:       c.systemInfo,
 	}
 
 	var manifestMessages []model.MessageBody

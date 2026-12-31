@@ -205,7 +205,7 @@ func TestLogFailureRecoverySilentAndRearmsForSecondOutage(t *testing.T) {
 	require.Equal(t, 0.0, secondOutage[0].LevelChange.BeforeMedian)
 	require.Equal(t, 20.0, secondOutage[0].LevelChange.AfterMedian)
 
-	refs := []observer.SeriesRef{firstOutage[0].SourceRef.Ref}
+	refs := []observer.SeriesRef{*firstOutage[0].SourceRef}
 	d.RemoveSeries(refs)
 	require.Empty(t, d.detector.series)
 	d.Reset()
@@ -281,11 +281,11 @@ func TestLogFailureScorerDoesNotSoloEscalateToHighAndSupportsFailureWeight(t *te
 	corroborated := NewAnomalyScorer(scorerCfg)
 	corroborated.ProcessAnomaly(emitted[0])
 	for idx := range 3 {
-		ref := observer.QueryHandle{Ref: observer.SeriesRef(100 + idx), Aggregate: observer.AggregateAverage}
+		ref := observer.SeriesRef(100 + idx)
 		score := 25.0
 		corroborated.ProcessAnomaly(observer.Anomaly{
 			Type:         observer.AnomalyTypeMetric,
-			Source:       observer.SeriesDescriptor{Namespace: "app", Name: fmt.Sprintf("latency_%d", idx), Aggregate: observer.AggregateAverage},
+			Source:       observer.SeriesDescriptor{Namespace: "app", Name: fmt.Sprintf("latency_%d", idx)},
 			SourceRef:    &ref,
 			DetectorName: "stable_pipeline:scanmw",
 			Timestamp:    ts,
@@ -493,7 +493,7 @@ anomaly_detection:
 	require.NotNil(t, errorCountBucketizer(extractors), "an explicit extractor disable is ignored")
 }
 
-func TestLogFailureStorageReplayParityAndAggregationScope(t *testing.T) {
+func TestLogFailureStorageReplayParity(t *testing.T) {
 	liveDetector := NewLogFailureDetector()
 	live := newErrorCountTestEngine(liveDetector)
 	retained := newErrorCountTestEngine()
@@ -532,12 +532,13 @@ func TestLogFailureStorageReplayParityAndAggregationScope(t *testing.T) {
 	require.Len(t, want, 1)
 	require.Equal(t, want, got, "preloaded future buckets cannot affect an earlier decision")
 	for _, anomaly := range want {
-		require.Equal(t, observer.AggregateSum, anomaly.SourceRef.Aggregate)
+		require.NotNil(t, anomaly.SourceRef)
 	}
-	countOnly := NewLogFailureDetector()
-	require.Empty(t, countOnly.Detect(retained.storage, 374, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateCount}}).Anomalies)
-	require.False(t, countOnly.Ready())
-	require.Empty(t, countOnly.Detect(retained.storage, 374, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}}).Anomalies)
+	gaugeOnly := NewLogFailureDetector()
+	gaugeType := metrics.GaugeType
+	require.Empty(t, gaugeOnly.Detect(retained.storage, 374, observer.DetectionFilter{MetricType: &gaugeType}).Anomalies)
+	require.False(t, gaugeOnly.Ready())
+	require.Empty(t, gaugeOnly.Detect(retained.storage, 374, observer.DetectionFilter{MetricTypes: []metrics.MetricType{metrics.GaugeType}}).Anomalies)
 	other := newTimeSeriesStorage()
 	for i := range 55 {
 		val := 0.0
@@ -616,8 +617,8 @@ func TestLogFailureDoesNotAllocateStatisticalErrorModels(t *testing.T) {
 		e.Advance(sec + 4)
 	}
 	require.NotEmpty(t, b.series, "ordinary metrics must still be modeled")
-	for key := range b.series {
-		require.Equal(t, "check", e.storage.GetSeriesMeta(key.ref).Namespace)
+	for ref := range b.series {
+		require.Equal(t, "check", e.storage.GetSeriesMeta(ref).Namespace)
 	}
 	require.Len(t, b.selection.refs, 1)
 }

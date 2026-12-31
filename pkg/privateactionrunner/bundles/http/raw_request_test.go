@@ -8,7 +8,6 @@ package com_datadoghq_http
 import (
 	"bytes"
 	"compress/gzip"
-	"context"
 	"crypto/ecdh"
 	"crypto/hpke"
 	"encoding/base64"
@@ -65,7 +64,7 @@ func runRawRequestWithStore(t *testing.T, servers []*httptest.Server, inputs map
 		SecDatadogHeaderValue: "sec-value",
 	}
 	handler := NewRawRequestAction(config.New(parconfigmock.New(map[string]any{par.HTTPTimeoutSeconds: 5, par.HTTPAllowlist: hosts})), store)
-	output, err := handler.Run(context.Background(), task, credential)
+	output, err := handler.Run(t.Context(), task, credential)
 	if err != nil {
 		return nil, err
 	}

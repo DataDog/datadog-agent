@@ -13,7 +13,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/cli-runtime/pkg/genericiooptions"
 
 	"github.com/DataDog/datadog-agent/cmd/cws-instrumentation/subcommands/healthcmd"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/metrics"
@@ -56,11 +55,9 @@ func (hc *HealthCommand) run(remoteFile string, pod *corev1.Pod, container strin
 	hc.Container = container
 
 	streamOptions := StreamOptions{
-		IOStreams: genericiooptions.IOStreams{
-			Out:    hc.Out,
-			ErrOut: hc.ErrOut,
-		},
-		Stdin: false,
+		Out:    hc.Out,
+		ErrOut: hc.ErrOut,
+		Stdin:  false,
 	}
 
 	if err := hc.Execute(pod, hc.prepareCommand(remoteFile), streamOptions, mode, webhookName, timeout); err != nil {

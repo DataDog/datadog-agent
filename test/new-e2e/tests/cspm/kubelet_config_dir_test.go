@@ -97,7 +97,7 @@ func (s *kubeletConfigDirTestSuite) TestKubeProxyConfig() {
 
 // workerNode returns the name of the kind worker.
 func (s *kubeletConfigDirTestSuite) workerNode() string {
-	nodes, err := s.Env().KubernetesCluster.Client().CoreV1().Nodes().List(context.Background(), metav1.ListOptions{
+	nodes, err := s.Env().KubernetesCluster.Client().CoreV1().Nodes().List(s.T().Context(), metav1.ListOptions{
 		LabelSelector: "!node-role.kubernetes.io/control-plane",
 	})
 	require.NoError(s.T(), err)
@@ -110,7 +110,7 @@ func (s *kubeletConfigDirTestSuite) workerNode() string {
 // with its pull secrets.
 func (s *kubeletConfigDirTestSuite) writeDropins(node, agentPod string) {
 	pods := s.Env().KubernetesCluster.Client().CoreV1().Pods("datadog")
-	agent, err := pods.Get(context.Background(), agentPod, metav1.GetOptions{})
+	agent, err := pods.Get(s.T().Context(), agentPod, metav1.GetOptions{})
 	require.NoError(s.T(), err)
 	var image string
 	for _, c := range agent.Spec.Containers {
@@ -133,7 +133,7 @@ chmod 0600 /dropins/sub/20-e2e.conf
 	dirType := corev1.HostPathDirectory
 	root := int64(0)
 	writer := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "write-kubelet-dropins-"},
+		GenerateName: "write-kubelet-dropins-",
 		Spec: corev1.PodSpec{
 			NodeName:         node,
 			RestartPolicy:    corev1.RestartPolicyNever,
@@ -147,26 +147,26 @@ chmod 0600 /dropins/sub/20-e2e.conf
 			}},
 			Volumes: []corev1.Volume{{
 				Name: "dropins",
-				VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{
+				HostPath: &corev1.HostPathVolumeSource{
 					Path: kubeletConfigDir,
 					Type: &dirType,
-				}},
+				},
 			}},
 		},
 	}
-	writer, err = pods.Create(context.Background(), writer, metav1.CreateOptions{})
+	writer, err = pods.Create(s.T().Context(), writer, metav1.CreateOptions{})
 	require.NoError(s.T(), err)
 	t := s.T()
 	t.Cleanup(func() {
-		if err := pods.Delete(context.Background(), writer.Name, metav1.DeleteOptions{}); err != nil {
+		if err := pods.Delete(context.Background(), writer.Name, metav1.DeleteOptions{}); err != nil { //nolint:usetesting
 			t.Logf("delete pod %s: %v", writer.Name, err)
 		}
 	})
 	assert.Eventually(s.T(), func() bool {
-		p, err := pods.Get(context.Background(), writer.Name, metav1.GetOptions{})
+		p, err := pods.Get(s.T().Context(), writer.Name, metav1.GetOptions{})
 		return err == nil && (p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed)
 	}, 3*time.Minute, 5*time.Second, "pod %s did not complete", writer.Name)
-	p, err := pods.Get(context.Background(), writer.Name, metav1.GetOptions{})
+	p, err := pods.Get(s.T().Context(), writer.Name, metav1.GetOptions{})
 	require.NoError(s.T(), err)
 	require.Equal(s.T(), corev1.PodSucceeded, p.Status.Phase, "pod %s: %+v", writer.Name, p.Status.ContainerStatuses)
 }

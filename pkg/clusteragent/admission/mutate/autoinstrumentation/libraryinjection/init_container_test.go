@@ -14,15 +14,13 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/libraryinjection"
 )
 
 func TestInjectInjector(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+		Name: "test-pod", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{Name: "app"},
@@ -53,7 +51,7 @@ func TestInjectInjector(t *testing.T) {
 
 func TestInjectLibrary(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+		Name: "test-pod", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{Name: "app"},
@@ -77,7 +75,7 @@ func TestInjectLibrary(t *testing.T) {
 
 func TestInjectLibrary_TargetsSingleContainer(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+		Name: "test-pod", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{Name: "app"},
@@ -101,7 +99,7 @@ func TestInjectLibrary_TargetsSingleContainer(t *testing.T) {
 
 func TestInjectInjector_SkipsWhenInsufficientResources(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+		Name: "test-pod", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{
@@ -119,7 +117,7 @@ func TestInjectInjector_SkipsWhenInsufficientResources(t *testing.T) {
 
 	// Create a pod with resources below minimum
 	podLowResources := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod-low", Namespace: "default"},
+		Name: "test-pod-low", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{
@@ -153,7 +151,7 @@ func TestInjectInjector_SkipsWhenInsufficientResources(t *testing.T) {
 
 func TestInjectInjector_UsesConfiguredInitSecurityContext(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+		Name: "test-pod", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{Name: "app"},
@@ -162,7 +160,7 @@ func TestInjectInjector_UsesConfiguredInitSecurityContext(t *testing.T) {
 	}
 
 	sc := &corev1.SecurityContext{
-		RunAsNonRoot: ptr.To(true),
+		RunAsNonRoot: new(true),
 	}
 	provider := libraryinjection.NewInitContainerProvider(libraryinjection.LibraryInjectionConfig{
 		InitSecurityContext: sc,

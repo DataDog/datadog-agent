@@ -15,15 +15,13 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation/libraryinjection"
 )
 
 func TestImageVolumeProvider_InjectInjector(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+		Name: "test-pod", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{Name: "app", Image: "my-app:latest"},
@@ -103,7 +101,7 @@ func TestImageVolumeProvider_InjectInjector(t *testing.T) {
 
 func TestImageVolumeProvider_InjectInjector_SkipsWhenInsufficientResources(t *testing.T) {
 	podLowResources := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod-low", Namespace: "default"},
+		Name: "test-pod-low", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{
@@ -130,7 +128,7 @@ func TestImageVolumeProvider_InjectInjector_SkipsWhenInsufficientResources(t *te
 
 func TestImageVolumeProvider_InjectInjector_UsesConfiguredInitSecurityContext(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+		Name: "test-pod", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{Name: "app", Image: "my-app:latest"},
@@ -139,7 +137,7 @@ func TestImageVolumeProvider_InjectInjector_UsesConfiguredInitSecurityContext(t 
 	}
 
 	sc := &corev1.SecurityContext{
-		RunAsNonRoot: ptr.To(true),
+		RunAsNonRoot: new(true),
 	}
 
 	provider := libraryinjection.NewImageVolumeProvider(libraryinjection.LibraryInjectionConfig{
@@ -156,7 +154,7 @@ func TestImageVolumeProvider_InjectInjector_UsesConfiguredInitSecurityContext(t 
 
 func TestImageVolumeProvider_InjectLibrary_TargetsSingleContainer(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+		Name: "test-pod", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{Name: "app", Image: "my-app:latest"},
@@ -187,7 +185,7 @@ func TestImageVolumeProvider_InjectLibrary_TargetsSingleContainer(t *testing.T) 
 
 func TestImageVolumeProvider_InjectInjectorAndLibrary_AppendsSymlinkCommand(t *testing.T) {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+		Name: "test-pod", Namespace: "default",
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{Name: "app", Image: "my-app:latest"},

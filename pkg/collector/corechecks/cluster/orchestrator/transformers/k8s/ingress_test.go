@@ -13,7 +13,6 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
@@ -41,28 +40,26 @@ func TestExtractIngress(t *testing.T) {
 					Rules: []netv1.IngressRule{
 						{
 							Host: "*.host.com",
-							IngressRuleValue: netv1.IngressRuleValue{
-								HTTP: &netv1.HTTPIngressRuleValue{Paths: []netv1.HTTPIngressPath{
-									{
-										Path:     "/*",
-										PathType: &pathType,
-										Backend: netv1.IngressBackend{
-											Service: &netv1.IngressServiceBackend{
-												Name: "service",
-												Port: netv1.ServiceBackendPort{
-													Number: 443,
-													Name:   "https",
-												},
+							HTTP: &netv1.HTTPIngressRuleValue{Paths: []netv1.HTTPIngressPath{
+								{
+									Path:     "/*",
+									PathType: &pathType,
+									Backend: netv1.IngressBackend{
+										Service: &netv1.IngressServiceBackend{
+											Name: "service",
+											Port: netv1.ServiceBackendPort{
+												Number: 443,
+												Name:   "https",
 											},
 										},
 									},
-								}},
-							},
+								},
+							}},
 						},
 					},
 					DefaultBackend: &netv1.IngressBackend{
 						Resource: &v1.TypedLocalObjectReference{
-							APIGroup: pointer.Ptr("apiGroup"),
+							APIGroup: new("apiGroup"),
 							Kind:     "kind",
 							Name:     "name",
 						},
@@ -73,7 +70,7 @@ func TestExtractIngress(t *testing.T) {
 							SecretName: "secret",
 						},
 					},
-					IngressClassName: pointer.Ptr("ingressClassName"),
+					IngressClassName: new("ingressClassName"),
 				},
 				Status: netv1.IngressStatus{
 					LoadBalancer: netv1.IngressLoadBalancerStatus{
@@ -185,23 +182,19 @@ func TestExtractIngressRules(t *testing.T) {
 			input: []netv1.IngressRule{
 				{
 					Host: "host1",
-					IngressRuleValue: netv1.IngressRuleValue{
-						HTTP: &netv1.HTTPIngressRuleValue{
-							Paths: []netv1.HTTPIngressPath{
-								{Path: "path1-1", PathType: &pathType1},
-								{Path: "path1-2", PathType: &pathType1},
-							},
+					HTTP: &netv1.HTTPIngressRuleValue{
+						Paths: []netv1.HTTPIngressPath{
+							{Path: "path1-1", PathType: &pathType1},
+							{Path: "path1-2", PathType: &pathType1},
 						},
 					},
 				},
 				{
 					Host: "host2",
-					IngressRuleValue: netv1.IngressRuleValue{
-						HTTP: &netv1.HTTPIngressRuleValue{
-							Paths: []netv1.HTTPIngressPath{
-								{Path: "path2-1", PathType: &pathType2},
-								{Path: "path2-2", PathType: &pathType2},
-							},
+					HTTP: &netv1.HTTPIngressRuleValue{
+						Paths: []netv1.HTTPIngressPath{
+							{Path: "path2-1", PathType: &pathType2},
+							{Path: "path2-2", PathType: &pathType2},
 						},
 					},
 				},
@@ -240,7 +233,7 @@ func TestExtractIngressBackend(t *testing.T) {
 		"with resource": {
 			input: netv1.IngressBackend{
 				Resource: &v1.TypedLocalObjectReference{
-					APIGroup: pointer.Ptr("apiGroup"),
+					APIGroup: new("apiGroup"),
 					Kind:     "kind",
 					Name:     "name",
 				},

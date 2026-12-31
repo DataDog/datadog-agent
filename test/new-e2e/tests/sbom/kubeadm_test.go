@@ -130,8 +130,8 @@ func TestSBOMKubeadmSuite(t *testing.T) {
 		),
 	)
 	e2e.Run(t, &kubeadmSuite{
-		sbomTargetsSuite: sbomTargetsSuite[environments.Kubernetes]{expectLayerDigests: true},
-		runtime:          kubeComp.Containerd,
+		expectLayerDigests: true,
+		runtime:            kubeComp.Containerd,
 	}, e2e.WithProvisioner(prov))
 }
 
@@ -159,8 +159,8 @@ func TestSBOMKubeadmCrioSuite(t *testing.T) {
 		),
 	)
 	e2e.Run(t, &kubeadmSuite{
-		sbomTargetsSuite: sbomTargetsSuite[environments.Kubernetes]{expectLayerDigests: true},
-		runtime:          kubeComp.CRIO,
+		expectLayerDigests: true,
+		runtime:            kubeComp.CRIO,
 	}, e2e.WithProvisioner(prov))
 }
 

@@ -41,7 +41,7 @@ message GetConfigParams {}
 message SecurityConfigMessage {
     bool RuntimeEnabled = 1;
     bool FIMEnabled = 2;
-    bool ActivityDumpEnabled = 3;
+    reserved 3;
 }
 
 message FilterReport{
@@ -176,24 +176,6 @@ message DumpDiscardersMessage{
     string DumpFilename = 1;
 }
 
-// Activity dump requests
-
-message StorageRequestParams {
-    string LocalStorageDirectory = 1;
-    repeated string LocalStorageFormats = 2;
-    bool LocalStorageCompression = 3;
-    repeated string RemoteStorageFormats = 4;
-    bool RemoteStorageCompression = 5;
-}
-
-message ActivityDumpParams {
-    string Timeout = 1;
-    bool DifferentiateArgs = 2;
-    StorageRequestParams Storage = 3;
-    string ContainerID = 4;
-    string CGroupID = 5;
-}
-
 message MetadataMessage {
     string AgentVersion = 1;
     string AgentCommit = 2;
@@ -214,52 +196,6 @@ message MetadataMessage {
     string CGroupManager = 16 [deprecated = true];
 }
 
-message StorageRequestMessage {
-    string Type = 1;
-    string Format = 2;
-    bool Compression = 3;
-    string File = 4;
-}
-
-message ActivityDumpMessage {
-    string Host = 1;
-    string Source = 2;
-    string Service = 3;
-    repeated string Tags = 4;
-    repeated StorageRequestMessage Storage = 5;
-    MetadataMessage Metadata = 6;
-    string Error = 7;
-    repeated string DNSNames = 8;
-    ActivityTreeStatsMessage Stats = 9;
-}
-
-message ActivityDumpListParams {}
-
-message ActivityDumpListMessage {
-    repeated ActivityDumpMessage Dumps = 1;
-    string Error = 2;
-}
-
-message ActivityDumpStopParams {
-    string Name = 1;
-    string ContainerID = 2;
-    string CGroupID = 3;
-}
-
-message ActivityDumpStopMessage {
-    string Error = 1;
-}
-
-message TranscodingRequestParams {
-    string ActivityDumpFile = 1;
-    StorageRequestParams Storage = 2;
-}
-
-message TranscodingRequestMessage {
-    string Error = 1;
-    repeated StorageRequestMessage Storage = 2;
-}
-
 message ActivityDumpStreamMessage {
     WorkloadSelectorMessage Selector = 1;
     bytes Header = 2;
@@ -269,12 +205,6 @@ message ActivityDumpStreamMessage {
 message WorkloadSelectorMessage {
     string Name = 1;
     string Tag = 2;
-}
-
-message LastAnomalyTimestampMessage {
-    string EventType = 1;
-    string Timestamp = 2;
-    bool IsStableEventType = 3;
 }
 
 message InstanceMessage {
@@ -295,37 +225,25 @@ message ActivityTreeStatsMessage {
     int64 CapabilityNodesCount = 9;
 }
 
-message event_type_state {
-    uint64 last_anomaly_nano = 1;
-    string event_profile_state = 2;
-}
-
 message ProfileContextMessage {
     uint64 first_seen = 1;
     uint64 last_seen = 2;
-    map<string, event_type_state> event_type_state = 3;
+    reserved 3;
     repeated string tags = 4;
 }
 
 message SecurityProfileMessage {
-    bool LoadedInKernel = 1;
-    string LoadedInKernelTimestamp = 2;
+    reserved 1, 2, 4, 6, 8, 9, 11, 13;
     WorkloadSelectorMessage Selector = 3;
-    uint64 ProfileCookie = 4;
     repeated string EventTypes = 5;
-    repeated LastAnomalyTimestampMessage LastAnomalies = 6 [deprecated = true];
     repeated InstanceMessage Instances = 7;
-    string Status = 8 [deprecated = true];
-    string Version = 9 [deprecated = true];
     MetadataMessage Metadata = 10;
-    repeated string Tags = 11 [deprecated = true];
     ActivityTreeStatsMessage Stats = 12;
-    string ProfileGlobalState = 13;
     map<string, ProfileContextMessage> profile_contexts = 14;
 }
 
 message SecurityProfileListParams {
-    bool IncludeCache = 1;
+    reserved 1;
 }
 
 message SecurityProfileListMessage {
@@ -357,12 +275,6 @@ service SecurityModuleCmd {
     rpc GetLoadedPolicies(GetLoadedPoliciesParams) returns (GetLoadedPoliciesMessage) {}
     rpc DumpNetworkNamespace(DumpNetworkNamespaceParams) returns (DumpNetworkNamespaceMessage) {}
     rpc DumpDiscarders(DumpDiscardersParams) returns (DumpDiscardersMessage) {}
-
-    // Activity dumps
-    rpc DumpActivity(ActivityDumpParams) returns (ActivityDumpMessage) {}
-    rpc ListActivityDumps(ActivityDumpListParams) returns (ActivityDumpListMessage) {}
-    rpc StopActivityDump(ActivityDumpStopParams) returns (ActivityDumpStopMessage) {}
-    rpc TranscodingRequest(TranscodingRequestParams) returns (TranscodingRequestMessage) {}
 
     // Security Profiles
     rpc ListSecurityProfiles(SecurityProfileListParams) returns (SecurityProfileListMessage) {}

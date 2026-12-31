@@ -141,11 +141,9 @@ func newFakeHorizontalPodAutoscaler(ns, name string, metrics []autoscaler.Metric
 
 func newFakeHorizontalPodAutoscalerWithLabels(ns, name string, hpaLabels map[string]string, metrics []autoscaler.MetricSpec) *autoscaler.HorizontalPodAutoscaler {
 	return &autoscaler.HorizontalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: ns,
-			Name:      name,
-			Labels:    hpaLabels,
-		},
+		Namespace: ns,
+		Name:      name,
+		Labels:    hpaLabels,
 		Spec: autoscaler.HorizontalPodAutoscalerSpec{
 			Metrics: metrics,
 		},

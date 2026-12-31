@@ -38,8 +38,8 @@ func processRunningLabels(cfg model.Reader) []*dto.LabelPair {
 	}
 
 	return []*dto.LabelPair{
-		{Name: proto.String("install_method"), Value: proto.String(installMethod)},
-		{Name: proto.String("install_method_version"), Value: proto.String(installMethodVersion)},
+		{Name: new("install_method"), Value: new(installMethod)},
+		{Name: new("install_method_version"), Value: new(installMethodVersion)},
 	}
 }
 
@@ -51,8 +51,8 @@ func processRunningFamily(labels []*dto.LabelPair) *dto.MetricFamily {
 		metricLabels = append(metricLabels, proto.Clone(label).(*dto.LabelPair))
 	}
 	return &dto.MetricFamily{
-		Name: proto.String(processRunningMetricName),
-		Help: proto.String("Set to 1 by every running Agent process reporting agent telemetry"),
+		Name: new(processRunningMetricName),
+		Help: new("Set to 1 by every running Agent process reporting agent telemetry"),
 		Type: dto.MetricType_GAUGE.Enum(),
 		Metric: []*dto.Metric{{
 			Label: metricLabels,

@@ -7,12 +7,15 @@ package common
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/version"
+	svcmanager "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-platform/common/svc-manager"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,6 +63,57 @@ func CheckInstallationMajorAgentVersion(t *testing.T, client *TestClient, expect
 			require.True(c, matchList[2] == expectedVersion, "Expected datadog-agent major version %s got %s", expectedVersion, matchList[2])
 		}, 2*time.Minute, 5*time.Second)
 	})
+}
+
+// CollectAgentServiceDiagnostics records why the Agent service may not be running: the state and
+// journal of its systemd unit, and the end of the Agent log. The host is destroyed after the test,
+// so call it when a check that needs a running Agent fails. The full outputs are written to
+// outputDir, which CI uploads as a job artifact, and the unit state is also logged inline.
+// It is best effort and never fails the test.
+func CollectAgentServiceDiagnostics(t *testing.T, client *TestClient, outputDir string) {
+	t.Helper()
+
+	type diagnostic struct {
+		file    string
+		command string
+		inline  bool
+	}
+	var diagnostics []diagnostic
+	if _, ok := client.SvcManager.(*svcmanager.SystemCtl); ok {
+		unit := client.Helper.GetServiceName() + ".service"
+		diagnostics = append(diagnostics,
+			// Result=start-limit-hit or a non-zero ExecMainStatus tells a crash loop from a hang.
+			diagnostic{"systemctl-show.txt", "sudo systemctl show -p ActiveState,SubState,Result,MainPID,ExecMainCode,ExecMainStatus,NRestarts " + unit, true},
+			diagnostic{"systemctl-status.txt", "sudo systemctl status --no-pager --full " + unit, true},
+			diagnostic{"journalctl.txt", "sudo journalctl --no-pager -o short-precise -n 2000 -u " + unit, false},
+		)
+	}
+	diagnostics = append(diagnostics, diagnostic{"agent.log", "sudo tail -n 1000 /var/log/datadog/agent.log", false})
+
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		t.Logf("unable to create the diagnostics directory %s, only logging the unit state: %v", outputDir, err)
+		outputDir = ""
+	}
+	for _, d := range diagnostics {
+		// `|| true` keeps the output of commands that exit non-zero, like `systemctl status` on a stopped unit.
+		output, err := client.Host.Execute(d.command + " 2>&1 || true")
+		if err != nil {
+			t.Logf("unable to run `%s`: %v", d.command, err)
+			continue
+		}
+		if d.inline {
+			t.Logf("`%s`:\n%s", d.command, output)
+		}
+		if outputDir == "" {
+			continue
+		}
+		path := filepath.Join(outputDir, d.file)
+		if err := os.WriteFile(path, []byte(output), 0644); err != nil {
+			t.Logf("unable to write %s: %v", path, err)
+		} else if !d.inline {
+			t.Logf("`%s` output written to %s", d.command, path)
+		}
+	}
 }
 
 // CheckAgentVersion run tests to check that the agent has the correct version

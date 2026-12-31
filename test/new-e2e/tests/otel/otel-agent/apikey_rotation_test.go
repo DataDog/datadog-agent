@@ -283,7 +283,7 @@ func (s *apiKeyRotationTestSuite) otelAgentLogs(ctx context.Context, podName str
 // linesWith returns the log lines that contain every one of substrs.
 func linesWith(logs string, substrs ...string) []string {
 	var matched []string
-	for _, line := range strings.Split(logs, "\n") {
+	for line := range strings.SplitSeq(logs, "\n") {
 		keep := true
 		for _, substr := range substrs {
 			if !strings.Contains(line, substr) {
@@ -310,7 +310,7 @@ func linesWith(logs string, substrs ...string) []string {
 // and they log the identical text. The extension's lines are the ones carrying its
 // collector component scope.
 func (s *apiKeyRotationTestSuite) TestAPIKeyReachesDatadogExtension() {
-	ctx := context.Background()
+	ctx := s.T().Context()
 	pod := s.otelAgentPod(ctx)
 
 	// Sanity-check the starting state. The extension must be running, and its logs must

@@ -18,7 +18,6 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
-	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
 
@@ -37,8 +36,9 @@ const (
 	BindSamplesMaxEntries    = 10000
 	ConnectSamplesMaxEntries = 10000
 	// ExcludedCgroupsMaxEntries sizes the excluded_cgroups LRU: it holds host/systemd cgroup
-	// inodes the v2 syscall sampler skips, so it must cover a host's active non-container cgroups.
-	ExcludedCgroupsMaxEntries = 4096
+	// inodes plus container cgroups whose security profile is excluded or disabled.
+	ExcludedCgroupsMaxEntries       = 4096
+	OpenSamplePidLimitersMaxEntries = 4096
 )
 
 var (
@@ -65,9 +65,7 @@ func appendSyscallProbes(probes []*manager.Probe, fentry bool, flag int, compat 
 	for _, syscall := range syscalls {
 		probes = append(probes,
 			ExpandSyscallProbes(&manager.Probe{
-				ProbeIdentificationPair: manager.ProbeIdentificationPair{
-					UID: SecurityAgentUID,
-				},
+				UID:             SecurityAgentUID,
 				SyscallFuncName: syscall,
 			}, fentry, flag, compat)...)
 	}
@@ -136,20 +134,16 @@ func AllProbes(fentry bool, cgroup2MountPoint string) []*manager.Probe {
 
 	allProbes = append(allProbes,
 		&manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "sys_exit",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "sys_exit",
 		},
 	)
 
 	// procfs fallback, used to get mount_id
 	allProbes = append(allProbes,
 		&manager.Probe{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_inode_getattr",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_inode_getattr",
 		},
 	)
 	allProbes = appendSyscallProbes(allProbes, fentry, EntryAndExit, false, "newfstatat")
@@ -160,8 +154,6 @@ func AllProbes(fentry bool, cgroup2MountPoint string) []*manager.Probe {
 // AllMaps returns the list of maps of the runtime security module
 func AllMaps() []*manager.Map {
 	return []*manager.Map{
-		// Syscall table map
-		getSyscallTableMap(),
 		// Filters
 		{Name: "filter_policy"},
 		{Name: "inode_discarders"},
@@ -211,13 +203,11 @@ func getMaxEntries(numCPU int, min int, max int) uint32 {
 
 // MapSpecEditorOpts defines some options of the map spec editor
 type MapSpecEditorOpts struct {
-	TracedCgroupSize              int
 	UseMmapableMaps               bool
 	UseRingBuffers                bool
 	UseSyscallTaskStorage         bool
 	RingBufferSize                uint32
 	PathResolutionEnabled         bool
-	SecurityProfileMaxCount       int
 	ReducedProcPidCacheSize       bool
 	NetworkFlowMonitorEnabled     bool
 	NetworkSkStorageEnabled       bool
@@ -225,7 +215,6 @@ type MapSpecEditorOpts struct {
 	SpanTrackMaxCount             int
 	CapabilitiesMonitoringEnabled bool
 	CgroupSocketEnabled           bool
-	SecurityProfileSyscallAnomaly bool
 	EventSamplingOpenEnabled      bool
 	EventSamplingBindEnabled      bool
 	EventSamplingConnectEnabled   bool
@@ -281,10 +270,6 @@ func AllMapSpecEditors(numCPU int, opts MapSpecEditorOpts, kv *kernel.Version) m
 			MaxEntries: nsFlowToNetworkStats,
 			EditorFlag: manager.EditMaxEntries,
 		},
-		"secprofs_syscalls": {
-			MaxEntries: uint32(opts.SecurityProfileMaxCount),
-			EditorFlag: manager.EditMaxEntries,
-		},
 		"go_labels_procs": {
 			MaxEntries: uint32(opts.SpanTrackMaxCount),
 			EditorFlag: manager.EditMaxEntries,
@@ -307,13 +292,6 @@ func AllMapSpecEditors(numCPU int, opts MapSpecEditorOpts, kv *kernel.Version) m
 		},
 	}
 
-	if opts.SecurityProfileSyscallAnomaly {
-		editors["security_profiles"] = manager.MapSpecEditor{
-			MaxEntries: uint32(opts.SecurityProfileMaxCount),
-			EditorFlag: manager.EditMaxEntries,
-		}
-	}
-
 	if opts.EventSamplingOpenEnabled {
 		editors["pid_path_keys"] = manager.MapSpecEditor{
 			MaxEntries: 20000,
@@ -321,6 +299,10 @@ func AllMapSpecEditors(numCPU int, opts MapSpecEditorOpts, kv *kernel.Version) m
 		}
 		editors["open_samples"] = manager.MapSpecEditor{
 			MaxEntries: OpenSamplesMaxEntries,
+			EditorFlag: manager.EditMaxEntries,
+		}
+		editors["open_sample_pid_limiters"] = manager.MapSpecEditor{
+			MaxEntries: OpenSamplePidLimitersMaxEntries,
 			EditorFlag: manager.EditMaxEntries,
 		}
 	}
@@ -344,6 +326,9 @@ func AllMapSpecEditors(numCPU int, opts MapSpecEditorOpts, kv *kernel.Version) m
 			MaxEntries: superReducedProcPidCacheSize,
 			EditorFlag: manager.EditMaxEntries,
 		}
+	}
+
+	if opts.EventSamplingOpenEnabled || opts.EventSamplingBindEnabled || opts.EventSamplingConnectEnabled || opts.EventSamplingSyscallsEnabled {
 		editors["excluded_cgroups"] = manager.MapSpecEditor{
 			MaxEntries: ExcludedCgroupsMaxEntries,
 			EditorFlag: manager.EditMaxEntries,
@@ -353,25 +338,6 @@ func AllMapSpecEditors(numCPU int, opts MapSpecEditorOpts, kv *kernel.Version) m
 	if opts.PathResolutionEnabled {
 		editors["pathnames"] = manager.MapSpecEditor{
 			MaxEntries: getMaxEntries(numCPU, minPathnamesEntries, maxPathnamesEntries),
-			EditorFlag: manager.EditMaxEntries,
-		}
-	}
-
-	if opts.TracedCgroupSize > 0 {
-		editors["traced_cgroups"] = manager.MapSpecEditor{
-			MaxEntries: uint32(opts.TracedCgroupSize),
-			EditorFlag: manager.EditMaxEntries,
-		}
-		editors["activity_dumps_config"] = manager.MapSpecEditor{
-			MaxEntries: uint32(opts.TracedCgroupSize * 2),
-			EditorFlag: manager.EditMaxEntries,
-		}
-		editors["activity_dump_rate_limiters"] = manager.MapSpecEditor{
-			MaxEntries: uint32(opts.TracedCgroupSize * 2),
-			EditorFlag: manager.EditMaxEntries,
-		}
-		editors["cgroup_wait_list"] = manager.MapSpecEditor{
-			MaxEntries: model.MaxTracedCgroupsCount,
 			EditorFlag: manager.EditMaxEntries,
 		}
 	}
@@ -498,7 +464,7 @@ func AllMapSpecEditors(numCPU int, opts MapSpecEditorOpts, kv *kernel.Version) m
 func AllPerfMaps() []*manager.PerfMap {
 	return []*manager.PerfMap{
 		{
-			Map: manager.Map{Name: "events"},
+			Name: "events",
 		},
 	}
 }
@@ -507,7 +473,7 @@ func AllPerfMaps() []*manager.PerfMap {
 func AllRingBuffers() []*manager.RingBuffer {
 	return []*manager.RingBuffer{
 		{
-			Map: manager.Map{Name: "events"},
+			Name: "events",
 		},
 	}
 }

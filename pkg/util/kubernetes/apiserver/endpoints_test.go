@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
 	discv1 "k8s.io/api/discovery/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -96,13 +95,11 @@ func TestSearchTargetPerName(t *testing.T) {
 
 func newFakePod(namespace, name, uid, ip string) v1.Pod {
 	return v1.Pod{
-		TypeMeta: metav1.TypeMeta{Kind: "Pod"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			UID:       types.UID(uid),
-		},
-		Status: v1.PodStatus{PodIP: ip},
+		Kind:      "Pod",
+		Name:      name,
+		Namespace: namespace,
+		UID:       types.UID(uid),
+		Status:    v1.PodStatus{PodIP: ip},
 	}
 }
 
@@ -146,10 +143,8 @@ func TestSearchTargetPerNameInEndpointSlices(t *testing.T) {
 			"pod2_name",
 			[]*discv1.EndpointSlice{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "svc-abc123",
-						Namespace: "foo",
-					},
+					Name:      "svc-abc123",
+					Namespace: "foo",
 					Endpoints: []discv1.Endpoint{
 						{
 							Addresses: []string{},
@@ -158,10 +153,8 @@ func TestSearchTargetPerNameInEndpointSlices(t *testing.T) {
 					},
 				},
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "svc-def456",
-						Namespace: "foo",
-					},
+					Name:      "svc-def456",
+					Namespace: "foo",
 					Endpoints: []discv1.Endpoint{
 						newFakeEndpointSliceEndpoint(nodeName, pod1),
 						newFakeEndpointSliceEndpoint(nodeName, pod2),
@@ -175,19 +168,15 @@ func TestSearchTargetPerNameInEndpointSlices(t *testing.T) {
 			"pod_not_found",
 			[]*discv1.EndpointSlice{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "svc-abc123",
-						Namespace: "foo",
-					},
+					Name:      "svc-abc123",
+					Namespace: "foo",
 					Endpoints: []discv1.Endpoint{
 						newFakeEndpointSliceEndpoint(nodeName, pod1),
 					},
 				},
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "svc-def456",
-						Namespace: "foo",
-					},
+					Name:      "svc-def456",
+					Namespace: "foo",
 					Endpoints: []discv1.Endpoint{
 						newFakeEndpointSliceEndpoint(nodeName, pod2),
 					},

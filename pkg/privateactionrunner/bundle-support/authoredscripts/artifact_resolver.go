@@ -95,8 +95,8 @@ func (r *ArtifactResolver) Resolve(ctx context.Context, descriptor Descriptor) (
 		r.pruneCache(ctx)
 	}
 	return &ResolvedArtifact{
-		LocalArtifact: LocalArtifact{Directory: lease.Directory},
-		lease:         lease,
+		Directory: lease.Directory,
+		lease:     lease,
 	}, nil
 }
 

@@ -10,7 +10,6 @@ package activitytree
 
 import (
 	"fmt"
-	"unsafe"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
 	"go.uber.org/atomic"
@@ -19,7 +18,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
-// Stats represents the node counts in an activity dump
+// Stats represents the node counts in a security profile
 type Stats struct {
 	ProcessNodes    int64
 	FileNodes       int64
@@ -179,11 +178,9 @@ func NewActivityTreeNodeStats() *Stats {
 		spet := &statsPerEventType{
 			processedCount: atomic.NewUint64(0),
 			addedCount: map[NodeGenerationType]*atomic.Uint64{
-				Unknown:        atomic.NewUint64(0),
-				Runtime:        atomic.NewUint64(0),
-				Snapshot:       atomic.NewUint64(0),
-				ProfileDrift:   atomic.NewUint64(0),
-				WorkloadWarmup: atomic.NewUint64(0),
+				Unknown:  atomic.NewUint64(0),
+				Runtime:  atomic.NewUint64(0),
+				Snapshot: atomic.NewUint64(0),
 			},
 			droppedCount: make(map[NodeDroppedReason]*atomic.Uint64),
 		}
@@ -196,31 +193,16 @@ func NewActivityTreeNodeStats() *Stats {
 	return ats
 }
 
-// ApproximateSize returns an approximation of the size of the tree
-func (stats *Stats) ApproximateSize() int64 {
-	var total int64
-	total += stats.ProcessNodes * int64(unsafe.Sizeof(ProcessNode{})) // 1024
-	total += stats.FileNodes * int64(unsafe.Sizeof(FileNode{}))       // 80
-	total += stats.DNSNodes * int64(unsafe.Sizeof(DNSNode{}))         // 24
-	total += stats.SocketNodes * int64(unsafe.Sizeof(SocketNode{}))   // 40
-	total += stats.IMDSNodes * int64(unsafe.Sizeof(IMDSNode{}))
-	total += stats.SyscallNodes * int64(unsafe.Sizeof(SyscallNode{}))
-	total += stats.FlowNodes * int64(unsafe.Sizeof(FlowNode{}))
-	total += stats.ConnectNodes * int64(unsafe.Sizeof(ConnectNode{}))
-	total += stats.CapabilityNodes * int64(unsafe.Sizeof(CapabilityNode{}))
-	return total
-}
-
 // HeapSize returns the tree's tracked estimated heap footprint in bytes (strings, slice
-// backings, map buckets, struct headers). Used by V2 callers for max-size checks and
+// backings, map buckets, struct headers). Used for max-size checks and
 // the profile_size RAM metric.
 func (stats *Stats) HeapSize() int64 {
 	return max(0, stats.SizeBytes)
 }
 
-// SendStats sends metrics to Datadog. extraTags are added to the per-profile v2 metrics.
-func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string, extraTags ...string) error {
-	treeTypeTag := "tree_type:" + treeType
+// SendStats sends metrics to Datadog. extraTags are added to the per-profile metrics.
+func (stats *Stats) SendStats(client statsd.ClientInterface, extraTags ...string) error {
+	const treeTypeTag = "tree_type:security_profile"
 
 	tags := []string{treeTypeTag, "", ""}
 	for evtType, count := range stats.counts {
@@ -228,16 +210,16 @@ func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string, ex
 
 		tags[1] = evtTypeTag
 		if value := count.processedCount.Swap(0); value > 0 {
-			if err := client.Count(metrics.MetricActivityDumpEventProcessed, int64(value), tags[:2], 1.0); err != nil {
-				return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricActivityDumpEventProcessed, err)
+			if err := client.Count(metrics.MetricSecurityProfileEventProcessed, int64(value), tags[:2], 1.0); err != nil {
+				return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfileEventProcessed, err)
 			}
 		}
 
 		for generationType, count := range count.addedCount {
 			tags[2] = generationType.Tag()
 			if value := count.Swap(0); value > 0 {
-				if err := client.Count(metrics.MetricActivityDumpEventAdded, int64(value), tags, 1.0); err != nil {
-					return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricActivityDumpEventAdded, err)
+				if err := client.Count(metrics.MetricSecurityProfileEventAdded, int64(value), tags, 1.0); err != nil {
+					return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfileEventAdded, err)
 				}
 			}
 		}
@@ -245,8 +227,8 @@ func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string, ex
 		for reason, count := range count.droppedCount {
 			tags[2] = reason.Tag()
 			if value := count.Swap(0); value > 0 {
-				if err := client.Count(metrics.MetricActivityDumpEventDropped, int64(value), tags, 1.0); err != nil {
-					return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricActivityDumpEventDropped, err)
+				if err := client.Count(metrics.MetricSecurityProfileEventDropped, int64(value), tags, 1.0); err != nil {
+					return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfileEventDropped, err)
 				}
 			}
 		}
@@ -255,14 +237,14 @@ func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string, ex
 	treeTag := append([]string{treeTypeTag}, extraTags...)
 	if value := stats.FileNodesMerged; value > 0 {
 		stats.FileNodesMerged = 0
-		if err := client.Count(metrics.MetricSecurityProfileV2PathPatternsFileNodesMerged, value, treeTag, 1.0); err != nil {
-			return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfileV2PathPatternsFileNodesMerged, err)
+		if err := client.Count(metrics.MetricSecurityProfilePathPatternsFileNodesMerged, value, treeTag, 1.0); err != nil {
+			return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfilePathPatternsFileNodesMerged, err)
 		}
 	}
 	if value := stats.FilePatternLookupHits; value > 0 {
 		stats.FilePatternLookupHits = 0
-		if err := client.Count(metrics.MetricSecurityProfileV2PathPatternsLookupHits, value, treeTag, 1.0); err != nil {
-			return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfileV2PathPatternsLookupHits, err)
+		if err := client.Count(metrics.MetricSecurityProfilePathPatternsLookupHits, value, treeTag, 1.0); err != nil {
+			return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfilePathPatternsLookupHits, err)
 		}
 	}
 

@@ -506,8 +506,7 @@ func (s *syntheticsTestScheduler) setResultStatus(w *workerResult, result *commo
 		result.Status = "failed"
 		code := common.APIErrorCode(payload.TracerouteErrCodeUnknown)
 		message := w.tracerouteError.Error()
-		var trErr *payload.TracerouteError
-		if errors.As(w.tracerouteError, &trErr) {
+		if trErr, ok := errors.AsType[*payload.TracerouteError](w.tracerouteError); ok {
 			code = common.APIErrorCode(trErr.Code)
 			message = trErr.Message
 		}

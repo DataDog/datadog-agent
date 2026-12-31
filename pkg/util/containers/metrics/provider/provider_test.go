@@ -10,7 +10,6 @@ import (
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -56,21 +55,21 @@ func TestGenericProvider(t *testing.T) {
 		cStats: map[string]*ContainerStats{
 			"cID1": {
 				CPU: &ContainerCPUStats{
-					Total: pointer.Ptr(100.0),
+					Total: new(100.0),
 				},
 			},
 			"cID2": {
 				CPU: &ContainerCPUStats{
-					Total: pointer.Ptr(200.0),
+					Total: new(200.0),
 				},
 			},
 		},
 		cNetStats: map[string]*ContainerNetworkStats{
 			"cID1": {
-				BytesSent: pointer.Ptr(110.0),
+				BytesSent: new(110.0),
 			},
 			"cID2": {
-				BytesSent: pointer.Ptr(210.0),
+				BytesSent: new(210.0),
 			},
 		},
 	}
@@ -81,18 +80,18 @@ func TestGenericProvider(t *testing.T) {
 		cStats: map[string]*ContainerStats{
 			"cID1": {
 				CPU: &ContainerCPUStats{
-					Total: pointer.Ptr(200.0),
+					Total: new(200.0),
 				},
 			},
 			"cID2": {
 				CPU: &ContainerCPUStats{
-					Total: pointer.Ptr(400.0),
+					Total: new(400.0),
 				},
 			},
 		},
 		cOpenFilesCount: map[string]*uint64{
-			"cID1": pointer.Ptr[uint64](10),
-			"cID2": pointer.Ptr[uint64](20),
+			"cID1": new(uint64(10)),
+			"cID2": new(uint64(20)),
 		},
 	}
 

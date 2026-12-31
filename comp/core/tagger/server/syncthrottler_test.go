@@ -18,15 +18,13 @@ func TestSyncThrottler(t *testing.T) {
 
 		var wg sync.WaitGroup
 
-		for i := 0; i < 30; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range 30 {
+			wg.Go(func() {
 				tok := throtler.RequestToken()
 				time.Sleep(200 * time.Millisecond)
 				throtler.Release(tok)
 				throtler.Release(tok) // Release method should be idempotent
-			}()
+			})
 		}
 
 		wg.Wait()

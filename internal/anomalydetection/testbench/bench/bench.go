@@ -721,8 +721,8 @@ func parseMetricType(name string) metrics.MetricType {
 func resolveParquetMetricHostAndTags(tags []string) (string, []string) {
 	var host string
 	for _, tag := range tags {
-		if strings.HasPrefix(tag, "host:") {
-			host = strings.TrimPrefix(tag, "host:")
+		if hostname, ok := strings.CutPrefix(tag, "host:"); ok {
+			host = hostname
 			break
 		}
 	}
@@ -922,8 +922,8 @@ func (tb *Bench) recordServiceTagsLocked(tags []string) {
 		tb.scenarioServices = make(map[string]struct{})
 	}
 	for _, tag := range tags {
-		if strings.HasPrefix(tag, "service:") {
-			svc := strings.TrimSpace(strings.TrimPrefix(tag, "service:"))
+		if value, ok := strings.CutPrefix(tag, "service:"); ok {
+			svc := strings.TrimSpace(value)
 			if svc != "" {
 				tb.scenarioServices[svc] = struct{}{}
 			}
@@ -955,8 +955,8 @@ func (tb *Bench) collectScenarioServicesLocked(sv observerimpl.StateView) []stri
 				continue
 			}
 			ref.Tags.ForEach(func(tag string) {
-				if strings.HasPrefix(tag, "service:") {
-					if svc := strings.TrimSpace(strings.TrimPrefix(tag, "service:")); svc != "" {
+				if value, ok := strings.CutPrefix(tag, "service:"); ok {
+					if svc := strings.TrimSpace(value); svc != "" {
 						set[svc] = struct{}{}
 					}
 				}
@@ -1431,7 +1431,10 @@ func (tb *Bench) GetCompressedCorrelations(threshold float64) []observerimpl.Com
 		memberSources := make([]string, 0, len(corr.Anomalies))
 		seen := make(map[string]bool)
 		for _, a := range corr.Anomalies {
-			src := a.SourceRef.CompactID()
+			src := a.Source.Key()
+			if a.SourceRef != nil {
+				src = strconv.FormatUint(uint64(*a.SourceRef), 10)
+			}
 			if !seen[src] {
 				seen[src] = true
 				memberSources = append(memberSources, src)
@@ -1675,7 +1678,7 @@ func (tb *Bench) loadDemoScenario() error {
 	const totalSeconds = 70
 
 	if !tb.config.LogsOnly {
-		for t := 0; t < totalSeconds; t++ {
+		for t := range totalSeconds {
 			elapsed := float64(t)
 			timestamp := baseTimestamp + int64(t)
 
@@ -1710,7 +1713,7 @@ func (tb *Bench) loadDemoScenario() error {
 
 	// Generate demo log entries.
 	logMsgIdx := 0
-	for t := 0; t < totalSeconds; t++ {
+	for t := range totalSeconds {
 		elapsed := float64(t)
 		timestamp := baseTimestamp + int64(t)
 
@@ -1802,7 +1805,7 @@ func (tb *Bench) GetLogPatterns() []LogPatternInfo {
 			}
 			patterns[hash] = info
 		}
-		info.SeriesIDs = append(info.SeriesIDs, strconv.Itoa(int(m.Ref))+":count")
+		info.SeriesIDs = append(info.SeriesIDs, strconv.FormatUint(uint64(m.Ref), 10))
 	}
 
 	result := make([]LogPatternInfo, 0, len(patterns))

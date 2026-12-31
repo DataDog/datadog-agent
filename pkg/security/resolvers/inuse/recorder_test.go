@@ -4964,7 +4964,7 @@ func TestReplacedBoundKeepsRunningBuilds(t *testing.T) {
 	defer r.mu.Unlock()
 	w := r.workload(workloadID{kind: usage.KeyHost})
 	at := now.Unix()
-	for key := uint64(0); key < maxReplaced; key++ {
+	for key := range uint64(maxReplaced) {
 		r.addReplaced(w, key, replacedBuild{replacedAt: int64(key) + 1, lastSeen: at})
 		w.replaced[key].running, w.replaced[key].checked = true, true
 	}
@@ -5472,7 +5472,7 @@ func TestReplacedBoundReplacesOwnRecord(t *testing.T) {
 	defer r.mu.Unlock()
 	w := r.workload(workloadID{kind: usage.KeyHost})
 	at := now.Unix()
-	for key := uint64(0); key < maxReplaced; key++ {
+	for key := range uint64(maxReplaced) {
 		r.addReplaced(w, key, replacedBuild{replacedAt: int64(key) + 1, lastSeen: at})
 		w.replaced[key].checked = true
 	}
