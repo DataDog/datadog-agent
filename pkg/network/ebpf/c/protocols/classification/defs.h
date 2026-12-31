@@ -36,8 +36,8 @@
 #define FLAG_SOCKET_FILTER_DELETION 1 << 4
 #define FLAG_SERVER_SIDE            1 << 5
 #define FLAG_CLIENT_SIDE            1 << 6
-// A ClientHello or ServerHello continues in a later segment (see tls_hello_continuation)
-#define FLAG_TLS_HELLO_CONTINUATION 1 << 7
+// A TLS ClientHello, ServerHello or server flight is parsed across segments (see tls_handshake_continuation)
+#define FLAG_TLS_CONTINUATION 1 << 7
 
 // The enum below represents all different protocols we're able to
 // classify. Entries are segmented such that it is possible to infer the
@@ -159,10 +159,12 @@ typedef enum {
     // Routing stops at CLASSIFICATION_PROG_MAX without tail calling it.
     CLASSIFICATION_TLS_SERVER_HELLO_CONTINUATION_PROG = CLASSIFICATION_PROG_MAX,
     CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG,
+    // After the ClientHello groups program, so that routing doesn't reach it either
+    CLASSIFICATION_TLS_SERVER_FLIGHT_PROG,
 } classification_tls_prog_t;
 
 // The number of entries of classification_progs
-#define CLASSIFICATION_PROGS_SIZE (CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG + 1)
+#define CLASSIFICATION_PROGS_SIZE (CLASSIFICATION_TLS_SERVER_FLIGHT_PROG + 1)
 
 typedef enum {
     DISPATCHER_KAFKA_PROG = 0,

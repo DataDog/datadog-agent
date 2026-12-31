@@ -87,6 +87,9 @@ func enabledProbes(c *config.Config, runtimeTracer, coreTracer, natFromConntrack
 			enableProbe(enabled, probes.ProtocolClassifierTLSClientSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierTLSServerSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierTLSHelloContinuationSocketFilter)
+			if c.EnableTLSServerKeyExchange {
+				enableProbe(enabled, probes.ProtocolClassifierTLSServerFlightSocketFilter)
+			}
 			enableProbe(enabled, probes.ProtocolClassifierTLSServerHelloContinuationSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierTLSClientHelloGroupsSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierQueuesSocketFilter)
@@ -239,6 +242,14 @@ func protocolClassificationTailCalls() []manager.TailCallRoute {
 			Key:           netebpf.ClassificationTLSClientHelloGroups,
 			ProbeIdentificationPair: manager.ProbeIdentificationPair{
 				EBPFFuncName: probes.ProtocolClassifierTLSClientHelloGroupsSocketFilter,
+				UID:          probeUID,
+			},
+		},
+		{
+			ProgArrayName: probes.ClassificationProgsMap,
+			Key:           netebpf.ClassificationTLSServerFlight,
+			ProbeIdentificationPair: manager.ProbeIdentificationPair{
+				EBPFFuncName: probes.ProtocolClassifierTLSServerFlightSocketFilter,
 				UID:          probeUID,
 			},
 		},

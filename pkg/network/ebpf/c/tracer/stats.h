@@ -64,8 +64,8 @@ static __always_inline tls_info_t* __get_or_create_tls_enhanced_tags(conn_tuple_
 }
 
 // merge_tls_info fills the fields of `this` that are not set with those of `that`, and adds its offered versions.
-// The version, cipher suite and key exchange group come from a ServerHello, so they are filled only when `that` has
-// none from another ServerHello: a view of another handshake, such as that of a tuple that saw no ClientHello, must not
+// The version, cipher suite, key exchange group and DHE prime size come from a ServerHello and its flight, so they are
+// filled only when `that` has none from another ServerHello: a view of another handshake, such as that of a tuple that saw no ClientHello, must not
 // give a TLS 1.2 connection a TLS 1.3 key exchange group. An alert is filled under the same condition, and only from a
 // view of the same handshake: one with the connection's ClientHello random (same_random), as a tuple that sees only
 // the client's packets records the client's alert after the ServerHello another tuple saw, or one with the
@@ -91,6 +91,9 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that, b
         }
         if (this->key_exchange_group == 0) {
             this->key_exchange_group = that->key_exchange_group;
+        }
+        if (this->dhe_prime_size == 0) {
+            this->dhe_prime_size = that->dhe_prime_size;
         }
         if (this->alert_description == 0 && (same_random || that_server_hello || !this_server_hello)) {
             this->alert_description = that->alert_description;

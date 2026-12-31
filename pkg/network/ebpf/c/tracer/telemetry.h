@@ -35,6 +35,13 @@ enum telemetry_counter {
     tls_alert_before_server_hello,
     tls_alert_after_server_hello,
     tls_hello_continued,
+    tls_ske_parsed,
+    tls_ske_absent,
+    tls_ske_truncated,
+    tls_ske_limit,
+    tls_ske_malformed,
+    tls_server_flight_continued,
+    tls_continuation_insert_failed,
     tls_cert_info_update_failed,
     tls_cert_handshake_update_failed,
 };
@@ -107,6 +114,27 @@ static __always_inline void __increment_telemetry_count(enum telemetry_counter c
         break;
     case tls_hello_continued:
         __sync_fetch_and_add(&val->tls_hello_continued, times);
+        break;
+    case tls_ske_parsed:
+        __sync_fetch_and_add(&val->tls_ske_parsed, times);
+        break;
+    case tls_ske_absent:
+        __sync_fetch_and_add(&val->tls_ske_absent, times);
+        break;
+    case tls_ske_truncated:
+        __sync_fetch_and_add(&val->tls_ske_truncated, times);
+        break;
+    case tls_ske_limit:
+        __sync_fetch_and_add(&val->tls_ske_limit, times);
+        break;
+    case tls_ske_malformed:
+        __sync_fetch_and_add(&val->tls_ske_malformed, times);
+        break;
+    case tls_server_flight_continued:
+        __sync_fetch_and_add(&val->tls_server_flight_continued, times);
+        break;
+    case tls_continuation_insert_failed:
+        __sync_fetch_and_add(&val->tls_continuation_insert_failed, times);
         break;
     case tls_cert_info_update_failed:
         __sync_fetch_and_add(&val->tls_cert_info_update_failed, times);

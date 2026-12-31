@@ -439,3 +439,19 @@ func TestEnabledProgramsSkipsRejectedTPBTF(t *testing.T) {
 		assert.False(t, rawTP, "rejected=%v", rejected)
 	}
 }
+
+func TestEnabledProgramsTLSServerFlight(t *testing.T) {
+	if _, err := ddbtf.GetKernelSpec(); err != nil {
+		t.Skipf("no usable kernel BTF, fentry is unsupported: %s", err)
+	}
+	cfg := config.New()
+	cfg.CollectUDPv4Conns = false
+	cfg.CollectUDPv6Conns = false
+	for _, walk := range []bool{true, false} {
+		cfg.EnableTLSServerKeyExchange = walk
+		enabled, err := enabledPrograms(cfg, true, false)
+		require.NoError(t, err)
+		_, ok := enabled[protocolClassifierTLSServerFlight]
+		assert.Equal(t, walk, ok, "enable_tls_server_key_exchange: %v", walk)
+	}
+}

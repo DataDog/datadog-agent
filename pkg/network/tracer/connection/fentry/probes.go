@@ -115,6 +115,7 @@ const (
 	protocolClassifierTLSHelloContinuation       = "socket__classifier_tls_hello_continuation"
 	protocolClassifierTLSServerHelloContinuation = "socket__classifier_tls_server_hello_continuation"
 	protocolClassifierTLSClientHelloGroups       = "socket__classifier_tls_client_hello_groups"
+	protocolClassifierTLSServerFlight            = "socket__classifier_tls_server_flight"
 	protocolClassifierQueues                     = "socket__classifier_queues"
 	protocolClassifierDBs                        = "socket__classifier_dbs"
 	protocolClassifierGRPC                       = "socket__classifier_grpc"
@@ -187,6 +188,7 @@ var programs = map[string]struct{}{
 	protocolClassifierTLSHelloContinuation:       {},
 	protocolClassifierTLSServerHelloContinuation: {},
 	protocolClassifierTLSClientHelloGroups:       {},
+	protocolClassifierTLSServerFlight:            {},
 	protocolClassifierQueues:                     {},
 	protocolClassifierDBs:                        {},
 	protocolClassifierGRPC:                       {},
@@ -265,6 +267,9 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 			enableProgram(enabled, protocolClassifierTLSClient)
 			enableProgram(enabled, protocolClassifierTLSServer)
 			enableProgram(enabled, protocolClassifierTLSHelloContinuation)
+			if c.EnableTLSServerKeyExchange {
+				enableProgram(enabled, protocolClassifierTLSServerFlight)
+			}
 			enableProgram(enabled, protocolClassifierTLSServerHelloContinuation)
 			enableProgram(enabled, protocolClassifierTLSClientHelloGroups)
 			enableProgram(enabled, protocolClassifierQueues)

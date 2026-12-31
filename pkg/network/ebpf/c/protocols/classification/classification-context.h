@@ -30,6 +30,11 @@ typedef struct {
     // Where the supported_groups extension of a continued ClientHello is in the packet, for the program that reads it
     __u32 tls_groups_start;
     __u32 tls_groups_end;
+    // Scratch for the walk of a TLS 1.2 server flight (see tls_flight_walk)
+    tls_handshake_continuation_t tls_continuation;
+    __u32 tls_flight_offset;
+    // How many times the server flight walk tail-called itself on this packet
+    __u8 tls_flight_reentries;
 } classification_context_t;
 
 // Kernels before 4.7 do not know about per-cpu array maps.

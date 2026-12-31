@@ -101,7 +101,9 @@ func LoadTracer(cfg *config.Config, mgrOpts manager.Options, connCloseEventHandl
 		var closeFn func()
 		if err == nil {
 			m, closeFn, err = quic.LoadFallingBack(cfg, "CO-RE", func() (*ddebpf.Manager, func(), error) {
-				return coreTracerLoader(cfg, mgrOpts, connCloseEventHandler)
+				return util.LoadFallingBackWithoutTLSServerKeyExchange(cfg, "CO-RE", func() (*ddebpf.Manager, func(), error) {
+					return coreTracerLoader(cfg, mgrOpts, connCloseEventHandler)
+				})
 			})
 			// if it is a verifier error, bail always regardless of
 			// whether a fallback is enabled in config
@@ -124,7 +126,9 @@ func LoadTracer(cfg *config.Config, mgrOpts manager.Options, connCloseEventHandl
 
 	if cfg.EnableRuntimeCompiler && (!cfg.EnableCORETracer || cfg.AllowRuntimeCompiledFallback) {
 		m, closeFn, err := quic.LoadFallingBack(cfg, "runtime compiled", func() (*ddebpf.Manager, func(), error) {
-			return rcTracerLoader(cfg, mgrOpts, connCloseEventHandler)
+			return util.LoadFallingBackWithoutTLSServerKeyExchange(cfg, "runtime compiled", func() (*ddebpf.Manager, func(), error) {
+				return rcTracerLoader(cfg, mgrOpts, connCloseEventHandler)
+			})
 		})
 		if err == nil {
 			return m, closeFn, TracerTypeRuntimeCompiled, err
@@ -149,7 +153,9 @@ func LoadTracer(cfg *config.Config, mgrOpts manager.Options, connCloseEventHandl
 	mgrOpts.ConstantEditors = append(mgrOpts.ConstantEditors, offsets...)
 
 	m, closeFn, err := quic.LoadFallingBack(cfg, "prebuilt", func() (*ddebpf.Manager, func(), error) {
-		return prebuiltTracerLoader(cfg, mgrOpts, connCloseEventHandler)
+		return util.LoadFallingBackWithoutTLSServerKeyExchange(cfg, "prebuilt", func() (*ddebpf.Manager, func(), error) {
+			return prebuiltTracerLoader(cfg, mgrOpts, connCloseEventHandler)
+		})
 	})
 	return m, closeFn, TracerTypePrebuilt, err
 }
@@ -164,6 +170,7 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 	classificationSupported := ClassificationSupported(config)
 	util.AddBoolConst(&mgrOpts, "protocol_classification_enabled", classificationSupported)
 	util.AddBoolConst(&mgrOpts, "cert_collection_enabled", config.EnableCertCollection)
+	util.AddBoolConst(&mgrOpts, "tls_server_key_exchange_enabled", config.EnableTLSServerKeyExchange)
 	var tailCallsIdentifiersSet map[manager.ProbeIdentificationPair]struct{}
 
 	if !classificationSupported || !quic.Supported(config) {
@@ -171,6 +178,12 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 	}
 	if classificationSupported {
 		pcTailCalls := protocolClassificationTailCalls()
+		if !config.EnableTLSServerKeyExchange {
+			// The server flight walk program isn't loaded.
+			pcTailCalls = slices.DeleteFunc(pcTailCalls, func(tc manager.TailCallRoute) bool {
+				return tc.Key == netebpf.ClassificationTLSServerFlight
+			})
+		}
 		if quic.Supported(config) {
 			pcTailCalls = append(pcTailCalls, quic.TailCall(probeUID))
 			quic.AddConstants(&mgrOpts, config)

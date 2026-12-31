@@ -137,7 +137,7 @@ BPF_HASH_MAP(tls_enhanced_tags, conn_tuple_t, tls_info_wrapper_t, 0)
 
 // ClientHellos whose extensions continue in a later segment. An entry lives until that segment arrives or the
 // connection closes.
-BPF_HASH_MAP(tls_hello_continuation, conn_tuple_t, tls_hello_continuation_t, 1024)
+BPF_HASH_MAP(tls_handshake_continuation, conn_tuple_t, tls_handshake_continuation_t, 1024)
 
 // QUIC Initial datagrams for userspace to decrypt (CLASSIFICATION_QUIC_PROG)
 BPF_PERF_EVENT_ARRAY_MAP(quic_initial_events, __u32)
