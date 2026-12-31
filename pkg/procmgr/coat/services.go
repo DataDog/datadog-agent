@@ -7,7 +7,12 @@ package coat
 
 const (
 	coreAgentServiceID           = "agent"
+	coreAgentProcessName         = "datadog-agent"
+	coreAgentConfigFile          = "datadog-agent.yaml"
 	privateActionRunnerServiceID = "action"
+
+	// allInOneCatalogDir is the all-in-one container catalog under processes.d.
+	allInOneCatalogDir = "aio"
 )
 
 // MigratableService describes an agent service that can be supervised by dd-procmgrd.
@@ -45,8 +50,8 @@ var migratableServices = []MigratableService{
 		// the s6 to dd-procmgrd rollout. On hosts it stays on systemd or SCM by design. Those units
 		// are left out on purpose, or every host would count as not migrated.
 		ID:                 coreAgentServiceID,
-		ProcmgrProcessName: "datadog-agent",
-		ProcmgrConfigFile:  "datadog-agent.yaml",
+		ProcmgrProcessName: coreAgentProcessName,
+		ProcmgrConfigFile:  coreAgentConfigFile,
 		InstallMarkerRels: []string{
 			"bin/agent/agent",
 			// Windows, where it resolves to bin\agent.exe. Elsewhere this is a directory, which does

@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 
 	"google.golang.org/grpc/codes"
@@ -129,18 +130,40 @@ func debugProcmgrClientErr(err error) bool {
 
 // findProcmgrProcess returns the process dd-procmgrd lists for service, under its host name or, in an
 // all-in-one container, the name that catalog uses. That catalog also lists services the image does not
-// ship (DDOT in the default image), so the container name only counts when the service is installed.
+// ship (DDOT in the default image). Those stay skipped, or created before the start pass, because their
+// definitions require the binary to exist. In any other state the container name counts even without an
+// install marker, which covers derived images that install the service outside the marker paths.
 // Names that both catalogs share are not covered: a process skipped because its binary is missing still
 // counts as managed by dd-procmgrd.
 func findProcmgrProcess(processes map[string]ProcessSnapshot, service MigratableService, installed bool) (ProcessSnapshot, bool) {
 	if process, ok := processes[service.ProcmgrProcessName]; ok {
 		return process, true
 	}
-	if service.ContainerProcmgrProcessName == "" || !installed {
+	if service.ContainerProcmgrProcessName == "" {
 		return ProcessSnapshot{}, false
 	}
 	process, ok := processes[service.ContainerProcmgrProcessName]
-	return process, ok
+	if !ok {
+		return ProcessSnapshot{}, false
+	}
+	if !installed {
+		switch process.State {
+		case ProcessStateSkipped, ProcessStateCreated, ProcessStateUnknown:
+			return ProcessSnapshot{}, false
+		}
+	}
+	return process, true
+}
+
+// runsAllInOneCatalog reports whether dd-procmgrd loaded the all-in-one container catalog, the only one
+// that defines the core Agent. The file check rules out a host where someone created a process with that
+// name at runtime, since host packages do not ship this catalog.
+func runsAllInOneCatalog(installRoot string, processes map[string]ProcessSnapshot) bool {
+	if _, ok := processes[coreAgentProcessName]; !ok {
+		return false
+	}
+	_, err := os.Stat(procmgrConfigPath(installRoot, filepath.Join(allInOneCatalogDir, coreAgentConfigFile)))
+	return err == nil
 }
 
 func (c *Collector) collectService(ctx context.Context, service MigratableService, processes map[string]ProcessSnapshot) ServiceSnapshot {
@@ -163,14 +186,14 @@ func (c *Collector) collectService(ctx context.Context, service MigratableServic
 	if _, err := os.Stat(procmgrConfigPath(c.installRoot, service.ProcmgrConfigFile)); err == nil {
 		status.ProcmgrConfigured = true
 	}
-	// In an all-in-one container the definitions are under processes.d/aio. The image ships that catalog
-	// to every container, including s6 images and Kubernetes pods that dd-procmgrd never loads, so the
-	// file alone does not say procmgr is configured. dd-procmgrd listing the process does.
-	if _, ok := findProcmgrProcess(processes, service, status.Installed); ok {
-		status.ProcmgrConfigured = true
-	}
 
 	if process, ok := findProcmgrProcess(processes, service, status.Installed); ok {
+		// The all-in-one definitions are under processes.d/aio, which every container image ships even when
+		// dd-procmgrd does not load it, so there the process list is the evidence. On hosts the list can also
+		// hold processes created at runtime without a file, so only the file counts.
+		if runsAllInOneCatalog(c.installRoot, processes) {
+			status.ProcmgrConfigured = true
+		}
 		status.ProcmgrState = process.State
 		if process.State != ProcessStateInvalidConfig {
 			// Install marker may be missing for layouts the marker paths don't cover
