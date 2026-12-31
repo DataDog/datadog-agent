@@ -1,0 +1,9 @@
+description: grep preserves carriage return bytes in CRLF input like GNU grep.
+input:
+  script: |+
+    printf 'hit\r\n' | grep hit | cat -v
+expect:
+  stdout: |+
+    hit^M
+  stderr: ""
+  exit_code: 0

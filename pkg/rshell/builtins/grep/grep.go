@@ -594,6 +594,7 @@ func grepFile(ctx context.Context, callCtx *builtins.CallContext, file string, o
 	sc := bufio.NewScanner(reader)
 	buf := make([]byte, scanBufInit)
 	sc.Buffer(buf, MaxLineBytes)
+	sc.Split(scanLinesPreserveCR)
 
 	var matchCount int
 	lineNum := 0
@@ -787,4 +788,19 @@ func printContextLine(callCtx *builtins.CallContext, filename string, lineNum in
 	}
 	callCtx.Stdout.Write(line)         //nolint:errcheck
 	callCtx.Stdout.Write([]byte{'\n'}) //nolint:errcheck
+}
+
+// scanLinesPreserveCR is a bufio.SplitFunc that splits on \n while preserving
+// \r bytes (unlike bufio.ScanLines, which strips \r before \n or EOF).
+func scanLinesPreserveCR(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if atEOF && len(data) == 0 {
+		return 0, nil, nil
+	}
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		return i + 1, data[:i], nil
+	}
+	if atEOF {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
 }
