@@ -46,7 +46,7 @@ func (s *testAgentScriptInstallsDotnetLibrary) TestInstallFromScript() {
 	// Act
 	s.installCurrentAgentVersion(
 		WithExtraEnvVars(map[string]string{
-			"DD_APM_INSTRUMENTATION_ENABLED": "iis",
+			"DD_APM_INSTRUMENTATION_ENABLED":   "iis",
 			"DD_INSTALLER_REGISTRY_URL":        dotnetLibraryRegistry(version),
 			"DD_APM_INSTRUMENTATION_LIBRARIES": "dotnet:" + version.Version(),
 		}),
