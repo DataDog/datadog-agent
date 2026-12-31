@@ -145,6 +145,276 @@ func TestDispatchRespectsRunnerGroups(t *testing.T) {
 	}
 }
 
+func newAdvancedDispatcher(t *testing.T, groups string) *dispatcher {
+	t.Helper()
+	d := newGroupDispatcher(t, groups)
+	d.advancedDispatching.Store(true)
+	return d
+}
+
+func addConfigs(d *dispatcher, checkName string, n int) {
+	for i := range n {
+		config := generateIntegration(checkName)
+		config.Instances = []integration.Data{integration.Data(fmt.Sprintf("id: %d", i))}
+		d.add(config)
+	}
+}
+
+func checkCounts(d *dispatcher) map[string]int {
+	d.store.RLock()
+	defer d.store.RUnlock()
+	counts := make(map[string]int, len(d.store.nodes))
+	for name, node := range d.store.nodes {
+		counts[name] = len(node.digestToConfig)
+	}
+	return counts
+}
+
+func assertEvenCounts(t *testing.T, total int, counts ...int) {
+	t.Helper()
+	sum := 0
+	for _, count := range counts {
+		sum += count
+	}
+	assert.Equal(t, total, sum)
+	assert.LessOrEqual(t, slices.Max(counts)-slices.Min(counts), 1, "uneven counts: %v", counts)
+}
+
+func TestAdvancedDispatchingSpreadsChecksEvenly(t *testing.T) {
+	for _, n := range []int{1, 3, 10, 50} {
+		t.Run(fmt.Sprintf("%d configs added one by one", n), func(t *testing.T) {
+			d := newAdvancedDispatcher(t, "")
+			for i := 1; i <= 3; i++ {
+				registerWorker(t, d, fmt.Sprintf("runner-%d", i), fmt.Sprintf("10.0.0.%d", i), types.NodeTypeCLCRunner, "")
+			}
+			addConfigs(d, "http_check", n)
+
+			counts := checkCounts(d)
+			assertEvenCounts(t, n, counts["runner-1"], counts["runner-2"], counts["runner-3"])
+			requireNotLocked(t, d.store)
+		})
+
+		t.Run(fmt.Sprintf("%d dangling configs dispatched at once", n), func(t *testing.T) {
+			d := newAdvancedDispatcher(t, "")
+			addConfigs(d, "http_check", n)
+			for i := 1; i <= 3; i++ {
+				registerWorker(t, d, fmt.Sprintf("runner-%d", i), fmt.Sprintf("10.0.0.%d", i), types.NodeTypeCLCRunner, "")
+			}
+			d.dispatchDangling()
+
+			counts := checkCounts(d)
+			assertEvenCounts(t, n, counts["runner-1"], counts["runner-2"], counts["runner-3"])
+			requireNotLocked(t, d.store)
+		})
+	}
+}
+
+func TestAdvancedDispatchingSpreadsWithinRunnerGroups(t *testing.T) {
+	d := newAdvancedDispatcher(t, kubeGroups)
+	registerWorker(t, d, "kube-1", "10.0.0.1", types.NodeTypeCLCRunner, "kube")
+	registerWorker(t, d, "kube-2", "10.0.0.2", types.NodeTypeCLCRunner, "kube")
+	registerWorker(t, d, "runner-1", "10.0.0.3", types.NodeTypeCLCRunner, "")
+	registerWorker(t, d, "runner-2", "10.0.0.4", types.NodeTypeCLCRunner, "")
+
+	// The kube runners hold more checks, but are the only ones eligible for more.
+	addConfigs(d, "orchestrator", 7)
+	addConfigs(d, "http_check", 2)
+	addConfigs(d, "kubernetes_state_core", 2)
+
+	counts := checkCounts(d)
+	assertEvenCounts(t, 9, counts["kube-1"], counts["kube-2"])
+	assertEvenCounts(t, 2, counts["runner-1"], counts["runner-2"])
+	requireNotLocked(t, d.store)
+}
+
+func TestAdvancedDispatchingFillsLateRunnerFirst(t *testing.T) {
+	d := newAdvancedDispatcher(t, "")
+	registerWorker(t, d, "runner-1", "10.0.0.1", types.NodeTypeCLCRunner, "")
+	registerWorker(t, d, "runner-2", "10.0.0.2", types.NodeTypeCLCRunner, "")
+	addConfigs(d, "http_check", 8)
+
+	registerWorker(t, d, "late", "10.0.0.3", types.NodeTypeCLCRunner, "")
+	addConfigs(d, "tcp_check", 4)
+	assert.Equal(t, map[string]int{"runner-1": 4, "runner-2": 4, "late": 4}, checkCounts(d))
+	requireNotLocked(t, d.store)
+}
+
+// newMeasuredDispatcher returns a dispatcher whose last rebalance measured the
+// given costs (average execution times in ms) on each runner, without moving
+// anything.
+func newMeasuredDispatcher(t *testing.T, groups string, runners map[string]string, costs map[string][]int, checkNames map[string]string) *dispatcher {
+	t.Helper()
+	d := newAdvancedDispatcher(t, groups)
+	d.rebalanceMinPercImprovement = 100
+	client := &rebalanceTestClcRunnerClient{testStats: map[string]types.CLCRunnersStats{}}
+	d.clcRunnersClient = client
+	for name, group := range runners {
+		registerWorker(t, d, name, "ip-"+name, types.NodeTypeCLCRunner, group)
+		stats := types.CLCRunnersStats{}
+		for i, ms := range costs[name] {
+			config := generateIntegration(checkNames[group])
+			config.Instances = []integration.Data{integration.Data(fmt.Sprintf("id: %s-%d", name, i))}
+			d.addConfig(config, name)
+			id := checkid.BuildID(config.Name, config.FastDigest(), config.Instances[0], config.InitConfig)
+			stats[string(id)] = types.CLCRunnerStats{AverageExecutionTime: ms}
+		}
+		client.testStats["ip-"+name] = stats
+	}
+	require.Empty(t, d.rebalanceUsingUtilization(false))
+	return d
+}
+
+func TestAdvancedDispatchingUsesMeasuredUtilization(t *testing.T) {
+	light := func(n int) []int { return slices.Repeat([]int{150}, n) }
+
+	tests := []struct {
+		name  string
+		costs map[string][]int
+		add   int
+		want  map[string]int
+	}{
+		{
+			"runner with a lone heavy check gets nothing",
+			map[string][]int{"runner-1": light(8), "runner-2": light(7), "runner-3": {12000}}, 7,
+			map[string]int{"runner-1": 11, "runner-2": 11, "runner-3": 1},
+		},
+		{
+			"batch spreads by estimated cost",
+			map[string][]int{"runner-1": light(2), "runner-2": light(2), "runner-3": light(2)}, 9,
+			map[string]int{"runner-1": 5, "runner-2": 5, "runner-3": 5},
+		},
+		{
+			"empty runner fills first",
+			map[string][]int{"runner-1": light(4), "runner-2": light(4), "runner-3": nil}, 4,
+			map[string]int{"runner-1": 4, "runner-2": 4, "runner-3": 4},
+		},
+		{
+			"checks that haven't run count as the median",
+			map[string][]int{"runner-1": light(2), "runner-2": light(2), "runner-3": {0, 0, 0}}, 2,
+			map[string]int{"runner-1": 3, "runner-2": 3, "runner-3": 3},
+		},
+		{
+			"equal utilization goes to fewer checks",
+			map[string][]int{"runner-1": {300}, "runner-2": light(2), "runner-3": light(3)}, 1,
+			map[string]int{"runner-1": 2, "runner-2": 2, "runner-3": 3},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": "", "runner-3": ""}, tt.costs, map[string]string{"": "http_check"})
+			addConfigs(d, "tcp_check", tt.add)
+			assert.Equal(t, tt.want, checkCounts(d))
+			requireNotLocked(t, d.store)
+		})
+	}
+
+	t.Run("runner that joined since the rebalance", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""},
+			map[string][]int{"runner-1": light(4), "runner-2": light(4)}, map[string]string{"": "http_check"})
+		// The late runner is assumed to have the average, 12 workers.
+		d.store.Lock()
+		d.store.nodes["runner-1"].workers = 16
+		d.store.nodes["runner-2"].workers = 8
+		d.store.Unlock()
+		registerWorker(t, d, "late", "10.0.0.9", types.NodeTypeCLCRunner, "")
+		addConfigs(d, "tcp_check", 7)
+
+		assert.Equal(t, map[string]int{"runner-1": 6, "runner-2": 4, "late": 5}, checkCounts(d))
+	})
+
+	t.Run("unmeasured configs count for each of their instances", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""},
+			map[string][]int{"runner-1": light(2), "runner-2": light(2)}, map[string]string{"": "http_check"})
+		d.add(createTestMultiInstanceConfig("postgres", 4))
+		addConfigs(d, "tcp_check", 4)
+		assert.ElementsMatch(t, []int{3, 6}, slices.Collect(maps.Values(checkCounts(d))))
+	})
+
+	t.Run("utilization follows added, moved and removed configs", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""},
+			map[string][]int{"runner-1": {1500, 3000}, "runner-2": {1500}}, map[string]string{"": "http_check"})
+		used := func(name string) float64 {
+			d.store.RLock()
+			defer d.store.RUnlock()
+			return d.store.nodes[name].workersUsed
+		}
+		require.InDelta(t, 0.3, used("runner-1"), 1e-9)
+		require.InDelta(t, 0.1, used("runner-2"), 1e-9)
+
+		unmeasured := generateIntegration("tcp_check")
+		d.addConfig(unmeasured, "runner-2")
+		d.addConfig(unmeasured, "runner-2")
+		assert.InDelta(t, 0.2, used("runner-2"), 1e-9)
+
+		heavy := generateIntegration("http_check")
+		heavy.Instances = []integration.Data{integration.Data("id: runner-1-1")}
+		require.NoError(t, d.moveConfig("runner-1", "runner-2", heavy.Digest()))
+		assert.InDelta(t, 0.1, used("runner-1"), 1e-9)
+		assert.InDelta(t, 0.4, used("runner-2"), 1e-9)
+
+		d.addConfig(heavy, "runner-1")
+		d.removeConfig(unmeasured.Digest())
+		assert.InDelta(t, 0.3, used("runner-1"), 1e-9)
+		assert.InDelta(t, 0.1, used("runner-2"), 1e-9)
+	})
+
+	t.Run("partial and stale stats", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""}, nil, nil)
+		config := createTestMultiInstanceConfig("postgres", 4)
+		d.addConfig(config, "runner-1")
+		id := string(checkid.BuildID(config.Name, config.FastDigest(), config.Instances[0], config.InitConfig))
+		// runner-2 still reports an instance that now runs on runner-1.
+		stats := types.CLCRunnersStats{id: {AverageExecutionTime: 1500}}
+		d.clcRunnersClient = &rebalanceTestClcRunnerClient{testStats: map[string]types.CLCRunnersStats{
+			"ip-runner-1": stats, "ip-runner-2": maps.Clone(stats),
+		}}
+		d.updateRunnersStats()
+		d.updateConfigCosts()
+
+		d.store.RLock()
+		defer d.store.RUnlock()
+		assert.InDelta(t, 0.1, d.store.medianCost[""], 1e-9)
+		assert.InDelta(t, 0.4, d.store.nodes["runner-1"].workersUsed, 1e-9)
+		assert.Zero(t, d.store.nodes["runner-2"].workersUsed)
+	})
+
+	t.Run("checks too fast to measure and negative intervals", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""}, nil, nil)
+		stats := types.CLCRunnersStats{}
+		for i, instance := range []string{"id: fast", "min_collection_interval: -5"} {
+			config := generateIntegration("http_check")
+			config.Instances = []integration.Data{integration.Data(instance)}
+			d.addConfig(config, "runner-1")
+			id := checkid.BuildID(config.Name, config.FastDigest(), config.Instances[0], config.InitConfig)
+			stats[string(id)] = types.CLCRunnerStats{AverageExecutionTime: i * 1000, TotalRuns: 10}
+		}
+		d.clcRunnersClient = &rebalanceTestClcRunnerClient{testStats: map[string]types.CLCRunnersStats{"ip-runner-1": stats}}
+		d.updateRunnersStats()
+		d.updateConfigCosts()
+
+		addConfigs(d, "tcp_check", 6)
+		assert.Equal(t, map[string]int{"runner-1": 4, "runner-2": 4}, checkCounts(d))
+	})
+
+	t.Run("runner groups are measured separately", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, kubeGroups,
+			map[string]string{"kube-1": "kube", "kube-2": "kube", "runner-1": "", "runner-2": ""},
+			map[string][]int{"kube-1": light(3), "kube-2": {6000}},
+			map[string]string{"kube": "orchestrator", "": "http_check"})
+		addConfigs(d, "kubernetes_state_core", 2)
+		addConfigs(d, "http_check", 4)
+		assert.Equal(t, map[string]int{"kube-1": 5, "kube-2": 1, "runner-1": 2, "runner-2": 2}, checkCounts(d))
+	})
+
+	t.Run("without advanced dispatching, by number of checks", func(t *testing.T) {
+		d := newMeasuredDispatcher(t, "", map[string]string{"runner-1": "", "runner-2": ""},
+			map[string][]int{"runner-1": light(3), "runner-2": {6000}}, map[string]string{"": "http_check"})
+		d.advancedDispatching.Store(false)
+		addConfigs(d, "tcp_check", 2)
+		assert.Equal(t, map[string]int{"runner-1": 3, "runner-2": 3}, checkCounts(d))
+	})
+}
+
 func TestAddWithNoGroupWorkerDangles(t *testing.T) {
 	d := newGroupDispatcher(t, kubeGroups)
 	registerWorker(t, d, "agent-1", "10.0.0.1", types.NodeTypeNodeAgent, "")

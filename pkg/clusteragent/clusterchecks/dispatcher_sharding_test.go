@@ -215,8 +215,7 @@ func TestPrepareShardSchedule_EachInstanceIndividuallyPlaced(t *testing.T) {
 	require.Len(t, shardDigests, 6)
 
 	// Each of the 6 single-instance shards must have been individually
-	// dispatched (placement itself, random vs. least-loaded, is existing
-	// dispatcher behavior tested elsewhere).
+	// dispatched (placement itself is tested elsewhere).
 	d.store.RLock()
 	defer d.store.RUnlock()
 	for _, digest := range shardDigests {
