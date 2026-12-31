@@ -130,9 +130,9 @@ func debugProcmgrClientErr(err error) bool {
 
 // findProcmgrProcess returns the process dd-procmgrd lists for service, under its host name or, in an
 // all-in-one container, the name that catalog uses. That catalog also lists services the image does not
-// ship (DDOT in the default image). Those stay skipped, or created before the start pass, because their
-// definitions require the binary to exist. In any other state the container name counts even without an
-// install marker, which covers derived images that install the service outside the marker paths.
+// ship (DDOT in the default image). Without an install marker, the container name only counts once the
+// process has run or when its definition is invalid. That covers derived images that install the service
+// outside the marker paths.
 // Names that both catalogs share are not covered: a process skipped because its binary is missing still
 // counts as managed by dd-procmgrd.
 func findProcmgrProcess(processes map[string]ProcessSnapshot, service MigratableService, installed bool) (ProcessSnapshot, bool) {
@@ -150,6 +150,12 @@ func findProcmgrProcess(processes map[string]ProcessSnapshot, service Migratable
 		switch process.State {
 		case ProcessStateSkipped, ProcessStateCreated, ProcessStateUnknown:
 			return ProcessSnapshot{}, false
+		case ProcessStateFailed:
+			// A manual start does not check that the binary exists. When it is missing the process fails
+			// without ever running, so it has no exit code or signal.
+			if process.LastExitCode == nil && process.LastSignal == nil {
+				return ProcessSnapshot{}, false
+			}
 		}
 	}
 	return process, true
@@ -162,8 +168,13 @@ func runsAllInOneCatalog(installRoot string, processes map[string]ProcessSnapsho
 	if _, ok := processes[coreAgentProcessName]; !ok {
 		return false
 	}
-	_, err := os.Stat(procmgrConfigPath(installRoot, filepath.Join(allInOneCatalogDir, coreAgentConfigFile)))
-	return err == nil
+	// dd-procmgrd loads both extensions, and a derived image can use either.
+	for _, file := range []string{coreAgentConfigFile, coreAgentProcessName + ".yml"} {
+		if _, err := os.Stat(procmgrConfigPath(installRoot, filepath.Join(allInOneCatalogDir, file))); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Collector) collectService(ctx context.Context, service MigratableService, processes map[string]ProcessSnapshot) ServiceSnapshot {

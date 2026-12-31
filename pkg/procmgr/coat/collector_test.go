@@ -572,33 +572,38 @@ func TestCollectAllInOneContainerProcessNames(t *testing.T) {
 	})
 
 	// The container catalog lists DDOT even in images that do not ship it, and a derived image can install
-	// it outside the marker paths. Only the state tells them apart.
+	// it outside the marker paths. Only evidence that the process ran tells them apart.
+	exitCode, signal := int32(1), int32(9)
 	noMarker := []struct {
-		state      string
+		name       string
+		process    ProcessSnapshot
 		installed  bool
 		configured bool
 		mode       ManagementMode
 		wantState  string
 	}{
-		{ProcessStateSkipped, false, false, ManagementModeNone, ProcessStateUnknown},
-		{ProcessStateCreated, false, false, ManagementModeNone, ProcessStateUnknown},
-		{ProcessStateRunning, true, true, ManagementModeProcmgr, ProcessStateRunning},
-		{ProcessStateExited, true, true, ManagementModeProcmgr, ProcessStateExited},
-		{ProcessStateFailed, true, true, ManagementModeProcmgr, ProcessStateFailed},
-		{ProcessStateInvalidConfig, false, true, ManagementModeNone, ProcessStateInvalidConfig},
+		{"skipped", ProcessSnapshot{State: ProcessStateSkipped}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"created", ProcessSnapshot{State: ProcessStateCreated}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"running", ProcessSnapshot{State: ProcessStateRunning}, true, true, ManagementModeProcmgr, ProcessStateRunning},
+		{"exited", ProcessSnapshot{State: ProcessStateExited}, true, true, ManagementModeProcmgr, ProcessStateExited},
+		{"failed to spawn", ProcessSnapshot{State: ProcessStateFailed}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"failed with an exit code", ProcessSnapshot{State: ProcessStateFailed, LastExitCode: &exitCode}, true, true, ManagementModeProcmgr, ProcessStateFailed},
+		{"failed with a signal", ProcessSnapshot{State: ProcessStateFailed, LastSignal: &signal}, true, true, ManagementModeProcmgr, ProcessStateFailed},
+		{"invalid config", ProcessSnapshot{State: ProcessStateInvalidConfig}, false, true, ManagementModeNone, ProcessStateInvalidConfig},
 	}
 	for _, test := range noMarker {
-		t.Run("no install marker, "+test.state, func(t *testing.T) {
+		t.Run("no install marker, "+test.name, func(t *testing.T) {
 			root := t.TempDir()
 			ddot, ok := serviceByID("ddot")
 			require.True(t, ok)
 			requireNoInstallMarkers(t, root, ddot)
-			writeAllInOneCatalogForTest(t, root)
+			writeAllInOneCatalogForTest(t, root, coreAgentConfigFile)
+			test.process.Name = "datadog-agent-otel"
 			client := &mockClient{
 				daemon: DaemonSnapshot{Reachable: true, Ready: true},
 				processes: map[string]ProcessSnapshot{
 					coreAgentProcessName: {Name: coreAgentProcessName, State: ProcessStateRunning},
-					"datadog-agent-otel": {Name: "datadog-agent-otel", State: test.state},
+					"datadog-agent-otel": test.process,
 				},
 			}
 
@@ -611,12 +616,12 @@ func TestCollectAllInOneContainerProcessNames(t *testing.T) {
 	}
 }
 
-// writeAllInOneCatalogForTest creates the core Agent definition that every container image ships.
-func writeAllInOneCatalogForTest(t *testing.T, root string) {
+// writeAllInOneCatalogForTest creates the core Agent definition of the all-in-one container catalog.
+func writeAllInOneCatalogForTest(t *testing.T, root, file string) {
 	t.Helper()
 	catalog := filepath.Join(root, processesDirRel, allInOneCatalogDir)
 	require.NoError(t, os.MkdirAll(catalog, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(catalog, coreAgentConfigFile), []byte("command: x\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(catalog, file), []byte("command: x\n"), 0o644))
 }
 
 // The core Agent stays on systemd or SCM on hosts. Reporting that would count every host as not migrated.
@@ -658,22 +663,23 @@ func TestProcmgrConfiguredFromDaemonListing(t *testing.T) {
 		name      string
 		id        string
 		processes []string
-		container bool
+		catalog   string
 		want      bool
 	}{
-		{"core Agent in a container", coreAgentServiceID, []string{coreAgentProcessName}, true, true},
-		{"container name in a container", "ddot", []string{coreAgentProcessName, "datadog-agent-otel"}, true, true},
-		{"shared name in a container", "trace", []string{coreAgentProcessName, "datadog-agent-trace"}, true, true},
-		{"not listed in a container", "trace", []string{coreAgentProcessName}, true, false},
-		{"container where dd-procmgrd did not load the catalog", coreAgentServiceID, nil, true, false},
-		{"created at runtime on a host", "trace", []string{"datadog-agent-trace"}, false, false},
-		{"created at runtime on a host next to a datadog-agent process", "trace", []string{coreAgentProcessName, "datadog-agent-trace"}, false, false},
+		{"core Agent in a container", coreAgentServiceID, []string{coreAgentProcessName}, coreAgentConfigFile, true},
+		{"core Agent in a container with a .yml definition", coreAgentServiceID, []string{coreAgentProcessName}, "datadog-agent.yml", true},
+		{"container name in a container", "ddot", []string{coreAgentProcessName, "datadog-agent-otel"}, coreAgentConfigFile, true},
+		{"shared name in a container", "trace", []string{coreAgentProcessName, "datadog-agent-trace"}, coreAgentConfigFile, true},
+		{"not listed in a container", "trace", []string{coreAgentProcessName}, coreAgentConfigFile, false},
+		{"container where dd-procmgrd did not load the catalog", coreAgentServiceID, nil, coreAgentConfigFile, false},
+		{"created at runtime on a host", "trace", []string{"datadog-agent-trace"}, "", false},
+		{"created at runtime on a host next to a datadog-agent process", "trace", []string{coreAgentProcessName, "datadog-agent-trace"}, "", false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
-			if test.container {
-				writeAllInOneCatalogForTest(t, root)
+			if test.catalog != "" {
+				writeAllInOneCatalogForTest(t, root, test.catalog)
 			}
 			client := &mockClient{daemon: DaemonSnapshot{Reachable: true, Ready: true}, processes: map[string]ProcessSnapshot{}}
 			for _, name := range test.processes {
