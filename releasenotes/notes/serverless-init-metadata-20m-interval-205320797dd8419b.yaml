@@ -1,0 +1,6 @@
+---
+enhancements:
+  - |
+    When ``DD_SERVERLESS_INIT_METADATA_ENABLED`` is set, serverless-init now sends its metadata at
+    least every 20 minutes by default, instead of every 10 minutes. To restore the previous behavior,
+    set ``DD_INVENTORIES_MAX_INTERVAL`` to ``600`` (in seconds).

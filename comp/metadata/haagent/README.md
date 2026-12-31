@@ -8,7 +8,7 @@ config. The payload is sent even when HA
 Agent is disabled, in which case `ha_agent_metadata` is `null`. HA Agent is enabled when `ha_agent.enabled` is `true` and
 `config_id` is set.
 
-The payload is sent at least every 10min (see `inventories_max_interval` in the config).
+The payload is sent at least every 20min (see `inventories_max_interval` in the config).
 
 # Format
 

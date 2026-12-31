@@ -6,7 +6,7 @@ This package populates some of the Agent-related fields in the `inventories` pro
 This is enabled by default but can be turned off using the `inventories_enabled` or `enable_metadata_collection`
 config.
 
-The payload is sent at least every 10min (see `inventories_max_interval` in the config).
+The payload is sent at least every 20min (see `inventories_max_interval` in the config).
 
 # Content
 

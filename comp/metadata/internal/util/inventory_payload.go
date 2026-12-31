@@ -74,7 +74,7 @@ import (
 
 var (
 	defaultMinInterval = 1 * time.Minute
-	defaultMaxInterval = 10 * time.Minute
+	defaultMaxInterval = 20 * time.Minute
 
 	// scheduledJitter is the largest fraction of MaxInterval a scheduled payload comes early by.
 	scheduledJitter = 0.2

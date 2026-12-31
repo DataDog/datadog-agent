@@ -5,7 +5,7 @@ This package populates some of the Agent-related fields in the `Resource Catalog
 
 This legacy payload is disabled by default. Set `gpu.legacy_host_metadata` to `true` to enable it; `inventories_enabled` and `enable_metadata_collection` must also be enabled.
 
-The payload is sent at least every 10min (see `inventories_max_interval` in the config). It is also added to flares as
+The payload is sent at least every 20min (see `inventories_max_interval` in the config). It is also added to flares as
 `metadata/inventory/hostgpu.json`.
 
 # Format

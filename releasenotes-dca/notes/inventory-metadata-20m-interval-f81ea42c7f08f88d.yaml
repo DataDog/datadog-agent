@@ -1,0 +1,6 @@
+---
+enhancements:
+  - |
+    The Cluster Agent now sends its inventory metadata payloads at least every 20 minutes by default,
+    instead of every 10 minutes, which reduces network traffic. To restore the previous behavior, set
+    ``inventories_max_interval`` to ``600`` (in seconds).
