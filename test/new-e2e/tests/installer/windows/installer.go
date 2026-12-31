@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -34,7 +35,7 @@ type DatadogInstallerRunner interface {
 
 	// subcommands
 	Version() (string, error)
-	InstallPackage(pkg packages.Package) (string, error)
+	InstallPackage(pkg packages.Package, opts ...Option) (string, error)
 	InstallExperiment(pkg packages.Package) (string, error)
 	RemovePackage(packageName string) (string, error)
 	Status() (string, error)
@@ -80,10 +81,16 @@ func (d *DatadogInstaller) BinaryPath() string {
 	return d.binaryPath
 }
 
-func (d *DatadogInstaller) execute(cmd string, options ...client.ExecuteOption) (string, error) {
-	options = append(options, client.WithEnvVariables(packages.Env()))
+// execute runs an installer subcommand with the API key and site, plus any variables set with WithExtraEnvVars.
+func (d *DatadogInstaller) execute(cmd string, opts ...Option) (string, error) {
+	var params Params
+	if err := optional.ApplyOptions(&params, opts); err != nil {
+		return "", err
+	}
+	envVars := packages.Env()
+	maps.Copy(envVars, params.extraEnvVars)
 
-	output, err := d.env.RemoteHost.Execute(fmt.Sprintf("& \"%s\" %s", d.binaryPath, cmd), options...)
+	output, err := d.env.RemoteHost.Execute(fmt.Sprintf("& \"%s\" %s", d.binaryPath, cmd), client.WithEnvVariables(envVars))
 	if err != nil {
 		return output, err
 	}
@@ -124,8 +131,9 @@ func (d *DatadogInstaller) Version() (string, error) {
 // InstallPackage will attempt to use the Datadog Installer to install the package given in parameter.
 //
 // Note: This command is a direct call to the installer and does not use the daemon.
-func (d *DatadogInstaller) InstallPackage(pkg packages.Package) (string, error) {
-	return d.execute("install " + pkg.URL())
+// Use WithExtraEnvVars to pass extra variables, e.g. DD_APM_INSTRUMENTATION_ENABLED.
+func (d *DatadogInstaller) InstallPackage(pkg packages.Package, opts ...Option) (string, error) {
+	return d.execute("install "+pkg.URL(), opts...)
 }
 
 // InstallExperiment will attempt to use the Datadog Installer to start an experiment for the package given in parameter.
