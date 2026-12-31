@@ -851,3 +851,56 @@ func TestPrintfContextCancellationStopsLoop(t *testing.T) {
 
 // NOTE: unsigned large hex, star width float, star width/precision empty —
 // all covered by YAML scenario tests in tests/scenarios/cmd/printf/
+
+func TestPrintfStringWidthPrecisionBytes(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+		want   string
+	}{
+		{
+			name:   "percent_s_width_and_precision_multibyte",
+			script: `printf '[%4s][%.2s][%.1s]' é éZ éZ`,
+			want:   "[  \xc3\xa9][\xc3\xa9][\xc3]",
+		},
+		{
+			name:   "percent_s_left_align_and_combined",
+			script: `printf '[%-4s][%-4.2s][%4.2s]' é éZ éZ`,
+			want:   "[\xc3\xa9  ][\xc3\xa9  ][  \xc3\xa9]",
+		},
+		{
+			name:   "percent_s_zero_and_empty_precision",
+			script: `printf '[%.s][%.0s][%4.s][%-4.0s]' é é é é`,
+			want:   "[][][    ][    ]",
+		},
+		{
+			name:   "percent_s_star_width_and_precision",
+			script: `printf '[%*s][%*s][%-*s][%.*s][%.*s]' 4 é -4 é -4 é 2 éZ -2 éZ`,
+			want:   "[  \xc3\xa9][\xc3\xa9  ][\xc3\xa9  ][\xc3\xa9][\xc3\xa9Z]",
+		},
+		{
+			name:   "percent_s_ignores_zero_flag",
+			script: `printf '[%04s][%04b][%04c]' é '\xc3\xa9' é`,
+			want:   "[  \xc3\xa9][  \xc3\xa9][   \xc3]",
+		},
+		{
+			name:   "percent_b_width_and_precision_multibyte",
+			script: `printf '[%4b][%.2b][%-4.1b]' '\xc3\xa9' '\xc3\xa9Z' '\xc3\xa9Z'`,
+			want:   "[  \xc3\xa9][\xc3\xa9][\xc3   ]",
+		},
+		{
+			name:   "percent_b_backslash_c_with_width",
+			script: `printf '[%4b]after' 'é\cZ'`,
+			want:   "[  \xc3\xa9",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, code := cmdRun(t, tc.script)
+			assert.Equal(t, 0, code)
+			assert.Empty(t, stderr)
+			assert.Equal(t, tc.want, stdout)
+		})
+	}
+}

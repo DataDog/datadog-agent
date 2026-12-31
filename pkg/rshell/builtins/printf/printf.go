@@ -182,6 +182,47 @@ func stripSignFlags(flags string) string {
 	return b.String()
 }
 
+// formatByteString formats str using byte-counted width and precision to match
+// Bash/POSIX printf (%s, %b, %c) rather than Go's rune-counted fmt %s.
+func formatByteString(str, flags, width string, hasPrecision bool, precision string) string {
+	if hasPrecision {
+		if precision == "" {
+			str = ""
+		} else if p, err := strconv.Atoi(precision); err == nil && p >= 0 && p < len(str) {
+			str = str[:p]
+		}
+	}
+
+	leftAlign := strings.ContainsRune(flags, '-')
+	w := 0
+	if width != "" {
+		if parsed, err := strconv.Atoi(width); err == nil {
+			if parsed < 0 {
+				leftAlign = true
+				w = -parsed
+			} else {
+				w = parsed
+			}
+		}
+	}
+
+	if len(str) >= w {
+		return str
+	}
+	var b strings.Builder
+	b.Grow(w)
+	if leftAlign {
+		b.WriteString(str)
+	}
+	for range w - len(str) {
+		b.WriteByte(' ')
+	}
+	if !leftAlign {
+		b.WriteString(str)
+	}
+	return b.String()
+}
+
 func run(ctx context.Context, callCtx *builtins.CallContext, args []string) builtins.Result {
 	// Manual flag handling: only --help, -v, and -- are recognised.
 	// Any other flag starting with - is rejected (bash compat).
@@ -489,8 +530,7 @@ func processSpecifier(callCtx *builtins.CallContext, s string, args []string, ar
 	switch verb {
 	case 's':
 		arg := getStringArg(args, argIdx)
-		goFmt.WriteByte('s')
-		callCtx.Out(fmt.Sprintf(goFmt.String(), arg))
+		callCtx.Out(formatByteString(arg, flagStr, width, hasPrecision, precision))
 
 	case 'b':
 		arg := getStringArg(args, argIdx)
@@ -498,9 +538,8 @@ func processSpecifier(callCtx *builtins.CallContext, s string, args []string, ar
 		if warns != "" {
 			callCtx.Errf("%s", warns)
 		}
-		// Apply width/precision formatting to the processed string.
-		goFmt.WriteByte('s')
-		callCtx.Out(fmt.Sprintf(goFmt.String(), processed))
+		// Apply width/precision formatting in bytes to the processed string.
+		callCtx.Out(formatByteString(processed, flagStr, width, hasPrecision, precision))
 		if stop {
 			return true, i, hadError
 		}
@@ -508,8 +547,6 @@ func processSpecifier(callCtx *builtins.CallContext, s string, args []string, ar
 	case 'c':
 		arg := getStringArg(args, argIdx)
 		// %c prints the first byte of the argument as a raw byte.
-		// We use %s with a single-byte string instead of Go's %c, because
-		// Go's %c treats the byte as a rune and UTF-8 encodes values >= 0x80.
 		// Empty arg produces a NUL byte (bash behavior).
 		// Bash ignores precision for %c — always emits exactly one byte.
 		var charStr string
@@ -518,13 +555,7 @@ func processSpecifier(callCtx *builtins.CallContext, s string, args []string, ar
 		} else {
 			charStr = "\x00"
 		}
-		// Build a format without precision — bash ignores precision for %c.
-		var cFmt strings.Builder
-		cFmt.WriteByte('%')
-		cFmt.WriteString(flagStr)
-		cFmt.WriteString(width)
-		cFmt.WriteByte('s')
-		callCtx.Out(fmt.Sprintf(cFmt.String(), charStr))
+		callCtx.Out(formatByteString(charStr, flagStr, width, false, ""))
 
 	case 'd', 'i':
 		arg := getStringArg(args, argIdx)
