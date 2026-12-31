@@ -3044,11 +3044,13 @@ Types:
     - __kind: GoChannelType
       ID: 872
       Name: <-chan struct {}
+      ByteSize: 8
       GoRuntimeType: 603968
       GoKind: 18
     - __kind: GoChannelType
       ID: 751
       Name: <-chan time.Time
+      ByteSize: 8
       GoRuntimeType: 609664
       GoKind: 18
     - __kind: DurationType
@@ -3817,11 +3819,13 @@ Types:
     - __kind: GoChannelType
       ID: 855
       Name: chan bool
+      ByteSize: 8
       GoRuntimeType: 603456
       GoKind: 18
     - __kind: GoChannelType
       ID: 180
       Name: chan os.Signal
+      ByteSize: 8
       GoRuntimeType: 610368
       GoKind: 18
     - __kind: BaseType

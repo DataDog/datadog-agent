@@ -3467,11 +3467,13 @@ Types:
     - __kind: GoChannelType
       ID: 1094
       Name: <-chan struct {}
+      ByteSize: 8
       GoRuntimeType: 136160
       GoKind: 18
     - __kind: GoChannelType
       ID: 191
       Name: <-chan time.Time
+      ByteSize: 8
       GoRuntimeType: 136224
       GoKind: 18
     - __kind: DurationType
@@ -5312,46 +5314,55 @@ Types:
     - __kind: GoChannelType
       ID: 1054
       Name: chan bool
+      ByteSize: 8
       GoRuntimeType: 161248
       GoKind: 18
     - __kind: GoChannelType
       ID: 952
       Name: chan error
+      ByteSize: 8
       GoRuntimeType: 161312
       GoKind: 18
     - __kind: GoChannelType
       ID: 830
       Name: chan interface {}
+      ByteSize: 8
       GoRuntimeType: 161696
       GoKind: 18
     - __kind: GoChannelType
       ID: 827
       Name: chan net/http/internal/http2.FrameWriteRequest
+      ByteSize: 8
       GoRuntimeType: 161376
       GoKind: 18
     - __kind: GoChannelType
       ID: 829
       Name: chan net/http/internal/http2.bodyReadMsg
+      ByteSize: 8
       GoRuntimeType: 161440
       GoKind: 18
     - __kind: GoChannelType
       ID: 828
       Name: chan net/http/internal/http2.frameWriteResult
+      ByteSize: 8
       GoRuntimeType: 161504
       GoKind: 18
     - __kind: GoChannelType
       ID: 826
       Name: chan net/http/internal/http2.readFrameResult
+      ByteSize: 8
       GoRuntimeType: 161568
       GoKind: 18
     - __kind: GoChannelType
       ID: 159
       Name: chan os.Signal
+      ByteSize: 8
       GoRuntimeType: 161888
       GoKind: 18
     - __kind: GoChannelType
       ID: 551
       Name: chan struct {}
+      ByteSize: 8
       GoRuntimeType: 162016
       GoKind: 18
     - __kind: BaseType
@@ -11061,6 +11072,7 @@ Types:
     - __kind: GoChannelType
       ID: 1009
       Name: net/http/internal/http2.closeWaiter
+      ByteSize: 8
       GoRuntimeType: 325776
       GoKind: 18
     - __kind: StructureType
