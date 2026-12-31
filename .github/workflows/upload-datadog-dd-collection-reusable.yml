@@ -1,0 +1,33 @@
+---
+name: "Upload datadog.dd Ansible collection (reusable)"
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    environment:
+      name: main
+    permissions:
+      contents: read
+      id-token: write # Required for GitHub Actions OIDC to assume the writer role
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+      - name: Install dda
+        uses: ./.github/actions/install-dda
+        with:
+          features: legacy-tasks
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: arn:aws:iam::669783387624:role/ddbuild-agent-e2e-collection-writer
+          aws-region: us-east-1
+      - name: Upload pinned datadog.dd collection source archive
+        run: dda inv -- -e renovate.upload-ansible-collection
