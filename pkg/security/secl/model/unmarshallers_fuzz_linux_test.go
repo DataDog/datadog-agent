@@ -242,8 +242,8 @@ func FuzzDNSEvent_UnmarshalBinary(f *testing.F) {
 }
 
 func FuzzIMDSEvent_UnmarshalBinary(f *testing.F) {
-	// 4 bytes of credential source plus the shortest payload the parser looks at
-	fuzzUnmarshaller(f, func() BinaryUnmarshaler { return &IMDSEvent{} }, 14)
+	// 8 bytes of credential source and body header plus the shortest payload the parser looks at
+	fuzzUnmarshaller(f, func() BinaryUnmarshaler { return &IMDSEvent{} }, 18)
 }
 
 func FuzzNetDevice_UnmarshalBinary(f *testing.F) {

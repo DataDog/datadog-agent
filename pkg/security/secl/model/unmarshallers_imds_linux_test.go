@@ -10,17 +10,27 @@ package model
 
 import (
 	"encoding/binary"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// imdsEventData builds the kernel's EVENT_IMDS layout: source u32 + payload
-func imdsEventData(source CredentialSource, payload string) []byte {
-	data := make([]byte, 4, 4+len(payload))
+// imdsBodyEventData builds the kernel's EVENT_IMDS layout: source u32, body_len u16, body_truncated u8, padding u8, body
+func imdsBodyEventData(source CredentialSource, body string, truncated bool) []byte {
+	data := make([]byte, 8, 8+len(body))
 	binary.NativeEndian.PutUint32(data, uint32(source))
-	return append(data, payload...)
+	binary.NativeEndian.PutUint16(data[4:], uint16(len(body)))
+	if truncated {
+		data[6] = 1
+	}
+	return append(data, body...)
+}
+
+// imdsEventData returns the event of a payload that fits in the kernel buffer
+func imdsEventData(source CredentialSource, payload string) []byte {
+	return imdsBodyEventData(source, payload, false)
 }
 
 // EKS Pod Identity /v1/credentials response shape
@@ -133,6 +143,12 @@ func TestIMDSEventUnmarshalNotEnoughData(t *testing.T) {
 	e = &IMDSEvent{}
 	_, err = e.UnmarshalBinary(imdsEventData(CredentialSourceIMDS, "GET /"))
 	assert.ErrorIs(t, err, ErrNotEnoughData)
+
+	// a body length past the end of the record
+	e = &IMDSEvent{}
+	data := imdsEventData(CredentialSourceIMDS, "GET /latest/meta-data/ HTTP/1.1\r\n\r\n")
+	_, err = e.UnmarshalBinary(data[:len(data)-1])
+	assert.ErrorIs(t, err, ErrNotEnoughData)
 }
 
 func TestIMDSEventUnmarshalNonOKResponse(t *testing.T) {
@@ -142,4 +158,116 @@ func TestIMDSEventUnmarshalNonOKResponse(t *testing.T) {
 	read, err := e.UnmarshalBinary(data)
 	assert.ErrorIs(t, err, ErrNoUsefulData)
 	assert.Equal(t, len(data), read, "the whole buffer should be reported as consumed")
+}
+
+// IMDS_MAX_LENGTH, the size of the kernel buffer
+const imdsCaptureSize = 2048
+
+// imdsCutEventData returns the event of a message longer than the kernel buffer, cut to its size
+func imdsCutEventData(t *testing.T, message string) []byte {
+	require.Greater(t, len(message), imdsCaptureSize)
+	return imdsBodyEventData(CredentialSourceIMDS, message[:imdsCaptureSize], true)
+}
+
+// imdsPadded returns head followed by a header padded so that the capture ends tail bytes before its end, then rest
+func imdsPadded(head string, tail int, rest string) string {
+	pad := imdsCaptureSize - len(head) - len("X-Padding: ") + tail
+	return head + "X-Padding: " + strings.Repeat("a", pad) + rest
+}
+
+func TestIMDSEventUnmarshalCutRequest(t *testing.T) {
+	head := "GET /latest/meta-data/iam/security-credentials/ HTTP/1.1\r\n" +
+		"Host: 169.254.169.254\r\n" +
+		"User-Agent: curl/8.5.0\r\n"
+
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"cut in a header value", imdsCutEventData(t, imdsPadded(head, 10, "\r\n\r\n"))},
+		{"cut in a header name", imdsCutEventData(t, imdsPadded(head, -len("\r\nX-Ne"), "\r\nX-Next: b\r\n\r\n"))},
+		{"cut between CR and LF", imdsCutEventData(t, imdsPadded(head, -len("\r"), "\r\nX-Next: b\r\n\r\n"))},
+		// perf records end with up to 7 bytes of padding
+		{"record padding", append(imdsCutEventData(t, imdsPadded(head, 10, "\r\n\r\n")), "\x00\n\x00\x00\x00"...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &IMDSEvent{}
+			data := tc.data
+
+			read, err := e.UnmarshalBinary(data)
+			require.NoError(t, err)
+			assert.Equal(t, len(data), read, "the whole buffer should be consumed")
+			assert.Equal(t, IMDSRequestType, e.Type)
+			assert.Equal(t, "/latest/meta-data/iam/security-credentials/", e.URL)
+			assert.Equal(t, "169.254.169.254", e.Host)
+			assert.Equal(t, "curl/8.5.0", e.UserAgent)
+			assert.Equal(t, IMDSAWSCloudProvider, e.CloudProvider)
+		})
+	}
+}
+
+func TestIMDSEventUnmarshalCutResponse(t *testing.T) {
+	head := "HTTP/1.1 200 OK\r\n" +
+		"Content-Type: application/json\r\n" +
+		"Server: EC2ws\r\n"
+
+	e := &IMDSEvent{}
+	_, err := e.UnmarshalBinary(imdsCutEventData(t, imdsPadded(head, 10, "\r\n\r\n{}")))
+	require.NoError(t, err)
+	assert.Equal(t, IMDSResponseType, e.Type)
+	assert.Equal(t, "EC2ws", e.Server)
+	assert.Empty(t, e.AWS.SecurityCredentials.AccessKeyID)
+}
+
+func TestIMDSEventUnmarshalIncompleteRequest(t *testing.T) {
+	segment := imdsPadded("GET /latest/meta-data/ HTTP/1.1\r\n", 10, "\r\n\r\n")[:imdsCaptureSize-1]
+
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		// not cut by the kernel: the rest of the header block is in another segment
+		{"unterminated segment", imdsEventData(CredentialSourceIMDS, "GET /latest/meta-data/ HTTP/1.1\r\nHost: 169.254.169.254\r\n")},
+		// the perf record padding brings the record to the size of a cut message
+		{"unterminated segment with record padding", append(imdsEventData(CredentialSourceIMDS, segment), "\n\x00\x00\x00\x00"...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &IMDSEvent{}
+			_, err := e.UnmarshalBinary(tc.data)
+			assert.ErrorContains(t, err, "failed to parse IMDS request")
+		})
+	}
+}
+
+func TestIMDSEventUnmarshalCutRequestLine(t *testing.T) {
+	path := "/latest/meta-data/iam/security-credentials/role?q="
+	// target returns the path followed by n bytes of query
+	target := func(n int) string { return path + strings.Repeat("a", n) }
+	rest := " HTTP/1.1\r\nHost: 169.254.169.254\r\n\r\n"
+	fill := imdsCaptureSize - len("GET ") - len(path)
+
+	for _, tc := range []struct {
+		name    string
+		message string
+		url     string
+	}{
+		{"cut in the target", "GET " + target(fill+100) + rest, target(fill)},
+		{"cut in an escape", "GET " + target(fill-2) + "%41" + rest, target(fill - 2)},
+		{"cut after a percent sign", "GET " + target(fill-1) + "%41" + rest, target(fill - 1)},
+		{"cut in the version", "GET " + target(fill-len(" HTTP/1.")) + rest, target(fill - len(" HTTP/1."))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &IMDSEvent{}
+			_, err := e.UnmarshalBinary(imdsCutEventData(t, tc.message))
+			require.NoError(t, err)
+			assert.Equal(t, IMDSRequestType, e.Type)
+			assert.Equal(t, tc.url, e.URL)
+			assert.Empty(t, e.Host)
+		})
+	}
+
+	// a status line longer than the capture leaves nothing to decode
+	e := &IMDSEvent{}
+	_, err := e.UnmarshalBinary(imdsCutEventData(t, "HTTP/1.1 200 "+strings.Repeat("a", imdsCaptureSize)+"\r\n\r\n"))
+	assert.ErrorContains(t, err, "failed to parse IMDS response")
 }
