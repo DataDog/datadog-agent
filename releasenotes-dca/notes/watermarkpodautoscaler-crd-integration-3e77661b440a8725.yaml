@@ -1,0 +1,23 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    The orchestrator check collects ``WatermarkPodAutoscaler`` custom resources
+    (``datadoghq.com/v1alpha1``) out of the box, as part of the
+    ``watermarkpodautoscaler`` CRD integration.
+  - |
+    With ``kubernetes_events_source_detection.enabled``, the ``kubernetes_apiserver``
+    check collects ``Scaling`` and the warning events that the WatermarkPodAutoscaler
+    controller emits on ``WatermarkPodAutoscaler`` resources by default.
+upgrade:
+  - |
+    With ``kubernetes_events_source_detection.enabled``, events reported by the
+    ``wpa_controller`` controller now have the ``watermarkpodautoscaler`` source
+    instead of ``kubernetes``. Update event monitors or queries that select these
+    events with ``source:kubernetes``.

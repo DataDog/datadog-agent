@@ -65,6 +65,9 @@ func resourceRegistry() []Resource {
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadogagents", "v2alpha1", enabledBy(ootbEnabled)),
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadoginstrumentations", "v1alpha1", enabledBy(ootbEnabled)),
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadoggenericresources", "v1alpha1", enabledBy(ootbEnabled)),
+		// BEGIN crd-integration:watermarkpodautoscaler  (generated, do not edit)
+		resource(orchestrator.K8sCR, DatadogAPIGroup, "watermarkpodautoscalers", "v1alpha1", enabledBy(ootbEnabled)),
+		// END crd-integration:watermarkpodautoscaler
 
 		// Argo resources
 		resource(orchestrator.K8sCR, ArgoAPIGroup, "rollouts", "v1alpha1", enabledBy(ootbEnabled)),
