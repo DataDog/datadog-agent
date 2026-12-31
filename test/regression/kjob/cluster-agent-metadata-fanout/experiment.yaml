@@ -1,0 +1,50 @@
+runner: kind
+runtime_config:
+  # The fake Nodes exist only in the EndpointSlices and in the requests of the mock Node Agents, so the case
+  # does not use KWOK.
+  kwok: false
+# CI can replace the Cluster Agent image with the image of the commit.
+# The metadata generator and the mock Node Agents use the Node Agent image only for its Python and curl. CI does
+# not replace this parameter, so the load stays the same for all commits.
+parameters:
+  cluster_agent_image:
+    type: image
+    default: "registry.datadoghq.com/cluster-agent:7.86.1"
+  mock_agent_image:
+    type: image
+    default: "registry.datadoghq.com/agent:7.84.6"
+# The measurement starts when the Cluster Agent is ready and the metadata generator has written the metadata.
+readiness:
+  - apiVersion: apps/v1
+    kind: Deployment
+    name: datadog-cluster-agent
+  - apiVersion: apps/v1
+    kind: Deployment
+    name: metadata-generator
+# The Cluster Agent payloads go to this receiver, not to public Datadog endpoints.
+blackhole:
+  - id: intake
+    http:
+      binding_addr: "0.0.0.0:9091"
+      status: 200
+      response_delay_millis: 0
+
+# The bounds are high until runs with the images that CI builds give the highest values.
+checks:
+  - name: cluster_agent_memory_peak
+    description: Peak working-set memory of the Cluster Agent container.
+    bounds:
+      series: "target.memory.working_set_bytes{container:cluster-agent}"
+      upper_bound: "10 GiB"
+  # CPU is a counter in nanoseconds. rate(...) takes the difference between one-second samples, so its maximum is the peak CPU use in cores.
+  - name: cluster_agent_cpu_peak
+    description: Peak CPU use of the Cluster Agent container, per one-second sample.
+    bounds:
+      series: "rate(target.cpu.usage_core_nanoseconds{container:cluster-agent})"
+      upper_bound: 100000000000
+  # usage_nanocores is a gauge of recent CPU use, so its mean over the run is the mean CPU use in nanocores.
+  - name: cluster_agent_cpu_mean
+    description: Mean CPU use of the Cluster Agent container over the run.
+    bounds:
+      series: "avg(target.cpu.usage_nanocores{container:cluster-agent})"
+      upper_bound: 100000000000
