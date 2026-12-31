@@ -1,5 +1,6 @@
 datadog:
   clusterName: "e2e-admission-probe"
+  leaderElectionResource: "lease"
   logLevel: DEBUG
 agents:
   volumes:
@@ -22,7 +23,7 @@ agents:
         DD_SITE: "remote-persistence.svc.cluster.local"
         DD_SKIP_SSL_VALIDATION: "false"
 clusterAgent:
-  replicas: 1
+  replicas: 2
   admissionController:
     enabled: true
     mutateUnlabelled: true

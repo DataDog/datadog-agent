@@ -8,6 +8,7 @@
 package probe
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -310,4 +311,65 @@ func TestRunProbe_NoHealthReportWithoutPlatform(t *testing.T) {
 
 	snap := p.GetStatsSnapshot()
 	assert.Equal(t, int64(1), snap.FailCount)
+}
+
+// newLeaderSwitchProbe returns a probe whose leadership follows the returned
+// flag. Every probe fails.
+func newLeaderSwitchProbe(t *testing.T) (*Probe, *healthplatformmock.Mock, *fakeclientset.Clientset, *bool) {
+	client := fakeclientset.NewSimpleClientset()
+	hp := healthplatformmock.New(t)
+	leader := true
+	p := &Probe{
+		k8sClient:      client,
+		namespace:      testNamespace,
+		isLeaderFunc:   func() bool { return leader },
+		logLimiter:     log.NewLogLimit(10, time.Minute),
+		healthPlatform: hp,
+	}
+	return p, hp, client, &leader
+}
+
+func TestTick_ResolvesHealthIssueOnLeadershipLoss(t *testing.T) {
+	p, hp, client, leader := newLeaderSwitchProbe(t)
+
+	p.tick(t.Context())
+	require.NotNil(t, hp.GetIssue(healthIssueID), "the leader should report the connectivity failure")
+
+	*leader = false
+	client.ClearActions()
+	p.tick(t.Context())
+
+	assert.Nil(t, hp.GetIssue(healthIssueID), "a former leader must stop asserting the issue")
+	assert.Equal(t, []string{healthIssueID}, hp.ResolvedIDs())
+	assert.Empty(t, client.Actions(), "a follower must not probe")
+
+	// Only the first follower tick resolves.
+	p.tick(t.Context())
+	assert.Equal(t, []string{healthIssueID}, hp.ResolvedIDs())
+}
+
+func TestTick_FollowerNeverResolves(t *testing.T) {
+	p, hp, client, leader := newLeaderSwitchProbe(t)
+	*leader = false
+
+	p.tick(t.Context())
+	p.tick(t.Context())
+
+	assert.Empty(t, hp.ResolvedIDs(), "an instance that never led has nothing to resolve")
+	assert.Empty(t, client.Actions(), "a follower must not probe")
+}
+
+func TestTick_NoResolutionOnShutdown(t *testing.T) {
+	p, hp, _, leader := newLeaderSwitchProbe(t)
+
+	p.tick(t.Context())
+	require.NotNil(t, hp.GetIssue(healthIssueID))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	*leader = false
+	p.tick(ctx)
+
+	assert.NotNil(t, hp.GetIssue(healthIssueID), "shutdown must not emit a false recovery")
+	assert.Empty(t, hp.ResolvedIDs())
 }

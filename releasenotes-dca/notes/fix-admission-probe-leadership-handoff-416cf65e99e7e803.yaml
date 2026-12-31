@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fix the ``admission-controller-connectivity-failure`` health issue staying
+    active after a Cluster Agent leadership change. The previous leader now
+    resolves the issue when it loses leadership, and the new leader reports it
+    again if the admission webhook is still unreachable.

@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -29,6 +30,7 @@ import (
 	provkindvm "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
+	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
 )
 
 //go:embed fixtures/admission_probe_helm_values.yaml
@@ -71,9 +73,9 @@ func (suite *admissionProbeSuite) TestAdmissionProbeIssueLifecycle() {
 	ctx := suite.T().Context()
 	fakeIntake := suite.Env().FakeIntake.Client()
 
-	clusterAgentPod := suite.findClusterAgentPod(ctx)
+	clusterAgentPod := suite.findLeaderClusterAgentPod(ctx)
 	nodeName := clusterAgentPod.Spec.NodeName
-	suite.T().Logf("Cluster agent pod %s is on node %s", clusterAgentPod.Name, nodeName)
+	suite.T().Logf("Cluster agent leader pod %s is on node %s", clusterAgentPod.Name, nodeName)
 
 	suite.deployDisruptorPod(ctx, nodeName)
 	defer suite.cleanupDisruptorPod(ctx)
@@ -155,27 +157,196 @@ func (suite *admissionProbeSuite) TestAdmissionProbeIssueLifecycle() {
 
 }
 
+// TestAdmissionProbeLeadershipHandoff checks that a former leader stops reporting
+// the issue after a leadership handoff (CONTP-2363):
+//  1. Block port 8000 → the leader reports the issue as ACTIVE
+//  2. Hand the lease to the follower without restarting the former leader
+//  3. Unblock port 8000 → no Cluster Agent keeps reporting the issue as ACTIVE
+func (suite *admissionProbeSuite) TestAdmissionProbeLeadershipHandoff() {
+	ctx := suite.T().Context()
+	fakeIntake := suite.Env().FakeIntake.Client()
+
+	formerLeader := suite.findLeaderClusterAgentPod(ctx)
+	newLeader := suite.findFollowerClusterAgentPod(ctx, formerLeader.Name)
+	suite.T().Logf("Handing leadership from %s to %s", formerLeader.Name, newLeader.Name)
+
+	suite.deployDisruptorPod(ctx, formerLeader.Spec.NodeName)
+	defer suite.cleanupDisruptorPod(ctx)
+
+	suite.blockWebhookFromAPIServer(suite.T())
+	unblocked := false
+	defer func() {
+		if !unblocked {
+			suite.unblockWebhookFromAPIServer(suite.T())
+		}
+	}()
+
+	require.NoError(suite.T(), fakeIntake.FlushServerAndResetAggregators())
+	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
+		payloads, err := fakeIntake.GetAgentHealth()
+		require.NoError(ct, err)
+		assert.True(ct, hasIssueInState(payloads, admissionProbeIssueID, healthplatform.IssueState_ISSUE_STATE_ACTIVE),
+			"admission probe issue not reported as ACTIVE")
+	}, defaultIssueTimeout, defaultIssuePollInterval, "leader did not report the admission probe issue")
+
+	handoffTime := metav1.Now()
+	suite.handOffLeadership(ctx, newLeader.Name)
+
+	// The former leader must step down while still running.
+	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
+		logs, err := suite.Env().KubernetesCluster.Client().CoreV1().Pods(clusterAgentNamespace).
+			GetLogs(formerLeader.Name, &corev1.PodLogOptions{Container: "cluster-agent", SinceTime: &handoffTime}).
+			Do(ctx).Raw()
+		require.NoError(ct, err)
+		assert.Contains(ct, string(logs), fmt.Sprintf("Stopped leading %q", formerLeader.Name))
+	}, defaultIssueTimeout, defaultIssuePollInterval, "former leader did not step down")
+	suite.requireNoRestart(ctx, formerLeader)
+
+	suite.unblockWebhookFromAPIServer(suite.T())
+	unblocked = true
+
+	// Without the fix, the former leader re-sends the issue as ACTIVE every 5s.
+	// Its egress must be alive, or an empty window proves nothing.
+	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
+		hp := suite.healthPlatformStatus(ct, formerLeader.Name)
+		require.Equal(ct, true, hp["egressHealthy"], "former leader health egress is not sending")
+		payloads, err := fakeIntake.GetAgentHealth()
+		require.NoError(ct, err)
+		require.NoError(ct, fakeIntake.FlushServerAndResetAggregators())
+		assert.False(ct, hasIssueInState(payloads, admissionProbeIssueID, healthplatform.IssueState_ISSUE_STATE_ACTIVE),
+			"admission probe issue still reported as ACTIVE")
+	}, 3*time.Minute, 20*time.Second, "admission probe issue still reported as ACTIVE after the leadership handoff")
+
+	suite.requireNoRestart(ctx, formerLeader)
+}
+
 // ============================================================================
 // Helpers
 // ============================================================================
 
-func (suite *admissionProbeSuite) findClusterAgentPod(ctx context.Context) corev1.Pod {
-	client := suite.Env().KubernetesCluster.Client()
-
-	var clusterAgentPod corev1.Pod
+// findLeaderClusterAgentPod returns the running Cluster Agent pod holding the leader lease.
+func (suite *admissionProbeSuite) findLeaderClusterAgentPod(ctx context.Context) corev1.Pod {
+	var leader corev1.Pod
 	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
-		pods, err := client.CoreV1().Pods(clusterAgentNamespace).List(ctx, metav1.ListOptions{})
-		assert.NoError(ct, err)
-		for _, pod := range pods.Items {
-			if strings.Contains(pod.Name, "cluster-agent") && pod.Status.Phase == corev1.PodRunning {
-				clusterAgentPod = pod
+		lease := suite.findLeaderLease(ctx, ct)
+		require.NotNil(ct, lease.Spec.HolderIdentity)
+		for _, pod := range suite.listClusterAgentPods(ctx, ct) {
+			if pod.Name == *lease.Spec.HolderIdentity {
+				leader = pod
 				return
 			}
 		}
-		assert.Fail(ct, "Cluster agent pod not found or not running")
-	}, 3*time.Minute, 10*time.Second, "Cluster agent pod not found")
+		assert.Fail(ct, "leader lease holder is not a running Cluster Agent pod")
+	}, 3*time.Minute, 10*time.Second, "Cluster Agent leader not found")
+	return leader
+}
 
-	return clusterAgentPod
+// findFollowerClusterAgentPod returns a running Cluster Agent pod other than leaderName.
+func (suite *admissionProbeSuite) findFollowerClusterAgentPod(ctx context.Context, leaderName string) corev1.Pod {
+	var follower corev1.Pod
+	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
+		for _, pod := range suite.listClusterAgentPods(ctx, ct) {
+			if pod.Name != leaderName {
+				follower = pod
+				return
+			}
+		}
+		assert.Fail(ct, "no running Cluster Agent follower")
+	}, 3*time.Minute, 10*time.Second, "Cluster Agent follower not found")
+	return follower
+}
+
+func (suite *admissionProbeSuite) listClusterAgentPods(ctx context.Context, ct *assert.CollectT) []corev1.Pod {
+	pods, err := suite.Env().KubernetesCluster.Client().CoreV1().Pods(clusterAgentNamespace).List(ctx, metav1.ListOptions{})
+	require.NoError(ct, err)
+	var running []corev1.Pod
+	for _, pod := range pods.Items {
+		if strings.Contains(pod.Name, "cluster-agent") && pod.Status.Phase == corev1.PodRunning {
+			running = append(running, pod)
+		}
+	}
+	return running
+}
+
+// findLeaderLease returns the lease held by a Cluster Agent pod.
+func (suite *admissionProbeSuite) findLeaderLease(ctx context.Context, ct *assert.CollectT) *coordinationv1.Lease {
+	leases, err := suite.Env().KubernetesCluster.Client().CoordinationV1().Leases(clusterAgentNamespace).List(ctx, metav1.ListOptions{})
+	require.NoError(ct, err)
+	for i := range leases.Items {
+		holder := leases.Items[i].Spec.HolderIdentity
+		if holder != nil && strings.Contains(*holder, "cluster-agent") {
+			return &leases.Items[i]
+		}
+	}
+	require.Fail(ct, "Cluster Agent leader lease not found")
+	return nil
+}
+
+// handOffLeadership moves the leader lease to newLeader. The former leader
+// fails to renew it and steps down without restarting.
+func (suite *admissionProbeSuite) handOffLeadership(ctx context.Context, newLeader string) {
+	leases := suite.Env().KubernetesCluster.Client().CoordinationV1().Leases(clusterAgentNamespace)
+	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
+		lease := suite.findLeaderLease(ctx, ct)
+		now := metav1.NewMicroTime(time.Now())
+		transitions := int32(1)
+		if lease.Spec.LeaseTransitions != nil {
+			transitions = *lease.Spec.LeaseTransitions + 1
+		}
+		lease.Spec.HolderIdentity = &newLeader
+		lease.Spec.AcquireTime = &now
+		lease.Spec.RenewTime = &now
+		lease.Spec.LeaseTransitions = &transitions
+		_, err := leases.Update(ctx, lease, metav1.UpdateOptions{})
+		require.NoError(ct, err)
+	}, time.Minute, 5*time.Second, "failed to hand off the leader lease")
+
+	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
+		lease := suite.findLeaderLease(ctx, ct)
+		assert.Equal(ct, newLeader, *lease.Spec.HolderIdentity)
+	}, defaultIssueTimeout, defaultIssuePollInterval, "new leader did not keep the lease")
+}
+
+// healthPlatformStatus returns the healthPlatform section of a Cluster Agent's status.
+func (suite *admissionProbeSuite) healthPlatformStatus(ct *assert.CollectT, podName string) map[string]any {
+	stdout, _, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec(
+		clusterAgentNamespace, podName, "cluster-agent",
+		[]string{"env", "DD_LOG_LEVEL=off", "datadog-cluster-agent", "status", "--json"},
+	)
+	require.NoError(ct, err)
+	var status map[string]any
+	require.NoError(ct, json.Unmarshal([]byte(stdout), &status))
+	hp, ok := status["healthPlatform"].(map[string]any)
+	require.True(ct, ok, "healthPlatform section not found in status")
+	return hp
+}
+
+// requireNoRestart fails if the pod's containers restarted since before.
+func (suite *admissionProbeSuite) requireNoRestart(ctx context.Context, before corev1.Pod) {
+	pod, err := suite.Env().KubernetesCluster.Client().CoreV1().Pods(clusterAgentNamespace).Get(ctx, before.Name, metav1.GetOptions{})
+	require.NoError(suite.T(), err)
+	require.Equal(suite.T(), restartCount(before), restartCount(*pod), "Cluster Agent pod %s restarted", before.Name)
+}
+
+func restartCount(pod corev1.Pod) int32 {
+	var count int32
+	for _, status := range pod.Status.ContainerStatuses {
+		count += status.RestartCount
+	}
+	return count
+}
+
+// hasIssueInState reports whether any payload carries issueID in state.
+func hasIssueInState(payloads []*aggregator.AgentHealthPayload, issueID string, state healthplatform.IssueState) bool {
+	for _, p := range payloads {
+		if p == nil || p.HealthReport == nil {
+			continue
+		}
+		if iss, ok := p.Issues[issueID]; ok && iss.GetPersistedIssue().GetState() == state {
+			return true
+		}
+	}
+	return false
 }
 
 func (suite *admissionProbeSuite) deployDisruptorPod(ctx context.Context, nodeName string) {
