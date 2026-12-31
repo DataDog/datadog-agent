@@ -31,19 +31,17 @@ import (
 
 func TestAdmissionRequestTracing(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		version string
-		body    string
-		method  string
-		probe   bool
-		fail    bool
-		status  int
-		stage   string
+		name   string
+		body   string
+		method string
+		probe  bool
+		fail   bool
+		status int
+		stage  string
 	}{
-		{name: "v1", version: "v1", status: http.StatusOK},
-		{name: "v1beta1", version: "v1beta1", status: http.StatusOK},
-		{name: "mutation error is HTTP 200", version: "v1", fail: true, status: http.StatusOK, stage: "webhook"},
-		{name: "probe bypass", version: "v1", probe: true, status: http.StatusOK},
+		{name: "v1", status: http.StatusOK},
+		{name: "mutation error is HTTP 200", fail: true, status: http.StatusOK, stage: "webhook"},
+		{name: "probe bypass", probe: true, status: http.StatusOK},
 		{name: "invalid method", method: http.MethodGet, status: http.StatusMethodNotAllowed, stage: "method"},
 		{name: "invalid review", body: "sensitive-invalid-body", status: http.StatusBadRequest, stage: "decode_review"},
 	} {
@@ -63,7 +61,8 @@ func TestAdmissionRequestTracing(t *testing.T) {
 					}, nil))
 			}, nil, nil)
 			body := tt.body
-			if tt.version != "" {
+			hasReview := body == "" && tt.method == ""
+			if hasReview {
 				object := `{"metadata":{"name":"sensitive-pod","annotations":{"secret":"sensitive-annotation"}},"spec":{"containers":[]}}`
 				probeFields := ""
 				if tt.probe {
@@ -73,7 +72,7 @@ func TestAdmissionRequestTracing(t *testing.T) {
 					object = `{"metadata":{"labels":{"` + admicommon.ProbeLabelKey + `":"true"}}}`
 					probeFields = `"kind":{"group":"","version":"v1","kind":"ConfigMap"},"operation":"CREATE","dryRun":true,`
 				}
-				body = fmt.Sprintf(`{"apiVersion":"admission.k8s.io/%s","kind":"AdmissionReview","request":{"uid":"sensitive-uid",%s"namespace":"sensitive-namespace","userInfo":{"username":"sensitive-user"},"object":%s}}`, tt.version, probeFields, object)
+				body = fmt.Sprintf(`{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{"uid":"sensitive-uid",%s"namespace":"sensitive-namespace","userInfo":{"username":"sensitive-user"},"object":%s}}`, probeFields, object)
 			}
 			method := tt.method
 			if method == "" {
@@ -86,7 +85,7 @@ func TestAdmissionRequestTracing(t *testing.T) {
 			s.mux.ServeHTTP(w, req.WithContext(ctx))
 			upstream.Finish()
 			require.Equal(t, tt.status, w.Code)
-			require.Equal(t, tt.version != "" && !tt.probe, called)
+			require.Equal(t, hasReview && !tt.probe, called)
 			spans := map[string]*mocktracer.Span{}
 			for _, span := range mt.FinishedSpans() {
 				spans[span.OperationName()] = span
@@ -159,7 +158,6 @@ func TestAdmissionTracingPreservesPanic(t *testing.T) {
 func TestAdmissionTracingResponseOutcomes(t *testing.T) {
 	for _, tt := range []struct {
 		name             string
-		version          string
 		webhookType      admicommon.WebhookType
 		result           *metav1.Status
 		processingFailed bool
@@ -168,8 +166,7 @@ func TestAdmissionTracingResponseOutcomes(t *testing.T) {
 		// DatadogInstrumentation policy denials supply a message without a reason.
 		{name: "validation message", webhookType: admicommon.ValidatingWebhook, result: &metav1.Status{Message: "sensitive-policy-explanation"}},
 		{name: "mutation denial", webhookType: admicommon.MutatingWebhook, result: &metav1.Status{Message: "sensitive-policy-explanation"}},
-		{name: "validation failure v1", webhookType: admicommon.ValidatingWebhook, result: &metav1.Status{Message: "sensitive-processing-error"}, processingFailed: true},
-		{name: "validation failure v1beta1", version: "v1beta1", webhookType: admicommon.ValidatingWebhook, result: &metav1.Status{Message: "sensitive-processing-error"}, processingFailed: true},
+		{name: "validation failure", webhookType: admicommon.ValidatingWebhook, result: &metav1.Status{Message: "sensitive-processing-error"}, processingFailed: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mt := mocktracer.Start()
@@ -182,11 +179,7 @@ func TestAdmissionTracingResponseOutcomes(t *testing.T) {
 				}
 				return &admiv1.AdmissionResponse{Allowed: false, Result: tt.result}
 			}, nil, nil)
-			version := tt.version
-			if version == "" {
-				version = "v1"
-			}
-			body := fmt.Sprintf(`{"apiVersion":"admission.k8s.io/%s","kind":"AdmissionReview","request":{"uid":"test"}}`, version)
+			body := `{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{"uid":"test"}}`
 			req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader(body))
 			req.Header.Set("Content-Type", jsonContentType)
 			w := httptest.NewRecorder()

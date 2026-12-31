@@ -154,34 +154,19 @@ func TestHandleProbeLabel(t *testing.T) {
 	podObject := `{"metadata":{"name":"app","labels":{"` + admicommon.ProbeLabelKey + `":"true"},"annotations":{"my.org/keep":"value"}}}`
 	tests := []struct {
 		name          string
-		apiVersion    string
 		request       string
 		expectWebhook bool
 	}{
 		{
-			name:       "v1 probe configmap",
-			apiVersion: "admission.k8s.io/v1",
-			request:    `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"ConfigMap"},"namespace":"` + testProbeNamespace + `","operation":"CREATE","dryRun":true,"object":` + probeObject + `}`,
+			name:    "probe configmap",
+			request: `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"ConfigMap"},"namespace":"` + testProbeNamespace + `","operation":"CREATE","dryRun":true,"object":` + probeObject + `}`,
 		},
 		{
-			name:       "v1beta1 probe configmap",
-			apiVersion: "admission.k8s.io/v1beta1",
-			request:    `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"ConfigMap"},"namespace":"` + testProbeNamespace + `","operation":"CREATE","dryRun":true,"object":` + probeObject + `}`,
+			name:    "labelled configmap not dry-run",
+			request: `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"ConfigMap"},"namespace":"` + testProbeNamespace + `","operation":"CREATE","dryRun":false,"object":` + probeObject + `}`,
 		},
 		{
-			name:       "v1 labelled configmap not dry-run",
-			apiVersion: "admission.k8s.io/v1",
-			request:    `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"ConfigMap"},"namespace":"` + testProbeNamespace + `","operation":"CREATE","dryRun":false,"object":` + probeObject + `}`,
-		},
-		{
-			name:          "v1 labelled pod",
-			apiVersion:    "admission.k8s.io/v1",
-			request:       `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"Pod"},"namespace":"tenant","operation":"CREATE","object":` + podObject + `}`,
-			expectWebhook: true,
-		},
-		{
-			name:          "v1beta1 labelled pod",
-			apiVersion:    "admission.k8s.io/v1beta1",
+			name:          "labelled pod",
 			request:       `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"Pod"},"namespace":"tenant","operation":"CREATE","object":` + podObject + `}`,
 			expectWebhook: true,
 		},
@@ -197,7 +182,7 @@ func TestHandleProbeLabel(t *testing.T) {
 				return &admiv1.AdmissionResponse{Allowed: true}
 			}, nil, nil)
 
-			body := `{"apiVersion":"` + tt.apiVersion + `","kind":"AdmissionReview","request":` + tt.request + `}`
+			body := `{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":` + tt.request + `}`
 			req := httptest.NewRequest(http.MethodPost, "/injectconfig", bytes.NewReader([]byte(body)))
 			req.Header.Set("Content-Type", jsonContentType)
 			w := httptest.NewRecorder()
@@ -371,15 +356,14 @@ func TestHandleBodyLimitAppliesToEveryRoute(t *testing.T) {
 	}
 }
 
-func TestHandleReviewWithoutRequest(t *testing.T) {
+func TestHandleInvalidReview(t *testing.T) {
 	tests := []struct {
 		name string
 		body string
 	}{
 		{name: "v1 review without request", body: `{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview"}`},
 		{name: "v1 review with null request", body: `{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":null}`},
-		{name: "v1beta1 review without request", body: `{"apiVersion":"admission.k8s.io/v1beta1","kind":"AdmissionReview"}`},
-		{name: "v1beta1 review with null request", body: `{"apiVersion":"admission.k8s.io/v1beta1","kind":"AdmissionReview","request":null}`},
+		{name: "unsupported v1beta1 review", body: `{"apiVersion":"admission.k8s.io/v1beta1","kind":"AdmissionReview","request":{"uid":"test-uid"}}`},
 	}
 
 	for _, tt := range tests {
@@ -397,7 +381,7 @@ func TestHandleReviewWithoutRequest(t *testing.T) {
 
 			assert.NotPanics(t, func() { s.mux.ServeHTTP(w, req) })
 			assert.Equal(t, http.StatusBadRequest, w.Code)
-			assert.False(t, hit, "webhook func should not be called without a request")
+			assert.False(t, hit, "webhook func should not be called for an invalid review")
 		})
 	}
 }
@@ -405,14 +389,11 @@ func TestHandleReviewWithoutRequest(t *testing.T) {
 func TestHandleWebhookResponse(t *testing.T) {
 	tests := []struct {
 		name       string
-		apiVersion string
 		response   *admiv1.AdmissionResponse
 		wantStatus int
 	}{
-		{name: "v1 webhook without response", apiVersion: "admission.k8s.io/v1", wantStatus: http.StatusInternalServerError},
-		{name: "v1beta1 webhook without response", apiVersion: "admission.k8s.io/v1beta1", wantStatus: http.StatusInternalServerError},
-		{name: "v1 webhook with response", apiVersion: "admission.k8s.io/v1", response: &admiv1.AdmissionResponse{Allowed: true}, wantStatus: http.StatusOK},
-		{name: "v1beta1 webhook with response", apiVersion: "admission.k8s.io/v1beta1", response: &admiv1.AdmissionResponse{Allowed: true}, wantStatus: http.StatusOK},
+		{name: "webhook without response", wantStatus: http.StatusInternalServerError},
+		{name: "webhook with response", response: &admiv1.AdmissionResponse{Allowed: true}, wantStatus: http.StatusOK},
 	}
 
 	for _, tt := range tests {
@@ -422,7 +403,7 @@ func TestHandleWebhookResponse(t *testing.T) {
 				return tt.response
 			}, nil, nil)
 
-			body := `{"apiVersion":"` + tt.apiVersion + `","kind":"AdmissionReview","request":{"uid":"test-uid","operation":"UPDATE"}}`
+			body := `{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{"uid":"test-uid","operation":"UPDATE"}}`
 			req := httptest.NewRequest(http.MethodPost, "/injectconfig", bytes.NewReader([]byte(body)))
 			req.Header.Set("Content-Type", jsonContentType)
 			w := httptest.NewRecorder()
