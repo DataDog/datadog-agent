@@ -1,0 +1,6 @@
+---
+enhancements:
+  - |
+    On Windows, Cloud Network Monitoring now tags TLS connections that the server rejected before
+    the ServerHello with ``tls.alert``, matching Linux. This requires the ddnpm driver release
+    that reports the alert.
