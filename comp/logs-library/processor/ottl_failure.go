@@ -21,10 +21,10 @@ const (
 	ottlReasonMissingParent   = "missing parent"
 	ottlReasonEvaluationError = "evaluation error"
 
-	// A failed mask drops the log unless its error policy allows later rules to run.
+	// Masks drop on error by default. Include filters can opt into dropping on error.
 	ottlOutcomeDropped   = "dropped"
 	ottlOutcomeContinued = "continued"
-	// A failed include or exclude filter is skipped: the log passes through that rule.
+	// A failed filter is skipped by default, and the log passes through that rule.
 	ottlOutcomeSkipped = "skipped"
 )
 

@@ -246,6 +246,106 @@ func TestSourceRegexMaskRunsBeforeGlobalOTTLFilter(t *testing.T) {
 	require.EqualValues(t, 1, source.ProcessingInfo.GetCount(global[1].Type+":"+global[1].Name))
 }
 
+func TestOTTLIncludeAtMatchOnError(t *testing.T) {
+	const production = `attributes["env"] == "prod"`
+	for _, policy := range []struct{ name, onError, outcome string }{
+		{"default", "", "skipped"},
+		{"strict", "drop", "dropped"},
+	} {
+		for _, test := range []struct {
+			name, condition, input, reason string
+			matches                        bool
+		}{
+			{"valid match", production, `{"env":"prod"}`, "", true},
+			{"valid nonmatch", production, `{"env":"dev"}`, "", false},
+			{"plain text matches body condition", `HasPrefix(body, "prod ")`, "prod message", "", true},
+			{"plain text fails attribute condition", production, "prod message", "not JSON", false},
+			{"malformed JSON", production, `{"env":"prod"`, "not JSON", false},
+			{"array index out of range", `attributes["items"][1] == "prod"`, `{"items":[]}`, "evaluation error", false},
+		} {
+			for _, mode := range []string{"asynchronous", "synchronous"} {
+				t.Run(policy.name+"/"+test.name+"/"+mode, func(t *testing.T) {
+					rules := []*config.ProcessingRule{{
+						Type:    config.IncludeAtMatch,
+						Name:    "allow",
+						OTTL:    test.condition,
+						OnError: policy.onError,
+					}}
+					require.NoError(t, ottl.CompileProcessingRules(rules))
+					source := sources.NewLogSource("test", &config.LogsConfig{ProcessingRules: rules})
+					msg := newMessage([]byte(test.input), source, "")
+					wantKeep := test.matches || (test.reason != "" && policy.onError == "")
+					if mode == "synchronous" {
+						keep, err := NewSyncProcessor(nil, JSONEncoder, nil).Process(msg)
+						require.NoError(t, err)
+						require.Equal(t, wantKeep, keep)
+						if keep {
+							var encoded encodedLog
+							require.NoError(t, json.Unmarshal(msg.GetContent(), &encoded))
+							require.Equal(t, test.input, encoded.Message)
+						}
+					} else {
+						require.Equal(t, wantKeep, (&Processor{}).applyRedactingRules(msg))
+						if wantKeep {
+							require.Equal(t, test.input, string(msg.GetContent()))
+						}
+					}
+
+					processingInfo := source.ProcessingInfo
+					if test.matches {
+						require.EqualValues(t, 1, processingInfo.GetCount("include_at_match:allow"))
+					} else {
+						require.Zero(t, processingInfo.GetCount("include_at_match:allow"))
+					}
+					if test.reason != "" {
+						require.Equal(t, []string{
+							fmt.Sprintf("Rule [include_at_match:allow] could not run on 1 log(s): %s (%s)", test.reason, policy.outcome),
+						}, processingInfo.Info())
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestOTTLGlobalIncludeOnErrorAfterSourceRegexMask(t *testing.T) {
+	for _, test := range []struct {
+		name, onError, outcome string
+		keep                   bool
+	}{
+		{"default", "", "skipped", true},
+		{"strict", "drop", "dropped", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			global := []*config.ProcessingRule{{
+				Type:    config.IncludeAtMatch,
+				Name:    "allow_prod",
+				OTTL:    `attributes["env"] == "prod"`,
+				OnError: test.onError,
+			}}
+			local := []*config.ProcessingRule{
+				{Type: config.MaskSequences, Name: "redact", Pattern: `"token":"[^"]+"`, ReplacePlaceholder: "token=[MASKED]"},
+				{Type: config.IncludeAtMatch, Name: "after", OTTL: `HasPrefix(body, "{")`},
+			}
+			require.NoError(t, ottl.CompileProcessingRules(global))
+			require.NoError(t, ottl.CompileProcessingRules(local))
+			source := sources.NewLogSource("test", &config.LogsConfig{ProcessingRules: local})
+			msg := newMessage([]byte(`{"env":"dev","token":"example"}`), source, "")
+
+			require.Equal(t, test.keep, (&Processor{processingRules: global}).applyRedactingRules(msg))
+			if test.keep {
+				require.Equal(t, `{"env":"dev",token=[MASKED]}`, string(msg.GetContent()))
+				require.EqualValues(t, 1, source.ProcessingInfo.GetCount("include_at_match:after"))
+			} else {
+				require.Zero(t, source.ProcessingInfo.GetCount("include_at_match:after"))
+			}
+			require.EqualValues(t, 1, source.ProcessingInfo.GetCount("mask_sequences:redact"))
+			require.Zero(t, source.ProcessingInfo.GetCount("include_at_match:allow_prod"))
+			require.EqualValues(t, 1, source.ProcessingInfo.GetFailureCount("include_at_match:allow_prod", "not JSON", test.outcome))
+		})
+	}
+}
+
 func TestOTTLMaskProcessingErrors(t *testing.T) {
 	const nestedPasswordMask = `set(attributes["credentials"]["password"], "***")`
 	const optionalPasswordMask = nestedPasswordMask + ` where attributes["credentials"] != nil`

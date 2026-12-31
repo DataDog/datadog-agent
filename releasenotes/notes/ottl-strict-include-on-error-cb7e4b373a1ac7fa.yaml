@@ -1,0 +1,6 @@
+---
+enhancements:
+  - |
+    Set ``on_error: drop`` on an OTTL ``include_at_match`` log processing rule
+    to drop messages when its condition cannot be evaluated. By default, an
+    evaluation error passes the message through the rule.

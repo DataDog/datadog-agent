@@ -64,11 +64,31 @@ rules run before OTTL rules; see [Mixing regex and OTTL rules](#mixing-regex-and
 Filtering rules require a name and a nonempty, valid OTTL condition in `ottl`.
 Invalid conditions are rejected during configuration validation.
 
-For filtering, an evaluation error passes the message through that rule; later
-rules still execute. Errors include malformed JSON, unsupported conversions, and
-out-of-range array indexes. Missing fields evaluate to `nil`, allowing conditions
-such as `attributes["env"] != nil`. Include rules therefore do not guarantee
-exclusion of malformed or non-JSON messages.
+By default, an evaluation error passes the message through the filter and
+later rules still run. Errors include malformed JSON, unsupported conversions,
+and out-of-range array indexes. Missing fields evaluate to `nil`, allowing
+conditions such as `attributes["env"] != nil`.
+
+Set `on_error: drop` on an OTTL `include_at_match` rule to require a successful
+match. This example keeps production JSON logs and drops messages when it
+cannot evaluate the condition, including plain text and malformed JSON.
+
+```yaml
+log_processing_rules:
+  - type: include_at_match
+    name: require_production
+    ottl: 'attributes["env"] == "production"'
+    on_error: drop
+```
+
+With either setting, a true condition passes the message to later rules and a
+false condition drops it. When the condition errors, the Agent counts a
+`dropped` failure for `on_error: drop` and a `skipped` failure by default.
+
+Deploy `on_error: drop` only to Agent versions that support it on include
+rules. Earlier versions may ignore an unknown rule option. Versions that
+support `on_error` only on masks reject it on include rules. Verify the emitted
+logs on the Agent version you deploy.
 
 ## Available data
 
@@ -239,34 +259,30 @@ drops a message stops processing. Keep these interactions in mind:
   global OTTL rule edits the same message.
 - **A regex mask can turn JSON into non-JSON.** A placeholder such as
   `token=[MASKED]` replacing `"token":"abc"` makes OTTL field access fail for
-  every OTTL rule, since they all run afterwards: an OTTL filter keeps the
-  message, and an OTTL mask drops it by default. On JSON logs, prefer
-  `replace_pattern(attributes["token"], ...)` to whole-message regex, or keep
-  placeholders valid JSON (`"token":"[MASKED]"`).
+  later OTTL rules. By default, a filter passes the message through and a mask
+  drops it. An include filter with `on_error: drop` also drops it. On JSON
+  logs, prefer `replace_pattern(attributes["token"], ...)` to whole-message
+  regex, or keep placeholders valid JSON (`"token":"[MASKED]"`).
 - **A source's regex rules run before the global OTTL rules.** Stage 1 covers
   the source's own rules too, so a regex mask configured on one integration
   changes what the global OTTL rules see for that integration's logs, and only
-  those. If its placeholder breaks the JSON, a global OTTL filter skips those
-  messages (they pass through it), and a global OTTL mask on a JSON field drops
-  them by default. Check global OTTL rules against the regex masks of every
-  source, or keep those placeholders valid JSON.
+  those. If its placeholder breaks the JSON, each global OTTL rule uses its
+  evaluation-error behavior. Check global OTTL rules against the regex masks
+  of every source, or keep those placeholders valid JSON.
 - **Masks change what later filters see.** Regex masks always run before OTTL
   filters, so an OTTL filter compares against the regex-masked value; a regex
   filter never sees OTTL edits. Within a kind, a filter placed after a mask sees
   the masked value; filter first if the decision depends on the original value.
   To filter on the original value with OTTL, use a regex filter instead.
-- **An OTTL `include_at_match` is not a strict allowlist.** A message that can't
-  be evaluated, such as plain text, is kept, because filter errors pass the
-  message through. Use a regex `include_at_match` when non-JSON input must be
-  dropped.
 
 ### Global rules and non-JSON logs
 
 A global rule runs on every source, including sources that don't write JSON. A
 rule that reads `attributes` can't run on a log that isn't a JSON object, such
 as `failed login bob`, a line truncated at the size limit, or a bare array. An
-OTTL filter passes the log through that rule, and an OTTL mask drops it by
-default. With `on_error: continue`, later rules still process the log, which may
+OTTL filter passes the log through by default. An OTTL include filter with
+`on_error: drop` drops it. An OTTL mask drops it by default. With
+`on_error: continue` on the mask, later rules still process the log, which may
 be sent unredacted. To keep a global mask from dropping plain text while still
 masking it where needed:
 
@@ -283,6 +299,7 @@ doesn't show per-source rules:
 ```text
 Rule [mask_sequences:redact_password] could not run on 45 log(s): not JSON (dropped)
 Rule [mask_sequences:mask_debug_id] could not run on 5 log(s): not JSON (continued)
+Rule [include_at_match:require_production] could not run on 3 log(s): not JSON (dropped)
 ```
 
 The reason is one of the following.
@@ -294,10 +311,12 @@ The reason is one of the following.
   array index past the end.
 
 Mask failures have outcome `dropped` or `continued` according to the rule's
-`on_error` setting. Filter failures have outcome `skipped`. The Agent log warns
-on the first failure for a mask rule and at most once every 10 minutes
-thereafter, using the same reason as status. A filter that can't run is only
-counted. Neither the warning nor the status entry includes log content.
+`on_error` setting. Filter failures have outcome `skipped` by default, or
+`dropped` for an include filter with `on_error: drop`. The Agent log warns on
+the first failure for a mask rule and at most once every 10 minutes thereafter,
+using the same reason as status. Filter failures are counted in verbose status
+without mask warnings. Neither the warning nor the status entry includes log
+content.
 
 ### Validation and compilation
 
@@ -330,8 +349,9 @@ filters don't affect the action.
 **Rule types.** `ottl` is accepted on `include_at_match`, `exclude_at_match`, and
 `mask_sequences`. It is a configuration error on `multi_line`,
 `exclude_truncated`, and `remap_source`, together with `pattern`, or together
-with `replace_placeholder`. `on_error` is available only on OTTL
-`mask_sequences` rules.
+with `replace_placeholder`. `on_error: drop` is available on OTTL
+`include_at_match` and `mask_sequences` rules. `on_error: continue` is available
+on OTTL `mask_sequences` rules.
 
 **Log sources.** Rules see the log content after decoding and multiline
 aggregation: a file or socket line, a container's log line without the runtime's
@@ -342,7 +362,7 @@ not part of `attributes`.
 | Content | Filters on `attributes` | Masks on `attributes` | Rules on `body` |
 | --- | --- | --- | --- |
 | JSON object | Evaluated | Applied | Evaluated or applied |
-| JSON array or scalar, plain text, broken JSON | Skipped; the log is kept | Dropped by default or passed to later rules with `on_error: continue` | Evaluated or applied |
+| JSON array or scalar, plain text, broken JSON | Passed to later rules by default or dropped by `include_at_match` with `on_error: drop` | Dropped by default or passed to later rules with `on_error: continue` | Evaluated or applied |
 | Invalid UTF-8 bytes | Evaluated as if they were U+FFFD | Applied as if they were U+FFFD; an edited record is written with U+FFFD | Evaluated or applied on the original bytes |
 | Raw control characters, such as a tab, inside a string | Evaluated as if escaped | Applied as if escaped; an edited record is written with the escape | Evaluated or applied on the original bytes |
 

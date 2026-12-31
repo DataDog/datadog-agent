@@ -24,11 +24,11 @@ log_processing_rules:
 ```
 
 `exclude_at_match` with `ottl` drops matching messages. `include_at_match` with
-`ottl` drops nonmatching messages. As in the summer prototype, runtime errors pass the message
-through that rule; later rules still execute. Invalid conditions reject the
-configuration. Missing JSON fields evaluate to `nil`. Malformed JSON and
-out-of-range indexes produce runtime errors. The pass-through behavior means an
-include rule is not a strict enforcement boundary on malformed input.
+`ottl` drops nonmatching messages. By default, a runtime error skips the
+filter and later rules still execute. An OTTL include rule can set
+`on_error: drop` to drop the message when evaluation errors. Invalid
+conditions reject the configuration. Missing JSON fields evaluate to `nil`.
+Malformed JSON and out-of-range indexes produce runtime errors.
 
 The context exposes:
 
@@ -52,8 +52,9 @@ order. Legacy masks run before the Agent creates the OTTL context. If an OTTL
 rule needs JSON, it parses the content after legacy masking. Filtering preserves
 the original bytes. JSON masks share the cached tree with filters and defer
 serialization until bytes are needed. A body edit invalidates
-that tree. Masking errors drop messages, matching Ralph's original OTTL masking
-behavior; filter errors keep them.
+that tree. By default, masking errors drop messages and filter errors let
+them pass through the failed rule. See the [configuration reference](ottl.md)
+for the error policy options.
 
 ## Implementation choices
 
