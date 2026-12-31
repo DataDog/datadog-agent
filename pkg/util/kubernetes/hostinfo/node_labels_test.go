@@ -16,7 +16,9 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/clusteragent"
 	k "github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 type kubeUtilMock struct {
@@ -206,4 +208,26 @@ func TestNodeInfo_GetNodeClusterNameLabel(t *testing.T) {
 			ku.AssertExpectations(t)
 		})
 	}
+}
+
+func TestNewNodeInfoWithName(t *testing.T) {
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("cluster_agent.enabled", false)
+
+	// There is no kubelet client: using it would panic.
+	nodeInfo := NewNodeInfoWithName("known-node")
+	var requestedNode string
+	nodeInfo.apiserverNodeLabelsFunc = func(_ context.Context, nodeName string) (map[string]string, error) {
+		requestedNode = nodeName
+		return map[string]string{"ad.datadoghq.com/cluster-name": "foo"}, nil
+	}
+
+	nodeName, err := nodeInfo.GetNodeName(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "known-node", nodeName)
+
+	clusterName, err := nodeInfo.GetNodeClusterNameLabel(t.Context(), "")
+	require.NoError(t, err)
+	assert.Equal(t, "foo", clusterName)
+	assert.Equal(t, "known-node", requestedNode)
 }

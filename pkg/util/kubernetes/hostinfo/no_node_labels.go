@@ -18,6 +18,11 @@ func NewNodeInfo() (*NodeInfo, error) {
 	return &NodeInfo{}, nil
 }
 
+// NewNodeInfoWithName return a new NodeInfo instance
+func NewNodeInfoWithName(_ string) *NodeInfo {
+	return &NodeInfo{}
+}
+
 // GetNodeLabels returns node labels for this host
 //
 //nolint:revive // TODO(CINT) Fix revive linter

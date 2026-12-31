@@ -8,15 +8,21 @@ package clustername
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	"github.com/DataDog/datadog-agent/pkg/config/helper"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/util/cloudproviders/azure"
 	"github.com/DataDog/datadog-agent/pkg/util/cloudproviders/gce"
 	"github.com/DataDog/datadog-agent/pkg/util/ddot"
@@ -24,6 +30,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clusterid"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/hostinfo"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/nodename"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -32,6 +39,11 @@ const (
 
 	otelResourceAttributesEnv = "OTEL_RESOURCE_ATTRIBUTES"
 	otelClusterNameAttribute  = "k8s.cluster.name"
+
+	// nodeLabelTimeout bounds the node label lookup when it doesn't depend on
+	// the kubelet, and nodeLabelRetryInterval is the time between its attempts.
+	nodeLabelTimeout       = 30 * time.Second
+	nodeLabelRetryInterval = time.Second
 )
 
 // The cluster name can be up to 40 characters with the following restrictions:
@@ -63,11 +75,103 @@ var defaultClusterNameData *clusterNameData
 // labels, which may or may not override clusterName, the one found so far, or
 // clusterName itself when no label applies. Tests replace it.
 var nodeClusterNameLabel = func(ctx context.Context, clusterName string) (string, error) {
+	if nodeName := configuredNodeName(); nodeName != "" {
+		return hostinfo.NewNodeInfoWithName(nodeName).GetNodeClusterNameLabel(ctx, clusterName)
+	}
 	nodeInfo, err := hostinfo.NewNodeInfo()
 	if err != nil {
 		return "", err
 	}
 	return nodeInfo.GetNodeClusterNameLabel(ctx, clusterName)
+}
+
+// configuredNodeName returns the local node's name when it is configured. It
+// ignores it in DDOT standalone mode, where the hostname takes the node name
+// from other environment variables: both must describe the same node.
+func configuredNodeName() string {
+	cfg := pkgconfigsetup.Datadog()
+	if ddot.IsStandalone(cfg) {
+		return ""
+	}
+	return nodename.FromConfig(cfg)
+}
+
+// lookupNodeClusterNameLabel calls nodeClusterNameLabel. When the node name is
+// configured, it retries it after a temporary failure, and gives up after
+// nodeLabelTimeout. fromConfig tells that clusterName comes from cluster_name.
+//
+// The cluster name is cached, and is part of the hostname. With a configured
+// node name, the Agent doesn't wait for the kubelet to resolve its hostname, so
+// it can get here on a new node before it can reach the Cluster Agent or the
+// API server. Giving up at once would leave the cluster name from the labels
+// out of the hostname until the Agent restarts.
+func lookupNodeClusterNameLabel(ctx context.Context, clusterName string, fromConfig bool) (string, error) {
+	if configuredNodeName() == "" {
+		return nodeClusterNameLabel(ctx, clusterName)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, nodeLabelTimeout)
+	defer cancel()
+
+	type result struct {
+		clusterName string
+		err         error
+	}
+	// The lookup runs in a goroutine because some of its requests don't use ctx.
+	// They have their own timeouts, so it ends soon after this function gives up.
+	results := make(chan result, 1)
+	go func() {
+		for ctx.Err() == nil {
+			label, err := nodeClusterNameLabel(ctx, clusterName)
+			if err == nil || !shouldRetryNodeLabel(err, fromConfig) {
+				results <- result{label, err}
+				return
+			}
+			log.Debugf("Retrying to auto discover the cluster name from node label: %s", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(nodeLabelRetryInterval):
+			}
+		}
+	}()
+
+	select {
+	case r := <-results:
+		return r.clusterName, r.err
+	case <-ctx.Done():
+		return "", fmt.Errorf("gave up reading the node labels: %w", ctx.Err())
+	}
+}
+
+// shouldRetryNodeLabel reports whether another node label lookup is worth
+// delaying the start of the Agent after err. fromConfig tells that the cluster
+// name found so far comes from cluster_name.
+func shouldRetryNodeLabel(err error, fromConfig bool) bool {
+	cfg := pkgconfigsetup.Datadog()
+	// Agents with an explicit cluster name must not start later whenever the
+	// Cluster Agent is down, unless the user also configured a label, which
+	// overrides that name.
+	if fromConfig && cfg.GetString("kubernetes_node_label_as_cluster_name") == "" {
+		return false
+	}
+
+	if cfg.GetBool("cluster_agent.enabled") {
+		// The endpoint comes from the configuration and the environment, so an
+		// invalid one stays so until the Agent restarts.
+		_, endpointErr := configutils.GetClusterAgentEndpoint()
+		return endpointErr == nil
+	}
+
+	// The API server didn't answer, or can't serve the request yet. Other answers,
+	// such as a missing permission, don't change by themselves.
+	var urlErr *url.Error
+	return errors.As(err, &urlErr) ||
+		apierrors.IsServiceUnavailable(err) ||
+		apierrors.IsInternalError(err) ||
+		apierrors.IsTooManyRequests(err) ||
+		apierrors.IsServerTimeout(err) ||
+		apierrors.IsTimeout(err)
 }
 
 func init() {
@@ -93,6 +197,7 @@ func getClusterName(ctx context.Context, data *clusterNameData, hostname string)
 			log.Infof("Got cluster name %s from config", data.clusterName)
 			data.clusterName = validateClusterName(data.clusterName, hostname, "the config")
 		}
+		fromConfig := data.clusterName != ""
 
 		// autodiscover clustername through k8s providers' API
 		if data.clusterName == "" {
@@ -123,7 +228,7 @@ func getClusterName(ctx context.Context, data *clusterNameData, hostname string)
 		var clusterName string
 		if !helper.IsCLCRunner(pkgconfigsetup.Datadog()) {
 			var err error
-			clusterName, err = nodeClusterNameLabel(ctx, data.clusterName)
+			clusterName, err = lookupNodeClusterNameLabel(ctx, data.clusterName, fromConfig)
 			if err != nil {
 				log.Debugf("Unable to auto discover the cluster name from node label : %s", err)
 			}

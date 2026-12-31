@@ -71,7 +71,9 @@ The notion of `isOSHostnameUsable` means:
    3. Else we return an error
 8. **CONTAINER**
    1. If we're running in a containerized environment we try to get the hostname from, in order: `kube_apiserver`,
-      `docker` and `kubelet`.
+      `docker` and `kubelet`. The `kubelet` provider takes the node name from `kubernetes_kubelet_nodename` when it
+      holds a valid node name, and only queries the kubelet otherwise. `otel-agent` in DDOT standalone mode uses
+      `otelcollector.standalone.node_from_env_var` instead.
 9. **OS**
    1. If `isOSHostnameUsable` is true and previous providers didn't detect a hostname we use `os.Hostname()`
 10. **EC2**
