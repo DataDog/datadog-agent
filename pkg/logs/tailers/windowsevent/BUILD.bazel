@@ -42,7 +42,6 @@ dd_agent_go_test(
             "//pkg/logs/message",
             "//pkg/logs/sources",
             "//pkg/util/log",
-            "//pkg/util/testutil/flake",
             "//pkg/util/winutil/eventlog/api",
             "//pkg/util/winutil/eventlog/publishermetadatacache",
             "//pkg/util/winutil/eventlog/test",

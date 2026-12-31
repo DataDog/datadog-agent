@@ -47,9 +47,11 @@ go_library(
         "//test/new-e2e/tests/windows/common/agent",
         "//test/new-e2e/tests/windows/common/pipeline",
         "@com_github_cenkalti_backoff_v7//:backoff",
+        "@com_github_google_go_containerregistry//pkg/crane",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@com_github_stretchr_testify//suite",
+        "@org_golang_x_mod//semver",
     ],
 )
 

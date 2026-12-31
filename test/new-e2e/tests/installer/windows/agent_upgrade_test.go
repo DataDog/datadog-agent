@@ -82,9 +82,6 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackage() {
 // If this test fails, check that the OCI package build includes --installer flag.
 func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageOCIBootstrap() {
 	// Arrange
-	if stable := s.StableAgentVersion().version; stable.Major == 7 && stable.Minor < 77 {
-		s.T().Skipf("the stable Agent %s ignores InstallerBootstrapMode, which needs 7.77 or later", s.StableAgentVersion().Version())
-	}
 	s.setAgentConfig()
 	s.installPreviousAgentVersion()
 	s.setInstallerBootstrapMode("OCI")
