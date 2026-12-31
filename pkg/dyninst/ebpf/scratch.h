@@ -545,6 +545,13 @@ scratch_buf_serialize_with_fallback(scratch_buf_t* scratch_buf,
   return fb;
 }
 
+// scratch_buf_serialize writes a data item for the user memory described by
+// data_item_header into the scratch buffer. It returns:
+//   - the offset of the item's data on success;
+//   - 0 if the item does not fit in the remaining space of the buffer;
+//   - FAILED_READ_OFFSET_BIT if the user memory could not be read. The item
+//     stays in the buffer with its header marked as a failed read, so that
+//     userspace can report the data as unavailable.
 buf_offset_t scratch_buf_serialize(scratch_buf_t* scratch_buf,
                                    di_data_item_header_t* data_item_header,
                                    uint64_t len) {
@@ -569,7 +576,7 @@ buf_offset_t scratch_buf_serialize(scratch_buf_t* scratch_buf,
   if (scratch_buf_bounds_check(&offset, sizeof(di_data_item_header_t))) {
     ((di_data_item_header_t*)(&(*scratch_buf)[offset]))->type |= (1 << 31);
   }
-  return 0;
+  return FAILED_READ_OFFSET_BIT;
 }
 
 static bool scratch_buf_dereference_inner(scratch_buf_t* scratch_buf,
