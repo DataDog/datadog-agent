@@ -1,7 +1,7 @@
 # Cluster-agent Metadata Payload
 This package populates some of the cluster-agent related fields in the cluster-agent (DDSQL) table.
 
-This is enabled by default (`enable_cluster_agent_metadata_collection` is `true`): the payload is sent to the backend at least every 10 minutes (see `inventories_max_interval` in the config).
+This is enabled by default (`enable_cluster_agent_metadata_collection` is `true`): the payload is sent to the backend at least every 20 minutes (see `inventories_max_interval` in the config).
 If `enable_cluster_agent_metadata_collection` is disabled, the payload is not sent to the backend but is still accessible through the flare (`cluster-agent-metadata.json`) and the `/metadata/cluster-agent` endpoint.
 Setting `enable_metadata_collection` or `inventories_enabled` to `false` disables the payload entirely: it is not sent,
 and the `/metadata/cluster-agent` endpoint returns an error instead of the payload, so the flare doesn't contain it
