@@ -67,7 +67,7 @@ func (b *Builder) legacyPreparePod(ctx *processors.K8sProcessorContext, pod *cor
 
 	common.SetTypeMeta(ctx, pod)
 	if ctx.Cfg.IsScrubbingEnabled {
-		redact.ScrubPod(pod, ctx.Cfg.Scrubber)
+		redact.ScrubObject(pod, ctx.Cfg.Scrubber)
 	}
 	return prepared{
 		content:         pod,

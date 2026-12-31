@@ -55,24 +55,15 @@ func TestModelHandlers(t *testing.T) {
 		Cfg: cfg, ClusterID: "cluster-id", MsgGroupID: 3, CollectorTags: []string{"kube_api_version:apps/v1"},
 		CollectorGroup: "apps", CollectorName: "deployments", Kind: "Deployment"}
 	deployment := &appsv1.Deployment{Name: "name", Namespace: "default"}
-	deployment.Spec.Template.Spec.Containers = []corev1.Container{{Name: "app", Env: []corev1.EnvVar{{Name: "DB_PASSWORD", Value: "secret"}}}}
-	envValue := func() string { return deployment.Spec.Template.Spec.Containers[0].Env[0].Value }
 
 	m := h.ExtractResource(ctx, deployment).(*model.Deployment)
 	assert.False(t, h.EnrichModel(ctx, deployment, m))
-	cfg.IsScrubbingEnabled = false
-	h.ScrubBeforeMarshalling(ctx, deployment)
-	scrubbed := []string{envValue()}
-	cfg.IsScrubbingEnabled = true
-	h.ScrubBeforeMarshalling(ctx, deployment)
-	scrubbed = append(scrubbed, envValue())
 	assert.False(t, h.AfterMarshalling(ctx, deployment, m, []byte("yaml")))
 
 	expectedModel := &model.Deployment{Metadata: &model.Metadata{Name: "name"}, Tags: []string{"model:tag", "team:a", hpaTag, vpaTag}, Yaml: []byte("yaml")}
 	assert.Equal(t, expectedModel, m)
 	assert.Equal(t, expectedModel.Tags, h.GetMetadataTags(ctx, m))
 	assert.Nil(t, h.GetMetadataTags(ctx, &model.Pod{}), "a model of another type has no tags")
-	assert.Equal(t, []string{"secret", "********"}, scrubbed, "only scrubs when scrubbing is enabled")
 	assert.Equal(t, &model.CollectorDeployment{
 		ClusterName: "cluster",
 		ClusterId:   "cluster-id",

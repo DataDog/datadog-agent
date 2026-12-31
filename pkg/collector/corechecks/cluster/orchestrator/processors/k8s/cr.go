@@ -82,14 +82,3 @@ func (cr *CRHandlers) ResourceList(_ processors.ProcessorContext, list interface
 func (cr *CRHandlers) GetMetadataTags(ctx processors.ProcessorContext, resourceMetadataModel interface{}) []string {
 	return processors.GetAutoscalerTags(cr.tagger, resourceMetadataModel)
 }
-
-// ScrubBeforeExtraction is a handler called to redact the raw resource before
-// it is extracted as an internal resource model.
-//
-//nolint:revive // TODO(CAPP) Fix revive linter
-func (cr *CRHandlers) ScrubBeforeExtraction(ctx processors.ProcessorContext, resource interface{}) {
-	cr.TypedHandlers.ScrubBeforeExtraction(ctx, resource)
-	if pctx := ctx.(*processors.K8sProcessorContext); pctx.Cfg.IsScrubbingEnabled {
-		common.RedactSpec(resource, pctx.Cfg.Scrubber)
-	}
-}
