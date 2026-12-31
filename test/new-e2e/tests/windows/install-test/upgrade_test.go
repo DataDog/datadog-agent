@@ -338,7 +338,7 @@ func (s *testInstallerPackageRollbackSuite) TestInstallerPackageRollback() {
 	beforeFailedUpgrade, err := getInstallerStatusSnapshot(vm, installPath, configRoot)
 	s.Require().NoError(err, "should capture installer state before failed upgrade")
 	s.Require().Equal(beforeFailedUpgrade.StableTarget, beforeFailedUpgrade.PackageVersion)
-	s.Require().Equal(beforeFailedUpgrade.StableTarget, beforeFailedUpgrade.ExperimentTarget, "stable and experiment links should target the same Agent package")
+	s.Require().Equal("stable", beforeFailedUpgrade.ExperimentTarget, "experiment link should target the stable link")
 	s.Require().Empty(beforeFailedUpgrade.ExperimentVersion, "no Agent experiment should be active")
 	assertInstallerVersionDirectory(s.T(), vm, configRoot, beforeFailedUpgrade.StableTarget, true)
 
@@ -382,7 +382,7 @@ func (s *testInstallerPackageRollbackSuite) TestInstallerPackageRollback() {
 	afterSuccessfulUpgrade, err := getInstallerStatusSnapshot(vm, installPath, configRoot)
 	s.Require().NoError(err, "should read installer state after successful upgrade")
 	s.Assert().Equal(afterSuccessfulUpgrade.StableTarget, afterSuccessfulUpgrade.PackageVersion, "stable target should match the registered package version")
-	s.Assert().Equal(afterSuccessfulUpgrade.StableTarget, afterSuccessfulUpgrade.ExperimentTarget, "stable and experiment links should target the same Agent package")
+	s.Assert().Equal("stable", afterSuccessfulUpgrade.ExperimentTarget, "experiment link should target the stable link")
 	s.Assert().Empty(afterSuccessfulUpgrade.ExperimentVersion, "no Agent experiment should be active")
 	s.Assert().NotEqual(beforeFailedUpgrade.StableMSIHash, afterSuccessfulUpgrade.StableMSIHash, "successful upgrade should cache the upgrade-test MSI")
 	assertInstallerVersionDirectory(s.T(), vm, configRoot, afterSuccessfulUpgrade.StableTarget, true)
@@ -456,10 +456,10 @@ func getInstallerStatusSnapshot(host *components.RemoteHost, installPath, config
 		return snapshot, err
 	}
 	snapshot.ExperimentTarget = windowsPathBase(experimentTarget)
-	if snapshot.StableTarget == "." || snapshot.StableTarget == string(filepath.Separator) {
+	if snapshot.StableTarget == "" || snapshot.StableTarget == "." || snapshot.StableTarget == string(filepath.Separator) {
 		return installerStatusSnapshot{}, fmt.Errorf("could not read stable installer target from %s", stablePath)
 	}
-	if snapshot.ExperimentTarget == "." || snapshot.ExperimentTarget == string(filepath.Separator) {
+	if snapshot.ExperimentTarget == "" || snapshot.ExperimentTarget == "." || snapshot.ExperimentTarget == string(filepath.Separator) {
 		return installerStatusSnapshot{}, fmt.Errorf("could not read experiment installer target from %s", experimentPath)
 	}
 	hash, err := host.Execute(fmt.Sprintf("(Get-ChildItem -LiteralPath '%s' -Filter *.msi | Select-Object -First 1 | Get-FileHash -Algorithm SHA256).Hash", stablePath))
