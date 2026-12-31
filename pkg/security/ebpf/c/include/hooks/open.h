@@ -8,6 +8,7 @@
 #include "helpers/filesystem.h"
 #include "helpers/exec.h"
 #include "helpers/iouring.h"
+#include "helpers/mount_write.h"
 #include "helpers/span_fill.h"
 #include "helpers/syscalls.h"
 
@@ -159,6 +160,7 @@ int hook_do_truncate(ctx_t *ctx) {
     if (f == NULL) {
         return 0;
     }
+    record_pending_mount_write_from_file(f);
     return handle_open(ctx, get_file_f_path_addr(f));
 }
 
@@ -197,12 +199,15 @@ int hook_terminate_walk(ctx_t *ctx) {
 
 HOOK_ENTRY("do_dentry_open")
 int hook_do_dentry_open(ctx_t *ctx) {
+    struct file *file = (struct file *)CTX_PARM1(ctx);
     struct syscall_cache_t *syscall = peek_syscall(EVENT_EXEC);
     if (!syscall) {
+        if (is_mount_write_sampling_enabled()) {
+            struct syscall_cache_t *open_sc = peek_syscall(EVENT_OPEN);
+            on_do_dentry_open_entry(file, open_sc != NULL, open_sc != NULL ? open_sc->open.flags : 0);
+        }
         return 0;
     }
-
-    struct file *file = (struct file *)CTX_PARM1(ctx);
 
     u64 do_dentry_open_without_inode;
     LOAD_CONSTANT("do_dentry_open_without_inode", do_dentry_open_without_inode);

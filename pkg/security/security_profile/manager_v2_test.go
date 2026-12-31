@@ -3896,3 +3896,119 @@ func TestManagerV2_ExcludedCgroups_DisabledProfileAtMaxSize(t *testing.T) {
 	m.cleanupPendingProfiles()
 	assert.NotContains(t, m.profiles, testSelector)
 }
+
+func TestManagerV2_MountWritten(t *testing.T) {
+	const baseNs = uint32(4026531840)
+
+	newMountWrittenTestManager := func(t *testing.T) (*ManagerV2, *mount.Resolver, *[]*model.Event) {
+		t.Helper()
+		m, anomalies := newInsertionTestManagerV2(t)
+		m.config.RuntimeSecurity.SecurityProfileV2EventTypes = append(m.config.RuntimeSecurity.SecurityProfileV2EventTypes, model.FileMountEventType)
+		m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayDuration = 0
+		mr, err := mount.NewResolver(nil, nil, mount.ResolverOpts{})
+		require.NoError(t, err)
+		m.resolvers.MountResolver = mr
+
+		require.NoError(t, mr.Insert(model.Mount{
+			MountID:        10,
+			NamespaceInode: baseNs,
+			Path:           "/",
+			RootStr:        "/",
+			FSType:         "overlay",
+		}))
+		require.NoError(t, mr.Insert(model.Mount{
+			MountID:        20,
+			NamespaceInode: baseNs,
+			Path:           "/data",
+			RootStr:        "/",
+			FSType:         "ext4",
+		}))
+		return m, mr, anomalies
+	}
+
+	t.Run("marks seeded mount as written without sending anomaly detection", func(t *testing.T) {
+		m, mr, anomalies := newMountWrittenTestManager(t)
+
+		execEv := newTestEventV2(model.ExecEventType, "v1", "known")
+		execEv.ProcessCacheEntry.Process.MntNS = baseNs
+		m.processEventWithResolvedTags(execEv)
+
+		p := m.profiles[testSelector]
+		require.NotNil(t, p)
+		p.MarkVersionsSent(p.VersionRefs("v1"))
+		*anomalies = nil
+
+		mWrite, _, _, err := mr.ResolveMount(20, execEv.ProcessCacheEntry.Process.Pid)
+		require.NoError(t, err)
+
+		writeEv := newTestEventV2(model.MountWrittenEventType, "v1", "known")
+		writeEv.ProcessCacheEntry.Process.MntNS = baseNs
+		writeEv.MountWritten.Mount = *mWrite
+		m.processEventWithResolvedTags(writeEv)
+
+		assert.Empty(t, *anomalies, "MountWrittenEventType is profiling-only and must never emit anomaly detection events")
+
+		mountsByPath := make(map[string]*activity_tree.MountNode, len(p.ActivityTree.Mounts))
+		for _, mn := range p.ActivityTree.Mounts {
+			mountsByPath[mn.MountPoint] = mn
+		}
+		require.Len(t, p.ActivityTree.Mounts, 2)
+		require.Contains(t, mountsByPath, "/")
+		assert.False(t, mountsByPath["/"].Written)
+		require.Contains(t, mountsByPath, "/data")
+		assert.True(t, mountsByPath["/data"].Written)
+		assert.Equal(t, activity_tree.Snapshot, mountsByPath["/data"].GenerationType)
+		assert.True(t, mountsByPath["/data"].InBaseNamespace)
+	})
+
+	t.Run("records broken-lineage workload write while ignoring container runtime write", func(t *testing.T) {
+		m, mr, _ := newMountWrittenTestManager(t)
+
+		execEv := newTestEventV2(model.ExecEventType, "v1", "known")
+		execEv.ProcessCacheEntry.Process.MntNS = baseNs
+		p, inserted, _ := m.insertEventIntoProfile(execEv)
+		require.NotNil(t, p)
+		require.True(t, inserted)
+
+		mRoot, _, _, err := mr.ResolveMount(10, execEv.ProcessCacheEntry.Process.Pid)
+		require.NoError(t, err)
+		mData, _, _, err := mr.ResolveMount(20, execEv.ProcessCacheEntry.Process.Pid)
+		require.NoError(t, err)
+
+		// Container runtime (runc) setup writes must be ignored.
+		runcEv := newTestEventV2(model.MountWrittenEventType, "v1", "known")
+		runcEv.ProcessCacheEntry.FileEvent.PathnameStr = "/usr/bin/runc"
+		runcEv.ProcessCacheEntry.FileEvent.BasenameStr = "runc"
+		runcEv.ProcessCacheEntry.Process.MntNS = baseNs
+		runcEv.ProcessCacheEntry.Ancestor = nil
+		runcEv.MountWritten.Mount = *mRoot
+		_, inserted, _ = m.insertEventIntoProfile(runcEv)
+		assert.False(t, inserted)
+
+		// Workload process with broken lineage (Ancestor == nil) must still mark the target mount Written=true.
+		v1Ctx, ok := p.GetVersionContext("v1")
+		require.True(t, ok)
+		prevHeaderLastSeen := v1Ctx.LastSeenNano
+
+		brokenEv := newTestEventV2(model.MountWrittenEventType, "v1", "known")
+		brokenEv.Timestamp = time.Now().Add(time.Minute)
+		brokenEv.TimestampRaw = uint64(brokenEv.Timestamp.UnixNano())
+		brokenEv.ProcessCacheEntry.FileEvent.PathnameStr = "/app/worker"
+		brokenEv.ProcessCacheEntry.FileEvent.BasenameStr = "worker"
+		brokenEv.ProcessCacheEntry.Process.MntNS = baseNs
+		brokenEv.ProcessCacheEntry.Ancestor = nil
+		brokenEv.MountWritten.Mount = *mData
+		_, inserted, _ = m.insertEventIntoProfile(brokenEv)
+		assert.True(t, inserted)
+
+		mountsByPath := make(map[string]*activity_tree.MountNode, len(p.ActivityTree.Mounts))
+		for _, mn := range p.ActivityTree.Mounts {
+			mountsByPath[mn.MountPoint] = mn
+		}
+		require.Contains(t, mountsByPath, "/")
+		require.Contains(t, mountsByPath, "/data")
+		assert.False(t, mountsByPath["/"].Written, "runc write must not mark / as written")
+		assert.True(t, mountsByPath["/data"].Written, "broken-lineage workload write must mark /data as written")
+		assert.Greater(t, v1Ctx.LastSeenNano, prevHeaderLastSeen, "broken-lineage mount write must advance version LastSeenNano")
+	})
+}

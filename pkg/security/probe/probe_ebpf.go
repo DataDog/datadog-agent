@@ -2393,6 +2393,29 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 
 	case model.ForkEventType:
 		p.HandleSSHUserSessionFromEvent(event)
+
+	case model.MountWrittenEventType:
+		if !p.regularUnmarshalEvent(&event.MountWritten, eventType, offset, dataLen, data) {
+			return false
+		}
+		if event.MountWritten.MountID == 0 {
+			return false
+		}
+		mnt, _, _, err := p.Resolvers.MountResolver.ResolveMount(event.MountWritten.MountID, event.PIDContext.Pid)
+		if err != nil || mnt == nil {
+			seclog.Debugf("failed to resolve written mount %d (pid %d): %v", event.MountWritten.MountID, event.PIDContext.Pid, err)
+			return false
+		}
+		mountCopy := *mnt
+		if mountCopy.Path == "" {
+			mountPath, _, _, err := p.Resolvers.MountResolver.ResolveMountPath(event.MountWritten.MountID, event.PIDContext.Pid)
+			if err != nil || mountPath == "" {
+				seclog.Debugf("failed to resolve written mount path %d (pid %d): %v", event.MountWritten.MountID, event.PIDContext.Pid, err)
+				return false
+			}
+			mountCopy.Path = mountPath
+		}
+		event.MountWritten.Mount = mountCopy
 	}
 	return true
 }
@@ -2901,6 +2924,9 @@ func (p *EBPFProbe) updateProbes(ruleSetEventTypes []eval.EventType, needRawSysc
 	}
 	if p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
 		activatedProbes = append(activatedProbes, probes.SyscallUsageSelectors()...)
+	}
+	if p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.FileMountEventType) {
+		activatedProbes = append(activatedProbes, probes.MountWriteSelectors()...)
 	}
 
 	// Print the list of unique probe identification IDs that are registered
@@ -3678,6 +3704,14 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 			Value: utils.BoolTouint64(p.config.RuntimeSecurity.SecurityProfileV2Enabled),
 		},
 		manager.ConstantEditor{
+			Name:  "event_sampling_mount_written_enabled",
+			Value: utils.BoolTouint64(p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.FileMountEventType)),
+		},
+		manager.ConstantEditor{
+			Name:  "vfs_mkdir_returns_dentry",
+			Value: getVFSMkdirReturnsDentry(p.kernelVersion),
+		},
+		manager.ConstantEditor{
 			Name: "ring_buffer_size",
 			Value: func() uint64 {
 				if p.config.Probe.EventStreamBufferSize != 0 {
@@ -3723,6 +3757,13 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 	}
 }
 
+func getVFSMkdirReturnsDentry(kv *kernel.Version) uint64 {
+	if returnsDentry, err := constantfetch.GetVFSMkdirReturnsDentry(); err == nil {
+		return utils.BoolTouint64(returnsDentry)
+	}
+	return utils.BoolTouint64(kv != nil && kv.Code != 0 && kv.Code >= kernel.Kernel6_15)
+}
+
 // hasTaskPtRegsHelper reports whether the running kernel can resolve a task's
 // entry pt_regs from eBPF.
 func hasTaskPtRegsHelper() bool {
@@ -3765,25 +3806,26 @@ func (p *EBPFProbe) IsSkLookupPidResolutionSupported() bool {
 // initManagerOptionsMaps initializes the eBPF manager map spec editors and map reader startup
 func (p *EBPFProbe) initManagerOptionsMapSpecEditors() {
 	opts := probes.MapSpecEditorOpts{
-		TracedCgroupSize:              p.config.RuntimeSecurity.ActivityDumpTracedCgroupsCount,
-		UseRingBuffers:                p.useRingBuffers,
-		UseMmapableMaps:               p.useMmapableMaps,
-		UseSyscallTaskStorage:         p.useSyscallTaskStorage,
-		RingBufferSize:                uint32(p.config.Probe.EventStreamBufferSize),
-		PathResolutionEnabled:         p.probe.Opts.PathResolutionEnabled,
-		SecurityProfileMaxCount:       p.config.RuntimeSecurity.SecurityProfileMaxCount,
-		NetworkFlowMonitorEnabled:     p.config.Probe.NetworkFlowMonitorEnabled,
-		NetworkSkStorageEnabled:       p.isSKStorageSupported(),
-		NetworkSkLookupPidEnabled:     p.config.Probe.NetworkSkLookupPidResolutionEnabled,
-		SpanTrackMaxCount:             1,
-		CapabilitiesMonitoringEnabled: p.config.Probe.CapabilitiesMonitoringEnabled,
-		CgroupSocketEnabled:           p.kernelVersion.HasBpfGetSocketCookieForCgroupSocket(),
-		SecurityProfileSyscallAnomaly: slices.Contains(p.config.RuntimeSecurity.AnomalyDetectionEventTypes, model.SyscallsEventType),
-		EventSamplingOpenEnabled:      p.config.RuntimeSecurity.EventSamplingEnabledFor(model.FileOpenEventType),
-		EventSamplingBindEnabled:      p.config.RuntimeSecurity.EventSamplingEnabledFor(model.BindEventType),
-		EventSamplingConnectEnabled:   p.config.RuntimeSecurity.EventSamplingEnabledFor(model.ConnectEventType),
-		EventSamplingSyscallsEnabled:  p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType),
-		BasenameApproversSize:         p.config.Probe.BasenameApproversSize,
+		TracedCgroupSize:                 p.config.RuntimeSecurity.ActivityDumpTracedCgroupsCount,
+		UseRingBuffers:                   p.useRingBuffers,
+		UseMmapableMaps:                  p.useMmapableMaps,
+		UseSyscallTaskStorage:            p.useSyscallTaskStorage,
+		RingBufferSize:                   uint32(p.config.Probe.EventStreamBufferSize),
+		PathResolutionEnabled:            p.probe.Opts.PathResolutionEnabled,
+		SecurityProfileMaxCount:          p.config.RuntimeSecurity.SecurityProfileMaxCount,
+		NetworkFlowMonitorEnabled:        p.config.Probe.NetworkFlowMonitorEnabled,
+		NetworkSkStorageEnabled:          p.isSKStorageSupported(),
+		NetworkSkLookupPidEnabled:        p.config.Probe.NetworkSkLookupPidResolutionEnabled,
+		SpanTrackMaxCount:                1,
+		CapabilitiesMonitoringEnabled:    p.config.Probe.CapabilitiesMonitoringEnabled,
+		CgroupSocketEnabled:              p.kernelVersion.HasBpfGetSocketCookieForCgroupSocket(),
+		SecurityProfileSyscallAnomaly:    slices.Contains(p.config.RuntimeSecurity.AnomalyDetectionEventTypes, model.SyscallsEventType),
+		EventSamplingOpenEnabled:         p.config.RuntimeSecurity.EventSamplingEnabledFor(model.FileOpenEventType),
+		EventSamplingBindEnabled:         p.config.RuntimeSecurity.EventSamplingEnabledFor(model.BindEventType),
+		EventSamplingConnectEnabled:      p.config.RuntimeSecurity.EventSamplingEnabledFor(model.ConnectEventType),
+		EventSamplingSyscallsEnabled:     p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType),
+		EventSamplingMountWrittenEnabled: p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.FileMountEventType),
+		BasenameApproversSize:            p.config.Probe.BasenameApproversSize,
 	}
 
 	if p.config.Probe.SpanTrackingEnabled {
@@ -3853,6 +3895,10 @@ func (p *EBPFProbe) initManagerOptionsExcludedFunctions() error {
 		p.managerOptions.ExcludedFunctions = append(p.managerOptions.ExcludedFunctions, probes.SyscallUsageFunctionNames()...)
 	}
 
+	if !p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.FileMountEventType) {
+		p.managerOptions.ExcludedFunctions = append(p.managerOptions.ExcludedFunctions, probes.MountWriteExclusiveFunctionNames()...)
+	}
+
 	// on kernel before 4.15, you can only attach one eBPF program per tracepoint
 	// to prevent conflicts with other eBPF using programs, we exclude our sched_process_fork tracepoint program
 	// and use the get_task_pid kretprobe fallback instead
@@ -3871,6 +3917,9 @@ func (p *EBPFProbe) initManagerOptionsActivatedProbes() {
 	}
 	if p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType) {
 		p.managerOptions.ActivatedProbes = append(p.managerOptions.ActivatedProbes, probes.SyscallUsageSelectors()...)
+	}
+	if p.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.FileMountEventType) {
+		p.managerOptions.ActivatedProbes = append(p.managerOptions.ActivatedProbes, probes.MountWriteSelectors()...)
 	}
 	p.managerOptions.ActivatedProbes = append(p.managerOptions.ActivatedProbes, probes.SnapshotSelectors(p.useFentry)...)
 

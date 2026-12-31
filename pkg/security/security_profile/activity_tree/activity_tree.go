@@ -680,6 +680,17 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 	// a dry run never modifies the tree, even when it would insert the missing processes
 	lookupOnly := dryRun || !insertMissingProcesses
 	node, newProcessNode, err := at.createProcessNode(event.ProcessCacheEntry, imageTagID, event.ResolveEventTime(), generationType, lookupOnly, resolvers)
+	if event.GetEventType() == model.MountWrittenEventType && errors.Is(err, ErrBrokenLineage) && !IsContainerRuntime(event.ProcessContext) {
+		if !dryRun && !insertMissingProcesses {
+			return false, nil, nil, err
+		}
+		if !dryRun {
+			event.ResolveFieldsForAD()
+			at.Stats.counts[event.GetEventType()].processedCount.Inc()
+		}
+		newEntry, eventNode := at.insertMountWrittenEvent(event, imageTagID, generationType, resolvers, dryRun)
+		return newEntry, nil, nodeList(eventNode), nil
+	}
 	unattributed := errors.Is(err, ErrBrokenLineage) && at.canBeUnattributed(event, dryRun, insertMissingProcesses)
 	if err != nil && !unattributed {
 		return false, nil, nil, err
@@ -744,6 +755,9 @@ func (at *ActivityTree) insertActivity(node *ProcessNode, newProcessNode bool, e
 		return node.InsertCapabilitiesUsageEvent(event, imageTagID, at.Stats, dryRun)
 	case model.FileMountEventType, model.FileMoveMountEventType, model.PivotRootEventType:
 		newEntry, eventNode := at.insertMountEvent(event, imageTagID, generationType, resolvers, dryRun)
+		return newEntry, nodeList(eventNode)
+	case model.MountWrittenEventType:
+		newEntry, eventNode := at.insertMountWrittenEvent(event, imageTagID, generationType, resolvers, dryRun)
 		return newEntry, nodeList(eventNode)
 	case model.ExitEventType:
 		if !dryRun {
@@ -1555,7 +1569,7 @@ func (at *ActivityTree) EvictImageTag(imageTag string) int {
 	newMounts := at.Mounts[:0]
 	for _, mn := range at.Mounts {
 		if mn.EvictImageTag(imageTagID) {
-			delete(at.mountIndex, mountNodeKey{mountPoint: mn.MountPoint, filesystem: mn.Filesystem, mountFlags: mn.MountFlags, inBaseNamespace: mn.InBaseNamespace})
+			delete(at.mountIndex, mountNodeKey{mountPoint: mn.MountPoint, filesystem: mn.Filesystem, mountFlags: mn.MountFlags, inBaseNamespace: mn.InBaseNamespace, written: mn.Written})
 			continue
 		}
 		newMounts = append(newMounts, mn)

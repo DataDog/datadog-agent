@@ -4,6 +4,7 @@
 #include "constants/syscall_macro.h"
 #include "constants/offsets/filesystem.h"
 #include "helpers/filesystem.h"
+#include "helpers/mount_write.h"
 #include "helpers/span_fill.h"
 #include "helpers/syscalls.h"
 
@@ -72,6 +73,7 @@ int hook_cleanup_mnt(ctx_t *ctx) {
     event.mount_id_unique = get_mount_mount_id_unique(mnt);
 
     bump_mount_discarder_revision(event.mount_id);
+    bump_mount_release_revision(event.mount_id);
     bump_high_path_id(event.mount_id);
 
     send_event(ctx, EVENT_MOUNT_RELEASED, event);

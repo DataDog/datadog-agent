@@ -26,4 +26,18 @@ struct mount_fields_t {
     u32   mnt_flags; // raw vfsmount mnt_flags; normalized in userspace
 };
 
+struct mount_write_sample_key_t {
+    u64 cgroup_id;
+    u64 mount_id_unique;
+    u32 mount_id;
+    u32 mount_release_gen;
+};
+
+struct pending_open_mount_write_t {
+    struct mount_write_sample_key_t sample_key;
+    u8 in_do_dentry_open;
+    u8 armed;
+    u8 pad[6];
+};
+
 #endif

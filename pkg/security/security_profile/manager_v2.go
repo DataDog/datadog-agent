@@ -499,6 +499,9 @@ func (m *ManagerV2) initEventMetrics() {
 		metricSourceRelated: model.EventSourceRelated,
 	}
 	eventTypes := m.config.RuntimeSecurity.SecurityProfileV2EventTypes
+	if slices.Contains(eventTypes, model.FileMountEventType) && !slices.Contains(eventTypes, model.MountWrittenEventType) {
+		eventTypes = append(slices.Clone(eventTypes), model.MountWrittenEventType)
+	}
 	for src, sourceName := range sources {
 		m.eventMetrics[src] = make(map[model.EventType]*perEventTypeMetrics, len(eventTypes))
 		for _, et := range eventTypes {
@@ -794,6 +797,8 @@ func (m *ManagerV2) isSampleSkippedByExcludedCgroup(event *model.Event, reason u
 	switch eventType {
 	case model.SyscallsEventType:
 		return m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.SyscallsEventType)
+	case model.MountWrittenEventType:
+		return m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.FileMountEventType)
 	case model.BindEventType, model.ConnectEventType:
 		return sampleCookieFromEvent(event) != 0 && m.config.RuntimeSecurity.EventSamplingEnabledFor(eventType)
 	case model.FileOpenEventType:
@@ -1719,6 +1724,9 @@ func deleteKernelSamples(sampleMap *ebpf.Map, cookies map[uint64]struct{}) error
 func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 	insertedImageTag, hasImageTag := eventImageTag(event)
 	profile, inserted, newForImageTag, activityNodes := m.insertEvent(event, insertedImageTag, hasImageTag)
+	if event.GetEventType() == model.MountWrittenEventType {
+		return
+	}
 	now := event.ResolveEventTime()
 	if profile == nil || !m.shouldSendAnomalyDetection(profile, insertedImageTag, now) {
 		return
@@ -2157,6 +2165,9 @@ func (m *ManagerV2) buildWorkloadSelector(event *model.Event) (cgroupModel.Workl
 func profileEventType(event *model.Event) model.EventType {
 	if event.GetEventType() == model.FullDNSResponseEventType && errors.Is(event.Error, model.ErrFailedDNSPacketDecoding) {
 		return model.DNSEventType
+	}
+	if event.GetEventType() == model.MountWrittenEventType {
+		return model.FileMountEventType
 	}
 	return event.GetEventType()
 }

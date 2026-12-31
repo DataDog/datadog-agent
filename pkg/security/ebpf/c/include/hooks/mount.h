@@ -5,17 +5,19 @@
 #include "helpers/approvers.h"
 #include "helpers/events_predicates.h"
 #include "helpers/filesystem.h"
+#include "helpers/mount_write.h"
 #include "helpers/span_fill.h"
 #include "helpers/syscalls.h"
 
 HOOK_ENTRY("mnt_want_write")
 int hook_mnt_want_write(ctx_t *ctx) {
+    struct vfsmount *mnt = (struct vfsmount *)CTX_PARM1(ctx);
+    record_pending_mount_write(mnt);
+
     struct syscall_cache_t *syscall = peek_syscall_with(mnt_want_write_predicate);
     if (!syscall) {
         return 0;
     }
-
-    struct vfsmount *mnt = (struct vfsmount *)CTX_PARM1(ctx);
 
     switch (syscall->type) {
     case EVENT_UTIME:
@@ -72,12 +74,14 @@ int hook_mnt_want_write(ctx_t *ctx) {
 }
 
 static __always_inline int trace__mnt_want_write_file(ctx_t *ctx) {
+    struct file *file = (struct file *)CTX_PARM1(ctx);
+    record_pending_mount_write_from_file(file);
+
     struct syscall_cache_t *syscall = peek_syscall_with(mnt_want_write_file_predicate);
     if (!syscall) {
         return 0;
     }
 
-    struct file *file = (struct file *)CTX_PARM1(ctx);
     struct vfsmount *mnt;
     bpf_probe_read(&mnt, sizeof(mnt), &get_file_f_path_addr(file)->mnt);
 
