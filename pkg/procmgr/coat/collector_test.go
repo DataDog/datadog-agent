@@ -542,3 +542,164 @@ func TestCollectInvalidConfigDoesNotSetProcmgrManagement(t *testing.T) {
 	assert.Equal(t, ProcessStateInvalidConfig, snapshot.ServiceProcessState("ddot"))
 	assert.True(t, procmgrStateIsActive(service, ProcessStateInvalidConfig))
 }
+
+func TestCollectAllInOneContainerProcessNames(t *testing.T) {
+	client := &mockClient{
+		daemon: DaemonSnapshot{Reachable: true, Ready: true},
+		processes: map[string]ProcessSnapshot{
+			"datadog-agent-otel": {Name: "datadog-agent-otel", State: ProcessStateRunning},
+			"datadog-agent-par":  {Name: "datadog-agent-par", State: ProcessStateSkipped},
+		},
+	}
+	states := map[string]string{"ddot": ProcessStateRunning, "action": ProcessStateSkipped}
+
+	t.Run("installed", func(t *testing.T) {
+		root := t.TempDir()
+		for id := range states {
+			spec, ok := serviceByID(id)
+			require.True(t, ok)
+			marker := installMarkerForTest(t, root, spec, 0)
+			require.NoError(t, os.MkdirAll(filepath.Dir(marker), 0o755))
+			require.NoError(t, os.WriteFile(marker, []byte("bin"), 0o644))
+		}
+
+		snapshot := NewCollectorWithClient(root, client).Collect(t.Context())
+		for id, state := range states {
+			service := serviceSnapshotByID(t, snapshot, id)
+			assert.Equal(t, ManagementModeProcmgr, service.ManagementMode, id)
+			assert.Equal(t, state, service.ProcmgrState, id)
+		}
+	})
+
+	// The container catalog lists DDOT even in images that do not ship it, and a derived image can install
+	// it outside the marker paths. The process state and its executable tell them apart.
+	exitCode, signal := int32(1), int32(9)
+	binDir := t.TempDir()
+	present, missing := filepath.Join(binDir, "otel-agent"), filepath.Join(binDir, "missing")
+	require.NoError(t, os.WriteFile(present, []byte("bin"), 0o755))
+	noMarker := []struct {
+		name       string
+		process    ProcessSnapshot
+		installed  bool
+		configured bool
+		mode       ManagementMode
+		wantState  string
+	}{
+		{"skipped", ProcessSnapshot{State: ProcessStateSkipped}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"created", ProcessSnapshot{State: ProcessStateCreated}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"running", ProcessSnapshot{State: ProcessStateRunning}, true, true, ManagementModeProcmgr, ProcessStateRunning},
+		{"exited", ProcessSnapshot{State: ProcessStateExited}, true, true, ManagementModeProcmgr, ProcessStateExited},
+		{"failed to spawn, executable missing", ProcessSnapshot{State: ProcessStateFailed, Command: missing}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"failed to spawn, executable present", ProcessSnapshot{State: ProcessStateFailed, Command: present}, true, true, ManagementModeProcmgr, ProcessStateFailed},
+		{"failed to spawn, command is a directory", ProcessSnapshot{State: ProcessStateFailed, Command: binDir}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"failed after a run, executable removed since", ProcessSnapshot{State: ProcessStateFailed, Command: missing, LastExitCode: &exitCode}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"failed to spawn, relative command", ProcessSnapshot{State: ProcessStateFailed, Command: "otel-agent"}, false, false, ManagementModeNone, ProcessStateUnknown},
+		{"failed with an exit code, relative command", ProcessSnapshot{State: ProcessStateFailed, Command: "otel-agent", LastExitCode: &exitCode}, true, true, ManagementModeProcmgr, ProcessStateFailed},
+		{"failed with a signal, relative command", ProcessSnapshot{State: ProcessStateFailed, Command: "otel-agent", LastSignal: &signal}, true, true, ManagementModeProcmgr, ProcessStateFailed},
+		{"invalid config", ProcessSnapshot{State: ProcessStateInvalidConfig}, false, true, ManagementModeNone, ProcessStateInvalidConfig},
+	}
+	for _, test := range noMarker {
+		t.Run("no install marker, "+test.name, func(t *testing.T) {
+			root := t.TempDir()
+			ddot, ok := serviceByID("ddot")
+			require.True(t, ok)
+			requireNoInstallMarkers(t, root, ddot)
+			writeAllInOneCatalogForTest(t, root, coreAgentConfigFile)
+			test.process.Name = "datadog-agent-otel"
+			client := &mockClient{
+				daemon: DaemonSnapshot{Reachable: true, Ready: true},
+				processes: map[string]ProcessSnapshot{
+					coreAgentProcessName: {Name: coreAgentProcessName, State: ProcessStateRunning},
+					"datadog-agent-otel": test.process,
+				},
+			}
+
+			service := serviceSnapshotByID(t, NewCollectorWithClient(root, client).Collect(t.Context()), "ddot")
+			assert.Equal(t, test.installed, service.Installed)
+			assert.Equal(t, test.configured, service.ProcmgrConfigured)
+			assert.Equal(t, test.mode, service.ManagementMode)
+			assert.Equal(t, test.wantState, service.ProcmgrState)
+		})
+	}
+}
+
+// writeAllInOneCatalogForTest creates the core Agent definition of the all-in-one container catalog.
+func writeAllInOneCatalogForTest(t *testing.T, root, file string) {
+	t.Helper()
+	catalog := filepath.Join(root, processesDirRel, allInOneCatalogDir)
+	require.NoError(t, os.MkdirAll(catalog, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(catalog, file), []byte("command: x\n"), 0o644))
+}
+
+// The core Agent stays on systemd or SCM on hosts. Reporting that would count every host as not migrated.
+func TestCoreAgentHasNoHostLegacySupervisor(t *testing.T) {
+	agent, ok := serviceByID("agent")
+	require.True(t, ok)
+	assert.Empty(t, agent.LegacySystemdUnits)
+	assert.Empty(t, agent.LegacyWindowsService)
+	assert.Equal(t, "agent", agent.S6Service)
+}
+
+func TestCoreAgentInstallMarkers(t *testing.T) {
+	agent, ok := serviceByID(coreAgentServiceID)
+	require.True(t, ok)
+
+	t.Run("directory", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "bin", "agent"), 0o755))
+		snapshot := NewCollectorWithClient(root, &mockClient{}).Collect(t.Context())
+		assert.False(t, serviceSnapshotByID(t, snapshot, coreAgentServiceID).Installed)
+	})
+
+	for i, rel := range agent.InstallMarkerRels {
+		t.Run(rel, func(t *testing.T) {
+			root := t.TempDir()
+			marker := installMarkerForTest(t, root, agent, i)
+			require.NoError(t, os.MkdirAll(filepath.Dir(marker), 0o755))
+			require.NoError(t, os.WriteFile(marker, []byte("bin"), 0o644))
+			snapshot := NewCollectorWithClient(root, &mockClient{}).Collect(t.Context())
+			assert.True(t, serviceSnapshotByID(t, snapshot, coreAgentServiceID).Installed)
+		})
+	}
+}
+
+// Every container image ships processes.d/aio, so in an all-in-one container configured means dd-procmgrd
+// lists the service. On hosts it means the processes.d file exists.
+func TestProcmgrConfiguredFromDaemonListing(t *testing.T) {
+	tests := []struct {
+		name      string
+		id        string
+		processes []string
+		catalog   string
+		want      bool
+	}{
+		{"core Agent in a container", coreAgentServiceID, []string{coreAgentProcessName}, coreAgentConfigFile, true},
+		{"core Agent in a container with a .yml definition", coreAgentServiceID, []string{coreAgentProcessName}, "datadog-agent.yml", true},
+		{"container name in a container", "ddot", []string{coreAgentProcessName, "datadog-agent-otel"}, coreAgentConfigFile, true},
+		{"shared name in a container", "trace", []string{coreAgentProcessName, "datadog-agent-trace"}, coreAgentConfigFile, true},
+		{"not listed in a container", "trace", []string{coreAgentProcessName}, coreAgentConfigFile, false},
+		{"container where dd-procmgrd did not load the catalog", coreAgentServiceID, nil, coreAgentConfigFile, false},
+		{"created at runtime on a host", "trace", []string{"datadog-agent-trace"}, "", false},
+		{"created at runtime on a host next to a datadog-agent process", "trace", []string{coreAgentProcessName, "datadog-agent-trace"}, "", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			if test.catalog != "" {
+				writeAllInOneCatalogForTest(t, root, test.catalog)
+			}
+			client := &mockClient{daemon: DaemonSnapshot{Reachable: true, Ready: true}, processes: map[string]ProcessSnapshot{}}
+			for _, name := range test.processes {
+				client.processes[name] = ProcessSnapshot{Name: name, State: ProcessStateRunning}
+			}
+
+			snapshot := NewCollectorWithClient(root, client).Collect(t.Context())
+			assert.Equal(t, test.want, serviceSnapshotByID(t, snapshot, test.id).ProcmgrConfigured)
+		})
+	}
+}
+
+// The reporter only sets the modes in this list, so a missing one is never emitted.
+func TestManagementModesIncludeS6(t *testing.T) {
+	assert.Contains(t, managementModes, ManagementModeS6)
+}

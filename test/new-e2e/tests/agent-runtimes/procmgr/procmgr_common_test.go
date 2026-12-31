@@ -306,7 +306,7 @@ const agentServiceRunningMetric = "runtime__agent_service_running"
 
 // agentServiceSupervisors are the supervisor tags on agent_service_running. The gauge is one-hot:
 // exactly one supervisor series is set to 1 for a given service.
-var agentServiceSupervisors = []string{"procmgr", "systemd", "windows_service"}
+var agentServiceSupervisors = []string{"procmgr", "systemd", "windows_service", "s6"}
 
 // assertAgentServiceRunningExclusive checks the service is up under wantSupervisor and that no
 // other supervisor series is 1 for that service (exclusive one-hot; COAT drops zeros).

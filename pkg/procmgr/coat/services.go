@@ -5,6 +5,16 @@
 
 package coat
 
+const (
+	coreAgentServiceID           = "agent"
+	coreAgentProcessName         = "datadog-agent"
+	coreAgentConfigFile          = "datadog-agent.yaml"
+	privateActionRunnerServiceID = "action"
+
+	// allInOneCatalogDir is the all-in-one container catalog under processes.d.
+	allInOneCatalogDir = "aio"
+)
+
 // MigratableService describes an agent service that can be supervised by dd-procmgrd.
 // Add future migrations by appending to migratableServices.
 type MigratableService struct {
@@ -12,6 +22,11 @@ type MigratableService struct {
 	ID string
 	// ProcmgrProcessName is the process name in processes.d and dd-procmgrd.
 	ProcmgrProcessName string
+	// ContainerProcmgrProcessName is the process name in the all-in-one container catalog
+	// (Dockerfiles/agent/processes.d/aio), set only when it differs from ProcmgrProcessName. It is only
+	// used for the lookup: the process telemetry tag keeps ProcmgrProcessName in containers too, so each
+	// service has a single value.
+	ContainerProcmgrProcessName string
 	// ProcmgrConfigFile is the basename under processes.d/.
 	ProcmgrConfigFile string
 	// InstallMarkerRels are paths relative to the agent install root; if any exist, the
@@ -23,14 +38,33 @@ type MigratableService struct {
 	LegacySystemdUnits []string
 	// LegacyWindowsService is the Windows SCM service name used as the legacy supervisor.
 	LegacyWindowsService string
+	// S6Service is the s6 service directory name in all-in-one containers
+	// (Dockerfiles/agent/s6-services).
+	S6Service string
 }
 
 // migratableServices is the catalog of services tracked for procmgr migration telemetry.
 var migratableServices = []MigratableService{
 	{
-		ID:                 "ddot",
-		ProcmgrProcessName: "datadog-agent-ddot",
-		ProcmgrConfigFile:  "datadog-agent-ddot.yaml",
+		// Core Agent. It always runs in an all-in-one container, so its mode is the one that tracks
+		// the s6 to dd-procmgrd rollout. On hosts it stays on systemd or SCM by design. Those units
+		// are left out on purpose, or every host would count as not migrated.
+		ID:                 coreAgentServiceID,
+		ProcmgrProcessName: coreAgentProcessName,
+		ProcmgrConfigFile:  coreAgentConfigFile,
+		InstallMarkerRels: []string{
+			"bin/agent/agent",
+			// Windows, where it resolves to bin\agent.exe. Elsewhere this is a directory, which does
+			// not count as a marker.
+			"bin/agent",
+		},
+		S6Service: "agent",
+	},
+	{
+		ID:                          "ddot",
+		ProcmgrProcessName:          "datadog-agent-ddot",
+		ContainerProcmgrProcessName: "datadog-agent-otel",
+		ProcmgrConfigFile:           "datadog-agent-ddot.yaml",
 		InstallMarkerRels: []string{
 			"ext/ddot/embedded/bin/otel-agent",
 			"embedded/bin/otel-agent",
@@ -41,6 +75,7 @@ var migratableServices = []MigratableService{
 			"datadog-agent-ddot-exp.service",
 		},
 		LegacyWindowsService: "datadog-otel-agent",
+		S6Service:            "otel",
 	},
 	{
 		ID:                 "agent-data-plane",
@@ -54,6 +89,7 @@ var migratableServices = []MigratableService{
 			"datadog-agent-data-plane.service",
 			"datadog-agent-data-plane-exp.service",
 		},
+		S6Service: "data-plane",
 	},
 	{
 		ID:                 "process",
@@ -68,6 +104,7 @@ var migratableServices = []MigratableService{
 			"datadog-agent-process-exp.service",
 		},
 		LegacyWindowsService: "datadog-process-agent",
+		S6Service:            "process",
 	},
 	{
 		ID:                 "sysprobe",
@@ -82,6 +119,7 @@ var migratableServices = []MigratableService{
 			"datadog-agent-sysprobe-exp.service",
 		},
 		LegacyWindowsService: "datadog-system-probe",
+		S6Service:            "sysprobe",
 	},
 	{
 		ID:                 "trace",
@@ -96,6 +134,7 @@ var migratableServices = []MigratableService{
 			"datadog-agent-trace-exp.service",
 		},
 		LegacyWindowsService: "datadog-trace-agent",
+		S6Service:            "trace",
 	},
 	{
 		ID:                 "security",
@@ -110,13 +149,15 @@ var migratableServices = []MigratableService{
 			"datadog-agent-security-exp.service",
 		},
 		LegacyWindowsService: "datadog-security-agent",
+		S6Service:            "security",
 	},
 	{
 		// Combined Private Action Runner. Still a legacy systemd/SCM unit on hosts that have
 		// not split it into par-control + action-executor under dd-procmgrd.
-		ID:                 "action",
-		ProcmgrProcessName: "datadog-agent-action",
-		ProcmgrConfigFile:  "datadog-agent-action.yaml",
+		ID:                          privateActionRunnerServiceID,
+		ProcmgrProcessName:          "datadog-agent-action",
+		ContainerProcmgrProcessName: "datadog-agent-par",
+		ProcmgrConfigFile:           "datadog-agent-action.yaml",
 		InstallMarkerRels: []string{
 			"embedded/bin/privateactionrunner",
 			"bin/agent/privateactionrunner",
@@ -126,6 +167,7 @@ var migratableServices = []MigratableService{
 			"datadog-agent-action-exp.service",
 		},
 		LegacyWindowsService: "datadog-agent-action",
+		S6Service:            "privateactionrunner",
 	},
 	{
 		// On-demand executor spawned by par-control. Procmgr-native: no legacy unit owns it.

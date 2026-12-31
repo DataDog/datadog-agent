@@ -21,6 +21,7 @@ go_library(
         "process_state.go",
         "report.go",
         "reporter.go",
+        "s6.go",
         "services.go",
         "snapshot.go",
     ],
@@ -125,10 +126,12 @@ dd_agent_go_test(
     name = "coat_test",
     srcs = [
         "catalog_drift_test.go",
+        "collector_linux_test.go",
         "collector_test.go",
         "daemon_service_state_test.go",
         "process_state_test.go",
         "report_test.go",
+        "s6_test.go",
     ],
     embed = [":coat"],
     deps = [

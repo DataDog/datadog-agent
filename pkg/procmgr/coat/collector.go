@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 
 	"google.golang.org/grpc/codes"
@@ -127,6 +128,65 @@ func debugProcmgrClientErr(err error) bool {
 	return false
 }
 
+// findProcmgrProcess returns the process dd-procmgrd lists for service, under its host name or, in an
+// all-in-one container, the name that catalog uses. That catalog also lists services the image does not
+// ship (DDOT in the default image). Without an install marker, the container name only counts when the
+// process state shows that the service is there or its definition is invalid. That covers derived images
+// that install the service outside the marker paths.
+// Names that both catalogs share are not covered: a process skipped because its binary is missing still
+// counts as managed by dd-procmgrd.
+func findProcmgrProcess(processes map[string]ProcessSnapshot, service MigratableService, installed bool) (ProcessSnapshot, bool) {
+	if process, ok := processes[service.ProcmgrProcessName]; ok {
+		return process, true
+	}
+	if service.ContainerProcmgrProcessName == "" {
+		return ProcessSnapshot{}, false
+	}
+	process, ok := processes[service.ContainerProcmgrProcessName]
+	if !ok {
+		return ProcessSnapshot{}, false
+	}
+	if !installed {
+		switch process.State {
+		case ProcessStateSkipped, ProcessStateCreated, ProcessStateUnknown:
+			return ProcessSnapshot{}, false
+		case ProcessStateFailed:
+			// A manual start does not check that the binary exists, so a missing one also ends up here.
+			if !failedProcessInstalled(process) {
+				return ProcessSnapshot{}, false
+			}
+		}
+	}
+	return process, true
+}
+
+// failedProcessInstalled reports whether the executable of a failed process exists. A command that is not
+// an absolute path cannot be looked up from here, so it needs an exit code or signal, which a process that
+// never ran does not have.
+func failedProcessInstalled(process ProcessSnapshot) bool {
+	if !filepath.IsAbs(process.Command) {
+		return process.LastExitCode != nil || process.LastSignal != nil
+	}
+	info, err := os.Stat(process.Command)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// runsAllInOneCatalog reports whether dd-procmgrd loaded the all-in-one container catalog, the only one
+// that defines the core Agent. The file check rules out a host where someone created a process with that
+// name at runtime, since host packages do not ship this catalog.
+func runsAllInOneCatalog(installRoot string, processes map[string]ProcessSnapshot) bool {
+	if _, ok := processes[coreAgentProcessName]; !ok {
+		return false
+	}
+	// dd-procmgrd loads both extensions, and a derived image can use either.
+	for _, file := range []string{coreAgentConfigFile, coreAgentProcessName + ".yml"} {
+		if _, err := os.Stat(procmgrConfigPath(installRoot, filepath.Join(allInOneCatalogDir, file))); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Collector) collectService(ctx context.Context, service MigratableService, processes map[string]ProcessSnapshot) ServiceSnapshot {
 	status := ServiceSnapshot{
 		ID:             service.ID,
@@ -138,7 +198,7 @@ func (c *Collector) collectService(ctx context.Context, service MigratableServic
 		if marker == "" {
 			continue
 		}
-		if _, err := os.Stat(marker); err == nil {
+		if info, err := os.Stat(marker); err == nil && !info.IsDir() {
 			status.Installed = true
 			break
 		}
@@ -148,7 +208,13 @@ func (c *Collector) collectService(ctx context.Context, service MigratableServic
 		status.ProcmgrConfigured = true
 	}
 
-	if process, ok := processes[service.ProcmgrProcessName]; ok {
+	if process, ok := findProcmgrProcess(processes, service, status.Installed); ok {
+		// The all-in-one definitions are under processes.d/aio, which every container image ships even when
+		// dd-procmgrd does not load it, so there the process list is the evidence. On hosts the list can also
+		// hold processes created at runtime without a file, so only the file counts.
+		if runsAllInOneCatalog(c.installRoot, processes) {
+			status.ProcmgrConfigured = true
+		}
 		status.ProcmgrState = process.State
 		if process.State != ProcessStateInvalidConfig {
 			// Install marker may be missing for layouts the marker paths don't cover

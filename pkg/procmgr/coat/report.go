@@ -177,7 +177,13 @@ func (c *Collector) Report(ctx context.Context, opts ScrubOptions) SupportReport
 	cancelServiceState()
 
 	for _, service := range migratableServices {
-		out.Services = append(out.Services, c.collectService(ctx, service, processes))
+		snapshot := c.collectService(ctx, service, processes)
+		// On hosts systemd or SCM runs the core Agent and the catalog leaves those units out, so
+		// mode none would read as "nothing runs it".
+		if service.ID == coreAgentServiceID && snapshot.ManagementMode == ManagementModeNone {
+			continue
+		}
+		out.Services = append(out.Services, snapshot)
 	}
 
 	out.Scrub(opts)

@@ -76,7 +76,7 @@ func TestParseProcmgrState(t *testing.T) {
 }
 
 func TestServiceProcessStateLegacySupervisors(t *testing.T) {
-	for _, mode := range []ManagementMode{ManagementModeSystemd, ManagementModeWindowsService} {
+	for _, mode := range []ManagementMode{ManagementModeSystemd, ManagementModeWindowsService, ManagementModeS6} {
 		t.Run(string(mode), func(t *testing.T) {
 			snapshot := Snapshot{
 				Services: []ServiceSnapshot{{
@@ -204,7 +204,7 @@ func TestProcmgrStateIsActiveOnlyForReportedState(t *testing.T) {
 }
 
 func TestProcmgrStateIsActiveClearsWhenNotSupervised(t *testing.T) {
-	modes := []ManagementMode{ManagementModeNone, ManagementModeSystemd, ManagementModeWindowsService}
+	modes := []ManagementMode{ManagementModeNone, ManagementModeSystemd, ManagementModeWindowsService, ManagementModeS6}
 
 	for _, mode := range modes {
 		t.Run(string(mode), func(t *testing.T) {
@@ -227,6 +227,7 @@ func TestServiceSupervisorsExcludeNone(t *testing.T) {
 		string(ManagementModeProcmgr),
 		string(ManagementModeSystemd),
 		string(ManagementModeWindowsService),
+		string(ManagementModeS6),
 	}, serviceSupervisors)
 	assert.NotContains(t, serviceSupervisors, string(ManagementModeNone))
 }
@@ -270,6 +271,12 @@ func TestServiceRunningUnder(t *testing.T) {
 			mode:       ManagementModeWindowsService,
 			state:      ProcessStateUnknown,
 			wantActive: string(ManagementModeWindowsService),
+		},
+		{
+			name:       "s6",
+			mode:       ManagementModeS6,
+			state:      ProcessStateUnknown,
+			wantActive: string(ManagementModeS6),
 		},
 		{
 			name:  "none",
@@ -328,7 +335,7 @@ func TestServiceProcessStateInvalidConfigWithoutProcmgrManagement(t *testing.T) 
 }
 
 func TestServiceProcessStateLegacyWinsOverInvalidConfig(t *testing.T) {
-	for _, mode := range []ManagementMode{ManagementModeSystemd, ManagementModeWindowsService} {
+	for _, mode := range []ManagementMode{ManagementModeSystemd, ManagementModeWindowsService, ManagementModeS6} {
 		t.Run(string(mode), func(t *testing.T) {
 			snapshot := Snapshot{
 				Daemon: DaemonSnapshot{Reachable: true, Ready: true},

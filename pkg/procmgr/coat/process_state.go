@@ -62,7 +62,7 @@ func (s Snapshot) ServiceProcessState(id string) string {
 		switch service.ManagementMode {
 		case ManagementModeProcmgr:
 			return service.ProcmgrState
-		case ManagementModeSystemd, ManagementModeWindowsService:
+		case ManagementModeSystemd, ManagementModeWindowsService, ManagementModeS6:
 			// These modes are only set when the unit or service is active.
 			return ProcessStateRunning
 		}
