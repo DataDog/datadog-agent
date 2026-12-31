@@ -475,7 +475,7 @@ func run(ctx context.Context, c *builtins.CallContext, args []string, opt runOpt
 		// (and the explicit empty-line + EOF path further down).
 		needsGoroutinePoll = false
 	}
-	line, eof, err := readInput(readCtx, c.Stdin, delim, opt.raw, charLimit, nFixedMode, needsGoroutinePoll)
+	line, escaped, eof, err := readInput(readCtx, c.Stdin, delim, opt.raw, charLimit, nFixedMode, needsGoroutinePoll)
 	timedOut := false
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
@@ -513,7 +513,7 @@ func run(ctx context.Context, c *builtins.CallContext, args []string, opt runOpt
 		if v, ok := c.GetVar("IFS"); ok {
 			ifs = v
 		}
-		fields := splitIFS(line, ifs, len(names))
+		fields := splitIFS(line, escaped, ifs, len(names))
 		copy(values, fields)
 	}
 
@@ -707,8 +707,10 @@ func validVarName(name string) bool {
 //   - context cancellation or timeout
 //   - the next byte would push the output buffer past MaxReadBytes
 //
-// The returned line excludes the trailing delimiter. eof reports whether
-// the underlying reader reached EOF.
+// The returned line excludes the trailing delimiter. escaped is a
+// parallel byte mask marking bytes that were backslash-escaped in
+// non-raw mode (nil when no byte was escaped). eof reports whether the
+// underlying reader reached EOF.
 //
 // Delimiter, NUL stripping, and backslash escapes all operate at the BYTE
 // level, matching bash 5.2 — see the detailed comment on `delim` in run()
@@ -734,16 +736,17 @@ func validVarName(name string) bool {
 // The MaxReadBytes cap is checked just before each append so a value or
 // line exactly at the cap (e.g. read -n 1048576 over 1 MiB of ASCII)
 // succeeds; only a write that would exceed the cap is rejected.
-func readInput(ctx context.Context, r io.Reader, delim byte, raw bool, charLimit int, ignoreDelim, useGoroutinePoll bool) (string, bool, error) {
+func readInput(ctx context.Context, r io.Reader, delim byte, raw bool, charLimit int, ignoreDelim, useGoroutinePoll bool) (string, []bool, bool, error) {
 	if r == nil {
 		// No stdin (default runner configuration): treat as immediate
 		// EOF. The caller's assignment loop will clear each requested
 		// NAME to "", matching bash's behaviour when read hits EOF
 		// before any data, and the empty-line + EOF return surfaces
 		// exit code 1.
-		return "", true, nil
+		return "", nil, true, nil
 	}
 	var buf []byte
+	var escaped []bool
 
 	// consumed counts every byte we read from r, including bytes that
 	// are later discarded (line continuations, the backslash before an
@@ -910,11 +913,17 @@ func readInput(ctx context.Context, r io.Reader, delim byte, raw bool, charLimit
 		}
 	}
 
-	tryAppendByte := func(b byte) error {
+	tryAppendByte := func(b byte, isEsc bool) error {
 		if len(buf)+1 > MaxReadBytes {
 			return fmt.Errorf("input exceeds maximum of %d bytes", MaxReadBytes)
 		}
 		buf = append(buf, b)
+		if escaped != nil {
+			escaped = append(escaped, isEsc)
+		} else if isEsc {
+			escaped = make([]bool, len(buf), cap(buf))
+			escaped[len(buf)-1] = true
+		}
 		return nil
 	}
 
@@ -959,7 +968,7 @@ func readInput(ctx context.Context, r io.Reader, delim byte, raw bool, charLimit
 	inEscape := false
 	for {
 		if charLimit >= 0 && runes >= charLimit {
-			return string(buf), false, nil
+			return string(buf), escaped, false, nil
 		}
 
 		b, err := readByte()
@@ -968,7 +977,7 @@ func readInput(ctx context.Context, r io.Reader, delim byte, raw bool, charLimit
 			// backslash and treats input as terminated. Any partial
 			// UTF-8 bytes already in buf stay (the rune is left
 			// truncated, matching bash byte-level semantics).
-			return string(buf), true, nil
+			return string(buf), escaped, true, nil
 		}
 		if err != nil {
 			// Non-EOF error (timeout, ctx cancellation, transport
@@ -977,7 +986,7 @@ func readInput(ctx context.Context, r io.Reader, delim byte, raw bool, charLimit
 			// surfacing the timeout exit code (142). The unconsumed
 			// `b` (if any) is discarded; readByte signalled an
 			// error rather than a successful byte.
-			return string(buf), false, err
+			return string(buf), escaped, false, err
 		}
 
 		if inEscape {
@@ -994,8 +1003,8 @@ func readInput(ctx context.Context, r io.Reader, delim byte, raw bool, charLimit
 			if b == 0 {
 				continue
 			}
-			if aerr := tryAppendByte(b); aerr != nil {
-				return string(buf), false, aerr
+			if aerr := tryAppendByte(b, true); aerr != nil {
+				return string(buf), escaped, false, aerr
 			}
 			maybeRuneComplete(b)
 			continue
@@ -1006,7 +1015,7 @@ func readInput(ctx context.Context, r io.Reader, delim byte, raw bool, charLimit
 		// of the multi-byte sequence stay in the input stream for
 		// subsequent reads. Matches bash 5.2 byte-scan semantics.
 		if !ignoreDelim && b == delim {
-			return string(buf), false, nil
+			return string(buf), escaped, false, nil
 		}
 
 		// Bash strips embedded NUL bytes from the assigned value.
@@ -1023,8 +1032,8 @@ func readInput(ctx context.Context, r io.Reader, delim byte, raw bool, charLimit
 			continue
 		}
 
-		if aerr := tryAppendByte(b); aerr != nil {
-			return string(buf), false, aerr
+		if aerr := tryAppendByte(b, false); aerr != nil {
+			return string(buf), escaped, false, aerr
 		}
 		maybeRuneComplete(b)
 	}
@@ -1038,18 +1047,15 @@ func readInput(ctx context.Context, r io.Reader, delim byte, raw bool, charLimit
 //   - Non-whitespace IFS chars do not coalesce: each occurrence introduces
 //     a separate (possibly empty) field.
 //   - Leading and trailing IFS-whitespace is stripped from the input.
+//   - Bytes marked in escaped (from non-raw backslash escapes) are literal
+//     data and are never treated as IFS whitespace or delimiters.
 //   - When the input has more fields than n, the n-th field absorbs the
-//     remainder of the input verbatim, with only trailing IFS-whitespace
-//     stripped.
-//   - A single trailing non-whitespace IFS character is treated as the
-//     start of an empty trailing field that bash silently discards. We
-//     recognise this when the absorbed last field contains exactly one
-//     non-whitespace IFS character and that character is at the end —
-//     in which case it is stripped. With two or more non-whitespace IFS
-//     characters in the last field, none are stripped (matches bash:
-//     `IFS=: read a b` of `a:b:` → b="b"; of `a:b::` → b="b::").
+//     remainder of the input verbatim, with trailing IFS-whitespace stripped
+//     even if escaped (matching bash 5.3). When the remainder is a single
+//     field, escaped trailing IFS-whitespace is preserved and a lone trailing
+//     non-whitespace IFS delimiter is dropped.
 //   - When the input has fewer fields than n, the missing fields are "".
-func splitIFS(s, ifs string, n int) []string {
+func splitIFS(s string, escaped []bool, ifs string, n int) []string {
 	if n <= 0 {
 		return nil
 	}
@@ -1057,94 +1063,83 @@ func splitIFS(s, ifs string, n int) []string {
 	inIFS := func(r rune) bool { return strings.ContainsRune(ifs, r) }
 	inIFSWS := func(r rune) bool { return inIFS(r) && isWS(r) }
 	inIFSNonWS := func(r rune) bool { return inIFS(r) && !isWS(r) }
-
-	s = trimLeadingFunc(s, inIFSWS)
-
-	fields := make([]string, 0, n)
-	for len(fields) < n-1 && s != "" {
-		// Read one field: until the first IFS character.
-		i := 0
-		for i < len(s) {
-			r, size := utf8.DecodeRuneInString(s[i:])
-			if inIFS(r) {
+	runeEscaped := func(idx, size int) bool {
+		if escaped == nil {
+			return false
+		}
+		for k := idx; k < idx+size && k < len(escaped); k++ {
+			if escaped[k] {
+				return true
+			}
+		}
+		return false
+	}
+	trimLeadingWS := func(start, end int) int {
+		for start < end {
+			r, size := utf8.DecodeRuneInString(s[start:end])
+			if runeEscaped(start, size) || !inIFSWS(r) {
+				return start
+			}
+			start += size
+		}
+		return end
+	}
+	readField := func(start, end int) (wordEnd, nextStart int) {
+		// Read one field: until the first unescaped IFS character.
+		i := start
+		for i < end {
+			r, size := utf8.DecodeRuneInString(s[i:end])
+			if !runeEscaped(i, size) && inIFS(r) {
 				break
 			}
 			i += size
 		}
-		fields = append(fields, s[:i])
-		s = s[i:]
+		wordEnd = i
 
 		// Consume one separator: optional ifs-ws + at most one ifs-non-ws + optional ifs-ws.
-		s = trimLeadingFunc(s, inIFSWS)
-		if s != "" {
-			r, size := utf8.DecodeRuneInString(s)
-			if inIFSNonWS(r) {
-				s = s[size:]
-				s = trimLeadingFunc(s, inIFSWS)
+		nextStart = trimLeadingWS(wordEnd, end)
+		if nextStart < end {
+			r, size := utf8.DecodeRuneInString(s[nextStart:end])
+			if !runeEscaped(nextStart, size) && inIFSNonWS(r) {
+				nextStart += size
+				nextStart = trimLeadingWS(nextStart, end)
 			}
 		}
+		return wordEnd, nextStart
 	}
 
-	// Last field absorbs the remainder with trailing IFS-whitespace stripped.
-	s = trimTrailingFunc(s, inIFSWS)
+	start, end := 0, len(s)
+	start = trimLeadingWS(start, end)
 
-	// Strip a lone trailing non-ws IFS character only when removing it
-	// (along with any orphan IFS-whitespace between the data and the
-	// trailing separator) leaves a single-field absorbed remainder with
-	// NO IFS characters at all. Bash treats the trailing non-ws IFS
-	// char as the start of an empty trailing field that gets dropped
-	// only in this single-field shape; with multiple internal IFS
-	// chars (ws or non-ws) the absorbed remainder represents data
-	// from multiple fields and is preserved verbatim, including the
-	// trailing delim. Verified empirically against bash 5.2:
-	//
-	//   IFS=' ,' read a    <<< 'a,'      → a="a"   (strip)
-	//   IFS=' ,' read a    <<< 'a ,'     → a="a"   (strip; trailing ws collapses too)
-	//   IFS=' ,' read a    <<< 'b a,'    → a="b a," (preserve; internal ' ' is IFS-ws)
-	//   IFS=' ,' read a    <<< 'b,a,'    → a="b,a," (preserve; multiple non-ws IFS)
-	//   IFS=':'  read a    <<< 'b a:'    → a="b a"  (strip; ' ' is NOT IFS)
-	//   IFS=' :' read a b  <<< ' a : b : ' → b="b" (strip; absorbed "b" has no IFS)
-	//   IFS=' ,' read a b  <<< 'a b c,'  → b="b c," (preserve; absorbed has internal ' ')
-	if r, size := utf8.DecodeLastRuneInString(s); inIFSNonWS(r) {
-		candidate := trimTrailingFunc(s[:len(s)-size], inIFSWS)
-		hasIFS := false
-		for _, cr := range candidate {
-			if inIFS(cr) {
-				hasIFS = true
+	fields := make([]string, 0, n)
+	for len(fields) < n-1 && start < end {
+		wordEnd, nextStart := readField(start, end)
+		fields = append(fields, s[start:wordEnd])
+		start = nextStart
+	}
+
+	// Last field: if the remainder is a single field (at most one trailing
+	// separator and nothing after it), assign that word verbatim so escaped
+	// trailing IFS whitespace survives and a lone trailing non-ws IFS
+	// delimiter is dropped. When the remainder spans multiple fields, absorb
+	// it verbatim with trailing IFS whitespace stripped even if escaped
+	// (matches bash 5.3).
+	wordEnd, sepEnd := readField(start, end)
+	if sepEnd == end {
+		fields = append(fields, s[start:wordEnd])
+	} else {
+		for end > start {
+			r, size := utf8.DecodeLastRuneInString(s[start:end])
+			if !inIFSWS(r) {
 				break
 			}
+			end -= size
 		}
-		if !hasIFS {
-			s = candidate
-		}
+		fields = append(fields, s[start:end])
 	}
-
-	fields = append(fields, s)
 
 	for len(fields) < n {
 		fields = append(fields, "")
 	}
 	return fields
-}
-
-func trimLeadingFunc(s string, pred func(rune) bool) string {
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		if !pred(r) {
-			return s[i:]
-		}
-		i += size
-	}
-	return ""
-}
-
-func trimTrailingFunc(s string, pred func(rune) bool) string {
-	for len(s) > 0 {
-		r, size := utf8.DecodeLastRuneInString(s)
-		if !pred(r) {
-			return s
-		}
-		s = s[:len(s)-size]
-	}
-	return s
 }
