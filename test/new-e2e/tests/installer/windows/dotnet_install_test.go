@@ -71,6 +71,7 @@ func (s *testDotnetLibraryInstallSuite) TestReinstall() {
 }
 
 func (s *testDotnetLibraryInstallSuite) TestUpdate() {
+	// TODO(WINA-3273): IIS is not instrumented in this suite
 	flake.Mark(s.T())
 	initialVersion := s.previousDotnetLibraryVersion
 	upgradeVersion := s.currentDotnetLibraryVersion
@@ -113,6 +114,7 @@ func (s *testDotnetLibraryInstallSuite) TestUpdate() {
 }
 
 func (s *testDotnetLibraryInstallSuite) TestRemovePackageFailsIfInUse() {
+	// TODO(WINA-3273): IIS is not instrumented in this suite
 	flake.Mark(s.T())
 	s.installDotnetAPMLibrary()
 
@@ -136,6 +138,7 @@ func (s *testDotnetLibraryInstallSuite) TestRemovePackageFailsIfInUse() {
 }
 
 func (s *testDotnetLibraryInstallSuite) TestUpgradeAndDowngradePackage() {
+	// TODO(WINA-3273): IIS is not instrumented in this suite
 	flake.Mark(s.T())
 	initialVersion := s.previousDotnetLibraryVersion
 	upgradeVersion := s.currentDotnetLibraryVersion

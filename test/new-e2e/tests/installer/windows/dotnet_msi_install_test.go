@@ -66,6 +66,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestInstallFromMSI() {
 
 // TestUpgradeWithMSI tests the dotnet library can be upgraded from the MSI
 func (s *testAgentMSIInstallsDotnetLibrary) TestUpgradeWithMSI() {
+	// TODO(WINA-3237): IIS occasionally recycles during MSI upgrade before the old-version check
 	flake.Mark(s.T())
 	oldVersion := s.previousDotnetLibraryVersion
 	newVersion := s.currentDotnetLibraryVersion
