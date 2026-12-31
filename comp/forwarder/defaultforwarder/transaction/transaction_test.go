@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -396,4 +398,43 @@ func TestProcessPointCountTelemetry(t *testing.T) {
 			assert.Equal(t, tc.wantDropped, rec.dropped, "points.dropped")
 		})
 	}
+}
+
+func TestProcessCallsResponseHandler(t *testing.T) {
+	// The server reads the status code in its own goroutine.
+	var statusCode atomic.Int64
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		code := int(statusCode.Load())
+		w.Header().Set("X-Test-Header", strconv.Itoa(code))
+		w.WriteHeader(code)
+	}))
+	defer ts.Close()
+
+	type response struct {
+		status int
+		header string
+	}
+	var got []response
+	transaction := NewHTTPTransaction()
+	transaction.Domain = ts.URL
+	transaction.Endpoint.Route = "/endpoint/test"
+	transaction.Payload = NewBytesPayloadWithoutMetaData([]byte("test payload"))
+	transaction.ResponseHandler = func(txn *HTTPTransaction, status int, header http.Header) {
+		assert.Same(t, transaction, txn)
+		got = append(got, response{status, header.Get("X-Test-Header")})
+	}
+
+	client := &http.Client{}
+	mockConfig := configmock.New(t)
+	log := logmock.New(t)
+	secrets := secretsmock.New(t)
+	for _, code := range []int{http.StatusAccepted, http.StatusRequestEntityTooLarge, http.StatusServiceUnavailable} {
+		statusCode.Store(int64(code))
+		_ = transaction.Process(context.Background(), mockConfig, log, secrets, client, nil)
+	}
+	assert.Equal(t, []response{
+		{http.StatusAccepted, "202"},
+		{http.StatusRequestEntityTooLarge, "413"},
+		{http.StatusServiceUnavailable, "503"},
+	}, got, "the handler sees every response, whatever its status")
 }
