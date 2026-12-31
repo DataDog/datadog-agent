@@ -6,53 +6,30 @@
 package fxutil
 
 import (
-	"context"
-	"os"
-	"time"
-
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxevent"
 )
 
-// App is an fx.App that does not retain the dependency graph it was built from.
-type App struct {
-	app          *fx.App
-	startTimeout time.Duration
-	stopTimeout  time.Duration
-}
-
-// Err is fx.App.Err.
-func (a *App) Err() error { return a.app.Err() }
-
-// Start is fx.App.Start.
-func (a *App) Start(ctx context.Context) error { return a.app.Start(ctx) }
-
-// Stop is fx.App.Stop.
-func (a *App) Stop(ctx context.Context) error { return a.app.Stop(ctx) }
-
-// Done is fx.App.Done.
-func (a *App) Done() <-chan os.Signal { return a.app.Done() }
-
-// StartTimeout returns the start timeout configured by the options given to NewApp.
-func (a *App) StartTimeout() time.Duration { return a.startTimeout }
-
-// StopTimeout returns the stop timeout configured by the options given to NewApp.
-func (a *App) StopTimeout() time.Duration { return a.stopTimeout }
-
 // NewApp is like fx.New, but lets the dependency graph (constructors, options and
-// dig container) be garbage collected once every component is built. The options
-// must provide an fxevent.Logger, as FxAgentBase does.
+// dig container) be garbage collected once every component is built.
 //
 // An fx.App stays reachable from its lifecycle, shutdowner and signal relay for as
 // long as the process runs. NewApp therefore takes those three from a second, empty
 // fx.App and hands them to the components, so nothing refers to the graph's own app.
-func NewApp(opts ...fx.Option) *App {
+//
+// The options must provide an fxevent.Logger, as FxAgentBase does. The timeouts are
+// always those of TemporaryAppTimeouts: fx.StartTimeout and fx.StopTimeout in opts
+// have no effect.
+func NewApp(opts ...fx.Option) *fx.App {
 	var (
 		lifecycle  fx.Lifecycle
 		shutdowner fx.Shutdowner
 	)
 	logger := &forwardingLogger{fxevent.NopLogger}
 	host := fx.New(
+		// Temporarily increase the timeouts until we can better characterize our
+		// start time requirements.
+		TemporaryAppTimeouts(),
 		fx.WithLogger(func() fxevent.Logger { return logger }),
 		fx.Populate(&lifecycle, &shutdowner),
 	)
@@ -62,12 +39,11 @@ func NewApp(opts ...fx.Option) *App {
 		fx.Decorate(func() (fx.Lifecycle, fx.Shutdowner) { return lifecycle, shutdowner }),
 		fx.Populate(&logger.Logger),
 	)
-	app := &App{app: host, startTimeout: graph.StartTimeout(), stopTimeout: graph.StopTimeout()}
 	if graph.Err() != nil {
 		// Nothing will run: let the graph's app report the error as fx.New would.
-		app.app = graph
+		return graph
 	}
-	return app
+	return host
 }
 
 // forwardingLogger lets the host app log to the logger built by the graph.

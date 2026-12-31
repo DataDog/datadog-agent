@@ -8,7 +8,6 @@ package fxutil
 import (
 	"context"
 	"errors"
-	"time"
 
 	"go.uber.org/fx"
 )
@@ -36,12 +35,6 @@ func OneShot(oneShotFunc interface{}, opts ...fx.Option) error {
 		delayedCall.option(),
 		FxAgentBase(),
 	)
-	// Temporarily increase timeout for all fxutil.OneShot calls until we can better characterize our
-	// start time requirements. Prepend to opts so individual calls can override the timeout.
-	opts = append(
-		[]fx.Option{TemporaryAppTimeouts()},
-		opts...,
-	)
 	app := NewApp(opts...)
 
 	// start the app
@@ -60,10 +53,7 @@ func OneShot(oneShotFunc interface{}, opts ...fx.Option) error {
 	return stopApp(app)
 }
 
-func stopApp(app interface {
-	Stop(context.Context) error
-	StopTimeout() time.Duration
-}) error {
+func stopApp(app *fx.App) error {
 	// stop the app
 	stopCtx, cancel := context.WithTimeout(context.Background(), app.StopTimeout())
 	defer cancel()

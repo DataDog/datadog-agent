@@ -13,7 +13,6 @@ import (
 	"slices"
 	"syscall"
 	"testing"
-	"time"
 	"weak"
 
 	"github.com/stretchr/testify/assert"
@@ -40,16 +39,8 @@ func (r *eventRecorder) LogEvent(event fxevent.Event) {
 }
 
 // TestNewAppMatchesFx runs the same options through fx.New and NewApp and requires
-// identical hook order, errors, timeouts and lifecycle events.
+// identical hook order, errors and lifecycle events.
 func TestNewAppMatchesFx(t *testing.T) {
-	type application interface {
-		Err() error
-		Start(context.Context) error
-		Stop(context.Context) error
-		StartTimeout() time.Duration
-		StopTimeout() time.Duration
-	}
-
 	for name, failing := range map[string]string{
 		"success":           "",
 		"constructor error": "constructor",
@@ -57,7 +48,7 @@ func TestNewAppMatchesFx(t *testing.T) {
 		"stop error":        "root stop",
 	} {
 		t.Run(name, func(t *testing.T) {
-			run := func(newApp func(...fx.Option) application) []string {
+			run := func(newApp func(...fx.Option) *fx.App) []string {
 				recorder := &eventRecorder{}
 				errStep := errors.New("step failed")
 				step := func(step string) error {
@@ -74,8 +65,6 @@ func TestNewAppMatchesFx(t *testing.T) {
 					}
 				}
 				app := newApp(
-					fx.StartTimeout(12*time.Second),
-					fx.StopTimeout(34*time.Second),
 					fx.WithLogger(func() fxevent.Logger { return recorder }),
 					fx.Provide(func(lc fx.Lifecycle) (int, error) {
 						lc.Append(hook("root"))
@@ -86,20 +75,19 @@ func TestNewAppMatchesFx(t *testing.T) {
 				ctx := context.Background()
 				initErr, startErr, stopErr := app.Err(), app.Start(ctx), app.Stop(ctx)
 				return append(recorder.events,
-					fmt.Sprint(app.StartTimeout(), app.StopTimeout()),
 					fmt.Sprint(errors.Is(initErr, errStep), errors.Is(startErr, errStep), errors.Is(stopErr, errStep)))
 			}
 
-			want := run(func(opts ...fx.Option) application { return fx.New(opts...) })
-			got := run(func(opts ...fx.Option) application { return NewApp(opts...) })
-			assert.Equal(t, want, got)
+			assert.Equal(t, run(fx.New), run(NewApp))
 		})
 	}
 }
 
-func TestNewAppShutdowner(t *testing.T) {
+func TestNewAppTimeoutsAndShutdowner(t *testing.T) {
 	var shutdowner fx.Shutdowner
 	app := NewApp(FxAgentBase(), fx.Populate(&shutdowner))
+	assert.Equal(t, defaultFxTimeout, app.StartTimeout())
+	assert.Equal(t, defaultFxTimeout, app.StopTimeout())
 	require.NoError(t, app.Start(context.Background()))
 	require.NoError(t, shutdowner.Shutdown()) // before Done, which must still see it
 	assert.Equal(t, syscall.SIGTERM, <-app.Done())
