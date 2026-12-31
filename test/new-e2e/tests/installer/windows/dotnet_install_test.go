@@ -26,6 +26,8 @@ var (
 
 type testDotnetLibraryInstallSuite struct {
 	baseIISSuite
+	previousDotnetLibraryVersion PackageVersion
+	currentDotnetLibraryVersion  PackageVersion
 }
 
 // TestDotnetInstalls tests the usage of the Datadog installer to install the apm-library-dotnet-package package.
@@ -33,6 +35,11 @@ func TestDotnetLibraryInstalls(t *testing.T) {
 	e2e.Run(t, &testDotnetLibraryInstallSuite{},
 		e2e.WithProvisioner(
 			winawshost.ProvisionerNoAgentNoFakeIntake()))
+}
+
+func (s *testDotnetLibraryInstallSuite) SetupSuite() {
+	s.baseIISSuite.SetupSuite()
+	s.previousDotnetLibraryVersion, s.currentDotnetLibraryVersion = dotnetLibraryVersions(s.T())
 }
 
 func (s *testDotnetLibraryInstallSuite) BeforeTest(suiteName, testName string) {
@@ -63,10 +70,8 @@ func (s *testDotnetLibraryInstallSuite) TestReinstall() {
 }
 
 func (s *testDotnetLibraryInstallSuite) TestUpdate() {
-	const (
-		initialVersion = "3.60.0-1"
-		upgradeVersion = "3.61.1-1"
-	)
+	initialVersion := s.previousDotnetLibraryVersion
+	upgradeVersion := s.currentDotnetLibraryVersion
 
 	// Install first version
 	s.installDotnetAPMLibraryWithVersion(initialVersion)
@@ -77,14 +82,14 @@ func (s *testDotnetLibraryInstallSuite) TestUpdate() {
 
 	// Check that the expected version of the library is loaded
 	oldLibraryPath := s.getLibraryPathFromInstrumentedIIS()
-	s.Require().Contains(oldLibraryPath, initialVersion[:len(initialVersion)-2])
+	s.Require().Contains(oldLibraryPath, initialVersion.Version())
 
 	// Install the new version of the library
 	s.installDotnetAPMLibraryWithVersion(upgradeVersion)
 
 	// Check that the old version of the library is still loaded since we have not restarted yet
 	output := s.getLibraryPathFromInstrumentedIIS()
-	s.Require().Contains(output, initialVersion[:len(initialVersion)-2])
+	s.Require().Contains(output, initialVersion.Version())
 
 	// Check that a garbage collection does not remove the old version of the library
 	output, err := s.Installer().GarbageCollect()
@@ -96,7 +101,7 @@ func (s *testDotnetLibraryInstallSuite) TestUpdate() {
 
 	// Check that the new version of the library is loaded
 	output = s.getLibraryPathFromInstrumentedIIS()
-	s.Require().Contains(output, upgradeVersion[:len(upgradeVersion)-2], "the new library path should contain the new version")
+	s.Require().Contains(output, upgradeVersion.Version(), "the new library path should contain the new version")
 
 	// Check that garbage collection removes the old version of the library
 	output, err = s.Installer().GarbageCollect()
@@ -128,10 +133,9 @@ func (s *testDotnetLibraryInstallSuite) TestRemovePackageFailsIfInUse() {
 }
 
 func (s *testDotnetLibraryInstallSuite) TestUpgradeAndDowngradePackage() {
-	const (
-		initialVersion = "3.60.0-1"
-		upgradeVersion = "3.61.1-1"
-	)
+	initialVersion := s.previousDotnetLibraryVersion
+	upgradeVersion := s.currentDotnetLibraryVersion
+
 	// Install initial version
 	s.installDotnetAPMLibraryWithVersion(initialVersion)
 
@@ -139,7 +143,7 @@ func (s *testDotnetLibraryInstallSuite) TestUpgradeAndDowngradePackage() {
 	defer s.stopIISApp()
 	s.startIISApp(webConfigFile, aspxFile)
 	initialLibraryPath := s.getLibraryPathFromInstrumentedIIS()
-	s.Require().Contains(initialLibraryPath, initialVersion[:len(initialVersion)-2], "library path should contain initial version")
+	s.Require().Contains(initialLibraryPath, initialVersion.Version(), "library path should contain initial version")
 
 	// Upgrade to newer version
 	s.installDotnetAPMLibraryWithVersion(upgradeVersion)
@@ -149,7 +153,7 @@ func (s *testDotnetLibraryInstallSuite) TestUpgradeAndDowngradePackage() {
 	output, err := s.Installer().GarbageCollect()
 	s.Require().NoErrorf(err, "failed to garbage collect: %s", output)
 	libraryPath := s.getLibraryPathFromInstrumentedIIS()
-	s.Require().Contains(libraryPath, initialVersion[:len(initialVersion)-2], "library path should contain initial version")
+	s.Require().Contains(libraryPath, initialVersion.Version(), "library path should contain initial version")
 	versionPath := pathJoin(pathDir(libraryPath), "version")
 	s.Require().Host(s.Env().RemoteHost).FileExists(versionPath, "the package files should still exist, %s is missing", versionPath)
 
@@ -161,7 +165,7 @@ func (s *testDotnetLibraryInstallSuite) TestUpgradeAndDowngradePackage() {
 	s.startIISApp(webConfigFile, aspxFile)
 
 	downgradedLibraryPath := s.getLibraryPathFromInstrumentedIIS()
-	s.Require().Contains(downgradedLibraryPath, initialVersion[:len(initialVersion)-2], "library path should contain initial version after downgrade")
+	s.Require().Contains(downgradedLibraryPath, initialVersion.Version(), "library path should contain initial version after downgrade")
 }
 
 func (s *testDotnetLibraryInstallSuite) TestRemoveCorruptedPackageFails() {
@@ -174,11 +178,11 @@ func (s *testDotnetLibraryInstallSuite) TestRemoveCorruptedPackageFails() {
 }
 
 func (s *testDotnetLibraryInstallSuite) installDotnetAPMLibrary() {
-	s.installDotnetAPMLibraryWithVersion("3.61.1-1")
+	s.installDotnetAPMLibraryWithVersion(s.currentDotnetLibraryVersion)
 }
 
-func (s *testDotnetLibraryInstallSuite) installDotnetAPMLibraryWithVersion(version string) {
-	output, err := s.Installer().InstallPackage(packages.Package{Image: "apm-library-dotnet-package", Version: version, Registry: packages.StableRegistry})
+func (s *testDotnetLibraryInstallSuite) installDotnetAPMLibraryWithVersion(version PackageVersion) {
+	output, err := s.Installer().InstallPackage(packages.Package{Image: dotnetLibraryImage, Version: version.PackageVersion(), Registry: dotnetLibraryRegistry(version)})
 	s.Require().NoErrorf(err, "failed to install the dotnet library package: %s", output)
 }
 

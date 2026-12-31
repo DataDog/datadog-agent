@@ -7,7 +7,6 @@ package installer
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
@@ -31,14 +30,7 @@ func TestAgentScriptInstallsDotnetLibrary(t *testing.T) {
 func (s *testAgentScriptInstallsDotnetLibrary) SetupSuite() {
 	s.baseIISSuite.SetupSuite()
 
-	s.previousDotnetLibraryVersion = NewVersionFromPackageVersion(os.Getenv("PREVIOUS_DOTNET_VERSION_PACKAGE"))
-	if s.previousDotnetLibraryVersion.PackageVersion() == "" {
-		s.previousDotnetLibraryVersion = NewVersionFromPackageVersion("3.19.0-pipeline.67299728.beta.sha-c05ddfb1-1")
-	}
-	s.currentDotnetLibraryVersion = NewVersionFromPackageVersion(os.Getenv("CURRENT_DOTNET_VERSION_PACKAGE"))
-	if s.currentDotnetLibraryVersion.PackageVersion() == "" {
-		s.currentDotnetLibraryVersion = NewVersionFromPackageVersion("3.19.0-pipeline.67351320.beta.sha-c05ddfb1-1")
-	}
+	s.previousDotnetLibraryVersion, s.currentDotnetLibraryVersion = dotnetLibraryVersions(s.T())
 }
 
 func (s *testAgentScriptInstallsDotnetLibrary) AfterTest(suiteName, testName string) {
@@ -55,8 +47,7 @@ func (s *testAgentScriptInstallsDotnetLibrary) TestInstallFromScript() {
 	s.installCurrentAgentVersion(
 		WithExtraEnvVars(map[string]string{
 			"DD_APM_INSTRUMENTATION_ENABLED": "iis",
-			// TODO: remove override once image is published in prod
-			"DD_INSTALLER_REGISTRY_URL":        "install.datad0g.com",
+			"DD_INSTALLER_REGISTRY_URL":        dotnetLibraryRegistry(version),
 			"DD_APM_INSTRUMENTATION_LIBRARIES": "dotnet:" + version.Version(),
 		}),
 	)

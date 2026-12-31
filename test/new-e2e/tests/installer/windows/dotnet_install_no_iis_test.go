@@ -29,18 +29,17 @@ func (s *testDotnetLibraryInstallSuiteWithoutIIS) TestInstallDotnetLibraryPackag
 	s.Require().NoError(s.Installer().Install())
 	defer s.Installer().Purge()
 
-	// TODO: remove override once image is published in prod
-	_, err := s.Installer().InstallPackage(packages.Package{Image: "apm-library-dotnet-package", Version: "3.19.0-pipeline.67351320.beta.sha-c05ddfb1-1", Registry: packages.BetaRegistry})
+	_, current := dotnetLibraryVersions(s.T())
+	_, err := s.Installer().InstallPackage(packages.Package{Image: dotnetLibraryImage, Version: current.PackageVersion(), Registry: dotnetLibraryRegistry(current)})
 	s.Require().NoError(err, "Installing the dotnet library package without IIS should not fail")
 }
 
 func (s *testDotnetLibraryInstallSuiteWithoutIIS) TestMSIInstallDotnetLibraryFailsWithoutIIS() {
-	version := "3.19.0-pipeline.67351320.beta.sha-c05ddfb1"
+	_, version := dotnetLibraryVersions(s.T())
 	s.Require().NoError(s.Installer().Install(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
-		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+version),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(version)),
+		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+version.Version()),
 		WithMSILogFile("install-rollback.log"),
 	))
 	defer s.Installer().Purge()

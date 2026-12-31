@@ -7,7 +7,6 @@ package installer
 
 import (
 	_ "embed"
-	"os"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
@@ -33,14 +32,7 @@ func TestAgentMSIInstallsDotnetLibrary(t *testing.T) {
 func (s *testAgentMSIInstallsDotnetLibrary) SetupSuite() {
 	s.baseIISSuite.SetupSuite()
 
-	s.previousDotnetLibraryVersion = NewVersionFromPackageVersion(os.Getenv("PREVIOUS_DOTNET_VERSION_PACKAGE"))
-	if s.previousDotnetLibraryVersion.PackageVersion() == "" {
-		s.previousDotnetLibraryVersion = NewVersionFromPackageVersion("3.19.0-pipeline.67299728.beta.sha-c05ddfb1-1")
-	}
-	s.currentDotnetLibraryVersion = NewVersionFromPackageVersion(os.Getenv("CURRENT_DOTNET_VERSION_PACKAGE"))
-	if s.currentDotnetLibraryVersion.PackageVersion() == "" {
-		s.currentDotnetLibraryVersion = NewVersionFromPackageVersion("3.19.0-pipeline.67351320.beta.sha-c05ddfb1-1")
-	}
+	s.previousDotnetLibraryVersion, s.currentDotnetLibraryVersion = dotnetLibraryVersions(s.T())
 }
 
 func (s *testAgentMSIInstallsDotnetLibrary) AfterTest(suiteName, testName string) {
@@ -56,8 +48,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestInstallFromMSI() {
 	// Act
 	s.installCurrentAgentVersion(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(version)),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+version.Version()),
 		WithMSILogFile("install.log"),
 	)
@@ -80,9 +71,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestUpgradeWithMSI() {
 	// Install first version
 	s.installPreviousAgentVersion(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		// TODO: support DD_INSTALLER_REGISTRY_URL
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(oldVersion)),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+oldVersion.Version()),
 		WithMSILogFile("install.log"),
 	)
@@ -99,9 +88,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestUpgradeWithMSI() {
 	// Install the second version using a new Agent MSI
 	s.installCurrentAgentVersion(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		// TODO: support DD_INSTALLER_REGISTRY_URL
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(newVersion)),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+newVersion.Version()),
 		WithMSILogFile("upgrade.log"),
 	)
@@ -131,9 +118,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestMSIRollbackRemovesLibrary() {
 	// Act
 	err := s.Installer().Install(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		// TODO: support DD_INSTALLER_REGISTRY_URL
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(version)),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+version.Version()),
 		WithMSILogFile("install-rollback.log"),
 		WithMSIArg("WIXFAILWHENDEFERRED=1"),
@@ -155,9 +140,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestMSISkipRollbackIfInstalled() {
 	// Install first version
 	s.installPreviousAgentVersion(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		// TODO: support DD_INSTALLER_REGISTRY_URL
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(oldVersion)),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+oldVersion.Version()),
 		WithMSILogFile("install.log"),
 	)
@@ -165,9 +148,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestMSISkipRollbackIfInstalled() {
 	// Rollback during upgrade to the new version
 	err := s.Installer().Install(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		// TODO: support DD_INSTALLER_REGISTRY_URL
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(newVersion)),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+newVersion.Version()),
 		WithMSILogFile("install-rollback.log"),
 		WithMSIArg("WIXFAILWHENDEFERRED=1"),
@@ -188,8 +169,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestUninstallKeepsLibrary() {
 	// Install the dotnet library with the Agent MSI
 	s.installCurrentAgentVersion(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(version)),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+version.Version()),
 		WithMSILogFile("install.log"),
 	)
@@ -218,8 +198,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestUninstallScript() {
 	// Act
 	s.installCurrentAgentVersion(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(version)),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+version.Version()),
 		WithMSILogFile("install.log"),
 	)
@@ -251,8 +230,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestMSIPurge() {
 	// Act
 	s.installCurrentAgentVersion(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(version)),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+version.Version()),
 		WithMSILogFile("install.log"),
 	)
@@ -287,8 +265,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestMSIPurgeDisabled() {
 	// Act
 	s.installCurrentAgentVersion(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(version)),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+version.Version()),
 		WithMSILogFile("install.log"),
 	)
@@ -326,8 +303,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestDisableEnableScript() {
 	// Act
 	s.installCurrentAgentVersion(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(version)),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+version.Version()),
 		WithMSILogFile("install.log"),
 	)
@@ -367,8 +343,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestEnableSSIOnReinstall() {
 
 	// First install: Install agent without SSI enabled
 	s.installCurrentAgentVersion(
-		// TODO: remove override once image is published in prod
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(version)),
 		WithMSILogFile("install-no-ssi.log"),
 	)
 
@@ -381,8 +356,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) TestEnableSSIOnReinstall() {
 	// Second install: Reinstall with SSI enabled
 	s.installCurrentAgentVersion(
 		WithMSIArg("DD_APM_INSTRUMENTATION_ENABLED=iis"),
-		// TODO: remove override once image is published in prod
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL=install.datad0g.com"),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+dotnetLibraryRegistry(version)),
 		WithMSIArg("DD_APM_INSTRUMENTATION_LIBRARIES=dotnet:"+version.Version()),
 		WithMSILogFile("install-with-ssi.log"),
 	)
