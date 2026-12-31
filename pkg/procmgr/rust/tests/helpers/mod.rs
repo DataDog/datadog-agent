@@ -794,7 +794,8 @@ impl DaemonHandle {
     }
 
     /// Wait until a captured log line contains all `patterns`, or timeout.
-    fn wait_for_log_line_contains(&self, patterns: &[&str], timeout: Duration) -> bool {
+    #[must_use]
+    pub fn wait_for_log_line_contains(&self, patterns: &[&str], timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         loop {
             {
@@ -869,6 +870,7 @@ impl DaemonHandle {
     }
 
     /// Wait until the count of log lines matching `pattern` reaches at least `n`.
+    #[must_use]
     fn wait_for_log_count(&self, pattern: &str, n: usize, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         loop {

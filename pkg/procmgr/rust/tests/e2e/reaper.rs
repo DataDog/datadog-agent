@@ -60,7 +60,7 @@ fn orphaned_grandchild_is_adopted_and_reaped() {
         wait_for_pid_gone(grandchild, WAIT),
         "orphan {grandchild} stayed a zombie under the daemon"
     );
-    procmgr.assert_daemon_log_line_contains(&[&format!("reaped orphaned child pid={grandchild}")]);
+    procmgr.assert_daemon_log_line_contains(&[&format!("reaped orphaned child pid={grandchild}:")]);
 
     procmgr
         .require_list()
