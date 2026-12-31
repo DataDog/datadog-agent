@@ -22,13 +22,7 @@ func Run(opts ...fx.Option) error {
 	}
 
 	opts = append(opts, FxAgentBase())
-	// Temporarily increase timeout for all fxutil.Run calls until we can better characterize our
-	// start time requirements. Prepend to opts so individual calls can override the timeout.
-	opts = append(
-		[]fx.Option{TemporaryAppTimeouts()},
-		opts...,
-	)
-	app := fx.New(opts...)
+	app := NewApp(opts...)
 
 	if err := app.Err(); err != nil {
 		return err
