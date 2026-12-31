@@ -1,0 +1,11 @@
+---
+upgrade:
+  - |
+    Removed Admission Controller support for beta webhooks
+    (``admissionregistration.k8s.io/v1beta1`` and ``admission.k8s.io/v1beta1``),
+    which were used for Kubernetes versions older than 1.16. The Admission
+    Controller now exclusively uses ``admissionregistration.k8s.io/v1`` and
+    ``admission.k8s.io/v1``. Clusters running Kubernetes older than 1.16 are no
+    longer compatible with the Admission Controller and must be upgraded to a
+    supported Kubernetes version (v1.23 or later) before upgrading the Cluster
+    Agent.
