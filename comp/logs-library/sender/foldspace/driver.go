@@ -8,6 +8,7 @@ package foldspace
 import (
 	"context"
 	"errors"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -52,6 +53,13 @@ type DriverOptions struct {
 	// MRFRoute names the senders built from MRF endpoints. Zero means none:
 	// every sender is routed unconditionally and mrfEnabled is never consulted.
 	MRFRoute Route
+	// Pipeline is the index of the logs pipeline this driver serves. It tags
+	// the core's state gauges and its expvar entry, so each pipeline's core,
+	// and so each of its streams' state, is reported apart.
+	Pipeline int
+	// Budgets is the stream state Core was configured to keep, which the
+	// driver reports in its expvar entry.
+	Budgets StateBudgets
 }
 
 // Driver consumes processor output, drives a Core, and fans payloads out
@@ -100,6 +108,16 @@ type Driver struct {
 	ingestStopping chan struct{}
 
 	wg sync.WaitGroup
+
+	// pipeline is DriverOptions.Pipeline, and pipelineTag its telemetry tag.
+	pipeline    int
+	pipelineTag string
+	// budgets is DriverOptions.Budgets.
+	budgets StateBudgets
+	// statsMu guards stats, the library's counters as last read, which the
+	// telemetry deltas are taken against and expvar reports.
+	statsMu sync.Mutex
+	stats   driverStats
 }
 
 // ingestItem is one log queued for the core.
@@ -194,6 +212,9 @@ func NewDriver(opts DriverOptions) *Driver {
 		ingestDone:            make(chan struct{}),
 		ingestCancel:          make(chan struct{}),
 		ingestStopping:        make(chan struct{}),
+		pipeline:              opts.Pipeline,
+		pipelineTag:           strconv.Itoa(opts.Pipeline),
+		budgets:               opts.Budgets,
 	}
 }
 
@@ -229,6 +250,7 @@ func (d *Driver) Offer(msg *message.Message) {
 // Start launches ingest, per-sender workers, and the notification drain.
 func (d *Driver) Start() {
 	d.monitor.Start()
+	registerDriverStats(d)
 
 	d.wg.Add(1)
 	go d.ingestLoop()
@@ -281,6 +303,7 @@ func (d *Driver) Stop() {
 		}
 		close(d.stop)
 		d.wg.Wait()
+		unregisterDriverStats(d)
 		if closer, ok := d.transport.(interface{ Close() }); ok {
 			closer.Close()
 		}
@@ -787,37 +810,24 @@ func (d *Driver) recvLoop(ctx context.Context, stream StreamID, s Stream, acks c
 	}
 }
 
-// senderStatsInterval is how often the dropped-record telemetry catches up
-// with the core's per-sender counters.
+// senderStatsInterval is how often the foldspace telemetry catches up with the
+// core's sender and state counters.
 var senderStatsInterval = time.Second
 
 func (d *Driver) notifyLoop() {
 	defer d.wg.Done()
 	ticker := time.NewTicker(senderStatsInterval)
 	defer ticker.Stop()
-	dropped := make([]uint64, d.core.SenderCount())
 	for {
 		select {
 		case <-d.stop:
 			d.drainNotifications()
-			d.recordDrops(dropped)
+			d.recordStats()
 			return
 		case <-d.notifyWake:
 			d.drainNotifications()
 		case <-ticker.C:
-			d.recordDrops(dropped)
-		}
-	}
-}
-
-// recordDrops adds what each sender gave up since the last call to the
-// dropped-record telemetry. seen holds each sender's count as last read.
-func (d *Driver) recordDrops(seen []uint64) {
-	for i := range seen {
-		n := d.core.SenderStats(SenderID(i)).DroppedRecords
-		if n > seen[i] {
-			metrics.TlmFoldspaceDropped.Add(float64(n - seen[i]))
-			seen[i] = n
+			d.recordStats()
 		}
 	}
 }

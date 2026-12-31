@@ -467,6 +467,70 @@ func TestFoldspaceDualShipKeepsHTTPSender(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// The state budgets reach the core every pipeline builds, and each running
+// driver reports them in the logs-foldspace expvar.
+func TestFoldspaceStateBudgetsReachCoresAndExpvar(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("logs_config.foldspace.enabled", true)
+	cfg.SetInTest("logs_config.foldspace.dictionary_budget_bytes", 3<<20)
+	cfg.SetInTest("logs_config.foldspace.pattern_budget_bytes", 9<<20)
+	cfg.SetInTest("logs_config.foldspace.state_request_bytes", 20<<20)
+	cfg.SetInTest("logs_config.message_channel_size", 10)
+
+	orig := newFoldspaceCore
+	var built []foldspace.Config
+	newFoldspaceCore = func(dest *foldspace.DestinationConfig) (foldspace.Core, error) {
+		built = append(built, dest.Core)
+		return foldspace.NewFakeCore(foldspace.FakeCoreConfig{Classes: []foldspace.SenderClass{foldspace.Reliable}}), nil
+	}
+	defer func() { newFoldspaceCore = orig }()
+
+	main := config.NewMockEndpointWithOptions(map[string]interface{}{"host": "localhost", "port": 443, "use_ssl": false})
+	endpoints := config.NewMockEndpointsWithOptions([]config.Endpoint{main}, map[string]interface{}{"use_http": true})
+	endpoints.Main = main
+
+	const pipelines = 2
+	providerImpl := NewProvider(
+		pipelines,
+		&sender.NoopSink{},
+		&diagnostic.BufferedMessageReceiver{},
+		nil,
+		nil,
+		endpoints,
+		&client.DestinationsContext{},
+		statusinterface.NewStatusProviderMock(),
+		nil,
+		cfg,
+		compressionfx.NewMockCompressor(),
+		false,
+		false,
+		secretsnoopimpl.NewComponent().Comp,
+	)
+	p := providerImpl.(*provider)
+	require.NotNil(t, p.foldspaceGroup)
+	require.Len(t, built, pipelines)
+	for _, core := range built {
+		assert.Equal(t, 3<<20, core.DictionaryBudgetBytes)
+		assert.Equal(t, 9<<20, core.PatternBudgetBytes)
+	}
+
+	drivers := p.foldspaceGroup.Drivers()
+	require.Len(t, drivers, pipelines)
+	for _, d := range drivers {
+		d.Start()
+	}
+	reported := foldspace.CurrentStats().Pipelines
+	for _, d := range drivers {
+		d.Stop()
+	}
+	require.Len(t, reported, pipelines)
+	for _, stats := range reported {
+		assert.Equal(t, 3<<20, stats.Budgets.DictionaryBytes)
+		assert.Equal(t, 9<<20, stats.Budgets.PatternBytes)
+		assert.Equal(t, 20<<20, stats.Budgets.StateRequestBytes)
+	}
+}
+
 // Stateful encoding parallelizes only by running parallel cores, so each pipeline
 // gets its own driver and each driver its own core: a Core admits one ingest
 // caller at a time, so sharing one across pipelines would serialize their

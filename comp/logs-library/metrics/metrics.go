@@ -175,6 +175,58 @@ var (
 	// Tags: reason (too_large, empty, unrouted, unroutable, unknown)
 	TlmFoldspaceUnadmitted = telemetryimpl.GetCompatComponent().NewCounter("logs_foldspace", "unadmitted",
 		[]string{"reason"}, "Records foldspace can never carry, dropped without being sent")
+
+	// The foldspace sender counters follow the library's per-sender counts. Under
+	// fan-out a record counts once for every sender that carried it, so they
+	// measure the wire rather than the source. Bytes are encoded payload sizes.
+	// Tags: sender (the sender's index among the configured logs endpoints)
+
+	// TlmFoldspaceSentRecords counts records in payloads a foldspace sender had acknowledged.
+	TlmFoldspaceSentRecords = telemetryimpl.GetCompatComponent().NewCounter("logs_foldspace", "sent_records",
+		[]string{"sender"}, "Records in payloads a foldspace sender had acknowledged")
+	// TlmFoldspaceSentBytes counts encoded bytes of payloads a foldspace sender had acknowledged.
+	TlmFoldspaceSentBytes = telemetryimpl.GetCompatComponent().NewCounter("logs_foldspace", "sent_bytes",
+		[]string{"sender"}, "Encoded bytes of payloads a foldspace sender had acknowledged")
+	// TlmFoldspaceDroppedBytes counts encoded bytes of payloads a foldspace sender gave up on.
+	TlmFoldspaceDroppedBytes = telemetryimpl.GetCompatComponent().NewCounter("logs_foldspace", "dropped_bytes",
+		[]string{"sender"}, "Encoded bytes of payloads a foldspace sender gave up on")
+
+	// The foldspace state gauges are one foldspace core's tables, as the library
+	// reports them. Each logs pipeline runs its own core, and so its own streams'
+	// state. Bytes are measured the way each table's memory budget measures them.
+	// Tags: pipeline (the logs pipeline's index)
+
+	// TlmFoldspacePatternEntries is the number of patterns in a core's pattern table.
+	TlmFoldspacePatternEntries = telemetryimpl.GetCompatComponent().NewGauge("logs_foldspace", "pattern_entries",
+		[]string{"pipeline"}, "Patterns in a foldspace core's pattern table")
+	// TlmFoldspacePatternBytes is the size of a core's pattern table.
+	TlmFoldspacePatternBytes = telemetryimpl.GetCompatComponent().NewGauge("logs_foldspace", "pattern_bytes",
+		[]string{"pipeline"}, "Bytes held by a foldspace core's pattern table")
+	// TlmFoldspaceDictionaryEntries is the number of entries in a core's dictionary.
+	TlmFoldspaceDictionaryEntries = telemetryimpl.GetCompatComponent().NewGauge("logs_foldspace", "dictionary_entries",
+		[]string{"pipeline"}, "Entries in a foldspace core's dictionary")
+	// TlmFoldspaceDictionaryBytes is the size of a core's dictionary.
+	TlmFoldspaceDictionaryBytes = telemetryimpl.GetCompatComponent().NewGauge("logs_foldspace", "dictionary_bytes",
+		[]string{"pipeline"}, "Bytes held by a foldspace core's dictionary")
+	// TlmFoldspaceStoreEntries is the number of rules, patterns and dictionary entries together, a core holds.
+	TlmFoldspaceStoreEntries = telemetryimpl.GetCompatComponent().NewGauge("logs_foldspace", "store_entries",
+		[]string{"pipeline"}, "Rules, patterns and dictionary entries together, a foldspace core holds")
+	// TlmFoldspaceRetiredEntries is the number of dropped rules a core keeps while a payload still names them.
+	TlmFoldspaceRetiredEntries = telemetryimpl.GetCompatComponent().NewGauge("logs_foldspace", "retired_entries",
+		[]string{"pipeline"}, "Rules a foldspace core dropped and keeps while a retried payload names them")
+	// TlmFoldspaceRetiredBytes is what a core's retired rules keep resident.
+	TlmFoldspaceRetiredBytes = telemetryimpl.GetCompatComponent().NewGauge("logs_foldspace", "retired_bytes",
+		[]string{"pipeline"}, "Bytes a foldspace core's retired rules keep resident")
+	// TlmFoldspaceOpenBuffers is the number of routes a core is accumulating a batch for.
+	TlmFoldspaceOpenBuffers = telemetryimpl.GetCompatComponent().NewGauge("logs_foldspace", "open_buffers",
+		[]string{"pipeline"}, "Routes a foldspace core is accumulating a batch for")
+
+	// TlmFoldspaceRetractions counts the rule deletes foldspace sent, summed across senders.
+	TlmFoldspaceRetractions = telemetryimpl.GetCompatComponent().NewCounter("logs_foldspace", "retractions",
+		nil, "Deletes foldspace sent for rules a destination was told and the core has since dropped")
+	// TlmFoldspaceMaskEvictions counts batches foldspace sealed early to make room for another route.
+	TlmFoldspaceMaskEvictions = telemetryimpl.GetCompatComponent().NewCounter("logs_foldspace", "mask_evictions",
+		nil, "Batches foldspace sealed early because more routes were live than it has open buffers")
 )
 
 // FailureCause* are the stable tag values for the logs.http_connectivity_failure

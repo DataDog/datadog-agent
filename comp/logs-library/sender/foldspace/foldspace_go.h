@@ -474,7 +474,7 @@ typedef struct {
   uint64_t sender;
   /*
    The stream generation the effect names. Zero for a reported error,
-   whose stream, when it has one, is inside its error.
+   which names its sender and carries no stream.
    */
   uint64_t stream;
   /*
@@ -687,16 +687,24 @@ int foldspace_is_drained(const foldspace_client *client, uint8_t *out);
 
  What the caller took before the call is still the caller's. A send
  effect's lease keeps its batch bytes valid until `foldspace_lease_free`,
- so a write still in flight reads valid memory, but its records are
- already reported abandoned. The caller stops its pending writes, frees
- each lease, returns any effect or notification list to its free
- function, and drains the final outcomes before `foldspace_client_free`.
+ so a write still in flight reads valid memory. A live lease says nothing
+ about its records' outcome: another sender's ack can already have made
+ them durable, and the notifications say which records were abandoned. The
+ caller stops its pending writes, frees each lease, returns any effect or
+ notification list to its free function, and drains the final outcomes
+ before `foldspace_client_free`.
  */
 int foldspace_force_shutdown(foldspace_client *client, foldspace_progress *progress);
 
 /*
  Drains one sender's effects into `out`, which the caller frees with
  `foldspace_effects_free`. Effects surface only here.
+
+ A failed poll leaves `out` as it was. Polling into a list that still holds
+ a result leaks it, so the caller frees each result before polling into the
+ same list again. A list zero-initialized before the poll is safe to free
+ whatever the poll returned. An empty poll writes a list with no owner,
+ which needs no free.
 
  A seal is not the only thing that gives a sender effects. A stream open
  plans the stream's timers and lets it carry what was sealed before it, and
@@ -779,6 +787,12 @@ int foldspace_has_notifications(const foldspace_client *client, uint8_t *out);
 /*
  Drains the notifications waiting into `out`, which the caller frees with
  `foldspace_notifications_free`.
+
+ A failed poll leaves `out` as it was. Polling into a list that still holds
+ a result leaks it, so the caller frees each result before polling into the
+ same list again. A list zero-initialized before the poll is safe to free
+ whatever the poll returned. An empty poll writes a list with no owner,
+ which needs no free.
  */
 int foldspace_poll_notifications(foldspace_client *client, foldspace_notifications *out);
 

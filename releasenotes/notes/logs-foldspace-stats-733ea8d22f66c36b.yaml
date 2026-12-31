@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    Foldspace now reports what each sender delivered and gave up on, and what
+    each pipeline's pattern table, dictionary and retired rules hold, through
+    the ``logs_foldspace.*`` internal telemetry and the ``logs-foldspace``
+    expvar.

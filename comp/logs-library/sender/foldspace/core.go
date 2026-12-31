@@ -36,6 +36,9 @@ type Core interface {
 	// SenderStats may be called from any goroutine: it enters no sender's
 	// region.
 	SenderStats(sender SenderID) SenderCounts
+	// Stats may be called from any goroutine: like SenderStats, it enters no
+	// region.
+	Stats() CoreStats
 	Close()
 	SenderCount() int
 	SenderClass(sender SenderID) SenderClass

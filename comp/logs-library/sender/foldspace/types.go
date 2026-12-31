@@ -219,6 +219,12 @@ type Config struct {
 	// is sent in its stateless form before the next sighting defines it. Zero
 	// defines a pattern for every shape on its first sighting.
 	PatternSightingsBeforeAdmission uint32
+	// DictionaryBudgetBytes and PatternBudgetBytes replace the eviction
+	// budgets of the library's dictionary and pattern tables, the
+	// max_memory_bytes of dictionary_eviction and pattern_eviction. Zero keeps
+	// the library's default.
+	DictionaryBudgetBytes int
+	PatternBudgetBytes    int
 }
 
 // Record is one log offered to the library.
@@ -321,6 +327,35 @@ type SenderCounts struct {
 	SentBytes      uint64
 	DroppedRecords uint64
 	DroppedBytes   uint64
+}
+
+// CoreStats is what one client's buffer pool and rule store hold, as the
+// library reports them in foldspace_core_stats.
+//
+// MaskEvictions and Retractions count from construction; the rest are levels.
+// StoreEntries counts patterns and dictionary entries together, and
+// SentEntries sums the rules each sender has told its destination. Retired
+// rules are ones the store dropped and keeps while a payload still names them.
+// The table bytes are measured the way each table's memory budget measures
+// them; candidates are the values the admission gate holds back, outside the
+// table and its budget.
+type CoreStats struct {
+	MaskEvictions              uint64
+	OpenBuffers                uint64
+	OldestOpenBufferIdlePushes uint64
+	StoreEntries               uint64
+	RetiredEntries             uint64
+	RetiredBytes               uint64
+	SentEntries                uint64
+	Retractions                uint64
+	PatternEntries             uint64
+	PatternBytes               uint64
+	PatternCandidates          uint64
+	PatternCandidateBytes      uint64
+	DictionaryEntries          uint64
+	DictionaryBytes            uint64
+	DictionaryCandidates       uint64
+	DictionaryCandidateBytes   uint64
 }
 
 // Lease holds the bytes of one sealed batch.

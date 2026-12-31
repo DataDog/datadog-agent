@@ -155,6 +155,20 @@ properties:
         node_type: setting
         type: boolean
         default: false
+      extra_headers:
+        node_type: setting
+        type: object
+        default: {}
+        additionalProperties:
+          type: string
+        env_parser: json
+        comment: |-
+          Extra gRPC metadata sent when every foldspace stream opens, on every
+          foldspace sender, for example {"x-dd-logs-shadow": "true"} so an
+          ingress or intake can tell shadow traffic apart. Keys are lowercased
+          and must be valid HTTP/2 header names; grpc- prefixed keys and the
+          headers foldspace sets itself are rejected. Values must be printable
+          ASCII. Read at startup; a value applies to streams opened after it.
       max_inflight_payloads:
         node_type: setting
         type: integer
@@ -170,7 +184,39 @@ properties:
       state_request_bytes:
         node_type: setting
         type: integer
-        default: 5242880
+        default: 10485760
+        comment: |-
+          Stream state, in bytes, each foldspace stream asks the intake for in
+          dd-state-request-bytes. The intake grants up to 20 MiB (20971520), and
+          a larger value is sent as configured, with a warning. The foldspace
+          library is never told this value. Its default dictionary, pattern and
+          retraction budgets stay within the protocol's 10 MiB state limit, so
+          a lower value does not shrink what it keeps: an intake that holds a
+          stream to a lower request can end it. To keep more state, raise this
+          together with dictionary_budget_bytes and pattern_budget_bytes.
+      dictionary_budget_bytes:
+        node_type: setting
+        type: integer
+        default: 0
+        comment: |-
+          Eviction budget, in bytes, of each foldspace core's dictionary table.
+          Zero uses the library's default of 1310720 (1280 KiB). The budget is
+          in the bytes the library charges, which count every container holding
+          an entry, so it overstates what the same entries cost at the intake.
+          A negative value is ignored and a value above 67108864 (64 MiB) is held
+          to it, each with a warning. When this budget, pattern_budget_bytes and
+          one maximum payload add up to more than state_request_bytes (or the
+          2 MiB retraction budget and one payload do), a warning says the
+          intake can end streams with STATE_TOO_LARGE.
+      pattern_budget_bytes:
+        node_type: setting
+        type: integer
+        default: 0
+        comment: |-
+          Eviction budget, in bytes, of each foldspace core's pattern table.
+          Zero uses the library's default of 4456448 (4352 KiB). Measured,
+          bounded and checked against state_request_bytes like
+          dictionary_budget_bytes.
       stream_lifetime:
         node_type: setting
         type: string

@@ -1,0 +1,10 @@
+---
+enhancements:
+  - |
+    Foldspace adds ``logs_config.foldspace.dictionary_budget_bytes`` and
+    ``logs_config.foldspace.pattern_budget_bytes``, which replace the foldspace
+    library's eviction budgets for its dictionary and pattern tables, so a
+    stream can keep more state when ``state_request_bytes`` is raised. Zero, the
+    default, keeps the library's budgets. A warning is logged when the budgets
+    and one maximum payload can exceed ``state_request_bytes``. The effective
+    budgets are reported in the ``logs-foldspace`` expvar.
