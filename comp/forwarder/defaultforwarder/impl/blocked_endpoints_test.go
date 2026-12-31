@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	mock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -148,7 +149,7 @@ func TestGetBackoffDurationIncrease(t *testing.T) {
 	backoffDecrease := 0
 
 	for i := 1; ; i++ {
-		backoffDuration := e.getBackoffDuration(i)
+		backoffDuration := e.backoffPolicy.GetBackoffDuration(i)
 
 		if i > 1000 {
 			assert.Truef(t, i < 1000, "Too many iterations")
@@ -171,12 +172,20 @@ func TestMaxGetBackoffDuration(t *testing.T) {
 	mockConfig := mock.New(t)
 	log := logmock.New(t)
 	e := newBlockedEndpoints(mockConfig, log)
-	backoffDuration := e.getBackoffDuration(100)
 
 	policy, ok := e.backoffPolicy.(*backoff.ExpBackoffPolicy)
-	assert.True(t, ok)
+	require.True(t, ok)
+	maxBackoff := time.Duration(policy.MaxBackoffTime) * time.Second
+	minBackoff := time.Duration(float64(maxBackoff) / policy.MinBackoffFactor)
 
-	assert.Equal(t, time.Duration(policy.MaxBackoffTime)*time.Second, backoffDuration)
+	seen := make(map[time.Duration]struct{})
+	for range 100 {
+		backoffDuration := e.getBackoffDuration(100)
+		assert.GreaterOrEqual(t, backoffDuration, minBackoff)
+		assert.Less(t, backoffDuration, maxBackoff)
+		seen[backoffDuration] = struct{}{}
+	}
+	assert.Greater(t, len(seen), 1, "backoff at the cap should be jittered")
 }
 
 func TestMaxErrors(t *testing.T) {
@@ -187,7 +196,7 @@ func TestMaxErrors(t *testing.T) {
 	attempts := 0
 
 	for i := 1; ; i++ {
-		backoffDuration := e.getBackoffDuration(i)
+		backoffDuration := e.backoffPolicy.GetBackoffDuration(i)
 
 		if i > 1000 {
 			assert.Truef(t, i < 1000, "Too many iterations")
