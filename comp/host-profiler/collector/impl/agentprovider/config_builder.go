@@ -24,6 +24,7 @@ const (
 	infraAttributesName = "infraattributes"
 	hpflareName         = "hpflare"
 	ddprofilingName     = "ddprofiling"
+	oomName             = "oom"
 
 	maxReportIntervalSeconds   = 24 * 60 * 60
 	maxReportMaxPathsPerReport = 100_000
@@ -44,6 +45,9 @@ func buildReceivers(conf confMap, agent configManager) []any {
 	}
 	_ = confmaputils.Set(profiling, "send_error_frames", agent.hostProfilerConfig.SendErrorFrames)
 	_ = confmaputils.Set(profiling, "filter_min_process_age", agent.hostProfilerConfig.FilterMinProcessAge.String())
+	// The receiver only loads probes whose extension IDs are listed here; registering the
+	// extension under service::extensions (see buildConfig) is not enough on its own.
+	_ = confmaputils.Set(profiling, "probes", []any{oomName})
 	_ = confmaputils.Set(profiling, "symbol_uploader::enabled", true)
 	for option, value := range agent.hostProfilerConfig.SymbolUploaderOptions {
 		_ = confmaputils.Set(profiling, "symbol_uploader::"+option, value)
@@ -228,7 +232,8 @@ func buildConfig(agent configManager, p params.CollectorParams) confMap {
 
 	hpflareConf := confMap{"endpoint": fmt.Sprintf("localhost:%d", hpflareextension.EffectivePort(agent.hostProfilerConfig.HPFlare.Port))}
 	_ = confmaputils.Set(config, "extensions::"+hpflareName, hpflareConf)
-	serviceExtensions := []any{hpflareName}
+	_ = confmaputils.Set(config, "extensions::"+oomName, confMap{})
+	serviceExtensions := []any{hpflareName, oomName}
 	if agent.hostProfilerConfig.DDProfiling.Enabled {
 		ddprofilingConf := make(confMap)
 		if agent.hostProfilerConfig.DDProfiling.Period > 0 {

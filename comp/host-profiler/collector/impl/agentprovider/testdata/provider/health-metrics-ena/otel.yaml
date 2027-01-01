@@ -10,6 +10,7 @@ exporters:
 extensions:
     hpflare:
         endpoint: localhost:7778
+    oom: {}
 processors:
     cumulativetodelta: {}
     filter:
@@ -34,6 +35,8 @@ processors:
 receivers:
     profiling:
         filter_min_process_age: 0s
+        probes:
+            - oom
         reporter_interval: 1m0s
         send_error_frames: false
         symbol_uploader:
@@ -60,6 +63,7 @@ receivers:
 service:
     extensions:
         - hpflare
+        - oom
     pipelines:
         metrics:
             exporters:
