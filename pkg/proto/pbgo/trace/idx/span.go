@@ -323,7 +323,7 @@ func unmarshalKeyValueList(bts []byte, strings *StringTable, depth int) (kvl []*
 		err = fmt.Errorf("Invalid number of span attributes %d - must be a multiple of 3", numAttributes)
 		return
 	}
-	kvl = make([]*KeyValue, numAttributes/3)
+	kvl = make([]*KeyValue, 0, min(numAttributes/3, 1024))
 	var i uint32
 	for i < numAttributes {
 		var key uint32
@@ -338,7 +338,7 @@ func unmarshalKeyValueList(bts []byte, strings *StringTable, depth int) (kvl []*
 			err = msgp.WrapError(err, "Failed to read attribute value")
 			return
 		}
-		kvl[i/3] = &KeyValue{Key: key, Value: value}
+		kvl = append(kvl, &KeyValue{Key: key, Value: value})
 		i += 3
 	}
 	return
@@ -418,7 +418,7 @@ func unmarshalAnyValue(bts []byte, strings *StringTable, depth int) (value *AnyV
 			err = fmt.Errorf("Invalid number of array elements %d - should be 2 elements per AnyValue", numElements)
 			return
 		}
-		arrayValue := make([]*AnyValue, numElements/2)
+		arrayValue := make([]*AnyValue, 0, min(numElements/2, 1024))
 		var i uint32
 		for i < numElements {
 			var elemValue *AnyValue
@@ -427,7 +427,7 @@ func unmarshalAnyValue(bts []byte, strings *StringTable, depth int) (value *AnyV
 				err = msgp.WrapError(err, "Failed to read array element")
 				return
 			}
-			arrayValue[i/2] = elemValue
+			arrayValue = append(arrayValue, elemValue)
 			i += 2
 		}
 		value.Value = &AnyValue_ArrayValue{ArrayValue: &ArrayValue{Values: arrayValue}}
@@ -1656,7 +1656,7 @@ func (av *AnyValue) unmarshalMsgConverted(strings *StringTable, bts []byte, dept
 						if cap(arrayValue) >= int(numArrayElems) {
 							arrayValue = (arrayValue)[:0]
 						} else {
-							arrayValue = make([]*AnyValue, 0, numArrayElems)
+							arrayValue = make([]*AnyValue, 0, min(numArrayElems, 1024))
 						}
 						for i := uint32(0); i < numArrayElems; i++ {
 							if msgp.IsNil(bts) {

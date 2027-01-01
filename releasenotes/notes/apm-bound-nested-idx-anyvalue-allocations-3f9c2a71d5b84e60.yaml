@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    APM: The trace-agent's span payload decoders no longer allocate memory
+    sized from every nested array or key-value list count declared in a
+    payload. A payload of about 500 KB with deeply nested arrays could make
+    the trace-agent allocate over 100 MB while decoding. Nested values now
+    grow as their elements are read, so memory follows the data that is
+    actually present.
