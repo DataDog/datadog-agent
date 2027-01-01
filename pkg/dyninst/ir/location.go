@@ -43,7 +43,22 @@ type Cfa struct {
 
 func (c Cfa) pieceOp() {}
 
-// Register represents DW_OP_reg* and DW_OP_breg*.
+// Memory describes a memory location. Base is an Addr, Cfa, or Register;
+// a Register base means its contents plus Shift, not a register location.
+// DereferenceCount pointer-sized reads are applied to the base address before
+// the implicit final read of Piece.Size bytes. The representation is comparable
+// because location-list compaction compares PieceOps for equality.
+// PointerSize is the target's address size, not the size of the variable.
+type Memory struct {
+	Base             PieceOp
+	DereferenceCount uint32
+	PointerSize      uint8
+}
+
+func (m Memory) pieceOp() {}
+
+// Register represents DW_OP_reg*, a value held directly in a register.
+// Shift is used only when Register is the address base of a Memory location.
 type Register struct {
 	RegNo uint8
 	Shift int64

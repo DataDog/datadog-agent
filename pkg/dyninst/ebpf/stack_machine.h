@@ -3058,6 +3058,19 @@ sm_panic_unwind_evict_slots(scratch_buf_t* buf) {
 #include "filter.h"
 #include "metric.h"
 
+// An unreadable DWARF location leaves the expression absent, rather than
+// interpreting a failed pointer read as a zero value or a successful location.
+static __always_inline long sm_location_unavailable(scratch_buf_t* buf, stack_machine_t* sm,
+                                                   uint32_t expr_status_idx) {
+  // Ordinary captures have a status slot that stays absent when we return
+  // before EXPR_SAVE. Only conditions report failures through the event header.
+  if (expr_status_idx == EXPR_STATUS_IDX_NONE) {
+    sm->condition_eval_error = true;
+  }
+  scratch_buf_set_len(buf, sm->expr_results_end_offset);
+  return sm_return(sm) ? 0 : 1;
+}
+
 static long sm_loop(__maybe_unused unsigned long i, void* _ctx) {
   global_ctx_t* ctx = (global_ctx_t*)_ctx;
   scratch_buf_t* buf = ctx->buf;
@@ -3156,6 +3169,80 @@ static long sm_loop(__maybe_unused unsigned long i, void* _ctx) {
     // We do it here, as result may be used for following enqueue function that
     // may want to store data items that we need to preserve.
     scratch_buf_set_len(buf, sm->expr_results_end_offset);
+  } break;
+
+  case SM_OP_EXPR_LOCATION_INIT: {
+    uint8_t kind = sm_read_program_uint8(sm);
+    uint8_t regnum = sm_read_program_uint8(sm);
+    uint64_t offset = sm_read_program_uint32(sm);
+    offset |= (uint64_t)sm_read_program_uint32(sm) << 32;
+    uint32_t expr_status_idx = sm_read_program_uint32(sm);
+    switch (kind) {
+    case 0: // LocationBaseCfa
+      sm->value_0 = sm->frame_data.cfa + offset;
+      break;
+    case 1: { // LocationBaseRegister (DW_OP_breg*, not DW_OP_reg*)
+      bpf_user_pt_regs_t* regs = ctx->regs;
+      if (!regs) return sm_location_unavailable(buf, sm, expr_status_idx);
+#if defined(bpf_target_arm64)
+      if (regnum < 31) {
+        sm->value_0 = regs->regs[regnum];
+      } else if (regnum == 31) {
+        sm->value_0 = regs->sp;
+      } else {
+        return sm_location_unavailable(buf, sm, expr_status_idx);
+      }
+#else
+      switch (regnum) {
+#define SM_LOCATION_REG(n) \
+      case n: sm->value_0 = regs->DWARF_REGISTER(n); break;
+        DWARF_ARG_REGS(SM_LOCATION_REG)
+#undef SM_LOCATION_REG
+      case 16: sm->value_0 = regs->DWARF_REGISTER(16); break;
+      default:
+        return sm_location_unavailable(buf, sm, expr_status_idx);
+      }
+#endif
+      sm->value_0 += offset;
+      break;
+    }
+    case 2: // LocationBaseAbsolute
+      sm->value_0 = offset;
+      break;
+    default:
+      return sm_location_unavailable(buf, sm, expr_status_idx);
+    }
+  } break;
+
+  case SM_OP_EXPR_LOCATION_DEREF: {
+    uint8_t pointer_size = sm_read_program_uint8(sm);
+    uint32_t expr_status_idx = sm_read_program_uint32(sm);
+    target_ptr_t addr = sm->value_0;
+    // DW_OP_deref reads an address-sized value, irrespective of the size
+    // of the variable or the requested field. Zero extend 32-bit pointers.
+    uint64_t pointer = 0;
+    if (pointer_size == 4) {
+      uint32_t pointer32 = 0;
+      if (bpf_probe_read_user(&pointer32, sizeof(pointer32), (void*)addr) < 0)
+        return sm_location_unavailable(buf, sm, expr_status_idx);
+      pointer = pointer32;
+    } else if (pointer_size == 8) {
+      if (bpf_probe_read_user(&pointer, sizeof(pointer), (void*)addr) < 0)
+        return sm_location_unavailable(buf, sm, expr_status_idx);
+    } else {
+      return sm_location_unavailable(buf, sm, expr_status_idx);
+    }
+    sm->value_0 = pointer;
+  } break;
+
+  case SM_OP_EXPR_LOCATION_READ: {
+    uint32_t offset = sm_read_program_uint32(sm);
+    uint32_t len = sm_read_program_uint32(sm);
+    uint32_t output_offset = sm_read_program_uint32(sm);
+    uint32_t expr_status_idx = sm_read_program_uint32(sm);
+    target_ptr_t addr = sm->value_0 + offset;
+    if (!scratch_buf_dereference(buf, sm->offset + output_offset, len, addr))
+      return sm_location_unavailable(buf, sm, expr_status_idx);
   } break;
 
   case SM_OP_EXPR_DEREFERENCE_CFA: {
@@ -4613,9 +4700,9 @@ static long sm_loop(__maybe_unused unsigned long i, void* _ctx) {
   } break;
 
   case SM_OP_EXPR_LOAD_ADDRESS: {
-    // u8 kind + u32 cfa_offset + u32 pointer_bias
+    // u8 kind + u32 offset + u32 pointer_bias
     uint8_t kind = sm_read_program_uint8(sm);
-    uint32_t cfa_offset = sm_read_program_uint32(sm);
+    uint32_t offset = sm_read_program_uint32(sm);
     uint32_t bias = sm_read_program_uint32(sm);
     if (!scratch_buf_bounds_check(&sm->offset, 8)) {
       return 1;
@@ -4628,8 +4715,12 @@ static long sm_loop(__maybe_unused unsigned long i, void* _ctx) {
       break;
     }
     case 2: { // ExprAddressFromCfa: cfa + cfa_offset + bias.
-      addr = (target_ptr_t)((int64_t)sm->frame_data.cfa + (int64_t)(int32_t)cfa_offset);
+      addr = (target_ptr_t)((int64_t)sm->frame_data.cfa + (int64_t)(int32_t)offset);
       addr += bias;
+      break;
+    }
+    case 3: { // ExprAddressFromLocation: evaluated DWARF address + field offset + bias.
+      addr = sm->value_0 + offset + bias;
       break;
     }
     default:

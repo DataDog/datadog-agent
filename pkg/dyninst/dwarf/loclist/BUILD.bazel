@@ -35,4 +35,13 @@ dd_agent_go_test(
     gotags_sets = [["bpf"]],
     include_default = False,
     tags = ["requires_ebpf"],
+    deps = select({
+        "@rules_go//go/platform:android": [
+            "//pkg/dyninst/ir",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/dyninst/ir",
+        ],
+        "//conditions:default": [],
+    }),
 )

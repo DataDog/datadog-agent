@@ -100,6 +100,10 @@ const (
 	// Metric probe opcodes — see MetricCondErrorCheckOp and MetricUpdateOp.
 	OpcodeMetricCondErrorCheck
 	OpcodeMetricUpdate
+	// DWARF memory-location evaluation, separate from expression output.
+	OpcodeExprLocationInit
+	OpcodeExprLocationDeref
+	OpcodeExprLocationRead
 )
 
 //revive:enable:exported

@@ -47,6 +47,7 @@ dd_agent_go_test(
         "coordinated_sample_test.go",
         "generate_test.go",
         "instructions_test.go",
+        "location_test.go",
         "metric_return_test.go",
         "metric_test.go",
         "snapshot_test.go",
@@ -58,6 +59,7 @@ dd_agent_go_test(
     tags = ["requires_ebpf"],
     deps = select({
         "@rules_go//go/platform:android": [
+            "//pkg/dyninst/dwarf/loclist",
             "//pkg/dyninst/ir",
             "//pkg/dyninst/irgen",
             "//pkg/dyninst/object",
@@ -68,6 +70,7 @@ dd_agent_go_test(
             "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:linux": [
+            "//pkg/dyninst/dwarf/loclist",
             "//pkg/dyninst/ir",
             "//pkg/dyninst/irgen",
             "//pkg/dyninst/object",

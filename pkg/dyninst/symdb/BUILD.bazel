@@ -50,6 +50,7 @@ dd_agent_go_test(
         "func_index_test.go",
         "func_name_test.go",
         "index_integration_test.go",
+        "locations_test.go",
         "symdb_test.go",
     ],
     data = glob(["testdata/**"]),
