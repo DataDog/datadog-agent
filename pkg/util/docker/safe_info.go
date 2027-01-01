@@ -28,7 +28,7 @@ import (
 // decodes Base into a netip.Prefix, whose UnmarshalText is strict and rejects
 // such values, which would fail the entire /info JSON decode and break every
 // caller (init probe, hostname provider, host tags, host metadata, storage
-// stats).
+// stats, containerd image store lookup).
 //
 // Strategy: try the SDK's Info() first. If it fails with the SDK's JSON-decode
 // wrapper, retry with a raw HTTP request that decodes into a mirror struct

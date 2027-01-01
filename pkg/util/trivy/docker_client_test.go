@@ -121,13 +121,13 @@ func TestScanDockerImageByID(t *testing.T) {
 
 	t.Run("export", func(t *testing.T) {
 		cl := newClient()
-		_, _, err := NewCollectorForCLI().ScanDockerImage(t.Context(), imgMeta, cl, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}})
+		_, _, err := NewCollectorForCLI().ScanDockerImage(t.Context(), imgMeta, cl, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}, unusedStore(t))
 		assert.ErrorIs(t, err, errSave)
 		assert.Equal(t, []string{"inspect " + oldID, "history " + oldID, "save " + oldID}, cl.calls)
 	})
 
 	t.Run("in place", func(t *testing.T) {
-		report, _, err := NewCollectorForCLI().ScanDockerImage(t.Context(), imgMeta, newClient(), sbom.ScanOptions{OverlayFsScan: true, Analyzers: []string{OSAnalyzers}})
+		report, _, err := NewCollectorForCLI().ScanDockerImage(t.Context(), imgMeta, newClient(), sbom.ScanOptions{OverlayFsScan: true, Analyzers: []string{OSAnalyzers}}, unusedStore(t))
 		require.NoError(t, err)
 		versions := make(map[string]string)
 		for _, c := range report.ToCycloneDX().GetComponents() {

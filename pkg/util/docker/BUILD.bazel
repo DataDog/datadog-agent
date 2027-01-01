@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "client.go",
         "client_mock.go",
+        "containerd_store.go",
         "diagnosis.go",
         "docker_util.go",
         "event_pull.go",
@@ -50,6 +51,7 @@ go_library(
 dd_agent_go_test(
     name = "docker_test",
     srcs = [
+        "containerd_store_test.go",
         "docker_test.go",
         "event_pull_test.go",
         "event_stream_test.go",

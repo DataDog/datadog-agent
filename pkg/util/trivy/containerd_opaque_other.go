@@ -18,3 +18,9 @@ import (
 func containerdOpaqueDirs(context.Context, []ftypes.LayerPath) (map[string][]string, error) {
 	return nil, nil
 }
+
+// CanReadContainerdOpaqueDirs reports whether the Agent can read the opaque
+// directories of containerd layers in place, which it does on Linux alone.
+func CanReadContainerdOpaqueDirs() (bool, error) {
+	return false, nil
+}

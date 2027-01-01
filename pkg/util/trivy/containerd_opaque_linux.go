@@ -37,6 +37,13 @@ func containerdOpaqueDirs(ctx context.Context, layers []ftypes.LayerPath) (map[s
 	return walkOpaqueDirs(ctx, layers, xattrOpaque(trustedOpaqueXattr))
 }
 
+// CanReadContainerdOpaqueDirs reports whether the Agent can read the opaque
+// directories of containerd layers in place, which needs CAP_SYS_ADMIN in the
+// host user namespace.
+func CanReadContainerdOpaqueDirs() (bool, error) {
+	return hasCapSysAdmin()
+}
+
 // xattrOpaque returns a function that reports whether the directory at its
 // path carries the extended attribute name set to "y", as overlayfs checks
 // it.

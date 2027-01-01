@@ -75,6 +75,7 @@ func runScanDocker(imageMeta *workloadmeta.ContainerImageMetadata, analyzers []s
 			Fast:          fast,
 			OverlayFsScan: overlayFsScan,
 		},
+		nil,
 	)
 	if method != "" {
 		fmt.Fprintf(os.Stderr, "scan method: %s\n", method)
