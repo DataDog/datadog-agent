@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/DataDog/datadog-agent/pkg/util/safeelf"
 )
@@ -49,28 +50,61 @@ const (
 	// maxSectionNameLen bounds each section name, so sections sharing one long
 	// name can't make the name scan quadratic. Real names are far shorter.
 	maxSectionNameLen = 4 << 10
+	// maxMarkerOffsets bounds the string-table offsets kept for marker names.
+	// Real tables have one or two: the name itself, and rarely a longer name
+	// ending like it.
+	maxMarkerOffsets = 64
 )
+
+// StreamSection supplies a section's bytes as a range, read only while writing.
+// Data may be in another file than the input, such as an executable's Go tables
+// when the input is its separate debug file.
+type StreamSection struct {
+	Name    string
+	Address uint64
+	Data    *io.SectionReader
+}
+
+// StreamSymbol supplies an absolute symbol value and its owning section.
+type StreamSymbol struct {
+	Name    string
+	Section string
+	Value   uint64
+}
 
 // StreamOptions selects extra content. Debug sections, notes and static symbol
 // tables are always retained; GNU version payloads are always omitted.
 type StreamOptions struct {
-	KeepSections []string // Extra input sections to retain, by name.
+	KeepSections []string        // Extra input sections to retain, by name.
+	Sections     []StreamSection // Sections to add or replace.
+	Symbols      []StreamSymbol  // Symbols to add, or to patch when they exist.
 }
 
-// outputSection is one output section: its header and where its bytes come from.
+// symbolOverride replaces one entry of the input symbol table while it is copied.
+type symbolOverride struct {
+	offset uint64 // Byte offset of the entry within the input symbol table.
+	entry  safeelf.Sym64
+}
+
+// outputSection describes the bytes to emit for one section, not a copy of them:
+// the input range with its symbol overrides or the supplied range, then the
+// appended bytes.
 type outputSection struct {
-	header      safeelf.Section64 // Output header; Off is the output offset.
-	name        string
-	inputOffset uint64 // Start of the input range to copy.
-	inputSize   uint64 // Length of the input range; 0 copies nothing.
+	header          safeelf.Section64 // Output header; Off is the output offset.
+	name            string
+	inputOffset     uint64            // Start of the input range to copy.
+	inputSize       uint64            // Length of the input range; 0 copies nothing.
+	supplied        *io.SectionReader // Supplied section bytes, or nil.
+	appended        []byte            // Entries or names added after the input range.
+	symbolOverrides []symbolOverride  // Entries written instead of the input's, in offset order.
 }
 
 func (sec *outputSection) typ() safeelf.SectionType { return safeelf.SectionType(sec.header.Type) }
 
-// ELFStream writes a debug ELF in one forward pass. Keep its input unchanged
-// until writing is done. Code and data bytes are omitted unless selected;
-// retained section bytes, including existing compressed sections, are copied
-// unchanged.
+// ELFStream writes a debug ELF in one forward pass. Keep its input, and any
+// supplied StreamSection.Data, readable and unchanged until writing is done.
+// Code and data bytes are omitted unless selected; retained section bytes,
+// including existing compressed sections, are copied unchanged.
 type ELFStream struct {
 	input          io.ReaderAt
 	byteOrder      binary.ByteOrder
@@ -90,7 +124,13 @@ func NewELFStream(ctx context.Context, input io.ReaderAt, inputSize int64, opts 
 	if err := s.selectSections(opts.KeepSections); err != nil {
 		return nil, err
 	}
+	if err := s.applySections(opts.Sections); err != nil {
+		return nil, err
+	}
 	if err := s.checkRetainedSections(inputSize); err != nil {
+		return nil, err
+	}
+	if err := s.addSymbols(ctx, opts.Symbols); err != nil {
 		return nil, err
 	}
 	if err := s.planProgramHeaders(); err != nil {
@@ -99,12 +139,20 @@ func NewELFStream(ctx context.Context, input io.ReaderAt, inputSize int64, opts 
 	if err := s.planLayout(inputSize); err != nil {
 		return nil, err
 	}
+	// Release the input section-name table: every section name slices it.
+	for i := range s.sections {
+		s.sections[i].name = ""
+	}
 	// Some steps read nothing more and don't check ctx: don't return a plan
 	// once its deadline passed.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+func (s *ELFStream) sectionIndex(name string) int {
+	return slices.IndexFunc(s.sections, func(sec outputSection) bool { return sec.name == name })
 }
 
 // Size is the exact number of ELF bytes Write will emit.
@@ -126,6 +174,17 @@ func (s *ELFStream) Write(ctx context.Context, output io.Writer) error {
 		}
 	}
 	copyBuffer := make([]byte, streamBufferSize)
+	copyRange := func(source io.ReaderAt, offset, length uint64) error {
+		n, err := io.CopyBuffer(out, io.NewSectionReader(source, int64(offset), int64(length)), copyBuffer)
+		// CopyBuffer treats EOF as success; a truncated range must fail.
+		if err == nil && uint64(n) != length {
+			err = io.ErrUnexpectedEOF
+		}
+		if err == nil && out.ctx.Err() != nil {
+			return out.ctx.Err()
+		}
+		return err
+	}
 	for i := 1; i < len(s.sections); i++ {
 		sec := &s.sections[i]
 		if sec.typ() == safeelf.SHT_NOBITS {
@@ -137,19 +196,26 @@ func (s *ELFStream) Write(ctx context.Context, output io.Writer) error {
 				return err
 			}
 		}
-		copyInput := func(offset, length uint64) error {
-			n, err := io.CopyBuffer(out, io.NewSectionReader(s.input, int64(sec.inputOffset+offset), int64(length)), copyBuffer)
-			// CopyBuffer treats EOF as success; a truncated input range must fail.
-			if err == nil && uint64(n) != length {
-				err = io.ErrUnexpectedEOF
+		var copied uint64
+		for _, override := range sec.symbolOverrides {
+			if err := copyRange(s.input, sec.inputOffset+copied, override.offset-copied); err != nil {
+				return err
 			}
-			if err == nil && out.ctx.Err() != nil {
-				return out.ctx.Err()
+			if err := binary.Write(out, s.byteOrder, override.entry); err != nil {
+				return err
 			}
-			return err
+			copied = override.offset + symSize
 		}
-		if err := copyInput(0, sec.inputSize); err != nil {
-			return fmt.Errorf("copy section %q: %w", sec.name, err)
+		if err := copyRange(s.input, sec.inputOffset+copied, sec.inputSize-copied); err != nil {
+			return fmt.Errorf("copy section %d: %w", i, err)
+		}
+		if sec.supplied != nil {
+			if err := copyRange(sec.supplied, 0, uint64(sec.supplied.Size())); err != nil {
+				return fmt.Errorf("copy supplied section %d: %w", i, err)
+			}
+		}
+		if _, err := out.Write(sec.appended); err != nil {
+			return err
 		}
 	}
 	if out.position != s.outputSize {
