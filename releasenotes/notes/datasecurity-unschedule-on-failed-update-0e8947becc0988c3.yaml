@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    A Data Security scan task updated through Remote Configuration with a
+    payload that cannot be decoded, or whose sub tasks all fail to build, no
+    longer leaves the previous version of the task scheduled.
