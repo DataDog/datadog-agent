@@ -15,7 +15,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from glob import glob
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -54,7 +54,6 @@ from tasks.kernel_matrix_testing.tool import Exit, ask, error, info, warn
 from tasks.kernel_matrix_testing.types import PlatformInfo, component_from_str
 from tasks.kernel_matrix_testing.vars import KMT_SUPPORTED_ARCHS, KMTPaths
 from tasks.libs.build.bazel import bazel
-from tasks.libs.build.ninja import NinjaWriter
 from tasks.libs.ciproviders.gitlab_api import (
     get_gitlab_job_dependencies,
     get_gitlab_repo,
@@ -63,29 +62,17 @@ from tasks.libs.ciproviders.gitlab_api import (
 )
 from tasks.libs.common.color import Color, color_message
 from tasks.libs.common.git import get_common_ancestor, get_current_branch
-from tasks.libs.common.utils import get_build_flags, join_command
+from tasks.libs.common.utils import join_command
 from tasks.libs.pipeline.tools import GitlabJobStatus, loop_status
 from tasks.libs.releasing.json import load_release_json
 from tasks.libs.releasing.version import VERSION_RE, check_version
 from tasks.libs.types.arch import Arch, KMTArchName
 from tasks.libs.types.types import JobDependency
-from tasks.schema.generate import schema_codegen
-from tasks.security_agent import build_functional_tests
 from tasks.system_probe import (
     BPF_TAG,
     EMBEDDED_SHARE_DIR,
     NPM_TAG,
-    TEST_HELPER_CBINS,
-    TEST_PACKAGES_LIST,
-    bazel_build_ebpf,
-    build_dyninst_test_programs_with_bazel,
-    build_rust_binaries,
-    check_for_ninja,
-    compute_go_parallelism,
     get_ebpf_build_dir,
-    get_ebpf_runtime_dir,
-    get_sysprobe_test_buildtags,
-    get_test_timeout,
     go_package_dirs,
     setup_runtime_clang,
 )
@@ -108,8 +95,6 @@ X86_AMI_ID_SANDBOX = "ami-0ee01fdc00d76ae88"
 ARM_AMI_ID_SANDBOX = "ami-0b200b09727f5cd75"
 DEFAULT_VCPU = "4"
 DEFAULT_MEMORY = "8192"
-
-CLANG_PATH_CI = Path("/opt/datadog-agent/embedded/bin/clang-bpf")
 
 
 @task(
@@ -648,193 +633,6 @@ def is_root():
     return os.getuid() == 0
 
 
-def ninja_define_rules(
-    nw: NinjaWriter,
-    debug: bool = False,
-    ci: bool = False,
-):
-    go_parallelism = compute_go_parallelism(debug=debug, ci=ci)
-    nw.pool(name="gobuild", depth=go_parallelism)
-
-    nw.rule(
-        name="gotestsuite",
-        command="$env $go test -mod=readonly -v $timeout -tags \"$build_tags\" $extra_arguments -c -o $out $in",
-    )
-    nw.rule(name="copyextra", command="cp -r $in $out")
-    nw.rule(
-        name="gobin",
-        command="$chdir && $env $go build -o $out $tags $extra_arguments $ldflags $in $tool",
-    )
-    nw.rule(name="copyfiles", command="mkdir -p $$(dirname $out) && install $in $out $mode")
-
-    nw.rule(
-        name="cbin",
-        command="$cc $cflags -o $out $in $ldflags",
-    )
-
-
-def ninja_build_dependencies(ctx: Context, nw: NinjaWriter, kmt_paths: KMTPaths, go_path: str, arch: Arch):
-    _, _, env = get_build_flags(ctx, arch=arch)
-    env_str = " ".join([f"{k}=\"{v.strip()}\"" for k, v in env.items()])
-
-    test_runner_files = glob("test/new-e2e/system-probe/test-runner/*.go")
-    nw.build(
-        rule="gobin",
-        pool="gobuild",
-        outputs=[os.path.join(kmt_paths.dependencies, "test-runner")],
-        implicit=test_runner_files,
-        variables={
-            "go": go_path,
-            "chdir": "cd test/new-e2e/system-probe/test-runner",
-            "env": env_str,
-        },
-    )
-    test_runner_config = glob("test/new-e2e/system-probe/test-runner/files/*.json")
-    for f in test_runner_config:
-        nw.build(
-            rule="copyfiles",
-            outputs=[f"{kmt_paths.arch_dir}/opt/{os.path.basename(f)}"],
-            inputs=[os.path.abspath(f)],
-        )
-
-    vm_metrics_files = glob("test/new-e2e/system-probe/vm-metrics/*.go")
-    nw.build(
-        rule="gobin",
-        pool="gobuild",
-        outputs=[os.path.join(kmt_paths.dependencies, "vm-metrics")],
-        implicit=vm_metrics_files,
-        variables={
-            "go": go_path,
-            "chdir": "cd test/new-e2e/system-probe/vm-metrics",
-            "env": env_str,
-        },
-    )
-
-    test_json_files = glob("test/new-e2e/system-probe/test-json-review/*.go")
-    nw.build(
-        rule="gobin",
-        pool="gobuild",
-        outputs=[os.path.join(kmt_paths.dependencies, "test-json-review")],
-        implicit=test_json_files,
-        variables={
-            "go": go_path,
-            "chdir": "cd test/new-e2e/system-probe/test-json-review/",
-            "tags": "-tags=test",
-            "env": env_str,
-        },
-    )
-
-    nw.build(
-        outputs=[f"{kmt_paths.dependencies}/go/bin/test2json"],
-        rule="gobin",
-        pool="gobuild",
-        variables={
-            "go": go_path,
-            "ldflags": "-ldflags=\"-s -w\"",
-            "chdir": "true",
-            "tool": "cmd/test2json",
-            "env": f"{env_str} CGO_ENABLED=0",
-        },
-    )
-
-    nw.build(
-        rule="copyfiles",
-        outputs=[f"{kmt_paths.arch_dir}/opt/micro-vm-init.sh"],
-        inputs=[f"{os.getcwd()}/test/new-e2e/system-probe/test/micro-vm-init.sh"],
-        variables={"mode": "-m744"},
-    )
-
-    verifier_files = glob("pkg/ebpf/verifier/*")
-    nw.build(
-        rule="gobin",
-        pool="gobuild",
-        inputs=[os.path.abspath("./pkg/ebpf/verifier/calculator/main.go")],
-        outputs=[os.fspath(kmt_paths.dependencies / "verifier-calculator")],
-        implicit=[os.path.abspath(f) for f in verifier_files],
-        variables={
-            "go": go_path,
-            "chdir": "true",
-            "env": env_str,
-            "tags": f"-tags=\"{','.join(get_sysprobe_test_buildtags(False, False))}\"",
-        },
-    )
-
-
-def ninja_copy_ebpf_files(
-    nw: NinjaWriter,
-    component: Component,
-    kmt_paths: KMTPaths,
-    arch: Arch,
-    filter_fn: Callable[[Path], bool] = lambda _: True,
-):
-    # copy ebpf files from build and runtime dirs
-    build_dir = get_ebpf_build_dir(arch).absolute()
-    runtime_dir = get_ebpf_runtime_dir().absolute()
-
-    # Copy to the target directory, retaining the directory structure
-    root = kmt_paths.secagent_tests if component == "security-agent" else kmt_paths.sysprobe_tests
-    output = root / build_dir.relative_to(Path.cwd().absolute())
-
-    def filter(x: Path):
-        return filter_fn(x) and x.is_file()
-
-    to_copy = [(p, output / p.relative_to(build_dir)) for p in build_dir.glob("**/*.o") if filter(p)]
-    to_copy += [(p, output / "runtime" / p.relative_to(runtime_dir)) for p in runtime_dir.glob("**/*.c") if filter(p)]
-
-    for source, target in to_copy:
-        nw.build(inputs=[os.fspath(source)], outputs=[os.fspath(target)], rule="copyfiles", variables={"mode": "-m744"})
-
-
-@task
-def kmt_secagent_prepare(
-    ctx: Context,
-    stack: str,
-    arch: Arch | str = "local",
-    packages: str | None = None,
-    verbose: bool = True,
-    ci: bool = True,
-    compile_only: bool = False,
-):
-    arch = Arch.from_str(arch)
-    kmt_paths = KMTPaths(stack, arch)
-    kmt_paths.secagent_tests.mkdir(exist_ok=True, parents=True)
-
-    build_object_files(ctx, arch)
-    build_functional_tests(
-        ctx,
-        bundle_ebpf=False,
-        race=True,
-        output=f"{kmt_paths.secagent_tests}/pkg/security/testsuite",
-        skip_linters=True,
-        skip_object_files=True,
-        arch=arch,
-    )
-
-    go_path = "go"
-    go_root = os.getenv("GOROOT")
-    if go_root:
-        go_path = os.path.join(go_root, "bin", "go")
-
-    nf_path = kmt_paths.arch_dir / "kmt-secagent.ninja"
-    with open(nf_path, 'w') as ninja_file:
-        nw = NinjaWriter(ninja_file)
-
-        ninja_define_rules(nw, debug=verbose, ci=ci)
-        ninja_build_dependencies(ctx, nw, kmt_paths, go_path, arch)
-        ninja_copy_ebpf_files(
-            nw,
-            "security-agent",
-            kmt_paths,
-            arch,
-            filter_fn=lambda x: os.path.basename(x).startswith("runtime-security"),
-        )
-
-    # TODO: remove once Bazel is used to build the Agent
-    schema_codegen(ctx)
-
-    ctx.run(f"ninja -d explain -v -f {nf_path}")
-
-
 @task
 def prepare(
     ctx: Context,
@@ -846,7 +644,6 @@ def prepare(
     ssh_key: str | None = None,
     packages=None,
     verbose=True,
-    ci=False,
     compile_only=False,
 ):
     arch_obj = Arch.from_str(arch)
@@ -854,10 +651,6 @@ def prepare(
         raise Exit(
             f"Architecture {arch} (inferred {arch_obj}) is not supported. Supported architectures are amd64 and arm64"
         )
-
-    if ci:
-        stack = "ci"
-        return _prepare(ctx, stack, component, arch_obj, packages, verbose, ci, compile_only)
 
     _check_local_kmt_host(arch_obj)
 
@@ -874,7 +667,7 @@ def prepare(
         domains = get_target_domains(ctx, stack, ssh_key, arch_obj, vms, alien_vms)
         assert len(domains) > 0, err_msg
 
-    _prepare(ctx, stack, component, arch_obj, packages, verbose, ci, compile_only, domains=domains)
+    _prepare(ctx, stack, component, arch_obj, packages, verbose, compile_only, domains=domains)
 
 
 def _check_local_kmt_host(arch_obj: Arch) -> bool:
@@ -897,7 +690,6 @@ def _prepare(
     arch_obj: Arch,
     packages=None,
     verbose=True,
-    ci=False,
     compile_only=False,
     domains: list[LibvirtDomain] | None = None,
 ):
@@ -907,45 +699,29 @@ def _prepare(
     if component not in ("security-agent", "system-probe"):
         raise Exit(f"Component can only be 'system-probe' or 'security-agent'. {component} not supported.")
 
-    if ci:
-        if component == "security-agent":
-            kmt_secagent_prepare(ctx, stack, arch_obj, packages, verbose, ci)
-        else:
-            kmt_sysprobe_prepare(ctx, arch_obj, ci=True)
-
-        info(f"[+] Preparing helper binaries for {arch_obj}")
-        # In CI, these binaries are always present
-        clang_path = CLANG_PATH_CI
-
-        # Copy the binaries to the target directory, CI will take them from those
-        # paths as artifacts
-        copy_static_files = {
-            clang_path: paths.arch_dir / "opt/datadog-agent/embedded/bin/clang-bpf",
-            "flakes.yaml": paths.dependencies / "flakes.yaml",
-            ".github/CODEOWNERS": paths.dependencies / "CODEOWNERS",
-        }
-
-        for src, dst in copy_static_files.items():
-            ctx.run(f"install -D {src} {dst}")
+    use_container = _check_local_kmt_host(arch_obj)
+    paths.arch_dir.mkdir(exist_ok=True, parents=True)
+    bundle = "secagent" if component == "security-agent" else "sysprobe"
+    flags: list[str] = []
+    if component == "system-probe":
+        # USM Go-TLS tests attach uprobes to crypto/tls.(*Conn).* in the test binary itself.
+        flags.append("--//bazel/rules/go:keep_test_symtab")
+        if packages:
+            flags.append(f"--//bazel/kmt:packages={packages}")
+    target = f"//bazel/kmt:install_{bundle}_{arch_obj.kmt_arch}"
+    if use_container:
+        container_destdir = (Path(CONTAINER_AGENT_PATH) / paths.arch_dir.relative_to(paths.repo_root)).as_posix()
+        bazel_cmd = join_command(["bazel", "run", *flags, target, "--", f"--destdir={container_destdir}"])
+        get_compiler(ctx).exec(bazel_cmd, run_dir=CONTAINER_AGENT_PATH, buildbarn_token=True)
     else:
-        use_container = _check_local_kmt_host(arch_obj)
-        paths.arch_dir.mkdir(exist_ok=True, parents=True)
-        bundle = "secagent" if component == "security-agent" else "sysprobe"
-        flags = [f"--//bazel/kmt:packages={packages}"] if component == "system-probe" and packages else []
-        target = f"//bazel/kmt:install_{bundle}_{arch_obj.kmt_arch}"
-        if use_container:
-            container_destdir = (Path(CONTAINER_AGENT_PATH) / paths.arch_dir.relative_to(paths.repo_root)).as_posix()
-            bazel_cmd = join_command(["bazel", "run", *flags, target, "--", f"--destdir={container_destdir}"])
-            get_compiler(ctx).exec(bazel_cmd, run_dir=CONTAINER_AGENT_PATH, buildbarn_token=True)
-        else:
-            bazel("run", *flags, target, "--", f"--destdir={paths.arch_dir}")
-        clang_path = paths.arch_dir / "opt/datadog-agent/embedded/bin/clang-bpf"
+        bazel("run", *flags, target, "--", f"--destdir={paths.arch_dir}")
+    clang_path = paths.arch_dir / "opt/datadog-agent/embedded/bin/clang-bpf"
 
-    if ci or compile_only:
+    if compile_only:
         return
 
     if domains is None:
-        raise Exit("domains is required when not in CI or compile_only mode")
+        raise Exit("domains is required when not in compile_only mode")
 
     info(f"[+] Preparing VMs in stack {stack} for {arch_obj}")
 
@@ -962,7 +738,7 @@ def _prepare(
         d.copy(ctx, clang_path, embedded_remote_path / clang_path.name, verbose=verbose)
 
         # Copy all test files
-        d.copy(ctx, paths.arch_dir / "opt/*", "/opt/", exclude="*.ninja", verbose=verbose)
+        d.copy(ctx, paths.arch_dir / "opt/*", "/opt/", verbose=verbose)
 
         # Copy BTF files
         btf_dir = Path(f"/opt/{component}-tests") / get_ebpf_build_dir(arch_obj) / "co-re/btf"
@@ -997,219 +773,6 @@ def build_run_config(run: str | None, packages: list[str]):
             c["filters"][p] = {"exclude": False}
 
     return c
-
-
-def build_target_packages(filter_packages: list[str], build_tags: list[str]):
-    all_packages = go_package_dirs(TEST_PACKAGES_LIST, build_tags)
-    if not filter_packages:
-        return all_packages
-
-    filter_packages = [os.path.relpath(p) for p in go_package_dirs(filter_packages, build_tags)]
-    return [pkg for pkg in all_packages if os.path.relpath(pkg) in filter_packages]
-
-
-def build_object_files(ctx, arch: Arch):
-    info("[+] Building eBPF object files via Bazel...")
-    bazel_build_ebpf(ctx, arch, verify=True, tests=True)
-
-
-def compute_package_dependencies(ctx: Context, packages: list[str], build_tags: list[str]) -> dict[str, set[str]]:
-    dd_pkg_name = "github.com/DataDog/datadog-agent/"
-    pkg_deps: dict[str, set[str]] = defaultdict(set)
-
-    packages_list = " ".join(packages)
-    list_format = "{{ .ImportPath }}: {{ join .Deps \" \" }}"
-    res = ctx.run(
-        f"go list -buildvcs=false -test -f '{list_format}' -tags \"{','.join(build_tags)}\" {packages_list}", hide=True
-    )
-    if res is None or not res.ok:
-        raise Exit("Failed to get dependencies for system-probe")
-
-    for line in res.stdout.split("\n"):
-        if ":" not in line:
-            continue
-
-        pkg, deps = line.split(":", 1)
-        deps = [d.strip() for d in deps.split(" ")]
-        dd_deps = [d[len(dd_pkg_name) :] for d in deps if d.startswith(dd_pkg_name)]
-
-        # The import path printed by "go list" is usually path/to/pkg  (e.g., pkg/ebpf/verifier).
-        # However, for test packages it might be either:
-        # - path/to/pkg.test
-        # - path/to/pkg [path/to/pkg.test]
-        # In any case all variants refer to the same variant. This code controls for that
-        # so that we keep the usual package name.
-        pkg = pkg.split(" ")[0].removeprefix(dd_pkg_name).removesuffix(".test")
-        pkg_deps[pkg].update(dd_deps)
-
-    return pkg_deps
-
-
-@task
-def kmt_sysprobe_prepare(
-    ctx: Context,
-    arch: str | Arch,
-    stack: str | None = None,
-    packages=None,
-    extra_arguments: str | None = None,
-    ci: bool = False,
-):
-    if ci:
-        stack = "ci"
-
-    assert stack is not None, "A stack name must be provided"
-
-    assert arch is not None and arch != "local", "No architecture provided"
-
-    arch = Arch.from_str(arch)
-    check_for_ninja(ctx)
-
-    filter_pkgs = []
-    if packages:
-        filter_pkgs = packages.split(",")
-
-    kmt_paths = KMTPaths(stack, arch)
-    nf_path = os.path.join(kmt_paths.arch_dir, "kmt-sysprobe.ninja")
-
-    kmt_paths.arch_dir.mkdir(exist_ok=True, parents=True)
-    kmt_paths.dependencies.mkdir(exist_ok=True, parents=True)
-
-    go_path = "go"
-    go_root = os.getenv("GOROOT")
-    if go_root:
-        go_path = os.path.join(go_root, "bin", "go")
-
-    build_object_files(ctx, arch)
-
-    info("[+] Computing Go dependencies for test packages...")
-    build_tags = get_sysprobe_test_buildtags(False, False)
-    target_packages = build_target_packages(filter_pkgs, build_tags)
-    pkg_deps = compute_package_dependencies(ctx, target_packages, build_tags)
-
-    info("[+] Building Rust binaries...")
-    build_rust_binaries(
-        ctx,
-        arch=arch,
-        output_dir=kmt_paths.sysprobe_tests,
-        packages=[os.path.relpath(p, os.getcwd()) for p in target_packages],
-    )
-
-    info("[+] Building dyninst test programs with Bazel...")
-    build_dyninst_test_programs_with_bazel(kmt_paths.sysprobe_tests)
-
-    info("[+] Generating build instructions..")
-    with open(nf_path, 'w') as ninja_file:
-        nw = NinjaWriter(ninja_file)
-
-        _, _, env = get_build_flags(ctx, arch=arch)
-        env["DD_SYSTEM_PROBE_BPF_DIR"] = EMBEDDED_SHARE_DIR
-
-        env_str = ""
-        for key, val in env.items():
-            new_val = val.replace('\n', ' ')
-            env_str += f"{key}='{new_val}' "
-        env_str = env_str.rstrip()
-
-        ninja_define_rules(nw, debug=True, ci=ci)
-        ninja_build_dependencies(ctx, nw, kmt_paths, go_path, arch)
-        ninja_copy_ebpf_files(nw, "system-probe", kmt_paths, arch)
-
-        build_tags = get_sysprobe_test_buildtags(False, False)
-        for pkg in target_packages:
-            pkg_name = os.path.relpath(pkg, os.getcwd())
-            target_path = os.path.join(kmt_paths.sysprobe_tests, pkg_name)
-            output_path = os.path.join(target_path, "testsuite")
-            variables = {
-                "env": env_str,
-                "go": go_path,
-                "build_tags": ",".join(build_tags),
-            }
-            timeout = get_test_timeout(os.path.relpath(pkg, os.getcwd()))
-            if timeout:
-                variables["timeout"] = f"-timeout {timeout}"
-            if extra_arguments:
-                variables["extra_arguments"] = extra_arguments
-
-            go_files = set(glob(f"{pkg}/*.go"))
-            has_test_files = any(x.lower().endswith("_test.go") for x in go_files)
-
-            # skip packages without test files
-            if has_test_files:
-                for deps in pkg_deps[pkg_name]:
-                    go_files.update(os.path.abspath(p) for p in glob(f"{deps}/*.go"))
-
-                nw.build(
-                    inputs=[pkg],
-                    outputs=[output_path],
-                    implicit=list(go_files),
-                    rule="gotestsuite",
-                    pool="gobuild",
-                    variables=variables,
-                )
-
-        # handle testutils and testdata separately since they are
-        # shared across packages
-        target_pkgs = build_target_packages([], build_tags)
-        for pkg in target_pkgs:
-            target_path = os.path.join(kmt_paths.sysprobe_tests, os.path.relpath(pkg, os.getcwd()))
-
-            testdata = os.path.join(pkg, "testdata")
-            if os.path.exists(testdata):
-                nw.build(inputs=[testdata], outputs=[os.path.join(target_path, "testdata")], rule="copyextra")
-
-            for gobin in [
-                "gotls_client",
-                "gotls_server",
-                "grpc_external_server",
-                "external_unix_proxy_server",
-                "fmapper",
-                "prefetch_file",
-                "fake_server",
-                "sample_service",
-                "standalone_attacher",
-            ]:
-                src_file_path = os.path.join(pkg, f"{gobin}.go")
-                if os.path.isdir(pkg) and os.path.isfile(src_file_path):
-                    binary_path = os.path.join(target_path, gobin)
-                    nw.build(
-                        inputs=[f"{pkg}/{gobin}.go"],
-                        outputs=[binary_path],
-                        rule="gobin",
-                        pool="gobuild",
-                        variables={
-                            "go": go_path,
-                            "chdir": "true",
-                            "tags": "-tags=\"test,bpf\"",
-                            "ldflags": "-ldflags=\"-extldflags '-static'\"",
-                            "env": env_str,
-                        },
-                    )
-
-            for cbin in TEST_HELPER_CBINS:
-                source = Path(pkg) / "testdata" / f"{cbin}.c"
-                if source.is_file():
-                    testdata_folder = os.path.join(target_path, "testdata")
-                    binary_path = os.path.join(testdata_folder, cbin)
-                    nw.build(
-                        inputs=[os.fspath(source)],
-                        outputs=[binary_path],
-                        # Ensure that the testdata folder is created before the
-                        # binary, to avoid races between this command and the
-                        # copy command
-                        implicit=[testdata_folder],
-                        rule="cbin",
-                        # helper binaries need to be compiled statically to avoid problems with
-                        # libc not being found in target VMs/containers (motivating case: running
-                        # these binaries in alpine docker images, which has musl instead of lib)
-                        variables={"cc": "clang", "cflags": "-static"},
-                    )
-
-    info("[+] Compiling tests...")
-
-    # TODO: remove once Bazel is used to build the Agent
-    schema_codegen(ctx)
-
-    ctx.run(f"ninja -d explain -v -f {nf_path}")
 
 
 def images_matching_ci(_: Context, domains: list[LibvirtDomain]):

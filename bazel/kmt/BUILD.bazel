@@ -339,10 +339,23 @@ pkg_filegroup(
     tags = ["manual"],
 )
 
+pkg_files(
+    name = "sysprobe_minimized_btfs",
+    srcs = ["//pkg/ebpf:minimized_btfs"],
+    attributes = pkg_attributes(mode = "0644"),
+    prefix = select({
+        "@platforms//cpu:aarch64": "opt/system-probe-tests/pkg/ebpf/bytecode/build/arm64/co-re/btf",
+        "//conditions:default": "opt/system-probe-tests/pkg/ebpf/bytecode/build/x86_64/co-re/btf",
+    }),
+    renames = {"//pkg/ebpf:minimized_btfs": "minimized-btfs.tar.xz"},
+    tags = ["manual"],
+)
+
 kmt_bundle_targets(
     name = "sysprobe",
     srcs = [":sysprobe_bundle"],
     install_prefix = "install_sysprobe",
+    native_only_srcs = [":sysprobe_minimized_btfs"],
     tar_prefix = "sysprobe",
 )
 

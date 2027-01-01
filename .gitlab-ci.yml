@@ -970,6 +970,10 @@ workflow:
   - changes:
       paths: *security_agent_change_paths
       compare_to: $COMPARE_TO_BRANCH
+  - changes:
+      paths:
+        - bazel/kmt/**/*
+      compare_to: $COMPARE_TO_BRANCH
   - when: manual
     allow_failure: true
 
@@ -1022,6 +1026,7 @@ workflow:
   - .gitlab/test/kernel_matrix_testing/system_probe.yml
   - .gitlab/test/kernel_matrix_testing/common.yml
   - .gitlab/build/source_test/ebpf.yml
+  - bazel/kmt/**/*
   - test/new-e2e/system-probe/**/*
   - test/new-e2e/scenarios/system-probe/**/*
   - test/e2e-framework/testing/runner/**/*
