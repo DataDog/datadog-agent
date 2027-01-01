@@ -38,6 +38,39 @@ static __always_inline bool is_static_table_entry(const __u64 index) {
     return index <= MAX_STATIC_TABLE_INDEX;
 }
 
+// get_connection_start returns when the current connection on the normalized tuple started, or 0 if unknown.
+static __always_inline __u64 get_connection_start(const conn_tuple_t *normalized_tup) {
+    dynamic_counter_t *ptr = bpf_map_lookup_elem(&http2_dynamic_counter_table, normalized_tup);
+    return ptr == NULL ? 0 : ptr->conn_start;
+}
+
+// stream_predates_connection returns true if the stream was created before the current connection on its tuple
+// started. Stream keys carry no connection identity, so such a stream was left by an earlier connection.
+static __always_inline bool stream_predates_connection(const http2_stream_t *stream, __u64 conn_start) {
+    return stream->request_started < conn_start;
+}
+
+// stale_stream_check_init sets the key's tuple to the normalized tup and returns the start of the tuple's current
+// connection (see get_connection_start).
+static __always_inline __u64 stale_stream_check_init(http2_stream_key_t *http2_stream_key, const conn_tuple_t *tup) {
+    http2_stream_key->tup = *tup;
+    normalize_tuple(&http2_stream_key->tup);
+    return get_connection_start(&http2_stream_key->tup);
+}
+
+// drop_stale_stream deletes the in-flight stream of the key's tuple and stream_id if an earlier connection on the
+// tuple left it, so that a HEADERS frame of the current connection starts a new stream instead of adopting it.
+static __always_inline void drop_stale_stream(http2_stream_key_t *http2_stream_key, __u32 stream_id, __u64 conn_start) {
+    if (conn_start == 0) {
+        return;
+    }
+    http2_stream_key->stream_id = stream_id;
+    http2_stream_t *http2_stream_ptr = bpf_map_lookup_elem(&http2_in_flight, http2_stream_key);
+    if (http2_stream_ptr != NULL && stream_predates_connection(http2_stream_ptr, conn_start)) {
+        bpf_map_delete_elem(&http2_in_flight, http2_stream_key);
+    }
+}
+
 // http2_fetch_stream returns the current http2 in flight stream.
 static __always_inline http2_stream_t *http2_fetch_stream(const http2_stream_key_t *http2_stream_key) {
     http2_stream_t *http2_stream_ptr = bpf_map_lookup_elem(&http2_in_flight, http2_stream_key);
@@ -56,11 +89,16 @@ static __always_inline http2_stream_t *http2_fetch_stream(const http2_stream_key
     return bpf_map_lookup_elem(&http2_in_flight, http2_stream_key);
 }
 
-// get_dynamic_counter returns the current dynamic counter by the conn tuple.
-static __always_inline __u64 *get_dynamic_counter(conn_tuple_t *tup) {
+// get_dynamic_counter_entry returns the dynamic counter entry of the conn tuple, creating it if missing.
+static __always_inline dynamic_counter_t *get_dynamic_counter_entry(conn_tuple_t *tup) {
     dynamic_counter_t empty = {0};
     bpf_map_update_elem(&http2_dynamic_counter_table, tup, &empty, BPF_NOEXIST);
-    dynamic_counter_t *ptr = bpf_map_lookup_elem(&http2_dynamic_counter_table, tup);
+    return bpf_map_lookup_elem(&http2_dynamic_counter_table, tup);
+}
+
+// get_dynamic_counter returns the current dynamic counter by the conn tuple.
+static __always_inline __u64 *get_dynamic_counter(conn_tuple_t *tup) {
+    dynamic_counter_t *ptr = get_dynamic_counter_entry(tup);
     if (ptr == NULL) {
         return NULL;
     }

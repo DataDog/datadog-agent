@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Universal Service Monitoring in ``system-probe`` no longer attributes an
+    HTTP/2 stream left open by a closed connection to a later connection that
+    reuses the same addresses and ports. Previously, the later connection's
+    request could be reported with the earlier stream's status code and
+    start time, or the earlier stream could be reported on the later
+    connection.
