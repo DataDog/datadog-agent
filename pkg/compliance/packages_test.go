@@ -6,11 +6,14 @@
 package compliance
 
 import (
+	"bytes"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPackagesDpkgResolving(t *testing.T) {
@@ -71,6 +74,42 @@ func TestPackagesApkResolving(t *testing.T) {
 		pkg := findDpkgPackage(path, []string{"foo"})
 		assert.Nil(t, pkg)
 	}
+}
+
+// TestPackagesRpmResolving checks lookups by name in a database of two packages
+// in NDB, the rpm database format of SLES 15.
+func TestPackagesRpmResolving(t *testing.T) {
+	const slotPage, block = 4096, 16
+	magic := func(s string) uint32 { return binary.LittleEndian.Uint32([]byte(s)) }
+	slots := []uint32{magic("RpmP"), 0, 0, 1, 0, 0, 0, 0}
+	var blobs bytes.Buffer
+	for i, fields := range [][]string{{"bash", "5.1.8", "x86_64"}, {"openssh-server", "8.7p1", "aarch64"}} {
+		var index, data bytes.Buffer
+		for j, tag := range []int32{1000, 1001, 1022} { // name, version and arch, as strings
+			require.NoError(t, binary.Write(&index, binary.BigEndian, []int32{tag, 6, int32(data.Len()), 1}))
+			data.WriteString(fields[j] + "\x00")
+		}
+		header := binary.BigEndian.AppendUint32(nil, uint32(index.Len()/16))
+		header = binary.BigEndian.AppendUint32(header, uint32(data.Len()))
+		header = append(append(header, index.Bytes()...), data.Bytes()...)
+		id, blocks := uint32(i+1), (block+len(header)+block-1)/block
+		slots = append(slots, magic("Slot"), id, uint32((slotPage+blobs.Len())/block), uint32(blocks))
+		require.NoError(t, binary.Write(&blobs, binary.LittleEndian, []uint32{magic("BlbS"), id, 0, uint32(len(header))}))
+		blobs.Write(header)
+		blobs.Write(make([]byte, (blocks-1)*block-len(header)))
+	}
+	for len(slots) < slotPage/4 {
+		slots = append(slots, magic("Slot"), 0, 0, 0)
+	}
+	var db bytes.Buffer
+	require.NoError(t, binary.Write(&db, binary.LittleEndian, slots))
+	db.Write(blobs.Bytes())
+	path := filepath.Join(t.TempDir(), "Packages.db")
+	require.NoError(t, os.WriteFile(path, db.Bytes(), 0600))
+
+	want := &packageInfo{Name: "openssh-server", Version: "8.7p1", Arch: "aarch64"}
+	assert.Equal(t, want, findRpmPackage(path, []string{"ssh", "openssh-server"}))
+	assert.Nil(t, findRpmPackage(path, []string{"foo"}))
 }
 
 const dpkgStatus = `Package: adduser
