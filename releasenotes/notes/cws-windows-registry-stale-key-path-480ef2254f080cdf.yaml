@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Workload Protection on Windows: fix registry ``set_key_value`` events sometimes
+    reporting the path of an unrelated key, because closed registry handles were
+    never removed from the Agent's key path cache. Registry key paths no longer
+    end with a trailing backslash when a key is opened relative to itself.
