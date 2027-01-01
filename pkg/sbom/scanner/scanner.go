@@ -258,7 +258,8 @@ func (s *Scanner) handleScanRequest(ctx context.Context, request sbom.ScanReques
 	s.processScan(ctx, request, imgMeta, collector)
 }
 
-// hasFullSBOM reports whether s lists all the packages of its image.
+// hasFullSBOM reports whether s lists all the packages of its image, or those
+// that the size limit leaves.
 func hasFullSBOM(s *workloadmeta.CompressedSBOM) bool {
 	return s != nil && s.Status == workloadmeta.Success && !s.OSFallback
 }
@@ -419,6 +420,8 @@ func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, collector collec
 			s.scanQueue.AddRateLimited(request)
 			return
 		}
+	} else if sbom.IsOSFallbackForSize(scanResult.Report) {
+		telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type(), "size")
 	}
 	s.scanQueue.Forget(request)
 }

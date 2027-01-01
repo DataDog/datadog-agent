@@ -56,6 +56,7 @@ type collectorConfig struct {
 	computeDependencies bool
 	simplifyBomRefs     bool
 	usageIndex          bool // build the usage index of each SBOM, and list the files of third-party dpkg and rpm packages and wheels
+	maxSize             int  // of a report, 0 for any
 }
 
 // Collector uses trivy to generate a SBOM
@@ -191,6 +192,7 @@ func NewCollector(cfg config.Component) (*Collector, error) {
 			computeDependencies: cfg.GetBool("sbom.compute_dependencies"),
 			simplifyBomRefs:     cfg.GetBool("sbom.simplify_bom_refs"),
 			usageIndex:          sbom.UsageEnrichmentEnabled(cfg),
+			maxSize:             maxSBOMSize,
 		},
 		marshaler: cyclonedx.NewMarshaler(""),
 
@@ -493,7 +495,10 @@ func (c *Collector) scan(ctx context.Context, artifact artifact.Artifact, applie
 
 // buildReport turns trivyReport into a Report with id, from a scan that
 // started at scanStart, of a root that links usr/sbin to bin when mergedSbin
-// is set. fb tells why the report lists the OS packages alone, if it does.
+// is set. fb tells why the report lists the OS packages alone, if it does. A
+// report whose SBOM passes the size limit of c lists them alone too. When it
+// holds none, or their SBOM passes the limit as well, buildReport returns the
+// report with an error wrapping sbom.ErrScanNotSupported.
 func (c *Collector) buildReport(trivyReport *types.Report, id string, fb fallback, scanStart time.Time, mergedSbin bool) (*Report, error) {
 	log.Debugf("Found OS: %+v", trivyReport.Metadata.OS)
 	pkgCount := 0
@@ -502,12 +507,39 @@ func (c *Collector) buildReport(trivyReport *types.Report, id string, fb fallbac
 	}
 	log.Debugf("Found %d packages", pkgCount)
 
-	return newReport(id, trivyReport, c.marshaler, reportOptions{
+	opts := reportOptions{
 		dependencies:    c.config.computeDependencies,
 		simplifyBomRefs: c.config.simplifyBomRefs,
 		fallback:        fb,
 		usageIndex:      c.config.usageIndex,
 		scanStart:       scanStart,
 		mergedSbin:      mergedSbin,
-	})
+	}
+	report, err := newReport(id, trivyReport, c.marshaler, opts)
+	if err != nil {
+		return nil, err
+	}
+	size, limit := report.size(), c.config.maxSize
+	if limit == 0 || size <= limit {
+		return report, nil
+	}
+
+	osReport := *trivyReport
+	osReport.Results = nil
+	for _, r := range trivyReport.Results {
+		if r.Class == types.ClassOSPkg && len(r.Packages) > 0 {
+			osReport.Results = append(osReport.Results, r)
+		}
+	}
+	if fb == noFallback && len(osReport.Results) > 0 {
+		log.Warnf("The SBOM of %.256q takes up to %d bytes, over the limit of %d: it lists the OS packages alone", trivyReport.ArtifactName, size, limit)
+		opts.fallback = sizeFallback
+		if report, err = newReport(id, &osReport, c.marshaler, opts); err != nil {
+			return nil, err
+		}
+		if size = report.size(); size <= limit {
+			return report, nil
+		}
+	}
+	return report, fmt.Errorf("%w: the SBOM of %.256q takes up to %d bytes, over the limit of %d", sbom.ErrScanNotSupported, trivyReport.ArtifactName, size, limit)
 }
