@@ -9,6 +9,8 @@ import (
 	"encoding/xml"
 
 	"github.com/DataDog/datadog-agent/pkg/compliance/types"
+
+	yaml "go.yaml.in/yaml/v3"
 )
 
 // DBResource holds a database configuration data and the resource type
@@ -235,10 +237,10 @@ type mongoDBConfig struct {
 }
 
 type cassandraDBConfig struct {
-	Authenticator           string            `yaml:"authenticator" json:"authenticator"`
+	Authenticator           cassandraClass    `yaml:"authenticator" json:"authenticator"`
 	LogbackFilePath         string            `yaml:"logback_file_path" json:"logback_file_path"`
 	Logback                 *cassandraLogback `yaml:"logback_filter" json:"logback_filter"`
-	Authorizer              string            `yaml:"authorizer" json:"authorizer"`
+	Authorizer              cassandraClass    `yaml:"authorizer" json:"authorizer"`
 	ListenAddress           string            `yaml:"listen_address" json:"listen_address"`
 	ClientEncryptionOptions struct {
 		Enabled  bool `yaml:"enabled" json:"enabled"`
@@ -247,6 +249,23 @@ type cassandraDBConfig struct {
 	ServerEncryptionOptions struct {
 		InternodeEncryption string `yaml:"internode_encryption" json:"internode_encryption"`
 	} `yaml:"server_encryption_options" json:"server_encryption_options"`
+}
+
+// A cassandraClass is the name of a class, which Cassandra 5 also takes as the
+// class_name of a mapping.
+type cassandraClass string
+
+// UnmarshalYAML decodes both forms.
+func (c *cassandraClass) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.MappingNode {
+		return n.Decode((*string)(c))
+	}
+	var class struct {
+		Name string `yaml:"class_name"`
+	}
+	err := n.Decode(&class)
+	*c = cassandraClass(class.Name)
+	return err
 }
 
 type cassandraLogback struct {
