@@ -47,6 +47,13 @@ new-e2e-agent-platform-aix-ppc64:
     E2E_PROFILE: "ci"
     TARGETS: "./tests/agent-platform/tests"
     E2E_OUTPUT_DIR: "$CI_PROJECT_DIR/e2e-output"
+    # Match .new_e2e_template's runner resources: without an explicit request
+    # the VPA floors the pod's memory and the bazel server JVM runs out of heap
+    # while building the suites.
+    KUBERNETES_MEMORY_REQUEST: 12Gi
+    KUBERNETES_MEMORY_LIMIT: 16Gi
+    KUBERNETES_CPU_REQUEST: 6
+    KUBERNETES_CPU_LIMIT: 8
   script:
     - shopt -s nullglob
     - bff_files=("$CI_PROJECT_DIR"/datadog-agent-*.aix.ppc64.bff)

@@ -8269,6 +8269,11 @@
           "version": "v1.6.0"
         },
         {
+          "importpath": "github.com/docker/distribution",
+          "sha256": "f16260a4eb9bc66cf3314cccd2abfe4245c3fb7ca816531e648df7de05c56004",
+          "version": "v2.8.3+incompatible"
+        },
+        {
           "importpath": "github.com/docker/go-events",
           "sha256": "7106fa2377cc617dc44b54fca2b8158828136014ca0e4ea36a61f114d84838b9",
           "version": "v0.1.0"
@@ -8302,6 +8307,11 @@
           "importpath": "github.com/fluxcd/cli-utils",
           "sha256": "05197079194c99683322d137205ae990694b2b563890b3aac521688bd766e653",
           "version": "v1.2.2"
+        },
+        {
+          "importpath": "github.com/fvbommel/sortorder",
+          "sha256": "1ead04c11d92146c770b181aa5ca97149237d59d27a5e8fd40769424c69831e0",
+          "version": "v1.2.0"
         },
         {
           "importpath": "github.com/go-errors/errors",
@@ -8394,6 +8404,16 @@
           "version": "v1.0.1"
         },
         {
+          "importpath": "github.com/moby/sys/atomicwriter",
+          "sha256": "b44700e8d19f2fc88a188a7e88d63ed207ef370687480b07320f0304afebbd9b",
+          "version": "v0.1.0"
+        },
+        {
+          "importpath": "github.com/moby/sys/sequential",
+          "sha256": "7125fdd0668258d399d40c19d702d192c92ded8e2a5caf786cd9324ffabfc61b",
+          "version": "v0.7.0"
+        },
+        {
           "importpath": "github.com/moby/term",
           "sha256": "69828447959873f9c825fb8d1ac4a6d068d668a2d48c8dfee673e9bec95bb22c",
           "version": "v0.5.2"
@@ -8402,6 +8422,11 @@
           "importpath": "github.com/monochromegane/go-gitignore",
           "sha256": "e827c27ea8db8bacebc4513e1819a46d49b8a3ba04a7d0c493a1f9ef95d998e4",
           "version": "v0.0.0-20200626010858-205db1a8cc00"
+        },
+        {
+          "importpath": "github.com/morikuni/aec",
+          "sha256": "1f4463fe6e105c742352d6a71b1f29ff3f9bc1787e86a1f50be9d104608aaf0f",
+          "version": "v1.1.0"
         },
         {
           "importpath": "github.com/muesli/ansi",
@@ -9484,11 +9509,6 @@
           "version": "v3.1.2"
         },
         {
-          "importpath": "github.com/docker/distribution",
-          "sha256": "f16260a4eb9bc66cf3314cccd2abfe4245c3fb7ca816531e648df7de05c56004",
-          "version": "v2.8.3+incompatible"
-        },
-        {
           "importpath": "github.com/docker/go-metrics",
           "sha256": "80cc360c4b96869d3a74ff746ad4411b81e05d48e18454d5219b32a0a9bdd578",
           "version": "v0.1.0"
@@ -9512,11 +9532,6 @@
           "importpath": "github.com/frankban/quicktest",
           "sha256": "68b2ad84a2273d23bac4a5741775a3fa594a07d2a71f80e847a7d63c53a5bd9f",
           "version": "v1.14.6"
-        },
-        {
-          "importpath": "github.com/fvbommel/sortorder",
-          "sha256": "1ead04c11d92146c770b181aa5ca97149237d59d27a5e8fd40769424c69831e0",
-          "version": "v1.2.0"
         },
         {
           "importpath": "github.com/git-pkgs/manifests",
@@ -9777,21 +9792,6 @@
           "importpath": "github.com/moby/patternmatcher",
           "sha256": "986b32aff211290918c8226aaa6f1993609d3b7135d7d6930e24a144603a2a83",
           "version": "v0.6.1"
-        },
-        {
-          "importpath": "github.com/moby/sys/atomicwriter",
-          "sha256": "b44700e8d19f2fc88a188a7e88d63ed207ef370687480b07320f0304afebbd9b",
-          "version": "v0.1.0"
-        },
-        {
-          "importpath": "github.com/moby/sys/sequential",
-          "sha256": "7125fdd0668258d399d40c19d702d192c92ded8e2a5caf786cd9324ffabfc61b",
-          "version": "v0.7.0"
-        },
-        {
-          "importpath": "github.com/morikuni/aec",
-          "sha256": "1f4463fe6e105c742352d6a71b1f29ff3f9bc1787e86a1f50be9d104608aaf0f",
-          "version": "v1.1.0"
         },
         {
           "importpath": "github.com/ncruces/go-strftime",

@@ -2286,6 +2286,7 @@ CLOSURE_TAGS = {
     "github.com/containerd/containerd/v2/core/snapshots/proxy": ["grpcnotrace"],
     "github.com/containerd/containerd/v2/core/streaming/proxy": ["grpcnotrace"],
     "github.com/containerd/containerd/v2/core/transfer/proxy": ["grpcnotrace"],
+    "github.com/docker/cli/cli/command": ["grpcnotrace"],
     "github.com/envoyproxy/go-control-plane/envoy/service/discovery/v3": ["grpcnotrace"],
     "github.com/google/s2a-go": ["grpcnotrace"],
     "github.com/google/s2a-go/internal/authinfo": ["grpcnotrace"],
