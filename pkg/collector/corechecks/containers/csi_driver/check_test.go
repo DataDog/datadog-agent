@@ -23,6 +23,7 @@ import (
 	nooptelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/impl/noops"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
+	"github.com/DataDog/datadog-agent/pkg/metrics/servicecheck"
 )
 
 const fixtureMetrics = `# HELP datadog_csi_driver_node_publish_volume_attempts Counts the number of publish volume requests received by the csi node server
@@ -882,4 +883,120 @@ func TestRunEmptyResponse(t *testing.T) {
 
 	mockSender.AssertNotCalled(t, "MonotonicCount", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	mockSender.AssertCalled(t, "Commit")
+}
+
+// padLines appends "#" comment lines to fixtureMetrics until the body has exactly
+// lines lines, each padded so the body ends up exactly size bytes long.
+func padLines(t *testing.T, size, lines int) string {
+	t.Helper()
+	var b strings.Builder
+	b.WriteString(fixtureMetrics)
+	have := strings.Count(fixtureMetrics, "\n")
+	require.LessOrEqual(t, have, lines)
+	remaining := size - b.Len()
+	pad := lines - have
+	require.GreaterOrEqual(t, remaining, 2*pad)
+	for i := range pad {
+		n := remaining / (pad - i)
+		b.WriteString("#")
+		b.WriteString(strings.Repeat("x", n-2))
+		b.WriteString("\n")
+		remaining -= n
+	}
+	require.Equal(t, size, b.Len())
+	require.Equal(t, lines, strings.Count(b.String(), "\n"))
+	return b.String()
+}
+
+func TestRunResponseSizeLimits(t *testing.T) {
+	const extraSample = `datadog_csi_driver_libraries_cached{library="dd-lib-python-init"} 1`
+
+	tests := []struct {
+		name    string
+		body    func(t *testing.T) string
+		wantErr string
+	}{
+		{
+			name: "at byte limit",
+			body: func(t *testing.T) string { return padLines(t, maxScrapeBytes, 1000) },
+		},
+		{
+			name:    "over byte limit",
+			body:    func(t *testing.T) string { return padLines(t, maxScrapeBytes+1, 1000) },
+			wantErr: fmt.Sprintf("exceeds %d bytes", maxScrapeBytes),
+		},
+		{
+			name: "at line limit",
+			body: func(t *testing.T) string { return padLines(t, 1<<20, maxScrapeLines) },
+		},
+		{
+			name:    "over line limit",
+			body:    func(t *testing.T) string { return padLines(t, 1<<20, maxScrapeLines+1) },
+			wantErr: fmt.Sprintf("exceeds %d lines", maxScrapeLines),
+		},
+		{
+			name: "unterminated last line over line limit",
+			body: func(t *testing.T) string {
+				return padLines(t, 1<<20, maxScrapeLines) + extraSample
+			},
+			wantErr: fmt.Sprintf("exceeds %d lines", maxScrapeLines),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := tt.body(t)
+			var scrapes atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				if scrapes.Add(1) == 1 {
+					_, _ = w.Write([]byte(fixtureMetrics))
+					return
+				}
+				_, _ = w.Write([]byte(body))
+			}))
+			defer ts.Close()
+
+			tm := telemetryimpl.NewMock(t)
+			chk := &Check{
+				CheckBase: core.NewCheckBase(CheckName),
+				metrics:   buildMetricDefs(tm),
+				state:     newTestState(),
+			}
+			senderManager := mocksender.CreateDefaultDemultiplexer(t)
+			instanceCfg := []byte(`openmetrics_endpoint: ` + ts.URL)
+			require.NoError(t, chk.Configure(senderManager, integration.FakeConfigHash, instanceCfg, []byte(``), "test", "provider"))
+
+			first := mocksender.NewMockSenderWithSenderManager(CheckName, senderManager)
+			first.SetupAcceptAll()
+			require.NoError(t, chk.Run())
+			links, err := tm.GetGaugeMetric(CheckName, "library_volume_links")
+			require.NoError(t, err)
+			require.Len(t, links, 1)
+
+			second := mocksender.NewMockSenderWithSenderManager(CheckName, senderManager)
+			second.SetupAcceptAll()
+			err = chk.Run()
+
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				second.AssertServiceCheck(t, "datadog.csi_driver.openmetrics.health", servicecheck.ServiceCheckOK, "", nil, "")
+				second.AssertMetric(t, "Gauge", "datadog.csi_driver.libraries_cached", 3, "", []string{"library:dd-lib-java-init"})
+				links, err = tm.GetGaugeMetric(CheckName, "library_volume_links")
+				require.NoError(t, err)
+				require.Len(t, links, 1)
+				return
+			}
+
+			require.ErrorContains(t, err, tt.wantErr)
+			second.AssertCalled(t, "ServiceCheck", "datadog.csi_driver.openmetrics.health", servicecheck.ServiceCheckCritical, "", mock.Anything, mock.MatchedBy(func(msg string) bool {
+				return strings.Contains(msg, tt.wantErr)
+			}))
+			second.AssertNotCalled(t, "Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+			second.AssertNotCalled(t, "MonotonicCount", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+			links, err = tm.GetGaugeMetric(CheckName, "library_volume_links")
+			require.ErrorContains(t, err, "not found")
+			require.Empty(t, links)
+		})
+	}
 }

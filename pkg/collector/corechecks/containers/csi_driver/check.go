@@ -7,6 +7,7 @@
 package csidriver
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,6 +34,11 @@ const CheckName = "datadog_csi_driver"
 const (
 	metricNs          = "datadog.csi_driver."
 	httpClientTimeout = 5 * time.Second
+	// maxScrapeBytes and maxScrapeLines bound one scrape; parsing allocates a few
+	// hundred bytes per line, so lines are capped separately from bytes. The driver
+	// keeps one publish series per pod volume, so its output grows with pod churn.
+	maxScrapeBytes = 4 << 20
+	maxScrapeLines = 1 << 15
 )
 
 type metricKind int
@@ -256,9 +262,20 @@ func (c *Check) scrape() ([]prometheus.MetricFamily, error) {
 		return nil, fmt.Errorf("unexpected HTTP status %d from %s", resp.StatusCode, c.config.OpenmetricsEndpoint)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxScrapeBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read response body: %w", err)
+	}
+	// A truncated response can still parse, with series missing.
+	if len(body) > maxScrapeBytes {
+		return nil, fmt.Errorf("response body exceeds %d bytes", maxScrapeBytes)
+	}
+	lines := bytes.Count(body, []byte{'\n'})
+	if len(body) > 0 && body[len(body)-1] != '\n' {
+		lines++
+	}
+	if lines > maxScrapeLines {
+		return nil, fmt.Errorf("response body exceeds %d lines", maxScrapeLines)
 	}
 
 	families, err := prometheus.ParseMetrics(body)
