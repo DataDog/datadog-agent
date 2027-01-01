@@ -1,0 +1,9 @@
+---
+security:
+  - |
+    The Agent now scrubs the ``postStart`` and ``preStop`` hooks of
+    containers as it scrubs probes, hiding the value after a sensitive word
+    in their exec commands and the values of HTTP headers whose names hold
+    one, in the pods and pod templates it sends to the Orchestrator
+    Explorer and the pods it writes to flares. It sent those values
+    unredacted.

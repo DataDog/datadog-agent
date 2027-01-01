@@ -63,25 +63,42 @@ func scrubAnnotations(annotations map[string]string, scrubber *DataScrubber) {
 	}
 }
 
-func scrubContainerProbe(probe *v1.Probe, scrubber *DataScrubber) {
-	if probe == nil {
-		return
-	}
-
-	if probe.HTTPGet != nil {
-		for h := 0; h < len(probe.HTTPGet.HTTPHeaders); h++ {
-			if scrubber.ContainsSensitiveWord(probe.HTTPGet.HTTPHeaders[h].Name) {
-				probe.HTTPGet.HTTPHeaders[h].Value = redactedSecret
+// scrubHandlerActions scrubs the HTTP headers and the exec command of a probe or a lifecycle hook.
+func scrubHandlerActions(httpGet *v1.HTTPGetAction, exec *v1.ExecAction, scrubber *DataScrubber) {
+	if httpGet != nil {
+		for h := 0; h < len(httpGet.HTTPHeaders); h++ {
+			if scrubber.ContainsSensitiveWord(httpGet.HTTPHeaders[h].Name) {
+				httpGet.HTTPHeaders[h].Value = redactedSecret
 			}
 		}
 	}
 
-	if probe.Exec != nil {
-		probe.Exec.Command, _, _ = scrubber.ScrubSimpleCommand(probe.Exec.Command, nil)
+	if exec != nil {
+		exec.Command, _, _ = scrubber.ScrubSimpleCommand(exec.Command, nil)
 	}
 }
 
-// scrubContainer scrubs sensitive information in the command line & env vars
+func scrubContainerProbe(probe *v1.Probe, scrubber *DataScrubber) {
+	if probe == nil {
+		return
+	}
+	scrubHandlerActions(probe.HTTPGet, probe.Exec, scrubber)
+}
+
+// scrubContainerLifecycle scrubs the postStart and preStop hooks of a container.
+func scrubContainerLifecycle(lifecycle *v1.Lifecycle, scrubber *DataScrubber) {
+	if lifecycle == nil {
+		return
+	}
+	for _, hook := range []*v1.LifecycleHandler{lifecycle.PostStart, lifecycle.PreStop} {
+		if hook != nil {
+			scrubHandlerActions(hook.HTTPGet, hook.Exec, scrubber)
+		}
+	}
+}
+
+// scrubContainer scrubs sensitive information in the env vars, probes, lifecycle hooks and command
+// line of a container.
 func scrubContainer(c *v1.Container, scrubber *DataScrubber) {
 	// scrub env vars
 	for e := 0; e < len(c.Env); e++ {
@@ -93,10 +110,11 @@ func scrubContainer(c *v1.Container, scrubber *DataScrubber) {
 		}
 	}
 
-	// scrub probes http headers
+	// scrub the probes and lifecycle hooks
 	scrubContainerProbe(c.LivenessProbe, scrubber)
 	scrubContainerProbe(c.ReadinessProbe, scrubber)
 	scrubContainerProbe(c.StartupProbe, scrubber)
+	scrubContainerLifecycle(c.Lifecycle, scrubber)
 
 	defer func() {
 		if r := recover(); r != nil {
