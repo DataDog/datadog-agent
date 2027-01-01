@@ -17,6 +17,7 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/intake"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/spool"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 	filterlist "github.com/DataDog/datadog-agent/comp/filterlist/def"
 )
@@ -129,8 +130,24 @@ func (h *handlerBase) handle(
 	}
 
 	if err := processPayload(origin, &reader); err != nil {
-		h.tlm.requestProcessError.Inc()
-		ctx.respond(http.StatusBadRequest, "error processing payload: %v", err)
+		switch {
+		case errors.Is(err, spool.ErrNotOpen):
+			h.tlm.requestNotOpen.Inc()
+			ctx.respond(http.StatusUnprocessableEntity, "window not open for payloads")
+		case errors.Is(err, spool.ErrFull):
+			h.tlm.requestSpoolFull.Inc()
+			ctx.respond(http.StatusServiceUnavailable, "spool full")
+		case errors.Is(err, spool.ErrTooLarge):
+			h.tlm.requestTooLarge.Inc()
+			ctx.respond(http.StatusRequestEntityTooLarge, "payload larger than the spool")
+		case errors.Is(err, spool.ErrIO):
+			h.tlm.requestSpoolError.Inc()
+			h.log.Warnf("dogstatsd http: storing payload: %v", err)
+			ctx.respond(http.StatusInternalServerError, "error storing payload")
+		default:
+			h.tlm.requestProcessError.Inc()
+			ctx.respond(http.StatusBadRequest, "error processing payload: %v", err)
+		}
 		return
 	}
 
@@ -216,21 +233,35 @@ func (h *sketchesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // aggregateHandler receives the payloads of the aggregation endpoint, routed
-// with aggregateURLPattern.
+// with aggregateURLPattern, and stores them in the spool.
 type aggregateHandler struct {
 	handlerBase
+	spool *spool.Spool
 }
 
 func (h *aggregateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Checked before handle claims the semaphore, as it needs neither a slot nor
 	// the body.
-	if _, err := aggregationRequestIDFromURL(r); err != nil {
+	id, err := aggregationRequestIDFromURL(r)
+	if err != nil {
 		h.tlm.requestProcessError.Inc()
 		ctx := h.newRequestCtx(w, r)
 		ctx.respond(http.StatusBadRequest, "%v", err)
 		return
 	}
 	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
-		return intake.Process(reader, origin.getTagsWith)
+		tmp, err := h.spool.CreateTmp(id.client)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := tmp.Abort(); err != nil {
+				h.log.Warnf("dogstatsd http: failed to discard payload: %v", err)
+			}
+		}()
+		if err := intake.Process(reader, origin.getTagsWith, tmp); err != nil {
+			return err
+		}
+		return tmp.Commit(spool.Timestamp(id.timestamp), id.seq)
 	})
 }

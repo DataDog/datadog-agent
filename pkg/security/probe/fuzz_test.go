@@ -69,7 +69,7 @@ func makeEventSeed(eventType model.EventType, extraData []byte) []byte {
 }
 
 // newFuzzEBPFProbe assembles a minimal EBPFProbe suitable for fuzz testing.
-// All optional features (activity dumps, security profiles, SSH sessions, network,
+// All optional features (security profiles, SSH sessions, network,
 // internal monitoring) are disabled via zero-value RuntimeSecurityConfig so that
 // feature-gated code paths return early.
 func newFuzzEBPFProbe(tb testing.TB) *EBPFProbe {

@@ -149,14 +149,109 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		}
 
 	case "CLIENT":
-		// Obfuscate the username of the USER filter, like ACL does.
+		// Obfuscate the username of the USER and NOT-USER filters, like ACL does.
 		// • CLIENT KILL ip:port
 		// • CLIENT KILL [ID client-id] [TYPE type] [USER username] [ADDR ip:port] [LADDR ip:port] [SKIPME yes|no] [MAXAGE maxage] ...
-		if strings.ToUpper(args[0]) == "KILL" {
-			for i := 1; i+1 < len(args); i += 2 {
-				if strings.ToUpper(args[i]) == "USER" {
-					args[i+1] = "?"
+		// • CLIENT LIST [TYPE type] [ID client-id [client-id ...]]
+		// Valkey adds more filters to both: ID and NOT-ID take several client
+		// IDs, NOT-USER takes a username, and CLIENT LIST takes USER too.
+		// • CLIENT KILL|LIST [ID client-id [client-id ...]] [USER username] [NOT-ID client-id [client-id ...]] [NOT-USER username] ...
+		// Filters aren't read as pairs, since a filter can take several
+		// values. The argument after every USER and NOT-USER is obfuscated
+		// instead, so that a malformed filter can't hide the username that
+		// follows.
+		switch strings.ToUpper(args[0]) {
+		case "KILL", "LIST":
+			afterUser := false
+			for i := 1; i < len(args); i++ {
+				// read the original argument before obfuscating it, so that a
+				// value spelled like USER, like a client named "user", can't
+				// hide the USER filter that follows it.
+				arg := strings.ToUpper(args[i])
+				if afterUser {
+					args[i] = "?"
 				}
+				afterUser = arg == "USER" || arg == "NOT-USER"
+			}
+		}
+
+	case "CLUSTER":
+		// Obfuscate everything after the first AUTH of the MIGRATESLOTS sub-command.
+		// • CLUSTER MIGRATESLOTS SLOTSRANGE start-slot end-slot [start-slot end-slot ...] NODE node-id [AUTH username password] [SLOTSRANGE start-slot end-slot [start-slot end-slot ...] NODE node-id [AUTH username password] ...]
+		// The migrations that follow are dropped too, so that a password
+		// containing spaces can't leak.
+		if strings.ToUpper(args[0]) == "MIGRATESLOTS" {
+			for i := 1; i+1 < len(args); i++ {
+				if strings.ToUpper(args[i]) == "AUTH" {
+					args[i+1] = "?"
+					args = args[:i+2]
+					break
+				}
+			}
+		}
+
+	case "EXEC":
+		// Obfuscate the value compared by every IFEQ and IFNE condition.
+		// • EXEC [IFEQ key value|IFNE key value|NX nonexisting-key|XX existing-key ...]
+	execConditions:
+		for i := 0; i < len(args); {
+			switch strings.ToUpper(args[i]) {
+			case "IFEQ", "IFNE":
+				obfuscateRedisArgN(args, i+2)
+				i += 3 // condition key value
+			case "NX", "XX":
+				i += 2 // condition key
+			default:
+				// Unknown token, likely an unknown condition:
+				// fail closed by obfuscating everything from it.
+				args[i] = "?"
+				args = args[:i+1]
+				break execConditions
+			}
+		}
+
+	case "PHSET", "PHMSET":
+		// Obfuscate the value of every field/value pair. Paths are kept, like keys.
+		// • PHSET key path [FNX|FXX] FIELDS numfields field value [field value ...]
+		// • PHMSET key path FIELDS numfields field value [field value ...] [path FIELDS numfields field value [field value ...] ...]
+		i := 2 // skip key and path
+		if strings.ToUpper(cmd) == "PHSET" && i < len(args) {
+			switch strings.ToUpper(args[i]) {
+			case "FNX", "FXX":
+				i++
+			}
+		}
+		for i < len(args) {
+			// args[i] must be FIELDS. bad is the first argument that doesn't
+			// match the syntax, if any.
+			bad := -1
+			if strings.ToUpper(args[i]) != "FIELDS" {
+				bad = i
+			} else if i+2 < len(args) {
+				// numfields is parsed as 64 bits so that the output doesn't
+				// depend on the platform's int size.
+				numfields, err := strconv.ParseInt(args[i+1], 10, 64)
+				if err != nil || numfields <= 0 || numfields > int64((len(args)-i-2)/2) {
+					// numfields is invalid or doesn't match the arguments
+					bad = i + 2
+				} else {
+					end := i + 2 + 2*int(numfields)
+					obfuscateRedisArgsStep(args[:end], i+2, 2)
+					if end < len(args) && (strings.ToUpper(cmd) == "PHSET" || end+1 == len(args) || strings.ToUpper(args[end+1]) != "FIELDS") {
+						// The pairs aren't followed by another "path FIELDS"
+						// group, likely because numfields is wrong
+						bad = end
+					}
+					i = end + 1 // skip the path of the next group
+				}
+			} else {
+				break // no pairs
+			}
+			if bad != -1 {
+				// fail closed by obfuscating everything from the bad argument
+				args[bad] = "?"
+				args = args[:bad+1]
+				break
 			}
 		}
 

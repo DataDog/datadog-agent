@@ -303,14 +303,25 @@ class TestPinAnsibleCollectionHash(unittest.TestCase):
         hash_archive, _ = self._hasher()
         _pin_ansible_collection_hash(ANSIBLE_COLLECTION_TEST_FILE.read_text(), hash_archive)
 
-    def test_archive_urls_match_the_go_installer(self):
-        # The pinned sha256 is only valid for the archive the e2e host downloads:
-        # the Go installer script must try the same URLs, in the same order.
+    def test_s3_key_shape_matches_the_upload_task(self):
+        # The e2e host downloads the archive from the E2E artifact bucket at the
+        # key the upload-datadog-dd-collection workflow writes to
+        # (tasks/renovate.py ANSIBLE_COLLECTION_S3_KEY_TEMPLATE): both must
+        # agree on its shape.
+        text = ANSIBLE_COLLECTION_TEST_FILE.read_text()
+        fmt = re.search(r'return fmt\.Sprintf\("fleet/ansible-collections-Datadog-%s\.tar\.gz", version\)', text)
+        self.assertIsNotNone(
+            fmt, "expected datadogCollectionSourceKey to build fleet/ansible-collections-Datadog-<version>.tar.gz"
+        )
+
+    def test_github_fallback_urls_match_the_refresh_task(self):
+        # The checksum-pinned GitHub fallback must try the same URLs, in the
+        # same order, as the refresh task that pins the archive sha256.
         text = ANSIBLE_COLLECTION_TEST_FILE.read_text()
         tags = re.findall(r"^for tag in (.+); do$", text, re.MULTILINE)
         urls = re.findall(r'^\turl="([^"]+)"$', text, re.MULTILINE)
-        self.assertEqual(len(tags), 1, "expected 1 `for tag in ...; do` line in the Go installer script")
-        self.assertEqual(len(urls), 1, 'expected 1 `url="..."` line in the Go installer script')
+        self.assertEqual(len(tags), 1, "expected 1 `for tag in ...; do` line in the Go fallback script")
+        self.assertEqual(len(urls), 1, 'expected 1 `url="..."` line in the Go fallback script')
 
         version = "1.2.3"
         go_urls = [urls[0].replace("$tag", tag.replace("%[2]s", version)) for tag in tags[0].split()]

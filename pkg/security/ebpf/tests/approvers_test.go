@@ -36,7 +36,7 @@ func TestConnectBindApprovers(t *testing.T) {
 		}
 	}
 	constants := map[string]uint64{
-		"security_profile_v2_enabled":    1,
+		"security_profile_enabled":       1,
 		"event_sampling_connect_enabled": 1,
 		"event_sampling_bind_enabled":    1,
 	}
@@ -73,7 +73,7 @@ func TestOpenSampleExcluded(t *testing.T) {
 		name     string
 		sbomMask uint64
 	}{
-		{"v2_only", 0},
+		{"security_profile_only", 0},
 		{"sbom_containers_only", 1 << 1},
 		{"sbom_host_and_containers", (1 << 0) | (1 << 1)},
 	} {
@@ -85,7 +85,7 @@ func TestOpenSampleExcluded(t *testing.T) {
 				}
 			}
 			constants := map[string]uint64{
-				"security_profile_v2_enabled": 1,
+				"security_profile_enabled":    1,
 				"event_sampling_open_enabled": 1,
 				"sbom_open_usage_mask":        tc.sbomMask,
 			}
@@ -127,11 +127,11 @@ func TestOpenSampleExcluded(t *testing.T) {
 
 func TestOpenSampleSBOMFilter(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		v2Enabled uint64
+		name           string
+		profileEnabled uint64
 	}{
-		{"sbom_only_no_v2", 0},
-		{"sbom_and_v2", 1},
+		{"sbom_only_no_profile", 0},
+		{"sbom_and_profile", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := loadColSpec(t)
@@ -141,7 +141,7 @@ func TestOpenSampleSBOMFilter(t *testing.T) {
 				}
 			}
 			constants := map[string]uint64{
-				"security_profile_v2_enabled": tc.v2Enabled,
+				"security_profile_enabled":    tc.profileEnabled,
 				"event_sampling_open_enabled": 1,
 				"sbom_open_usage_mask":        (1 << 0) | (1 << 1),
 				"dentry_d_name_offset":        8,

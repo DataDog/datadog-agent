@@ -81,11 +81,6 @@ func bindSize(bn *BindNode) int64 {
 	return s
 }
 
-// Matches returns true if BindNodes matches
-func (bn *BindNode) Matches(toMatch *BindNode) bool {
-	return bn.Port == toMatch.Port && bn.IP == toMatch.IP && bn.Protocol == toMatch.Protocol
-}
-
 // connectSize approximates the heap footprint of a single ConnectNode.
 func connectSize(cn *ConnectNode) int64 {
 	if cn == nil {
@@ -96,16 +91,6 @@ func connectSize(cn *ConnectNode) int64 {
 	s += int64(len(cn.IP))
 	s += sliceBackingBytes(cap(cn.MatchedRules), unsafe.Sizeof((*model.MatchedRule)(nil)))
 	return s
-}
-
-// Matches returns true if ConnectNodes matches
-func (cn *ConnectNode) Matches(toMatch *ConnectNode) bool {
-	return cn.Port == toMatch.Port && cn.IP == toMatch.IP && cn.Protocol == toMatch.Protocol
-}
-
-// Matches returns true if SocketNodes matches
-func (sn *SocketNode) Matches(toMatch *SocketNode) bool {
-	return sn.Family == toMatch.Family
 }
 
 // evictImageTag removes the imageTag from each owned bind and connect node, dropping the ones that have no remaining
@@ -178,36 +163,31 @@ func (sn *SocketNode) evictBefore(before time.Time) (bool, int64) {
 // for bind-heavy workloads where the previous accounting only charged the socket once
 // at creation time and ignored subsequent binds. stats must be non-nil — same contract as
 // every other Insert*Event method.
-func (sn *SocketNode) InsertBindEvent(evt *model.BindEvent, event *model.Event, imageTagID uint64, generationType NodeGenerationType, rules []*model.MatchedRule, stats *Stats, dryRun bool) (bool, *NodeBase) {
+func (sn *SocketNode) InsertBindEvent(evt *model.BindEvent, event *model.Event, imageTagID uint64, generationType NodeGenerationType, rules []*model.MatchedRule, stats *Stats) (bool, *NodeBase) {
 	evtIP := utils.GetIPStringFromIPNet(evt.Addr.IPNet)
 	for _, n := range sn.Bind {
 		if evt.Addr.Port == n.Port && evtIP == n.IP && evt.Protocol == n.Protocol {
-			if !dryRun {
-				n.MatchedRules = model.AppendMatchedRule(n.MatchedRules, rules)
-				if n.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
-					stats.markTagAdded()
-				}
+			n.MatchedRules = model.AppendMatchedRule(n.MatchedRules, rules)
+			if n.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
+				stats.markTagAdded()
 			}
 			return false, &n.NodeBase
 		}
 	}
 
-	if !dryRun {
-		node := &BindNode{
-			MatchedRules:   rules,
-			GenerationType: generationType,
-			Port:           evt.Addr.Port,
-			IP:             evtIP,
-			Protocol:       evt.Protocol,
-		}
-		node.NodeBase = NewNodeBase()
-
-		node.AppendImageTagID(imageTagID, event.ResolveEventTime())
-		sn.Bind = append(sn.Bind, node)
-		stats.SizeBytes += bindSize(node)
-		return true, &node.NodeBase
+	node := &BindNode{
+		MatchedRules:   rules,
+		GenerationType: generationType,
+		Port:           evt.Addr.Port,
+		IP:             evtIP,
+		Protocol:       evt.Protocol,
 	}
-	return true, nil
+	node.NodeBase = NewNodeBase()
+
+	node.AppendImageTagID(imageTagID, event.ResolveEventTime())
+	sn.Bind = append(sn.Bind, node)
+	stats.SizeBytes += bindSize(node)
+	return true, &node.NodeBase
 }
 
 // NewSocketNode returns a new SocketNode instance
@@ -220,35 +200,30 @@ func NewSocketNode(family string, generationType NodeGenerationType) *SocketNode
 
 // InsertConnectEvent inserts a connect event inside a socket node. When a new ConnectNode is
 // created the caller-provided stats is charged its size, keeping Stats.SizeBytes honest.
-func (sn *SocketNode) InsertConnectEvent(evt *model.ConnectEvent, event *model.Event, imageTagID uint64, generationType NodeGenerationType, rules []*model.MatchedRule, stats *Stats, dryRun bool) (bool, *NodeBase) {
+func (sn *SocketNode) InsertConnectEvent(evt *model.ConnectEvent, event *model.Event, imageTagID uint64, generationType NodeGenerationType, rules []*model.MatchedRule, stats *Stats) (bool, *NodeBase) {
 	evtIP := utils.GetIPStringFromIPNet(evt.Addr.IPNet)
 	for _, n := range sn.Connect {
 		if evt.Addr.Port == n.Port && evtIP == n.IP && evt.Protocol == n.Protocol {
-			if !dryRun {
-				n.MatchedRules = model.AppendMatchedRule(n.MatchedRules, rules)
-				if n.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
-					stats.markTagAdded()
-				}
+			n.MatchedRules = model.AppendMatchedRule(n.MatchedRules, rules)
+			if n.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
+				stats.markTagAdded()
 			}
 			return false, &n.NodeBase
 		}
 	}
 
-	if !dryRun {
-		node := &ConnectNode{
-			MatchedRules:   rules,
-			GenerationType: generationType,
-			Port:           evt.Addr.Port,
-			IP:             evtIP,
-			Protocol:       evt.Protocol,
-		}
-		node.NodeBase = NewNodeBase()
-
-		node.AppendImageTagID(imageTagID, event.ResolveEventTime())
-		sn.Connect = append(sn.Connect, node)
-		stats.ConnectNodes++
-		stats.SizeBytes += connectSize(node)
-		return true, &node.NodeBase
+	node := &ConnectNode{
+		MatchedRules:   rules,
+		GenerationType: generationType,
+		Port:           evt.Addr.Port,
+		IP:             evtIP,
+		Protocol:       evt.Protocol,
 	}
-	return true, nil
+	node.NodeBase = NewNodeBase()
+
+	node.AppendImageTagID(imageTagID, event.ResolveEventTime())
+	sn.Connect = append(sn.Connect, node)
+	stats.ConnectNodes++
+	stats.SizeBytes += connectSize(node)
+	return true, &node.NodeBase
 }

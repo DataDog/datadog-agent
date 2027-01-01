@@ -187,14 +187,6 @@ static u32 __attribute__((always_inline)) get_net_syscall_tgid(u64 syscall_pid_t
     return pid_tgid >> 32;
 }
 
-static u32 __attribute__((always_inline)) get_bind_tgid(struct syscall_cache_t *syscall) {
-    return get_net_syscall_tgid(syscall->bind.pid_tgid);
-}
-
-static u32 __attribute__((always_inline)) get_connect_tgid(struct syscall_cache_t *syscall) {
-    return get_net_syscall_tgid(syscall->connect.pid_tgid);
-}
-
 static u64 __attribute__((always_inline)) resolve_sample_cgroup_id(u32 pid, u64 syscall_pid_tgid) {
     // When syscall_pid_tgid is set, an io_uring worker executes the request on behalf of
     // another process, so current's cgroup is the worker's rather than the submitter's.
@@ -229,10 +221,10 @@ static u8 __attribute__((always_inline)) open_sample_mode(u32 pid, u64 syscall_p
     u64 sbom_open_usage_mask = 0;
     LOAD_CONSTANT("sbom_open_usage_mask", sbom_open_usage_mask);
 
-    u64 v2_enabled = is_security_profile_v2_enabled();
+    u64 profile_enabled = is_security_profile_enabled();
     u8 skip_mask = (EXCLUDED_CGROUP_HOST | EXCLUDED_CGROUP_PROFILE) & ~(u8)sbom_open_usage_mask;
     u8 flags = 0;
-    if (skip_mask != 0 || (v2_enabled && sbom_open_usage_mask != 0)) {
+    if (skip_mask != 0 || (profile_enabled && sbom_open_usage_mask != 0)) {
         u64 cgroup_id = resolve_sample_cgroup_id(pid, syscall_pid_tgid);
         if (cgroup_id != 0) {
             u8 *excluded = bpf_map_lookup_elem(&excluded_cgroups, &cgroup_id);
@@ -246,7 +238,7 @@ static u8 __attribute__((always_inline)) open_sample_mode(u32 pid, u64 syscall_p
         return OPEN_SAMPLE_SKIP;
     }
 
-    if (!v2_enabled || (flags & (EXCLUDED_CGROUP_HOST | EXCLUDED_CGROUP_PROFILE)) != 0) {
+    if (!profile_enabled || (flags & (EXCLUDED_CGROUP_HOST | EXCLUDED_CGROUP_PROFILE)) != 0) {
         if (sbom_open_usage_mask == 0) {
             return OPEN_SAMPLE_SKIP;
         }
@@ -327,7 +319,6 @@ static bool __attribute__((always_inline)) is_sbom_open_candidate(struct dentry 
         return false;
     }
 }
-
 // approve_bind_connect_sample dedups bind/connect endpoints via the provided LRU map:
 // first hit is sampled, later hits only emit a refresh heartbeat.
 static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sample(
@@ -343,8 +334,8 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sa
     u16 protocol,
     u64 *addr,
     struct syscall_cache_t *syscall) {
-    // Sampling only feeds v2 profiles.
-    if (!enabled || !is_security_profile_v2_enabled()) {
+    // Sampling only feeds security profiles.
+    if (!enabled || !is_security_profile_enabled()) {
         return DISCARDED;
     }
 
@@ -728,7 +719,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_by_flags(s
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(struct dentry *dentry, struct file_t *file, struct syscall_cache_t *syscall) {
-    // event_sampling_open_enabled covers v2 profiles and runtime package usage.
+    // event_sampling_open_enabled covers security profiles and runtime package usage.
     u64 event_sampling_open_enabled = 0;
     LOAD_CONSTANT("event_sampling_open_enabled", event_sampling_open_enabled);
 
@@ -1058,7 +1049,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) unshare_approvers(struc
     return DISCARDED;
 }
 
-static enum SYSCALL_STATE __attribute__((always_inline)) approve_syscall_with_tgid(u32 tgid, struct syscall_cache_t *syscall, enum SYSCALL_STATE (*check_approvers)(struct syscall_cache_t *syscall)) {
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_syscall(struct syscall_cache_t *syscall, enum SYSCALL_STATE (*check_approvers)(struct syscall_cache_t *syscall)) {
     if (syscall->policy.mode != DENY) {
         monitor_event_approved(syscall->type, POLICY_APPROVER_TYPE);
         return syscall->state = APPROVED;
@@ -1069,25 +1060,8 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_syscall_with_tg
         monitor_event_rejected(syscall->type);
     }
 
-    u64 *cookie = bpf_map_lookup_elem(&traced_pids, &tgid);
-    if (cookie != NULL) {
-        u64 now = bpf_ktime_get_ns();
-        struct activity_dump_config *config = lookup_or_delete_traced_pid(tgid, now, cookie);
-        if (config != NULL) {
-            // is this event type traced ?
-            if (mask_has_event(config->event_mask, syscall->type) && activity_dump_rate_limiter_allow(config->events_rate, *cookie, now, 0)) {
-                if (syscall->state == DISCARDED) {
-                    syscall->resolver.flags |= RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP;
-                }
-
-                // force to be accepted as this event will be part of a dump
-                syscall->state = ACCEPTED;
-            }
-        }
-    }
-
     if (syscall->state == SAMPLED) {
-        syscall->resolver.flags |= RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP;
+        syscall->resolver.flags |= RESOLVER_FLAG_SAVED_BY_SECURITY_PROFILE;
 
         // force to be accepted as this event will be part of a dump
         syscall->state = ACCEPTED;
@@ -1096,13 +1070,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_syscall_with_tg
     return syscall->state;
 }
 
-static enum SYSCALL_STATE __attribute__((always_inline)) approve_syscall(struct syscall_cache_t *syscall, enum SYSCALL_STATE (*check_approvers)(struct syscall_cache_t *syscall)) {
-    u32 tgid = bpf_get_current_pid_tgid() >> 32;
-    return approve_syscall_with_tgid(tgid, syscall, check_approvers);
-}
-
 static __always_inline enum SYSCALL_STATE approve_open_syscall(struct syscall_cache_t *syscall) {
-    u32 tgid = bpf_get_current_pid_tgid() >> 32;
     u8 need_sample = 0;
 
     if (syscall->policy.mode != DENY) {
@@ -1130,26 +1098,11 @@ static __always_inline enum SYSCALL_STATE approve_open_syscall(struct syscall_ca
         monitor_event_rejected(syscall->type);
     }
 
-    u64 *cookie = bpf_map_lookup_elem(&traced_pids, &tgid);
-    if (cookie != NULL) {
-        u64 now = bpf_ktime_get_ns();
-        struct activity_dump_config *config = lookup_or_delete_traced_pid(tgid, now, cookie);
-        if (config != NULL) {
-            if (mask_has_event(config->event_mask, syscall->type) && activity_dump_rate_limiter_allow(config->events_rate, *cookie, now, 0)) {
-                if (syscall->state == DISCARDED) {
-                    syscall->resolver.flags |= RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP;
-                }
-                syscall->state = ACCEPTED;
-            }
-        }
-    }
-
     if (syscall->state == SAMPLED) {
-        syscall->resolver.flags |= RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP;
+        syscall->resolver.flags |= RESOLVER_FLAG_SAVED_BY_SECURITY_PROFILE;
         syscall->state = ACCEPTED;
     }
 
     return syscall->state;
 }
-
 #endif

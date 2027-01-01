@@ -24,9 +24,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	sprocess "github.com/DataDog/datadog-agent/pkg/security/resolvers/process"
-	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
-	"github.com/DataDog/datadog-agent/pkg/security/utils"
 	"github.com/DataDog/datadog-agent/pkg/security/utils/pathutils"
 )
 
@@ -134,30 +132,6 @@ func newProcessInfo(p *model.Process, resolver *sprocess.EBPFResolver) ProcessIn
 	}
 }
 
-// ToModelProcess rebuilds a model.Process from the slim ProcessInfo.
-func (pi *ProcessInfo) ToModelProcess(containerID containerutils.ContainerID) model.Process {
-	return model.Process{
-		Pid: pi.Pid, Tid: pi.Tid, PPid: pi.PPid,
-		Cookie:           pi.Cookie,
-		IsThread:         pi.IsThread,
-		IsExecExec:       pi.IsExecExec,
-		FileEvent:        pi.FileEvent,
-		CGroup:           pi.CGroup,
-		ContainerContext: model.ContainerContext{ContainerID: containerID},
-		TTYName:          pi.TTYName,
-		Comm:             pi.Comm,
-		ForkTime:         pi.ForkTime,
-		ExitTime:         pi.ExitTime,
-		ExecTime:         pi.ExecTime,
-		Credentials:      pi.Credentials,
-		Argv0:            pi.Argv0,
-		Argv:             pi.Argv,
-		ArgsTruncated:    pi.ArgsTruncated,
-		Envs:             pi.Envs,
-		EnvsTruncated:    pi.EnvsTruncated,
-	}
-}
-
 // ProcessNode holds the activity of a process
 type ProcessNode struct {
 	NodeBase
@@ -176,7 +150,8 @@ type ProcessNode struct {
 	Capabilities []*CapabilityNode
 	Children     []*ProcessNode
 
-	filesIndex *childIndex
+	filesIndex     *childIndex
+	dnsSuffixIndex *dnsSuffixIndex
 }
 
 // size approximates the in-memory heap footprint of this process node, excluding the
@@ -345,16 +320,6 @@ func (pn *ProcessNode) Matches(entry *model.Process, matchArgs bool, normalize b
 	return pn.Process.matches(entry.FileEvent.PathnameStr, entryArg0, entryArgs, matchArgs, normalize)
 }
 
-// MatchesProcessInfo returns true if the process fields used to generate the dump are identical with the provided ProcessInfo.
-func (pn *ProcessNode) MatchesProcessInfo(entry *ProcessInfo, matchArgs bool, normalize bool) bool {
-	return pn.Process.Matches(entry, matchArgs, normalize)
-}
-
-// Matches returns true if the process fields used to generate the dump are identical with the provided ProcessInfo.
-func (pi *ProcessInfo) Matches(other *ProcessInfo, matchArgs bool, normalize bool) bool {
-	return pi.matches(other.FileEvent.PathnameStr, other.Argv0, other.Argv, matchArgs, normalize)
-}
-
 func (pi *ProcessInfo) matches(pathnameStr, argv0 string, argv []string, matchArgs, normalize bool) bool {
 	if normalize {
 		match := pathutils.PathPatternMatch(pi.FileEvent.PathnameStr, pathnameStr, pathutils.PathPatternMatchOpts{WildcardLimit: 3, PrefixNodeRequired: 1, SuffixNodeRequired: 1, NodeSizeLimit: 8})
@@ -376,33 +341,26 @@ func (pi *ProcessInfo) matches(pathnameStr, argv0 string, argv []string, matchAr
 
 // InsertSyscalls inserts the syscalls of the process in the dump. The returned nodes are the
 // syscall nodes the event matched or created, in event order, including nodes that already
-// existed. A dry run returns no nodes and stops at the first syscall that is not already present.
-func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, syscallMask map[int]int, stats *Stats, dryRun bool) (bool, []*NodeBase) {
+// existed.
+func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, stats *Stats) (bool, []*NodeBase) {
 	var hasNewSyscalls bool
 	var nodes []*NodeBase
 	for _, newSyscall := range e.Syscalls.Syscalls {
 		syscallID := int(newSyscall)
 		if existingSyscall, ok := pn.Syscalls[syscallID]; ok {
-			if !dryRun {
-				if existingSyscall.refreshImageTag(imageTagID, e.ResolveEventTime(), stats) {
-					stats.markTagAdded()
-				}
-				nodes = append(nodes, &existingSyscall.NodeBase)
+			if existingSyscall.refreshImageTag(imageTagID, e.ResolveEventTime(), stats) {
+				stats.markTagAdded()
 			}
+			nodes = append(nodes, &existingSyscall.NodeBase)
 			continue
 		}
 
 		hasNewSyscalls = true
-		if dryRun {
-			// exit early
-			break
-		}
 		sn := NewSyscallNode(syscallID, e.ResolveEventTime(), imageTagID, Runtime)
 		if pn.Syscalls == nil {
 			pn.Syscalls = make(map[int]*SyscallNode)
 		}
 		pn.Syscalls[syscallID] = sn
-		syscallMask[syscallID] = syscallID
 		stats.SyscallNodes++
 		stats.SizeBytes += sn.size()
 		nodes = append(nodes, &sn.NodeBase)
@@ -413,13 +371,8 @@ func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, syscall
 
 // InsertFileEvent inserts the provided file event in the current node. Returns whether a new entry was
 // added and the NodeBase of the leaf FileNode reached or created.
-func (pn *ProcessNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats, dryRun bool, reducer *PathsReducer, resolvers *resolvers.EBPFResolvers) (bool, *NodeBase) {
-	var filePath string
-	if generationType != Snapshot {
-		filePath = event.FieldHandlers.ResolveFilePath(event, fileEvent)
-	} else {
-		filePath = fileEvent.PathnameStr
-	}
+func (pn *ProcessNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats, reducer *PathsReducer, resolvers *resolvers.EBPFResolvers) (bool, *NodeBase) {
+	filePath := event.FieldHandlers.ResolveFilePath(event, fileEvent)
 
 	rawFilePath := filePath
 	if reducer != nil {
@@ -438,75 +391,79 @@ func (pn *ProcessNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.
 		if child.IsPattern && child.Name != parent && stats != nil {
 			stats.FilePatternLookupHits++
 		}
-		if !dryRun {
-			// only the file itself counts as an added node: a directory gains the tag of its files
-			if len(filePath) <= nextParentIndex+1 {
-				if child.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
-					stats.markTagAdded()
-				}
-			} else {
-				child.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
+		// only the file itself counts as an added node: a directory gains the tag of its files
+		if len(filePath) <= nextParentIndex+1 {
+			if child.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
+				stats.markTagAdded()
 			}
+		} else {
+			child.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
 		}
 		rest := filePath[nextParentIndex:]
 		filePath = withPatternComponent(filePath, filePath, parent, child.Name)
-		return child.InsertFileEvent(fileEvent, event, rest, rawRest, imageTagID, generationType, stats, dryRun, filePath, resolvers)
+		return child.InsertFileEvent(fileEvent, event, rest, rawRest, imageTagID, generationType, stats, filePath, resolvers)
 	}
 
-	if !dryRun {
-		if pn.Files == nil {
-			pn.Files = make(map[string]*FileNode)
-		}
-		isPattern := reducedComponentIsPattern(parent, rawParent)
-		if len(filePath) <= nextParentIndex+1 {
-			// this is the last child, add the fileEvent context at the leaf of the files tree.
-			node := NewFileNode(fileEvent, event, parent, isPattern, imageTagID, generationType, filePath, resolvers)
-			node.MatchedRules = model.AppendMatchedRule(node.MatchedRules, event.Rules)
-			stats.FileNodes++
-			owner := insertChildAndMerge(pn.Files, &pn.filesIndex, parent, node, stats)
-			owner.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
-			return true, &owner.NodeBase
-		}
-		newChild := NewFileNode(nil, nil, parent, isPattern, imageTagID, generationType, filePath, resolvers)
+	if pn.Files == nil {
+		pn.Files = make(map[string]*FileNode)
+	}
+	isPattern := reducedComponentIsPattern(parent, rawParent)
+	if len(filePath) <= nextParentIndex+1 {
+		// this is the last child, add the fileEvent context at the leaf of the files tree.
+		node := NewFileNode(fileEvent, event, parent, isPattern, imageTagID, generationType, filePath, resolvers)
+		node.MatchedRules = model.AppendMatchedRule(node.MatchedRules, event.Rules)
 		stats.FileNodes++
-		owner := insertChildAndMerge(pn.Files, &pn.filesIndex, parent, newChild, stats)
-		owner.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
-		rest := filePath[nextParentIndex:]
-		filePath = withPatternComponent(filePath, filePath, parent, owner.Name)
-		_, leafNodeBase := owner.InsertFileEvent(fileEvent, event, rest, rawRest, imageTagID, generationType, stats, dryRun, filePath, resolvers)
-		return true, leafNodeBase
+		owner := insertChildAndMerge(pn.Files, &pn.filesIndex, parent, node, stats)
+		owner.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
+		return true, &owner.NodeBase
 	}
-	return true, nil
+	newChild := NewFileNode(nil, nil, parent, isPattern, imageTagID, generationType, filePath, resolvers)
+	stats.FileNodes++
+	owner := insertChildAndMerge(pn.Files, &pn.filesIndex, parent, newChild, stats)
+	owner.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
+	rest := filePath[nextParentIndex:]
+	filePath = withPatternComponent(filePath, filePath, parent, owner.Name)
+	_, leafNodeBase := owner.InsertFileEvent(fileEvent, event, rest, rawRest, imageTagID, generationType, stats, filePath, resolvers)
+	return true, leafNodeBase
 }
 
-func (pn *ProcessNode) findDNSNode(DNSName string, DNSMatchMaxDepth int, DNSType uint16) bool {
-	if DNSMatchMaxDepth == 0 {
-		_, ok := pn.DNSNames[DNSName]
-		return ok
+// ensureDNSSuffixIndex returns the lazily-built per-ProcessNode suffix index for dnsMatchMaxDepth,
+// or nil when suffix matching is disabled (dnsMatchMaxDepth <= 0).
+func (pn *ProcessNode) ensureDNSSuffixIndex(dnsMatchMaxDepth int) *dnsSuffixIndex {
+	if dnsMatchMaxDepth <= 0 {
+		pn.dnsSuffixIndex = nil
+		return nil
 	}
-
-	toSearch := dnsFilterSubdomains(DNSName, DNSMatchMaxDepth)
+	if pn.dnsSuffixIndex != nil && pn.dnsSuffixIndex.depth == dnsMatchMaxDepth {
+		return pn.dnsSuffixIndex
+	}
+	idx := &dnsSuffixIndex{
+		depth:   dnsMatchMaxDepth,
+		entries: make(map[dnsSuffixKey][]dnsSuffixTagRep),
+	}
 	for name, dnsNode := range pn.DNSNames {
-		if dnsFilterSubdomains(name, DNSMatchMaxDepth) == toSearch {
-			for _, req := range dnsNode.Requests {
-				if req.Question.Type == DNSType {
-					return true
-				}
-			}
+		suffix := dnsFilterSubdomains(name, dnsMatchMaxDepth)
+		for _, req := range dnsNode.Requests {
+			idx.indexRequest(suffix, req)
 		}
 	}
-	return false
+	pn.dnsSuffixIndex = idx
+	return idx
 }
 
-// InsertDNSEvent inserts a DNS event in a process node. The NodeBase is the DNS node the
-// question matched or created. A dry run returns a nil node.
-func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats, DNSNames *utils.StringKeys, dryRun bool, dnsMatchMaxDepth int) (bool, *NodeBase) {
-	if dryRun {
-		// Use DNSMatchMaxDepth only when searching for a node, not when trying to insert
-		return !pn.findDNSNode(evt.DNS.Question.Name, dnsMatchMaxDepth, evt.DNS.Question.Type), nil
+// InsertDNSEvent inserts a DNS event in a process node. The full domain name is always stored in
+// pn.DNSNames; when dnsMatchMaxDepth > 0 and a domain with the same trailing dnsMatchMaxDepth
+// labels and question type already exists in pn.DNSNames, InsertDNSEvent returns false to suppress
+// the anomaly (while still tracking per-image-tag novelty in stats when imageTagID hasn't seen that
+// suffix yet and propagating any anomalous suffix's lastAnomalySent for cooldown re-emission).
+// The NodeBase is the DNS request node the question matched or created.
+func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats, dnsMatchMaxDepth int) (bool, *NodeBase) {
+	idx := pn.ensureDNSSuffixIndex(dnsMatchMaxDepth)
+	var suffix string
+	if idx != nil {
+		suffix = dnsFilterSubdomains(evt.DNS.Question.Name, dnsMatchMaxDepth)
 	}
 
-	DNSNames.Insert(evt.DNS.Question.Name)
 	dnsNode, ok := pn.DNSNames[evt.DNS.Question.Name]
 	if ok {
 		dnsNode.MatchedRules = model.AppendMatchedRule(dnsNode.MatchedRules, evt.Rules)
@@ -515,32 +472,81 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 		for i, req := range dnsNode.Requests {
 			if req.Question.Type == evt.DNS.Question.Type {
 				// the request is the node of the event: it counts as added when it gets the tag
+				var suffixForTag bool
+				var rep *DNSRequestNode
+				if idx != nil && imageTagID != 0 {
+					_, suffixForTag, rep = idx.lookup(suffix, evt.DNS.Question.Type, imageTagID)
+				}
+				var added bool
 				if evt.DNS.Response == nil {
-					if req.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats) {
-						stats.markTagAdded()
-					}
-					return false, &req.NodeBase
+					var delta int64
+					delta, added = req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+					stats.SizeBytes += delta
+				} else {
+					// enrich the known question with the answers of this response. This deliberately still reports
+					// "nothing new": see DNSNode.mergeDNSResponse.
+					sizeBefore := dnsNode.size()
+					_, added = req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+					dnsNode.mergeDNSResponse(i, evt.DNS.Response)
+					stats.SizeBytes += dnsNode.size() - sizeBefore
 				}
-				// enrich the known question with the answers of this response. This deliberately still reports
-				// "nothing new": see DNSNode.mergeDNSResponse.
-				sizeBefore := dnsNode.size()
-				if _, added := req.AppendImageTagID(imageTagID, evt.ResolveEventTime()); added {
+				if added {
 					stats.markTagAdded()
-					stats.recordImageTagAdded(&req.NodeBase, added)
+					if !suffixForTag {
+						stats.recordImageTagAdded(&req.NodeBase, true)
+					}
+					if idx != nil {
+						replaceRep := !suffixForTag || propagateSuffixAnomaly(req, rep, imageTagID)
+						idx.record(suffix, req, imageTagID, replaceRep)
+					}
+				} else if idx != nil && imageTagID != 0 {
+					if rep == nil {
+						idx.record(suffix, req, imageTagID, true)
+					} else if rep != req {
+						reqSent, reqOK := req.GetLastAnomalySentForImageTag(imageTagID)
+						repSent, repOK := rep.GetLastAnomalySentForImageTag(imageTagID)
+						if reqOK && repOK {
+							if repSent.After(reqSent) {
+								req.RecordAnomalySentForImageTag(imageTagID, repSent)
+							}
+							idx.record(suffix, req, imageTagID, true)
+						} else if !reqOK && repOK {
+							idx.record(suffix, req, imageTagID, true)
+						}
+					}
 				}
-				dnsNode.mergeDNSResponse(i, evt.DNS.Response)
-				stats.SizeBytes += dnsNode.size() - sizeBefore
 				return false, &req.NodeBase
 			}
 		}
 
+		var suffixInProfile, suffixForTag bool
+		var rep *DNSRequestNode
+		if idx != nil {
+			suffixInProfile, suffixForTag, rep = idx.lookup(suffix, evt.DNS.Question.Type, imageTagID)
+		}
 		req := newDNSRequestEntry(&evt.DNS, imageTagID, evt.ResolveEventTime())
 		sizeBefore := dnsNode.size()
 		dnsNode.Requests = append(dnsNode.Requests, req)
 		stats.SizeBytes += dnsNode.size() - sizeBefore
+		if idx != nil {
+			replaceRep := !suffixForTag || propagateSuffixAnomaly(req, rep, imageTagID)
+			idx.record(suffix, req, imageTagID, replaceRep)
+		}
+		if suffixInProfile {
+			stats.markTagAdded()
+			if !suffixForTag && imageTagID != 0 {
+				stats.recordImageTagAdded(&req.NodeBase, true)
+			}
+			return false, &req.NodeBase
+		}
 		return true, &req.NodeBase
 	}
 
+	var suffixInProfile, suffixForTag bool
+	var rep *DNSRequestNode
+	if idx != nil {
+		suffixInProfile, suffixForTag, rep = idx.lookup(suffix, evt.DNS.Question.Type, imageTagID)
+	}
 	dnsNode = NewDNSNode(&evt.DNS, evt, evt.Rules, generationType, imageTagID)
 	if pn.DNSNames == nil {
 		pn.DNSNames = make(map[string]*DNSNode)
@@ -548,103 +554,106 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 	pn.DNSNames[evt.DNS.Question.Name] = dnsNode
 	stats.DNSNodes++
 	stats.SizeBytes += dnsNode.size()
-	return true, &dnsNode.Requests[0].NodeBase
+	req := dnsNode.Requests[0]
+	if idx != nil {
+		replaceRep := !suffixForTag || propagateSuffixAnomaly(req, rep, imageTagID)
+		idx.record(suffix, req, imageTagID, replaceRep)
+	}
+	if suffixInProfile {
+		stats.markTagAdded()
+		if !suffixForTag && imageTagID != 0 {
+			stats.recordImageTagAdded(&req.NodeBase, true)
+		}
+		return false, &req.NodeBase
+	}
+	return true, &req.NodeBase
 }
 
 // InsertIMDSEvent inserts an IMDS event in a process node
-func (pn *ProcessNode) InsertIMDSEvent(evt *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats, dryRun bool) bool {
+func (pn *ProcessNode) InsertIMDSEvent(evt *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats) bool {
 	key := newIMDSInfo(&evt.IMDS)
 	imdsNode, ok := pn.IMDSEvents[key]
 	if ok {
-		if !dryRun {
-			imdsNode.MatchedRules = model.AppendMatchedRule(imdsNode.MatchedRules, evt.Rules)
-			if imdsNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats) {
-				stats.markTagAdded()
-			}
+		imdsNode.MatchedRules = model.AppendMatchedRule(imdsNode.MatchedRules, evt.Rules)
+		if imdsNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats) {
+			stats.markTagAdded()
 		}
 		return false
 	}
 
-	if !dryRun {
-		// create new node
-		imdsNode := NewIMDSNode(&evt.IMDS, evt, evt.Rules, generationType, imageTagID)
-		if pn.IMDSEvents == nil {
-			pn.IMDSEvents = make(map[IMDSInfo]*IMDSNode)
-		}
-		pn.IMDSEvents[key] = imdsNode
-		stats.IMDSNodes++
-		stats.SizeBytes += imdsNode.size()
+	// create new node
+	imdsNode = NewIMDSNode(&evt.IMDS, evt, evt.Rules, generationType, imageTagID)
+	if pn.IMDSEvents == nil {
+		pn.IMDSEvents = make(map[IMDSInfo]*IMDSNode)
 	}
+	pn.IMDSEvents[key] = imdsNode
+	stats.IMDSNodes++
+	stats.SizeBytes += imdsNode.size()
 	return true
 }
 
 // InsertNetworkFlowMonitorEvent inserts a Network Flow Monitor event in a process node
-func (pn *ProcessNode) InsertNetworkFlowMonitorEvent(evt *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats, dryRun bool) bool {
+func (pn *ProcessNode) InsertNetworkFlowMonitorEvent(evt *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats) bool {
 	deviceNode, ok := pn.NetworkDevices[evt.NetworkFlowMonitor.Device]
 	if ok {
-		return deviceNode.insertNetworkFlowMonitorEvent(&evt.NetworkFlowMonitor, evt, dryRun, evt.Rules, generationType, imageTagID, stats)
+		return deviceNode.insertNetworkFlowMonitorEvent(&evt.NetworkFlowMonitor, evt, evt.Rules, generationType, imageTagID, stats)
 	}
 
-	if !dryRun {
-		newNode := NewNetworkDeviceNode(&evt.NetworkFlowMonitor.Device, generationType)
-		if pn.NetworkDevices == nil {
-			pn.NetworkDevices = make(map[model.NetworkDeviceContext]*NetworkDeviceNode)
-		}
-		pn.NetworkDevices[evt.NetworkFlowMonitor.Device] = newNode
-		// Charge for the device struct itself before its first flow is inserted; the
-		// flow's own size is added by insertNetworkFlowMonitorEvent below.
-		stats.SizeBytes += newNode.size()
-		newNode.insertNetworkFlowMonitorEvent(&evt.NetworkFlowMonitor, evt, dryRun, evt.Rules, generationType, imageTagID, stats)
+	newNode := NewNetworkDeviceNode(&evt.NetworkFlowMonitor.Device, generationType)
+	if pn.NetworkDevices == nil {
+		pn.NetworkDevices = make(map[model.NetworkDeviceContext]*NetworkDeviceNode)
 	}
+	pn.NetworkDevices[evt.NetworkFlowMonitor.Device] = newNode
+	// Charge for the device struct itself before its first flow is inserted; the
+	// flow's own size is added by insertNetworkFlowMonitorEvent below.
+	stats.SizeBytes += newNode.size()
+	newNode.insertNetworkFlowMonitorEvent(&evt.NetworkFlowMonitor, evt, evt.Rules, generationType, imageTagID, stats)
 	return true
 }
 
 // InsertBindEvent inserts a bind event in a process node. Returns whether a new entry was
 // added and the NodeBase of the matched or newly created BindNode.
-func (pn *ProcessNode) InsertBindEvent(evt *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats, dryRun bool) (bool, *NodeBase) {
+func (pn *ProcessNode) InsertBindEvent(evt *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats) (bool, *NodeBase) {
 	if evt.Bind.SyscallEvent.Retval != 0 {
 		return false, nil
 	}
-	sock, newSocket := pn.socketNode(model.AddressFamily(evt.Bind.AddrFamily).String(), generationType, stats, dryRun)
-	newBind, bindNodeBase := sock.InsertBindEvent(&evt.Bind, evt, imageTagID, generationType, evt.Rules, stats, dryRun)
+	sock, newSocket := pn.socketNode(model.AddressFamily(evt.Bind.AddrFamily).String(), generationType, stats)
+	newBind, bindNodeBase := sock.InsertBindEvent(&evt.Bind, evt, imageTagID, generationType, evt.Rules, stats)
 	return newSocket || newBind, bindNodeBase
 }
 
 // InsertConnectEvent inserts a connect event in a process node. Returns whether a new entry was
 // added and the NodeBase of the matched or newly created ConnectNode.
-func (pn *ProcessNode) InsertConnectEvent(evt *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats, dryRun bool) (bool, *NodeBase) {
+func (pn *ProcessNode) InsertConnectEvent(evt *model.Event, imageTagID uint64, generationType NodeGenerationType, stats *Stats) (bool, *NodeBase) {
 	if evt.Connect.SyscallEvent.Retval != 0 &&
 		evt.Connect.SyscallEvent.Retval != -int64(syscall.EINPROGRESS) &&
 		evt.Connect.SyscallEvent.Retval != -int64(syscall.EAGAIN) {
 		return false, nil
 	}
-	sock, newSocket := pn.socketNode(model.AddressFamily(evt.Connect.AddrFamily).String(), generationType, stats, dryRun)
-	newConnect, connectNodeBase := sock.InsertConnectEvent(&evt.Connect, evt, imageTagID, generationType, evt.Rules, stats, dryRun)
+	sock, newSocket := pn.socketNode(model.AddressFamily(evt.Connect.AddrFamily).String(), generationType, stats)
+	newConnect, connectNodeBase := sock.InsertConnectEvent(&evt.Connect, evt, imageTagID, generationType, evt.Rules, stats)
 	return newSocket || newConnect, connectNodeBase
 }
 
-// socketNode returns the socket node of the address family, and creates it when it doesn't exist yet. A dry run
-// doesn't add the new socket node to the process. Returns true when the socket node is new.
-func (pn *ProcessNode) socketNode(family string, generationType NodeGenerationType, stats *Stats, dryRun bool) (*SocketNode, bool) {
+// socketNode returns the socket node of the address family, and creates it when it doesn't exist yet.
+// Returns true when the socket node is new.
+func (pn *ProcessNode) socketNode(family string, generationType NodeGenerationType, stats *Stats) (*SocketNode, bool) {
 	for _, sock := range pn.Sockets {
 		if sock.Family == family {
 			return sock, false
 		}
 	}
 	sock := NewSocketNode(family, generationType)
-	if !dryRun {
-		stats.SocketNodes++
-		stats.SizeBytes += sock.size()
-		pn.Sockets = append(pn.Sockets, sock)
-	}
+	stats.SocketNodes++
+	stats.SizeBytes += sock.size()
+	pn.Sockets = append(pn.Sockets, sock)
 	return sock, true
 }
 
 // InsertCapabilitiesUsageEvent inserts a capabilities usage event in a process node.
 // The returned nodes are every capability the event touched, existing or newly created,
-// in capability-number order. A dry run returns no nodes and stops at the first capability
-// that is not already present.
-func (pn *ProcessNode) InsertCapabilitiesUsageEvent(evt *model.Event, imageTagID uint64, stats *Stats, dryRun bool) (bool, []*NodeBase) {
+// in capability-number order.
+func (pn *ProcessNode) InsertCapabilitiesUsageEvent(evt *model.Event, imageTagID uint64, stats *Stats) (bool, []*NodeBase) {
 	var nodes []*NodeBase
 	hasNewCapabilitiesUsage := false
 nextCapability:
@@ -662,21 +671,15 @@ nextCapability:
 				existingCapabilityNode.Capable == capable &&
 				existingCapabilityNode.AttemptedHostUserNS == attemptedHostUserNS &&
 				existingCapabilityNode.CapableHostUserNS == capableHostUserNS {
-				if !dryRun {
-					if existingCapabilityNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats) {
-						stats.markTagAdded()
-					}
-					nodes = append(nodes, &existingCapabilityNode.NodeBase)
+				if existingCapabilityNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats) {
+					stats.markTagAdded()
 				}
+				nodes = append(nodes, &existingCapabilityNode.NodeBase)
 				continue nextCapability
 			}
 		}
 
 		hasNewCapabilitiesUsage = true
-		if dryRun {
-			break
-		}
-
 		capabilityNode := NewCapabilityNode(capability, capable, attemptedHostUserNS, capableHostUserNS, evt.ResolveEventTime(), imageTagID, Runtime)
 		nodes = append(nodes, &capabilityNode.NodeBase)
 		pn.Capabilities = append(pn.Capabilities, capabilityNode)
@@ -763,46 +766,6 @@ func (pn *ProcessNode) syncSeenToLineage(stats *Stats) {
 	parent.syncSeenToLineage(stats)
 }
 
-// TagAllNodes tags this process, its files/dns/socks and childrens with the given image tag
-func (pn *ProcessNode) TagAllNodes(imageTagID uint64, timestamp time.Time) {
-	if imageTagID == 0 {
-		return
-	}
-
-	pn.AppendImageTagID(imageTagID, timestamp)
-	for _, file := range pn.Files {
-		file.tagAllNodes(imageTagID, timestamp)
-	}
-	for _, dns := range pn.DNSNames {
-		for _, req := range dns.Requests {
-			req.AppendImageTagID(imageTagID, timestamp)
-		}
-	}
-	for _, sock := range pn.Sockets {
-		for _, bind := range sock.Bind {
-			bind.AppendImageTagID(imageTagID, timestamp)
-		}
-		for _, conn := range sock.Connect {
-			conn.AppendImageTagID(imageTagID, timestamp)
-		}
-	}
-	for _, scall := range pn.Syscalls {
-		scall.AppendImageTagID(imageTagID, timestamp)
-	}
-	for _, imds := range pn.IMDSEvents {
-		imds.AppendImageTagID(imageTagID, timestamp)
-	}
-	for _, device := range pn.NetworkDevices {
-		device.appendImageTag(imageTagID, timestamp)
-	}
-	for _, capabilityNode := range pn.Capabilities {
-		capabilityNode.AppendImageTagID(imageTagID, timestamp)
-	}
-	for _, child := range pn.Children {
-		child.TagAllNodes(imageTagID, timestamp)
-	}
-}
-
 // EvictImageTag removes every trace of this image tag from the process and its subtree. Returns whether the
 // process node has no image tag left and has to be removed by its parent, the number of process nodes removed
 // (the whole subtree of the process when it has to be removed), and the bytes freed.
@@ -830,8 +793,11 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64) (bool, int, int64) {
 
 	// Evict image tag from dns nodes
 	for question, dns := range pn.DNSNames {
-		shouldRemoveNode, dnsRemoved := dns.evictImageTag(imageTagID)
+		shouldRemoveNode, modified, dnsRemoved := dns.evictImageTag(imageTagID)
 		removed += dnsRemoved
+		if modified {
+			pn.dnsSuffixIndex = nil
+		}
 		if shouldRemoveNode {
 			removed += dns.size()
 			delete(pn.DNSNames, question)
@@ -910,40 +876,7 @@ func (pn *ProcessNode) removeSubtree() (bool, int, int64) {
 
 // clearSubtreeSeen clears the seen elements of the process and of every node below it.
 func (pn *ProcessNode) clearSubtreeSeen() {
-	pn.clearSeen()
-	for _, file := range pn.Files {
-		file.clearSubtreeSeen()
-	}
-	for _, dns := range pn.DNSNames {
-		for _, req := range dns.Requests {
-			req.clearSeen()
-		}
-	}
-	for _, imds := range pn.IMDSEvents {
-		imds.clearSeen()
-	}
-	for _, sock := range pn.Sockets {
-		for _, bind := range sock.Bind {
-			bind.clearSeen()
-		}
-		for _, connect := range sock.Connect {
-			connect.clearSeen()
-		}
-	}
-	for _, scall := range pn.Syscalls {
-		scall.clearSeen()
-	}
-	for _, capabilityNode := range pn.Capabilities {
-		capabilityNode.clearSeen()
-	}
-	for _, device := range pn.NetworkDevices {
-		for _, flow := range device.FlowNodes {
-			flow.clearSeen()
-		}
-	}
-	for _, child := range pn.Children {
-		child.clearSubtreeSeen()
-	}
+	pn.eachNodeBase((*NodeBase).clearSeen)
 }
 
 // refreshFromProcessCache records the image tags of the process that would expire before the given timestamp
@@ -1016,8 +949,11 @@ func (pn *ProcessNode) evictBefore(before time.Time) (bool, int, int64) {
 		}
 	}
 	for name, dnsNode := range pn.DNSNames {
-		remove, bytes := dnsNode.evictBefore(before)
+		remove, modified, bytes := dnsNode.evictBefore(before)
 		removed += bytes
+		if modified {
+			pn.dnsSuffixIndex = nil
+		}
 		if remove {
 			removed += dnsNode.size()
 			delete(pn.DNSNames, name)

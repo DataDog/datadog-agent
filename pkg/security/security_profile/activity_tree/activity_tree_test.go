@@ -69,7 +69,7 @@ func TestInsertFileEvent(t *testing.T) {
 				},
 			},
 		}
-		_, _ = pan.InsertFileEvent(&event.Open.File, event, uint64(666), Unknown, stats, false, nil, nil)
+		_, _ = pan.InsertFileEvent(&event.Open.File, event, uint64(666), Unknown, stats, nil, nil)
 	}
 
 	var builder strings.Builder
@@ -151,8 +151,6 @@ func (a activityTreeInsertTestValidator) MatchesSelector(entry *model.ProcessCac
 func (a activityTreeInsertTestValidator) IsEventTypeValid(_ model.EventType) bool {
 	return true
 }
-
-func (a activityTreeInsertTestValidator) NewProcessNodeCallback(_ *ProcessNode) {}
 
 // newExecTestEventWithAncestors returns a new exec test event with a process cache entry populated with the input list.
 // A final `systemd` node is appended.
@@ -256,7 +254,7 @@ func TestActivityTree_Patterns(t *testing.T) {
 			},
 		}
 
-		_, newEntry, err := tree.CreateProcessNode(event.ProcessCacheEntry, "tag", Runtime, false, nil)
+		_, newEntry, err := tree.CreateProcessNode(event.ProcessCacheEntry, "tag", Runtime, nil)
 		assert.NoError(t, err)
 		assert.True(t, newEntry)
 		assertTreeEqual(t, wanted, tree)
@@ -288,84 +286,9 @@ func TestActivityTree_Patterns(t *testing.T) {
 			},
 		}
 
-		_, newEntry, err = tree.CreateProcessNode(event.ProcessCacheEntry, "tag", Runtime, false, nil)
+		_, newEntry, err = tree.CreateProcessNode(event.ProcessCacheEntry, "tag", Runtime, nil)
 		assert.NoError(t, err)
 		assert.False(t, newEntry)
-		assertTreeEqual(t, wanted, tree)
-	})
-
-	t.Run("pattern/anamoly", func(t *testing.T) {
-		tree := &ActivityTree{
-			validator: activityTreeInsertTestValidator{},
-			Stats:     NewActivityTreeNodeStats(),
-		}
-
-		// prepare parent links in the input tree
-		for _, rootNode := range tree.ProcessNodes {
-			setParentRelationship(tree, rootNode)
-		}
-
-		event := newExecTestEventWithAncestors([]model.Process{
-			{
-				ContainerContext: model.ContainerContext{ContainerID: "123"},
-				FileEvent: model.FileEvent{
-					PathnameStr: "/tmp/123456789/script.sh",
-					FileFields: model.FileFields{
-						PathKey: model.PathKey{
-							Inode: 1,
-						},
-					},
-				},
-			},
-		})
-
-		wanted := &ActivityTree{
-			ProcessNodes: []*ProcessNode{
-				{
-					Process: ProcessInfo{
-						FileEvent: model.FileEvent{
-							PathnameStr: "/tmp/123456789/script.sh",
-						},
-					},
-				},
-			},
-		}
-
-		_, newEntry, err := tree.CreateProcessNode(event.ProcessCacheEntry, "tag", Runtime, false, nil)
-		assert.NoError(t, err)
-		assert.True(t, newEntry)
-		assertTreeEqual(t, wanted, tree)
-
-		// add an event that generates a pattern
-		event = newExecTestEventWithAncestors([]model.Process{
-			{
-				ContainerContext: model.ContainerContext{ContainerID: "123"},
-				FileEvent: model.FileEvent{
-					PathnameStr: "/var/123456789/script.sh",
-					FileFields: model.FileFields{
-						PathKey: model.PathKey{
-							Inode: 1,
-						},
-					},
-				},
-			},
-		})
-
-		wanted = &ActivityTree{
-			ProcessNodes: []*ProcessNode{
-				{
-					Process: ProcessInfo{
-						FileEvent: model.FileEvent{
-							PathnameStr: "/tmp/123456789/script.sh",
-						},
-					},
-				},
-			},
-		}
-
-		_, newEntry, err = tree.CreateProcessNode(event.ProcessCacheEntry, "tag", Runtime, true, nil)
-		assert.NoError(t, err)
-		assert.True(t, newEntry)
 		assertTreeEqual(t, wanted, tree)
 	})
 }
@@ -679,36 +602,29 @@ func TestInsertSyscalls_AccumulatingMask(t *testing.T) {
 
 	pn := &ProcessNode{NodeBase: NewNodeBase()}
 	stats := NewActivityTreeNodeStats()
-	syscallMask := make(map[int]int)
 	const tagID = uint64(1)
 
-	newEntry, nodes := pn.InsertSyscalls(newSyscallsEvent(1, 2), tagID, syscallMask, stats, false)
+	newEntry, nodes := pn.InsertSyscalls(newSyscallsEvent(1, 2), tagID, stats)
 	assert.True(t, newEntry, "the first delivery introduces new syscalls")
 	require.Len(t, nodes, 2)
 	assert.Same(t, &pn.Syscalls[1].NodeBase, nodes[0])
 	assert.Same(t, &pn.Syscalls[2].NodeBase, nodes[1])
 	assert.Len(t, pn.Syscalls, 2)
 
-	newEntry, nodes = pn.InsertSyscalls(newSyscallsEvent(1, 2), tagID, syscallMask, stats, false)
+	newEntry, nodes = pn.InsertSyscalls(newSyscallsEvent(1, 2), tagID, stats)
 	assert.False(t, newEntry, "re-delivering the same mask must not report new syscalls")
 	require.Len(t, nodes, 2, "an existing syscall is returned with the event")
 	assert.Same(t, &pn.Syscalls[1].NodeBase, nodes[0])
 	assert.Same(t, &pn.Syscalls[2].NodeBase, nodes[1])
 	assert.Len(t, pn.Syscalls, 2, "re-delivery must not duplicate nodes")
 
-	newEntry, nodes = pn.InsertSyscalls(newSyscallsEvent(1, 2, 3), tagID, syscallMask, stats, false)
+	newEntry, nodes = pn.InsertSyscalls(newSyscallsEvent(1, 2, 3), tagID, stats)
 	assert.True(t, newEntry, "a grown mask reports the newly discovered syscall")
 	require.Len(t, nodes, 3)
 	assert.Same(t, &pn.Syscalls[1].NodeBase, nodes[0])
 	assert.Same(t, &pn.Syscalls[2].NodeBase, nodes[1])
 	assert.Same(t, &pn.Syscalls[3].NodeBase, nodes[2])
 	assert.Len(t, pn.Syscalls, 3, "only the genuinely new syscall is added")
-	assert.Equal(t, map[int]int{1: 1, 2: 2, 3: 3}, syscallMask)
-
-	newEntry, nodes = pn.InsertSyscalls(newSyscallsEvent(4), tagID, syscallMask, stats, true)
-	assert.True(t, newEntry, "a dry run still reports a syscall that is not in the tree")
-	assert.Nil(t, nodes, "a dry run does not return syscall nodes")
-	assert.NotContains(t, pn.Syscalls, 4)
 }
 
 func TestInsertCapabilitiesUsageEvent_ReturnsTouchedNodes(t *testing.T) {
@@ -721,7 +637,7 @@ func TestInsertCapabilitiesUsageEvent_ReturnsTouchedNodes(t *testing.T) {
 	event.CapabilitiesUsage.Used = 1 << unix.CAP_SYS_CHROOT
 	event.CapabilitiesUsage.AttemptedHostUserNS = 1 << unix.CAP_SYS_ADMIN
 
-	newEntry, nodes := pn.InsertCapabilitiesUsageEvent(event, tagID, stats, false)
+	newEntry, nodes := pn.InsertCapabilitiesUsageEvent(event, tagID, stats)
 	assert.True(t, newEntry)
 	require.Len(t, nodes, 2)
 	assert.Same(t, &pn.Capabilities[0].NodeBase, nodes[0])
@@ -729,7 +645,7 @@ func TestInsertCapabilitiesUsageEvent_ReturnsTouchedNodes(t *testing.T) {
 	assert.Equal(t, uint64(unix.CAP_SYS_CHROOT), pn.Capabilities[0].Capability)
 	assert.Equal(t, uint64(unix.CAP_SYS_ADMIN), pn.Capabilities[1].Capability)
 
-	newEntry, nodes = pn.InsertCapabilitiesUsageEvent(event, tagID, stats, false)
+	newEntry, nodes = pn.InsertCapabilitiesUsageEvent(event, tagID, stats)
 	assert.False(t, newEntry, "re-delivering the same capabilities must not report new nodes")
 	require.Len(t, nodes, 2, "existing capability nodes are returned with the event")
 	assert.Same(t, &pn.Capabilities[0].NodeBase, nodes[0])
@@ -738,23 +654,17 @@ func TestInsertCapabilitiesUsageEvent_ReturnsTouchedNodes(t *testing.T) {
 	// CAP_NET_BIND_SERVICE is numbered below the two existing capabilities, so it is
 	// visited first and the returned slice follows capability-number order.
 	event.CapabilitiesUsage.Attempted |= 1 << unix.CAP_NET_BIND_SERVICE
-	newEntry, nodes = pn.InsertCapabilitiesUsageEvent(event, tagID, stats, false)
+	newEntry, nodes = pn.InsertCapabilitiesUsageEvent(event, tagID, stats)
 	assert.True(t, newEntry)
 	require.Len(t, nodes, 3)
 	assert.Same(t, &pn.Capabilities[2].NodeBase, nodes[0])
 	assert.Same(t, &pn.Capabilities[0].NodeBase, nodes[1])
 	assert.Same(t, &pn.Capabilities[1].NodeBase, nodes[2])
 	assert.Equal(t, uint64(unix.CAP_NET_BIND_SERVICE), pn.Capabilities[2].Capability)
-
-	event.CapabilitiesUsage.Attempted = 1 << unix.CAP_NET_RAW
-	newEntry, nodes = pn.InsertCapabilitiesUsageEvent(event, tagID, stats, true)
-	assert.True(t, newEntry, "a dry run still reports a capability that is not in the tree")
-	assert.Nil(t, nodes, "a dry run does not return capability nodes")
-	assert.Len(t, pn.Capabilities, 3)
 }
 
 func TestSyscallsByImageTagID(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 
 	v1 := tree.GetOrInsertImageTag("v1")
 	v2 := tree.GetOrInsertImageTag("v2")
@@ -787,7 +697,7 @@ func TestSyscallsByImageTagID(t *testing.T) {
 
 // A node that only belongs to an evicted image tag must drop out of that tag's rollup.
 func TestSyscallsByImageTagID_AfterImageTagEviction(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 
 	v1 := tree.GetOrInsertImageTag("v1")
 	now := time.Now()
@@ -804,7 +714,56 @@ func TestSyscallsByImageTagID_AfterImageTagEviction(t *testing.T) {
 	assert.Empty(t, tree.SyscallsByImageTagID()[v1], "an evicted image tag keeps no syscalls")
 }
 
-func TestProcessInfoMatches(t *testing.T) {
+func TestDNSNamesByImageTagID(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
+
+	v1 := tree.GetOrInsertImageTag("v1")
+	v2 := tree.GetOrInsertImageTag("v2")
+	now := time.Now()
+
+	makeDNS := func(name string, qtype uint16) *model.Event {
+		evt := &model.Event{
+			BaseEvent: model.BaseEvent{
+				Timestamp:     now,
+				FieldHandlers: &model.FakeFieldHandlers{},
+			},
+		}
+		evt.DNS = model.DNSEvent{
+			Question: model.DNSQuestion{Name: name, Type: qtype, Class: 1, Size: 16, Count: 1},
+		}
+		return evt
+	}
+
+	parent := &ProcessNode{NodeBase: NewNodeBase()}
+	parent.InsertDNSEvent(makeDNS("shared.example.com", 1), v1, Runtime, tree.Stats, 0)
+	parent.InsertDNSEvent(makeDNS("shared.example.com", 28), v2, Runtime, tree.Stats, 0)
+	parent.InsertDNSEvent(makeDNS("v1-only.example.com", 1), v1, Runtime, tree.Stats, 0)
+
+	child := &ProcessNode{NodeBase: NewNodeBase()}
+	child.InsertDNSEvent(makeDNS("v2-only.example.com", 1), v2, Runtime, tree.Stats, 0)
+	parent.Children = []*ProcessNode{child}
+	tree.ProcessNodes = []*ProcessNode{parent}
+
+	unattributed := &ProcessNode{NodeBase: NewNodeBase()}
+	unattributed.InsertDNSEvent(makeDNS("unattributed.example.com", 1), v1, Runtime, tree.Stats, 0)
+	tree.UnattributedActivity = unattributed
+
+	byTag := tree.DNSNamesByImageTagID()
+	require.Contains(t, byTag, v1)
+	require.Contains(t, byTag, v2)
+	assert.ElementsMatch(t, []string{"shared.example.com", "v1-only.example.com", "unattributed.example.com"}, byTag[v1].Keys())
+	assert.ElementsMatch(t, []string{"shared.example.com", "v2-only.example.com"}, byTag[v2].Keys())
+	assert.ElementsMatch(t, []string{"shared.example.com", "v1-only.example.com", "v2-only.example.com", "unattributed.example.com"}, tree.AllDNSNames().Keys())
+
+	tree.EvictImageTag("v1")
+	byTag = tree.DNSNamesByImageTagID()
+	assert.NotContains(t, byTag, v1, "an evicted image tag keeps no DNS names")
+	require.Contains(t, byTag, v2)
+	assert.ElementsMatch(t, []string{"shared.example.com", "v2-only.example.com"}, byTag[v2].Keys())
+	assert.ElementsMatch(t, []string{"shared.example.com", "v2-only.example.com"}, tree.AllDNSNames().Keys())
+}
+
+func TestProcessNodeMatches(t *testing.T) {
 	node := ProcessNode{
 		Process: ProcessInfo{
 			FileEvent: model.FileEvent{PathnameStr: "/usr/bin/curl"},
@@ -813,23 +772,22 @@ func TestProcessInfoMatches(t *testing.T) {
 		},
 	}
 
-	same := ProcessInfo{
+	same := model.Process{
 		FileEvent: model.FileEvent{PathnameStr: "/usr/bin/curl"},
 		Argv0:     "curl",
 		Argv:      []string{"-s", "https://example.com"},
 	}
-	assert.True(t, node.MatchesProcessInfo(&same, false, false))
-	assert.True(t, node.MatchesProcessInfo(&same, true, false))
-	assert.True(t, node.Process.Matches(&same, true, false))
+	assert.True(t, node.Matches(&same, false, false))
+	assert.True(t, node.Matches(&same, true, false))
 
 	differentPath := same
 	differentPath.FileEvent.PathnameStr = "/usr/bin/wget"
-	assert.False(t, node.MatchesProcessInfo(&differentPath, false, false))
+	assert.False(t, node.Matches(&differentPath, false, false))
 
 	differentArgs := same
 	differentArgs.Argv = []string{"-v", "https://example.com"}
-	assert.True(t, node.MatchesProcessInfo(&differentArgs, false, false))
-	assert.False(t, node.MatchesProcessInfo(&differentArgs, true, false))
+	assert.True(t, node.Matches(&differentArgs, false, false))
+	assert.False(t, node.Matches(&differentArgs, true, false))
 
 	busybox := ProcessNode{
 		Process: ProcessInfo{
@@ -837,17 +795,10 @@ func TestProcessInfoMatches(t *testing.T) {
 			Argv0:     "sh",
 		},
 	}
-	busyboxSame := ProcessInfo{FileEvent: model.FileEvent{PathnameStr: "/bin/busybox"}, Argv0: "sh"}
-	busyboxOther := ProcessInfo{FileEvent: model.FileEvent{PathnameStr: "/bin/busybox"}, Argv0: "ls"}
-	assert.True(t, busybox.MatchesProcessInfo(&busyboxSame, false, false))
-	assert.False(t, busybox.MatchesProcessInfo(&busyboxOther, false, false))
-
-	entry := &model.Process{
-		FileEvent: model.FileEvent{PathnameStr: "/usr/bin/curl"},
-		Argv0:     "curl",
-		Argv:      []string{"-s", "https://example.com"},
-	}
-	assert.True(t, node.Matches(entry, true, false))
+	busyboxSame := model.Process{FileEvent: model.FileEvent{PathnameStr: "/bin/busybox"}, Argv0: "sh"}
+	busyboxOther := model.Process{FileEvent: model.FileEvent{PathnameStr: "/bin/busybox"}, Argv0: "ls"}
+	assert.True(t, busybox.Matches(&busyboxSame, false, false))
+	assert.False(t, busybox.Matches(&busyboxOther, false, false))
 }
 
 func TestInsertionErrorType(t *testing.T) {
@@ -958,53 +909,47 @@ func newCookieTestEntry(pid uint32, pathname string, ancestor *model.ProcessCach
 }
 
 func TestActivityTree_BrokenLineageCookies(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "test")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 
 	// the lineage of these entries breaks at /bin/foo, inside of the container
 	brokenParent := newCookieTestEntry(10, "/bin/foo", nil)
 	brokenChild := newCookieTestEntry(11, "/bin/bar", brokenParent)
 	brokenSibling := newCookieTestEntry(12, "/bin/baz", brokenParent)
 
-	_, _, err := tree.CreateProcessNode(brokenChild, "tag", Runtime, false, nil)
+	_, _, err := tree.CreateProcessNode(brokenChild, "tag", Runtime, nil)
 	require.ErrorIs(t, err, ErrBrokenLineage)
 
-	node, newNode, err := tree.CreateProcessNode(newCookieTestEntry(11, "/bin/bar", newCookieTestEntry(10, "/bin/foo", newCookieTestShim())), "tag", Runtime, false, nil)
+	node, newNode, err := tree.CreateProcessNode(newCookieTestEntry(11, "/bin/bar", newCookieTestEntry(10, "/bin/foo", newCookieTestShim())), "tag", Runtime, nil)
 	require.NoError(t, err)
 	require.True(t, newNode)
 
-	found, newNode, err := tree.CreateProcessNode(brokenChild, "tag", Runtime, false, nil)
+	found, newNode, err := tree.CreateProcessNode(brokenChild, "tag", Runtime, nil)
 	require.NoError(t, err)
 	assert.False(t, newNode)
 	assert.Same(t, node, found)
 
-	otherTagID := tree.GetOrInsertImageTag("other")
-	found, _, err = tree.CreateProcessNode(brokenChild, "other", Runtime, true, nil)
-	require.NoError(t, err)
-	assert.Same(t, node, found)
-	assert.False(t, node.HasImageTag(otherTagID))
-
-	sibling, newNode, err := tree.CreateProcessNode(brokenSibling, "tag", Runtime, false, nil)
+	sibling, newNode, err := tree.CreateProcessNode(brokenSibling, "tag", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, newNode)
 	require.Len(t, tree.ProcessNodes, 1)
 	assert.Same(t, tree.ProcessNodes[0], sibling.Parent)
 
 	require.Positive(t, tree.EvictUnusedNodes(time.Now(), nil, ""))
-	_, _, err = tree.CreateProcessNode(brokenChild, "tag", Runtime, false, nil)
+	_, _, err = tree.CreateProcessNode(brokenChild, "tag", Runtime, nil)
 	assert.ErrorIs(t, err, ErrBrokenLineage)
 }
 
 func TestActivityTree_BrokenLineageCookiesAfterRebase(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "test")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	parent := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
 
-	_, _, err := tree.CreateProcessNode(newCookieTestEntry(12, "/bin/baz", parent), "tag", Runtime, false, nil)
+	_, _, err := tree.CreateProcessNode(newCookieTestEntry(12, "/bin/baz", parent), "tag", Runtime, nil)
 	require.NoError(t, err)
 
 	// /bin/baz turns out to be executed by /bin/bar, which is inserted above it
 	execed := newCookieTestEntry(13, "/bin/baz", newCookieTestEntry(11, "/bin/bar", parent))
 	execed.IsExecExec = true
-	_, _, err = tree.CreateProcessNode(execed, "tag", Runtime, false, nil)
+	_, _, err = tree.CreateProcessNode(execed, "tag", Runtime, nil)
 	require.NoError(t, err)
 	require.Len(t, tree.ProcessNodes, 1)
 	require.Len(t, tree.ProcessNodes[0].Children, 1)
@@ -1012,22 +957,22 @@ func TestActivityTree_BrokenLineageCookiesAfterRebase(t *testing.T) {
 	require.Equal(t, "/bin/bar", rebased.Process.FileEvent.PathnameStr)
 
 	// the lineage of this entry breaks at /bin/bar, inside of the container
-	node, newNode, err := tree.CreateProcessNode(newCookieTestEntry(14, "/bin/qux", newCookieTestEntry(11, "/bin/bar", nil)), "tag", Runtime, false, nil)
+	node, newNode, err := tree.CreateProcessNode(newCookieTestEntry(14, "/bin/qux", newCookieTestEntry(11, "/bin/bar", nil)), "tag", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, newNode)
 	assert.Same(t, rebased, node.Parent)
 }
 
 func TestActivityTree_BrokenLineageCookiesAfterRebaseMerge(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "test")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	parent := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
 	bar := newCookieTestEntry(11, "/bin/bar", parent)
 
-	_, _, err := tree.CreateProcessNode(bar, "tag", Runtime, false, nil)
+	_, _, err := tree.CreateProcessNode(bar, "tag", Runtime, nil)
 	require.NoError(t, err)
 	execed := newCookieTestEntry(12, "/bin/qux", newCookieTestEntry(12, "/bin/baz", parent))
 	execed.IsExecExec = true
-	_, _, err = tree.CreateProcessNode(execed, "tag", Runtime, false, nil)
+	_, _, err = tree.CreateProcessNode(execed, "tag", Runtime, nil)
 	require.NoError(t, err)
 	require.Len(t, tree.ProcessNodes[0].Children, 2)
 	merged := tree.ProcessNodes[0].Children[1]
@@ -1036,22 +981,22 @@ func TestActivityTree_BrokenLineageCookiesAfterRebaseMerge(t *testing.T) {
 	// /bin/baz turns out to be a child of /bin/bar: the existing /bin/baz node is moved below it
 	execed = newCookieTestEntry(14, "/bin/qux", newCookieTestEntry(13, "/bin/baz", bar))
 	execed.IsExecExec = true
-	_, _, err = tree.CreateProcessNode(execed, "tag", Runtime, false, nil)
+	_, _, err = tree.CreateProcessNode(execed, "tag", Runtime, nil)
 	require.NoError(t, err)
 	require.Len(t, tree.ProcessNodes[0].Children, 1)
 	require.Len(t, tree.ProcessNodes[0].Children[0].Children, 1)
 	require.Same(t, merged, tree.ProcessNodes[0].Children[0].Children[0])
 
 	// the lineage of this entry breaks at /bin/baz, inside of the container
-	node, newNode, err := tree.CreateProcessNode(newCookieTestEntry(15, "/bin/quux", newCookieTestEntry(13, "/bin/baz", nil)), "tag", Runtime, false, nil)
+	node, newNode, err := tree.CreateProcessNode(newCookieTestEntry(15, "/bin/quux", newCookieTestEntry(13, "/bin/baz", nil)), "tag", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, newNode)
 	assert.Same(t, merged, node.Parent)
 }
 
 func TestActivityTree_BrokenLineageCookiesSameBinary(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "test")
-	node, _, err := tree.CreateProcessNode(newCookieTestEntry(10, "/bin/foo", newCookieTestShim()), "tag", Runtime, false, nil)
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
+	node, _, err := tree.CreateProcessNode(newCookieTestEntry(10, "/bin/foo", newCookieTestShim()), "tag", Runtime, nil)
 	require.NoError(t, err)
 
 	// /bin/foo executes itself again, and the lineage breaks at its previous execution
@@ -1059,12 +1004,12 @@ func TestActivityTree_BrokenLineageCookiesSameBinary(t *testing.T) {
 	reexec.Cookie = 100
 	reexec.ExecTime = time.Unix(100, 0)
 
-	found, newNode, err := tree.CreateProcessNode(reexec, "tag", Runtime, false, nil)
+	found, newNode, err := tree.CreateProcessNode(reexec, "tag", Runtime, nil)
 	require.NoError(t, err)
 	assert.False(t, newNode)
 	assert.Same(t, node, found)
 
-	child, newNode, err := tree.CreateProcessNode(newCookieTestEntry(11, "/bin/bar", reexec), "tag", Runtime, false, nil)
+	child, newNode, err := tree.CreateProcessNode(newCookieTestEntry(11, "/bin/bar", reexec), "tag", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, newNode)
 	assert.Same(t, node, child.Parent)
@@ -1084,10 +1029,10 @@ func TestActivityTree_BrokenLineageCookiesAfterEviction(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "test")
-			kept, _, err := tree.CreateProcessNode(newCookieTestEntry(10, "/bin/foo", newCookieTestShim()), "v1", Runtime, false, nil)
+			tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
+			kept, _, err := tree.CreateProcessNode(newCookieTestEntry(10, "/bin/foo", newCookieTestShim()), "v1", Runtime, nil)
 			require.NoError(t, err)
-			_, _, err = tree.CreateProcessNode(newCookieTestEntry(20, "/bin/baz", newCookieTestShim()), "v2", Runtime, false, nil)
+			_, _, err = tree.CreateProcessNode(newCookieTestEntry(20, "/bin/baz", newCookieTestShim()), "v2", Runtime, nil)
 			require.NoError(t, err)
 
 			tt.evict(t, tree)
@@ -1095,10 +1040,10 @@ func TestActivityTree_BrokenLineageCookiesAfterEviction(t *testing.T) {
 			require.Same(t, kept, tree.ProcessNodes[0])
 
 			// the lineage of these entries breaks at their parent, inside of the container
-			child, _, err := tree.CreateProcessNode(newCookieTestEntry(11, "/bin/bar", newCookieTestEntry(10, "/bin/foo", nil)), "v1", Runtime, false, nil)
+			child, _, err := tree.CreateProcessNode(newCookieTestEntry(11, "/bin/bar", newCookieTestEntry(10, "/bin/foo", nil)), "v1", Runtime, nil)
 			require.NoError(t, err)
 			assert.Same(t, kept, child.Parent)
-			_, _, err = tree.CreateProcessNode(newCookieTestEntry(21, "/bin/qux", newCookieTestEntry(20, "/bin/baz", nil)), "v2", Runtime, false, nil)
+			_, _, err = tree.CreateProcessNode(newCookieTestEntry(21, "/bin/qux", newCookieTestEntry(20, "/bin/baz", nil)), "v2", Runtime, nil)
 			assert.ErrorIs(t, err, ErrBrokenLineage)
 		})
 	}
@@ -1128,22 +1073,13 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 		return evt
 	}
 
-	t.Run("disabled", func(t *testing.T) {
-		tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "test")
-
-		_, _, _, err := tree.Insert(newEvent(model.SyscallsEventType, time.Now()), true, "v1", Runtime, nil)
-		assert.ErrorIs(t, err, ErrBrokenLineage)
-		assert.Nil(t, tree.UnattributedActivity)
-	})
-
 	t.Run("network flows age out while recent activity keeps the bucket", func(t *testing.T) {
-		tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "test")
-		tree.KeepUnattributedActivity = true
+		tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 		flowEvent := newEvent(model.NetworkFlowMonitorEventType, time.Now().Add(-time.Hour))
 		flowEvent.NetworkFlowMonitor.Flows = []model.Flow{{L4Protocol: 6}}
-		_, _, _, err := tree.Insert(flowEvent, true, "v1", Runtime, nil)
+		_, _, _, err := tree.Insert(flowEvent, "v1", Runtime, nil)
 		require.NoError(t, err)
-		_, _, _, err = tree.Insert(newEvent(model.SyscallsEventType, time.Now()), true, "v1", Runtime, nil)
+		_, _, _, err = tree.Insert(newEvent(model.SyscallsEventType, time.Now()), "v1", Runtime, nil)
 		require.NoError(t, err)
 		require.NotNil(t, tree.UnattributedActivity)
 		require.Len(t, tree.UnattributedActivity.NetworkDevices, 1)
@@ -1164,10 +1100,9 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 	}
 
 	t.Run("an event without activity leaves no bucket", func(t *testing.T) {
-		tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "test")
-		tree.KeepUnattributedActivity = true
+		tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 
-		_, _, _, err := tree.Insert(newFailedBind(), true, "v1", Runtime, nil)
+		_, _, _, err := tree.Insert(newFailedBind(), "v1", Runtime, nil)
 
 		assert.ErrorIs(t, err, ErrBrokenLineage)
 		assert.Nil(t, tree.UnattributedActivity)
@@ -1176,11 +1111,10 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 	})
 
 	t.Run("the bucket goes once its activity ages out", func(t *testing.T) {
-		tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "test")
-		tree.KeepUnattributedActivity = true
-		_, _, _, err := tree.Insert(newEvent(model.SyscallsEventType, time.Now().Add(-time.Hour)), true, "v1", Runtime, nil)
+		tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
+		_, _, _, err := tree.Insert(newEvent(model.SyscallsEventType, time.Now().Add(-time.Hour)), "v1", Runtime, nil)
 		require.NoError(t, err)
-		_, _, _, err = tree.Insert(newFailedBind(), true, "v1", Runtime, nil)
+		_, _, _, err = tree.Insert(newFailedBind(), "v1", Runtime, nil)
 		require.NoError(t, err)
 		require.NotNil(t, tree.UnattributedActivity)
 
@@ -1188,14 +1122,13 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 		assert.Nil(t, tree.UnattributedActivity)
 	})
 
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "test")
-	tree.KeepUnattributedActivity = true
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 
-	_, _, _, err := tree.Insert(newEvent(model.ExecEventType, time.Now()), true, "v1", Runtime, nil)
+	_, _, _, err := tree.Insert(newEvent(model.ExecEventType, time.Now()), "v1", Runtime, nil)
 	assert.ErrorIs(t, err, ErrBrokenLineage, "an exec can't be kept without its process")
 	assert.Nil(t, tree.UnattributedActivity)
 
-	inserted, node, _, err := tree.Insert(newEvent(model.SyscallsEventType, time.Now()), true, "v1", Runtime, nil)
+	inserted, node, _, err := tree.Insert(newEvent(model.SyscallsEventType, time.Now()), "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, inserted)
 	require.NotNil(t, tree.UnattributedActivity)
@@ -1204,13 +1137,13 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 	assert.False(t, tree.IsEmpty())
 	assert.Equal(t, []uint32{1, 2}, tree.SyscallsByImageTagID()[tree.GetImageTagID("v1")])
 
-	graph := tree.PrepareGraphData("test", "", nil)
+	graph := tree.PrepareGraphData("test", "")
 	graphNode := graph.Nodes[utils.NewGraphID(utils.NewNodeIDFromPtr(node))]
 	require.NotNil(t, graphNode)
 	assert.Contains(t, graphNode.Label, "Unattributed activity")
 	assert.Len(t, graph.SubGraphs, 1, "its syscalls")
 
-	inserted, _, _, err = tree.Insert(newEvent(model.SyscallsEventType, time.Now()), true, "v1", Runtime, nil)
+	inserted, _, _, err = tree.Insert(newEvent(model.SyscallsEventType, time.Now()), "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.False(t, inserted, "the syscalls are already known")
 
@@ -1221,7 +1154,7 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 	assert.True(t, tree.IsEmpty())
 	assert.Zero(t, tree.Stats.SizeBytes)
 
-	_, _, _, err = tree.Insert(newEvent(model.SyscallsEventType, time.Now().Add(-time.Hour)), true, "v2", Runtime, nil)
+	_, _, _, err = tree.Insert(newEvent(model.SyscallsEventType, time.Now().Add(-time.Hour)), "v2", Runtime, nil)
 	require.NoError(t, err)
 	require.NotNil(t, tree.UnattributedActivity)
 	tree.recomputeSizeBytes()
@@ -1232,7 +1165,7 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 }
 
 func TestInsertReturnsActivityNodes(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	event := newExecTestEventWithAncestors([]model.Process{
 		{
 			ContainerContext: model.ContainerContext{ContainerID: "123"},
@@ -1243,13 +1176,13 @@ func TestInsertReturnsActivityNodes(t *testing.T) {
 		},
 	})
 
-	inserted, proc, nodes, err := tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, proc, nodes, err := tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	require.True(t, inserted)
 	require.NotNil(t, proc)
 	require.Equal(t, []*NodeBase{&proc.NodeBase}, nodes)
 
-	inserted, proc2, nodes, err := tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, proc2, nodes, err := tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.False(t, inserted)
 	require.Same(t, proc, proc2)
@@ -1257,7 +1190,7 @@ func TestInsertReturnsActivityNodes(t *testing.T) {
 
 	event.Type = uint32(model.FileOpenEventType)
 	event.Open.File = model.FileEvent{IsPathnameStrResolved: true, PathnameStr: "/tmp/foo"}
-	inserted, proc2, nodes, err = tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, proc2, nodes, err = tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, inserted)
 	require.Same(t, proc, proc2)
@@ -1266,7 +1199,7 @@ func TestInsertReturnsActivityNodes(t *testing.T) {
 	require.NotNil(t, leaf)
 	assert.Same(t, &leaf.NodeBase, nodes[0])
 
-	inserted, _, again, err := tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, again, err := tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.False(t, inserted)
 	require.Equal(t, nodes, again)
@@ -1274,14 +1207,14 @@ func TestInsertReturnsActivityNodes(t *testing.T) {
 	event.Type = uint32(model.DNSEventType)
 	event.DNS.Question.Name = "example.com"
 	event.DNS.Question.Type = 1
-	inserted, _, nodes, err = tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, nodes, err = tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, inserted)
 	dnsNode := proc.DNSNames["example.com"]
 	require.NotNil(t, dnsNode)
 	require.Equal(t, []*NodeBase{&dnsNode.Requests[0].NodeBase}, nodes)
 
-	inserted, _, again, err = tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, again, err = tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.False(t, inserted)
 	require.Equal(t, nodes, again)
@@ -1289,7 +1222,7 @@ func TestInsertReturnsActivityNodes(t *testing.T) {
 	event.Type = uint32(model.BindEventType)
 	event.Bind.AddrFamily = unix.AF_INET
 	event.Bind.Addr.Port = 80
-	inserted, _, nodes, err = tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, nodes, err = tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, inserted)
 	require.Len(t, proc.Sockets, 1)
@@ -1298,12 +1231,12 @@ func TestInsertReturnsActivityNodes(t *testing.T) {
 
 	event.Type = uint32(model.SyscallsEventType)
 	event.Syscalls.Syscalls = []model.Syscall{1, 2}
-	inserted, _, nodes, err = tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, nodes, err = tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, inserted)
 	require.Equal(t, []*NodeBase{&proc.Syscalls[1].NodeBase, &proc.Syscalls[2].NodeBase}, nodes)
 
-	inserted, _, again, err = tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, again, err = tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.False(t, inserted)
 	require.Equal(t, nodes, again)
@@ -1311,12 +1244,12 @@ func TestInsertReturnsActivityNodes(t *testing.T) {
 	event.Type = uint32(model.CapabilitiesEventType)
 	event.CapabilitiesUsage.Attempted = (1 << unix.CAP_SYS_CHROOT) | (1 << unix.CAP_SYS_ADMIN)
 	event.CapabilitiesUsage.Used = 1 << unix.CAP_SYS_CHROOT
-	inserted, _, nodes, err = tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, nodes, err = tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, inserted)
 	require.Len(t, nodes, 2)
 
-	inserted, _, again, err = tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, again, err = tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.False(t, inserted)
 	require.Equal(t, nodes, again)
@@ -1327,19 +1260,19 @@ func TestInsertReturnsActivityNodes(t *testing.T) {
 	event.Mount.Mount.Path = "/data"
 	event.Mount.Mount.RootStr = "/"
 	event.Mount.Mount.FSType = "ext4"
-	inserted, _, nodes, err = tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, nodes, err = tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, inserted)
 	require.Len(t, tree.Mounts, 1)
 	require.Equal(t, []*NodeBase{&tree.Mounts[0].NodeBase}, nodes)
 
-	inserted, _, again, err = tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, again, err = tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.False(t, inserted)
 	require.Equal(t, nodes, again)
 
 	event.Mount.Mount.MountFlags = 1
-	inserted, _, nodes, err = tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, nodes, err = tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, inserted)
 	require.Len(t, nodes, 1)
@@ -1369,16 +1302,16 @@ func TestStatsSendStatsEventProcessedTags(t *testing.T) {
 	stats.counts[model.ExecEventType].processedCount.Add(2)
 
 	recorder := &countRecorder{}
-	require.NoError(t, stats.SendStats(recorder, "security_profile"))
+	require.NoError(t, stats.SendStats(recorder))
 
 	assert.Equal(t, map[string]int64{
 		"tree_type:security_profile,event_type:open": 3,
 		"tree_type:security_profile,event_type:exec": 2,
-	}, recorder.counts[metrics.MetricActivityDumpEventProcessed])
+	}, recorder.counts[metrics.MetricSecurityProfileEventProcessed])
 }
 
 func TestInsertNewImageTagCountsAsAddedNode(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	now := time.Now()
 	// the process cache entry of the event (lineage included) is what insertion walks
 	event := newExecTestEventWithAncestors([]model.Process{{
@@ -1392,55 +1325,30 @@ func TestInsertNewImageTagCountsAsAddedNode(t *testing.T) {
 	event.Timestamp = now
 	event.Open.File.PathnameStr = "/etc/hosts"
 
-	inserted, _, _, err := tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, _, err := tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, inserted)
 	assert.Equal(t, uint64(1), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
 	assert.Equal(t, uint64(1), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
 
 	// Same tag: no new node added.
-	inserted, _, _, err = tree.Insert(event, true, "v1", Runtime, nil)
+	inserted, _, _, err = tree.Insert(event, "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.False(t, inserted)
 	assert.Equal(t, uint64(1), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
 	assert.Equal(t, uint64(1), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
 
-	// Register "v2" with the activity of another process, so that the lookups below run the dry run
-	// of the insertion instead of returning early on an unknown image tag.
-	other := newExecTestEventWithAncestors([]model.Process{{
-		Pid:       200,
-		FileEvent: model.FileEvent{PathnameStr: "/bin/other"},
-		ExecTime:  now,
-	}})
-	other.ProcessCacheEntry.ContainerContext.ContainerID = "123"
-	other.Type = uint32(model.FileOpenEventType)
-	other.Timestamp = now
-	other.Open.File.PathnameStr = "/tmp/other"
-	_, _, _, err = tree.Insert(other, true, "v2", Runtime, nil)
-	require.NoError(t, err)
-	execAdded := tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load()
-	openAdded := tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load()
-
-	// Contains (dryRun) with a tag the nodes don't hold yet must neither tag them nor increment addedCount,
-	// whether or not the lookup would insert the missing processes.
-	for _, insertMissingProcesses := range []bool{false, true} {
-		_, err = tree.Contains(event, insertMissingProcesses, "v2", Runtime, nil)
-		require.NoError(t, err)
-		assert.Equal(t, execAdded, tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
-		assert.Equal(t, openAdded, tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
-	}
-
 	// New tag on existing nodes: no node is created (newEntry stays false), but the tag added to
 	// the open node and its propagated process lineage is counted.
-	inserted, _, _, err = tree.Insert(event, true, "v2", Runtime, nil)
+	inserted, _, _, err = tree.Insert(event, "v2", Runtime, nil)
 	require.NoError(t, err)
 	assert.False(t, inserted)
-	assert.Equal(t, execAdded+1, tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
-	assert.Equal(t, openAdded+1, tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(2), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(2), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
 }
 
 func TestInsertBranchPropagatesLeafExecTime(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	t1 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	t2 := t1.Add(1 * time.Minute)
 	t3 := t1.Add(2 * time.Minute)
@@ -1476,7 +1384,7 @@ func TestInsertBranchPropagatesLeafExecTime(t *testing.T) {
 	}
 
 	// Insert init-app under v1.
-	_, systemdNode, _, err := tree.Insert(makeExecEvent([]model.Process{systemd}), true, "v1", Runtime, nil)
+	_, systemdNode, _, err := tree.Insert(makeExecEvent([]model.Process{systemd}), "v1", Runtime, nil)
 	require.NoError(t, err)
 	require.NotNil(t, systemdNode)
 	v1ID := tree.GetImageTagID("v1")
@@ -1487,7 +1395,7 @@ func TestInsertBranchPropagatesLeafExecTime(t *testing.T) {
 
 	// Insert a new branch (bash -> python) under existing init-app with a new tag v2.
 	// All nodes in the lineage must record the leaf's ExecTime (t3).
-	_, pythonNode, _, err := tree.Insert(makeExecEvent([]model.Process{systemd, bash, python}), true, "v2", Runtime, nil)
+	_, pythonNode, _, err := tree.Insert(makeExecEvent([]model.Process{systemd, bash, python}), "v2", Runtime, nil)
 	require.NoError(t, err)
 	require.NotNil(t, pythonNode)
 	bashNode, ok := pythonNode.GetParent().(*ProcessNode)
@@ -1503,7 +1411,7 @@ func TestInsertBranchPropagatesLeafExecTime(t *testing.T) {
 
 	// Insert a new child (curl) under existing bash with the same tag v2.
 	// Existing ancestors catch up with curl's ExecTime (t4) when the tree syncs its last seen.
-	_, curlNode, _, err := tree.Insert(makeExecEvent([]model.Process{systemd, bash, curl}), true, "v2", Runtime, nil)
+	_, curlNode, _, err := tree.Insert(makeExecEvent([]model.Process{systemd, bash, curl}), "v2", Runtime, nil)
 	require.NoError(t, err)
 	require.NotNil(t, curlNode)
 
@@ -1536,61 +1444,61 @@ func newAddedCountTestEvent(lineage []model.Process, path string, at time.Time) 
 }
 
 func TestInsertBranchWithoutImageTagCountsNewProcesses(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	now := time.Now()
 	shell := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/sh", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 11}}}, ExecTime: now}
 	app := model.Process{Pid: 101, FileEvent: model.FileEvent{PathnameStr: "/bin/app", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 12}}}, ExecTime: now}
 	tool := model.Process{Pid: 102, FileEvent: model.FileEvent{PathnameStr: "/bin/tool", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 13}}}, ExecTime: now}
 	execAdded := func() uint64 { return tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load() }
 
-	// without an image tag (an activity dump, for example), the new processes still count as added nodes
-	_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{shell, app}, "/etc/hosts", now), true, "", Runtime, nil)
+	// without an image tag, the new processes still count as added nodes
+	_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{shell, app}, "/etc/hosts", now), "", Runtime, nil)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(2), execAdded())
 
 	// a new process under existing ones adds one node
-	_, _, _, err = tree.Insert(newAddedCountTestEvent([]model.Process{shell, tool}, "/etc/hosts", now), true, "", Runtime, nil)
+	_, _, _, err = tree.Insert(newAddedCountTestEvent([]model.Process{shell, tool}, "/etc/hosts", now), "", Runtime, nil)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(3), execAdded())
 
 	// known processes add nothing
-	_, _, _, err = tree.Insert(newAddedCountTestEvent([]model.Process{shell, tool}, "/etc/hosts", now), true, "", Runtime, nil)
+	_, _, _, err = tree.Insert(newAddedCountTestEvent([]model.Process{shell, tool}, "/etc/hosts", now), "", Runtime, nil)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(3), execAdded())
 }
 
 func TestInsertNewImageTagOnSingleComponentFileCountsAsAddedNode(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	now := time.Now()
 	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
 	openAdded := func() uint64 { return tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load() }
 
 	for _, path := range []string{"/entrypoint.sh", "/etc/hosts"} {
 		before := openAdded()
-		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, path, now), true, "v1", Runtime, nil)
+		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, path, now), "v1", Runtime, nil)
 		require.NoError(t, err)
 		assert.Equal(t, before+1, openAdded(), "%s is a new file", path)
 
 		before = openAdded()
-		_, _, _, err = tree.Insert(newAddedCountTestEvent([]model.Process{app}, path, now), true, "v2", Runtime, nil)
+		_, _, _, err = tree.Insert(newAddedCountTestEvent([]model.Process{app}, path, now), "v2", Runtime, nil)
 		require.NoError(t, err)
 		assert.Equal(t, before+1, openAdded(), "%s gains the image tag v2", path)
 
 		before = openAdded()
-		_, _, _, err = tree.Insert(newAddedCountTestEvent([]model.Process{app}, path, now), true, "v2", Runtime, nil)
+		_, _, _, err = tree.Insert(newAddedCountTestEvent([]model.Process{app}, path, now), "v2", Runtime, nil)
 		require.NoError(t, err)
 		assert.Equal(t, before, openAdded(), "%s already holds the image tag v2", path)
 	}
 }
 
 func TestInsertNewImageTagOnDirectoryOnlyIsNotAnAddedNode(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	now := time.Now()
 	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
 	openAdded := func() uint64 { return tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load() }
 
 	for _, tag := range []string{"v1", "v2"} {
-		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/redis/redis.conf", now), true, tag, Runtime, nil)
+		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/redis/redis.conf", now), tag, Runtime, nil)
 		require.NoError(t, err)
 	}
 	// a profile written before the directories carried the image tags of their files: /etc/redis lost v2, while
@@ -1603,18 +1511,18 @@ func TestInsertNewImageTagOnDirectoryOnlyIsNotAnAddedNode(t *testing.T) {
 
 	// the open of a file that already holds v2 adds no node, even if its directory gains v2 back
 	before := openAdded()
-	_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/redis/redis.conf", now), true, "v2", Runtime, nil)
+	_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/redis/redis.conf", now), "v2", Runtime, nil)
 	require.NoError(t, err)
 	assert.True(t, redis.HasImageTag(tree.GetImageTagID("v2")))
 	assert.Equal(t, before, openAdded())
 }
 
 func TestEvictImageTagReturnsTheRemovedEntries(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	now := time.Now()
 	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
 	for _, tag := range []string{"v1", "v2"} {
-		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/hosts", now), true, tag, Runtime, nil)
+		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/hosts", now), tag, Runtime, nil)
 		require.NoError(t, err)
 	}
 	// the process lost v2 while its files kept it (a profile written before the processes carried the image tags of
@@ -1640,12 +1548,12 @@ func newAddedCountDNSTestEvent(lineage []model.Process, qname string, qtype uint
 // A known DNS request that gains an image tag counts as an added node, even when its domain already holds the tag
 // through another request.
 func TestInsertNewImageTagOnKnownDNSRequestCountsAsAddedNode(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	now := time.Now()
 	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
 	dnsAdded := func() uint64 { return tree.Stats.counts[model.DNSEventType].addedCount[Runtime].Load() }
 	insert := func(tag string, qtype uint16) {
-		_, _, _, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", qtype, now), true, tag, Runtime, nil)
+		_, _, _, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", qtype, now), tag, Runtime, nil)
 		require.NoError(t, err)
 	}
 
@@ -1664,13 +1572,13 @@ func TestInsertNewImageTagOnKnownDNSRequestCountsAsAddedNode(t *testing.T) {
 // The entries of the DNS requests and of the bind and connect nodes count in the entries of the tree: evicting one of
 // them is counted. The DNS and socket nodes only group them, and have no entries of their own.
 func TestNodeEntriesCountDNSRequestsAndSockets(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	now := time.Now()
 	old := now.Add(-time.Hour)
 	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
-	_, _, _, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", 1, now), true, "v1", Runtime, nil)
+	_, _, _, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", 1, now), "v1", Runtime, nil)
 	require.NoError(t, err)
-	_, _, _, err = tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", 28, old), true, "v1", Runtime, nil)
+	_, _, _, err = tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", 28, old), "v1", Runtime, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 3, tree.NodeEntries(), "the process and the two requests of the DNS node")
 
@@ -1686,15 +1594,15 @@ func TestNodeEntriesCountDNSRequestsAndSockets(t *testing.T) {
 
 // The eviction tick only counts the entries it evicts, not the ones that its sync gives to the parents.
 func TestEvictUnusedNodesCountsOnlyTheEvictedEntries(t *testing.T) {
-	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
 	now := time.Now()
 	old := now.Add(-time.Hour)
 	app := model.Process{Pid: 100, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
 	for _, tag := range []string{"v1", "v2"} {
-		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/hosts", now), true, tag, Runtime, nil)
+		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/hosts", now), tag, Runtime, nil)
 		require.NoError(t, err)
 	}
-	_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/tmp/old", old), true, "v1", Runtime, nil)
+	_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/tmp/old", old), "v1", Runtime, nil)
 	require.NoError(t, err)
 	// the process lost v2 while its files kept it: the sync of the tick gives it back
 	require.Len(t, tree.ProcessNodes, 1)
@@ -1702,4 +1610,29 @@ func TestEvictUnusedNodesCountsOnlyTheEvictedEntries(t *testing.T) {
 
 	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image")
 	assert.Equal(t, map[string]int{"v1": 2}, evicted, "/tmp and /tmp/old, both under v1")
+}
+
+func TestPrepareGraphDataLegacyGenerationType(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil)
+	pn := &ProcessNode{
+		NodeBase:       NewNodeBase(),
+		GenerationType: NodeGenerationType(3), // legacy PROFILE_DRIFT
+		Process: ProcessInfo{
+			FileEvent: model.FileEvent{PathnameStr: "/usr/bin/app"},
+		},
+		Files: map[string]*FileNode{
+			"etc": {
+				NodeBase:       NewNodeBase(),
+				Name:           "etc",
+				GenerationType: NodeGenerationType(4), // legacy WORKLOAD_WARMUP
+			},
+		},
+	}
+	tree.ProcessNodes = []*ProcessNode{pn}
+
+	graph := tree.PrepareGraphData("legacy-test", "image:v1")
+	require.NotEmpty(t, graph.Nodes)
+	for _, node := range graph.Nodes {
+		assert.NotEmpty(t, node.FillColor, "node %s should have a non-empty fill color", node.ID)
+	}
 }

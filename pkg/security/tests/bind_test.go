@@ -389,7 +389,7 @@ func TestBindSampleAfterFailure(t *testing.T) {
 			return false
 		}
 		assert.Equal(t, int64(0), event.Bind.Retval, "the failed bind shouldn't be sampled")
-		assert.True(t, event.IsSavedByActivityDumps(), "the successful bind should be a sample")
+		assert.True(t, event.IsSavedBySecurityProfile(), "the successful bind should be a sample")
 		return true
 	}, getEventTimeout, model.BindEventType)
 	if err != nil {

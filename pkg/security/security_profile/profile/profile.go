@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
-	"go.uber.org/atomic"
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
@@ -49,8 +48,6 @@ type VersionContext struct {
 	// them, or a path-pattern merge or an eviction changed them. It is at least as recent as LastSeenNano and as every
 	// node of the version, and is the end of the dump of the version.
 	LastEditNano uint64
-
-	EventTypeState map[model.EventType]*EventTypeState
 
 	// Syscalls is the syscalls profile
 	Syscalls []uint32
@@ -107,24 +104,15 @@ func effectiveInstanceImageTag(tag string) string {
 	return tag
 }
 
-// EventTypeState defines an event type state
-type EventTypeState struct {
-	LastAnomalyNano uint64
-	State           model.EventFilteringProfileState
-}
-
 type activityTreeOpts struct {
 	pathsReducer      *activity_tree.PathsReducer
 	differentiateArgs bool
 	dnsMatchMaxDepth  int
 	pathPatterns      activity_tree.PathPatternConfig
-
-	unattributedActivity bool
 }
 
 // Profile represents a security profile
 type Profile struct {
-	// common to ActivityDump and SecurityProfile
 	sync.Mutex
 	ActivityTree *activity_tree.ActivityTree
 	treeOpts     activityTreeOpts
@@ -141,8 +129,7 @@ type Profile struct {
 	// which keeps the dumps it received over the eviction timeout.
 	CapabilitiesMonitoring bool
 	selector               cgroupModel.WorkloadSelector
-	tags                   []string
-	// tagsHeapSize tracks the estimated heap bytes of p.tags, all VersionContext.Tags,
+	// tagsHeapSize tracks the estimated heap bytes of all VersionContext.Tags
 	// and all live Instances' Tags so ComputeHeapSize() stays O(1). Protected by p.Mutex.
 	tagsHeapSize int64
 
@@ -153,21 +140,11 @@ type Profile struct {
 
 	eventTypes []model.EventType
 
-	// fields from SecurityProfile
-	// TODO: move the following fields to a dedicated "WorkloadProfileGroup" struct responsible for managing the profile instances
-	profileCookie  uint64
-	LoadedInKernel *atomic.Bool
-	LoadedNano     *atomic.Uint64
 	// Instances is the list of workload instances to witch the profile should apply
 	InstancesLock sync.Mutex
 	Instances     []*tags.Workload
 
-	// V2
-	// First has been sent
-	hasAlreadyBeenSent *atomic.Bool
-	isEnabled          bool
-	// observedRollups makes the encoder derive per-version syscall/capability lists from the tree.
-	observedRollups bool
+	isEnabled bool
 	// insertingContainerID and insertingCGroupID hold the workload ID of the event
 	// being inserted under p.Mutex so MatchesSelector accepts its process lineage
 	// even if the container or cgroup already exited and is not in Instances.
@@ -215,7 +192,6 @@ func (p *Profile) Disable() {
 
 	p.isEnabled = false
 	p.resetActivityTreeLocked()
-	p.tags = nil
 	for _, ctx := range p.versionContexts {
 		ctx.Tags = nil
 	}
@@ -231,22 +207,14 @@ func (p *Profile) Disable() {
 
 // resetActivityTreeLocked replaces the activity tree with a fresh, empty one. The caller must hold p.Lock().
 func (p *Profile) resetActivityTreeLocked() {
-	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer, "security_profile")
+	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer)
 	p.ActivityTree.DNSMatchMaxDepth = p.treeOpts.dnsMatchMaxDepth
-	p.ActivityTree.KeepUnattributedActivity = p.treeOpts.unattributedActivity
 	if p.treeOpts.differentiateArgs {
 		p.ActivityTree.DifferentiateArgs()
 	}
-}
-
-// HasAlreadyBeenSent returns true if the profile has already been sent
-func (p *Profile) HasAlreadyBeenSent() bool {
-	return p.hasAlreadyBeenSent.Load()
-}
-
-// SetHasAlreadyBeenSent sets the hasAlreadyBeenSent flag to true
-func (p *Profile) SetHasAlreadyBeenSent() {
-	p.hasAlreadyBeenSent.Store(true)
+	if p.treeOpts.pathPatterns.Enabled {
+		p.ActivityTree.Stats.SetPathPatternConfig(p.treeOpts.pathPatterns)
+	}
 }
 
 // VersionRef designates one version of the profile: its image tag, and the version context it had when the reference
@@ -339,21 +307,6 @@ func WithEventTypes(eventTypes []model.EventType) Opts {
 	}
 }
 
-// WithObservedRollups makes the encoder derive per-version syscall/capability
-// lists from the activity tree (V2 only; V1 keeps the backend-supplied list).
-func WithObservedRollups() Opts {
-	return func(p *Profile) {
-		p.observedRollups = true
-	}
-}
-
-// WithUnattributedActivity keeps the activity of the processes that can't be placed in the activity tree
-func WithUnattributedActivity() Opts {
-	return func(p *Profile) {
-		p.treeOpts.unattributedActivity = true
-	}
-}
-
 // WithPathsReducer sets the path reducer of a new profile
 func WithPathsReducer(pathsReducer *activity_tree.PathsReducer) Opts {
 	return func(p *Profile) {
@@ -389,42 +342,21 @@ func New(opts ...Opts) *Profile {
 		Header: ActivityDumpHeader{
 			DNSNames: utils.NewStringKeys(nil),
 		},
-		LoadedInKernel:     atomic.NewBool(false),
-		LoadedNano:         atomic.NewUint64(0),
-		hasAlreadyBeenSent: atomic.NewBool(false),
-		versionContexts:    make(map[string]*VersionContext),
-		profileCookie:      utils.RandNonZeroUint64(),
-		isEnabled:          true,
+		versionContexts: make(map[string]*VersionContext),
+		isEnabled:       true,
 	}
 
 	for _, opt := range opts {
 		opt(p)
 	}
 
-	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer, "security_profile")
-	p.ActivityTree.DNSMatchMaxDepth = p.treeOpts.dnsMatchMaxDepth
-	p.ActivityTree.KeepUnattributedActivity = p.treeOpts.unattributedActivity
-	if p.treeOpts.differentiateArgs {
-		p.ActivityTree.DifferentiateArgs()
-	}
-	if p.treeOpts.pathPatterns.Enabled {
-		p.ActivityTree.Stats.SetPathPatternConfig(p.treeOpts.pathPatterns)
-	}
+	p.resetActivityTreeLocked()
 
 	if p.selector.Tag != "" && p.selector.Tag != "*" {
-		p.versionContexts[p.selector.Tag] = &VersionContext{
-			EventTypeState: make(map[model.EventType]*EventTypeState),
-		}
+		p.versionContexts[p.selector.Tag] = &VersionContext{}
 	}
 
 	return p
-}
-
-// SetTreeType updates the type and owner of the ActivityTree of this profile
-func (p *Profile) SetTreeType(validator activity_tree.Owner, treeType string) {
-	p.Lock()
-	defer p.Unlock()
-	p.ActivityTree.SetType(treeType, validator)
 }
 
 // GetSelectorStr returns the string representation of the profile selector
@@ -442,7 +374,7 @@ func (p *Profile) getSelectorStr() string {
 	return "empty_selector"
 }
 
-// Encode encodes an activity dump in the provided format
+// Encode encodes a security profile in the provided format
 func (p *Profile) Encode(format config.StorageFormat) (*bytes.Buffer, error) {
 	switch format {
 	case config.JSON:
@@ -454,7 +386,7 @@ func (p *Profile) Encode(format config.StorageFormat) (*bytes.Buffer, error) {
 	case config.Profile:
 		return p.EncodeSecurityProfileProtobuf()
 	default:
-		return nil, fmt.Errorf("couldn't encode activity dump [%s] as [%s]: unknown format", p.GetSelectorStr(), format)
+		return nil, fmt.Errorf("couldn't encode security profile [%s] as [%s]: unknown format", p.GetSelectorStr(), format)
 	}
 }
 
@@ -477,7 +409,7 @@ type ImageTagDump struct {
 // errors of the image tags that couldn't be.
 func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bool) ([]ImageTagDump, error) {
 	if format != config.Protobuf && format != config.Profile {
-		return nil, fmt.Errorf("couldn't encode the image tags of activity dump [%s] as [%s]: unsupported format", p.GetSelectorStr(), format)
+		return nil, fmt.Errorf("couldn't encode the image tags of security profile [%s] as [%s]: unsupported format", p.GetSelectorStr(), format)
 	}
 
 	p.Lock()
@@ -506,8 +438,10 @@ func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bo
 	slices.Sort(imageTags)
 
 	// the encoded tree must hold the invariants
+	var dnsNamesByTag map[uint64]*utils.StringKeys
 	if p.ActivityTree != nil {
 		p.ActivityTree.SyncLastSeen()
+		dnsNamesByTag = p.ActivityTree.DNSNamesByImageTagID()
 	}
 
 	var errs error
@@ -525,10 +459,14 @@ func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bo
 			errs = errors.Join(errs, fmt.Errorf("couldn't encode the image tag %s of [%s] to %s format: %w", imageTag, p.getSelectorStr(), format, err))
 			continue
 		}
+		var dnsNames *utils.StringKeys
+		if p.ActivityTree != nil {
+			dnsNames = dnsNamesByTag[p.ActivityTree.GetImageTagID(imageTag)]
+		}
 		version := p.versionContexts[imageTag]
 		dumps = append(dumps, ImageTagDump{
 			ImageTag: imageTag,
-			Header:   p.dumpHeaderForImageTagLocked(imageTag, versionTags),
+			Header:   p.dumpHeaderForImageTagLocked(imageTag, versionTags, dnsNames),
 			Data:     data,
 			EditSeq:  version.editSeq,
 			Version:  VersionRef{ImageTag: imageTag, version: version},
@@ -558,12 +496,27 @@ func (p *Profile) RecordVersionEditedLocked(imageTag string) {
 	}
 }
 
-// dumpHeaderForImageTagLocked returns the header of the activity dump of one image tag: the service and the tags of
-// the version plus the instance tags of its currently running instances.
-func (p *Profile) dumpHeaderForImageTagLocked(imageTag string, versionTags []string) ActivityDumpHeader {
+// PopulateHeaderDNSNamesLocked refreshes Header.DNSNames from the current ActivityTree.
+// Callers must hold p's lock.
+func (p *Profile) PopulateHeaderDNSNamesLocked() {
+	if p.ActivityTree != nil {
+		p.Header.DNSNames = p.ActivityTree.AllDNSNames()
+	} else {
+		p.Header.DNSNames = utils.NewStringKeys(nil)
+	}
+}
+
+// dumpHeaderForImageTagLocked returns the header of the activity dump of one image tag: the service, the DNS names
+// observed for that image tag, and the tags of the version plus the instance tags of its currently running instances.
+func (p *Profile) dumpHeaderForImageTagLocked(imageTag string, versionTags []string, dnsNames *utils.StringKeys) ActivityDumpHeader {
 	header := p.Header
 	header.Service = p.serviceForImageTagLocked(imageTag)
 	header.DDTags = strings.Join(versionTags, ",")
+	if dnsNames != nil {
+		header.DNSNames = dnsNames
+	} else {
+		header.DNSNames = utils.NewStringKeys(nil)
+	}
 	return header
 }
 
@@ -578,7 +531,7 @@ func (p *Profile) serviceForImageTagLocked(imageTag string) string {
 	return p.Header.Service
 }
 
-// Decode decodes an activity dump from a file; a ".gz" file is decompressed in memory.
+// Decode decodes a security profile from a file; a ".gz" file is decompressed in memory.
 func (p *Profile) Decode(inputFile string) error {
 	ext := filepath.Ext(inputFile)
 	compressed := ext == ".gz"
@@ -593,7 +546,7 @@ func (p *Profile) Decode(inputFile string) error {
 
 	f, err := os.Open(inputFile)
 	if err != nil {
-		return fmt.Errorf("couldn't open activity dump file: %w", err)
+		return fmt.Errorf("couldn't open security profile file: %w", err)
 	}
 	defer f.Close()
 
@@ -610,7 +563,7 @@ func (p *Profile) Decode(inputFile string) error {
 	return p.DecodeFromReader(gzipReader, format)
 }
 
-// DecodeFromReader decodes an activity dump from a reader with the provided format
+// DecodeFromReader decodes a security profile from a reader with the provided format
 func (p *Profile) DecodeFromReader(reader io.Reader, format config.StorageFormat) error {
 	switch format {
 	case config.Protobuf:
@@ -624,38 +577,9 @@ func (p *Profile) DecodeFromReader(reader io.Reader, format config.StorageFormat
 	}
 }
 
-// IsEmpty return true if the dump did not contain any nodes
-func (p *Profile) IsEmpty() bool {
-	p.Lock()
-	defer p.Unlock()
-	return p.ActivityTree.IsEmpty()
-}
-
-// InsertAndGetSize inserts an event in the profile and returns the new size of the profile if the event was inserted
-func (p *Profile) InsertAndGetSize(event *model.Event, insertMissingProcesses bool, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, int64, error) {
-	p.Lock()
-	defer p.Unlock()
-
-	ok, _, _, err := p.ActivityTree.Insert(event, insertMissingProcesses, imageTag, generationType, resolvers)
-	if !ok || err != nil {
-		return ok, 0, err
-	}
-
-	return ok, p.ActivityTree.Stats.ApproximateSize(), nil
-}
-
-// Insert inserts an event in the profile and returns the matched or created process node
-// and the activity nodes that correspond to the event.
-func (p *Profile) Insert(event *model.Event, insertMissingProcesses bool, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *activity_tree.ProcessNode, []*activity_tree.NodeBase, error) {
-	p.Lock()
-	defer p.Unlock()
-
-	return p.InsertLocked(event, insertMissingProcesses, imageTag, generationType, resolvers)
-}
-
 // InsertLocked inserts an event in the profile while the caller already holds p's lock
-func (p *Profile) InsertLocked(event *model.Event, insertMissingProcesses bool, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *activity_tree.ProcessNode, []*activity_tree.NodeBase, error) {
-	if p.observedRollups && event != nil && event.ProcessCacheEntry != nil {
+func (p *Profile) InsertLocked(event *model.Event, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *activity_tree.ProcessNode, []*activity_tree.NodeBase, error) {
+	if event != nil && event.ProcessCacheEntry != nil {
 		if id := event.ProcessCacheEntry.ContainerContext.ContainerID; id != "" {
 			p.insertingContainerID = id
 		} else {
@@ -667,8 +591,8 @@ func (p *Profile) InsertLocked(event *model.Event, insertMissingProcesses bool, 
 		}()
 	}
 
-	inserted, processNode, activityNodes, err := p.ActivityTree.Insert(event, insertMissingProcesses, imageTag, generationType, resolvers)
-	if err == nil && processNode != nil && p.observedRollups && event != nil {
+	inserted, processNode, activityNodes, err := p.ActivityTree.Insert(event, imageTag, generationType, resolvers)
+	if err == nil && processNode != nil && event != nil {
 		// the header of the version follows the nodes the event created or refreshed
 		p.recordVersionSeenLocked(imageTag, event.ResolveEventTime())
 		if event.GetEventType() == model.SyscallsEventType {
@@ -755,26 +679,15 @@ func (p *Profile) InsertMount(mnt *model.Mount, cgroupInode uint64, imageTag str
 	defer p.Unlock()
 
 	imageTagID := p.ActivityTree.GetOrInsertImageTag(imageTag)
-	inserted := p.ActivityTree.InsertMount(cgroupInode, mnt.NamespaceInode, mnt.Path, mnt.RootStr, mnt.FSType, mnt.MountFlags, imageTagID, generationType, timestamp, false)
-	if p.observedRollups {
-		// the mount node is seen at timestamp, new or not
-		p.recordVersionSeenLocked(imageTag, timestamp)
-	}
+	inserted := p.ActivityTree.InsertMount(cgroupInode, mnt.NamespaceInode, mnt.Path, mnt.RootStr, mnt.FSType, mnt.MountFlags, imageTagID, generationType, timestamp)
+	// the mount node is seen at timestamp, new or not
+	p.recordVersionSeenLocked(imageTag, timestamp)
 	return inserted
-}
-
-// ComputeInMemorySize returns the legacy shallow size estimate of the profile in memory
-// (node counts × struct header sizes). Kept for V1 (legacy Manager / ActivityDump) which
-// has tuned its thresholds against this number — do not change its semantics.
-func (p *Profile) ComputeInMemorySize() int64 {
-	p.Lock()
-	defer p.Unlock()
-	return p.ActivityTree.Stats.ApproximateSize()
 }
 
 // ComputeHeapSize returns the profile's incrementally-tracked real heap footprint in bytes:
 // the activity tree plus the tags held by its version contexts and active instances (zero when disabled).
-// V2 uses this for its max-size check and the profile_size metric.
+// Used for the max-size check and the profile_size metric.
 func (p *Profile) ComputeHeapSize() int64 {
 	p.Lock()
 	defer p.Unlock()
@@ -791,7 +704,6 @@ func (p *Profile) recomputeTagsHeapSizeLocked() {
 
 func (p *Profile) tagsHeapSizeLocked() int64 {
 	var total int64
-	total += stringSliceBytes(p.tags)
 	for _, ctx := range p.versionContexts {
 		total += stringSliceBytes(ctx.Tags)
 	}
@@ -819,7 +731,7 @@ func (p *Profile) AddOrUpdateInstance(cacheEntry *cgroupModel.CacheEntry, select
 	p.InstancesLock.Lock()
 	defer p.InstancesLock.Unlock()
 
-	workloadID := workloadIDFromCacheEntry(cacheEntry)
+	workloadID := WorkloadIDFromCacheEntry(cacheEntry)
 	for _, w := range p.Instances {
 		if w.GetWorkloadID() == workloadID {
 			if p.isEnabled {
@@ -913,7 +825,12 @@ func (p *Profile) RemoveInstance(workloadID containerutils.WorkloadID) (bool, in
 	return removed, len(p.Instances)
 }
 
-func workloadIDFromCacheEntry(cacheEntry *cgroupModel.CacheEntry) containerutils.WorkloadID {
+// WorkloadIDFromCacheEntry returns the workload ID (container ID if set, otherwise cgroup ID)
+// for the given cgroup cache entry, or nil if neither is set.
+func WorkloadIDFromCacheEntry(cacheEntry *cgroupModel.CacheEntry) containerutils.WorkloadID {
+	if cacheEntry == nil {
+		return nil
+	}
 	if id := cacheEntry.GetContainerID(); id != "" {
 		return id
 	}
@@ -921,59 +838,6 @@ func workloadIDFromCacheEntry(cacheEntry *cgroupModel.CacheEntry) containerutils
 		return id
 	}
 	return nil
-}
-
-// FakeOverweight fakes an overweight profile
-func (p *Profile) FakeOverweight() {
-	p.Lock()
-	defer p.Unlock()
-	p.ActivityTree.Stats.ProcessNodes = 99999
-}
-
-// AddTags adds tags to the profile
-func (p *Profile) AddTags(tags []string) {
-	p.Lock()
-	defer p.Unlock()
-
-	before := stringSliceBytes(p.tags)
-	existingTagNames := make([]string, 0, len(p.tags))
-	for _, tag := range p.tags {
-		existingTagNames = append(existingTagNames, utils.GetTagName(tag))
-	}
-
-	for _, tag := range tags {
-		tagName := utils.GetTagName(tag)
-		if !slices.Contains(existingTagNames, tagName) {
-			p.tags = append(p.tags, tag)
-		}
-	}
-	p.tagsHeapSize += stringSliceBytes(p.tags) - before
-}
-
-// GetTagValue returns the value of the given tag name
-func (p *Profile) GetTagValue(tagName string) string {
-	p.Lock()
-	defer p.Unlock()
-
-	return utils.GetTagValue(tagName, p.tags)
-}
-
-// HasTag returns true if the profile has the given tag
-func (p *Profile) HasTag(tag string) bool {
-	p.Lock()
-	defer p.Unlock()
-
-	return slices.Contains(p.tags, tag)
-}
-
-// GetTags returns a copy of the profile tags
-func (p *Profile) GetTags() []string {
-	p.Lock()
-	defer p.Unlock()
-
-	tags := make([]string, len(p.tags))
-	copy(tags, p.tags)
-	return tags
 }
 
 // GetDumpTags returns the tags sent with a dump of the profile: the tags of each retained
@@ -1013,14 +877,6 @@ func (p *Profile) getDumpTags() []string {
 	return tags
 }
 
-// Snapshot collects procfs data for all the processes in the activity tree
-func (p *Profile) Snapshot(newEvent func() *model.Event) {
-	p.Lock()
-	defer p.Unlock()
-
-	p.ActivityTree.Snapshot(newEvent, p.Metadata.ContainerID)
-}
-
 // GetWorkloadSelector returns the workload selector
 func (p *Profile) GetWorkloadSelector() *cgroupModel.WorkloadSelector {
 	p.Lock()
@@ -1029,129 +885,15 @@ func (p *Profile) GetWorkloadSelector() *cgroupModel.WorkloadSelector {
 	if p.selector.IsReady() {
 		return &p.selector
 	}
-
-	var selector cgroupModel.WorkloadSelector
-	var err error
-	if p.Metadata.ContainerID != "" {
-		imageTag := utils.GetTagValue("image_tag", p.tags)
-		selector, err = cgroupModel.NewWorkloadSelector(utils.GetTagValue("image_name", p.tags), imageTag)
-		if err != nil {
-			return nil
-		}
-	} else if p.Metadata.CGroupContext.CGroupID != "" {
-		selector, err = cgroupModel.NewWorkloadSelector(utils.GetTagValue("service", p.tags), utils.GetTagValue("version", p.tags))
-		if err != nil {
-			return nil
-		}
-	} else {
-		return nil
-	}
-
-	p.selector = selector
-	// Once per workload, when tags are resolved and the first time we successfully get the selector, tag all the existing nodes
-	p.ActivityTree.TagAllNodes(selector.Tag, time.Now())
-
-	return &p.selector
+	return nil
 }
 
-// SendStats sends stats for this profile's activity tree. extraTags are added to the per-profile v2 metrics.
+// SendStats sends stats for this profile's activity tree. extraTags are added to the per-profile metrics.
 func (p *Profile) SendStats(statsdClient statsd.ClientInterface, extraTags ...string) error {
 	p.Lock()
 	defer p.Unlock()
 
 	return p.ActivityTree.SendStats(statsdClient, extraTags...)
-}
-
-// AddSnapshotAncestors adds the given process branch to the profile, calling the callback for each process cache entry which resulted in a new node insertion
-func (p *Profile) AddSnapshotAncestors(ancestors []*model.ProcessCacheEntry, resolvers *resolvers.EBPFResolvers, callback func(*model.ProcessCacheEntry)) {
-	p.Lock()
-	defer p.Unlock()
-
-	imageTag := utils.GetTagValue("image_tag", p.tags)
-
-	for _, process := range ancestors {
-		node, _, err := p.ActivityTree.CreateProcessNode(process, imageTag, activity_tree.Snapshot, false, resolvers)
-		if err != nil {
-			continue
-		}
-		if node != nil && p.observedRollups {
-			p.recordVersionSeenLocked(imageTag, time.Now())
-		}
-		if node != nil && callback != nil {
-			callback(process)
-		}
-	}
-}
-
-// Contains checks if the profile contains the given event
-func (p *Profile) Contains(event *model.Event, insertMissingProcesses bool, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, error) {
-	p.Lock()
-	defer p.Unlock()
-
-	return p.ActivityTree.Contains(event, insertMissingProcesses, imageTag, generationType, resolvers)
-}
-
-// SecurityProfile funcs
-
-// GetProfileCookie returns the profile cookie
-func (p *Profile) GetProfileCookie() uint64 {
-	p.Lock()
-	defer p.Unlock()
-
-	return p.profileCookie
-}
-
-// GenerateSyscallsFilters generates the syscall filters for the profile
-func (p *Profile) GenerateSyscallsFilters() [64]byte {
-	p.Lock()
-	defer p.Unlock()
-
-	var output [64]byte
-	for _, pCtxt := range p.versionContexts {
-		for _, syscall := range pCtxt.Syscalls {
-			if syscall/8 < 64 && (1<<(syscall%8) < 256) {
-				output[syscall/8] |= 1 << (syscall % 8)
-			}
-		}
-	}
-	return output
-}
-
-// GetState returns the state of a profile for a given imageTag
-func (p *Profile) getState(imageTag string) model.EventFilteringProfileState {
-	pCtx, ok := p.versionContexts[imageTag]
-	if !ok {
-		return model.NoProfile
-	}
-	if len(pCtx.EventTypeState) == 0 {
-		return model.AutoLearning
-	}
-	state := model.StableEventType
-	for _, et := range p.eventTypes {
-		s, ok := pCtx.EventTypeState[et]
-		if !ok {
-			continue
-		}
-		if s.State == model.UnstableEventType {
-			return model.UnstableEventType
-		} else if s.State != model.StableEventType {
-			state = model.AutoLearning
-		}
-	}
-	return state
-}
-
-func (p *Profile) getGlobalState() model.EventFilteringProfileState {
-	globalState := model.AutoLearning
-	for imageTag := range p.versionContexts {
-		state := p.getState(imageTag)
-		if state == model.UnstableEventType {
-			return model.UnstableEventType
-		} else if state == model.StableEventType {
-			globalState = model.StableEventType
-		}
-	}
-	return globalState // AutoLearning or StableEventType
 }
 
 // GetVersionContext returns the context of the given version if any
@@ -1229,80 +971,14 @@ func (p *Profile) GetVersions() []string {
 	return versions
 }
 
-// SetVersionState force a state for a given version (debug purpose only)
-func (p *Profile) SetVersionState(imageTag string, state model.EventFilteringProfileState, lastAnomalyNano uint64) error {
-	p.Lock()
-	defer p.Unlock()
-
-	ctx, found := p.versionContexts[imageTag]
-	if !found {
-		return errors.New("profile version not found")
-	}
-	for _, et := range p.eventTypes {
-		if eventState, ok := ctx.EventTypeState[et]; ok {
-			eventState.State = state
-		} else {
-			ctx.EventTypeState[et] = &EventTypeState{
-				LastAnomalyNano: lastAnomalyNano,
-				State:           state,
-			}
-		}
-	}
-	return nil
-}
-
 // IsEventTypeValid returns true if the event type is valid for the profile
 func (p *Profile) IsEventTypeValid(evtType model.EventType) bool {
 	return slices.Contains(p.eventTypes, evtType)
 }
 
-// GetGlobalEventTypeState returns the global state of a profile for a given event type: AutoLearning, StableEventType or UnstableEventType
-func (p *Profile) GetGlobalEventTypeState(et model.EventType) model.EventFilteringProfileState {
-	p.Lock()
-	defer p.Unlock()
-
-	globalState := model.AutoLearning
-	for _, ctx := range p.versionContexts {
-		s, ok := ctx.EventTypeState[et]
-		if !ok {
-			continue
-		}
-		if s.State == model.UnstableEventType {
-			return model.UnstableEventType
-		} else if s.State == model.StableEventType {
-			globalState = model.StableEventType
-		}
-	}
-	return globalState // AutoLearning or StableEventType
-}
-
-// PrepareNewVersion creates a version context or refreshes its last seen timestamp, and
-// adds to it the tags it doesn't hold yet.
-// It evicts the least recently seen versions to enforce maxImageTags, retaining at
-// least one version and never evicting the version being observed. It returns the evicted
-// versions and the number of (node, image tag) entries they held (see ActivityTree.NodeEntries).
-func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags int, nowTimestamp uint64) ([]string, int) {
-	p.Lock()
-	defer p.Unlock()
-
-	ctx, created := p.ensureVersionLocked(imageTag, tags)
-	if created {
-		ctx.FirstSeenNano = nowTimestamp
-	}
-	ctx.LastSeenNano = nowTimestamp
-	ctx.LastEditNano = nowTimestamp
-	var evictedVersions []string
-	evictedNodes := 0
-	for version, nodes := range p.evictSurplusVersionsLocked(imageTag, maxImageTags) {
-		evictedVersions = append(evictedVersions, version)
-		evictedNodes += nodes
-	}
-	return evictedVersions, evictedNodes
-}
-
 // EnsureVersion creates the version context of the image tag if it doesn't exist yet, and adds to it the tags it
 // doesn't hold yet. It evicts the least recently seen versions to enforce maxImageTags, retaining at least one
-// version and never evicting the version being observed. Unlike PrepareNewVersion, it doesn't move the first and
+// version and never evicting the version being observed. It doesn't move the first and
 // last seen of the version: they follow the nodes seen for the version, see RecordVersionSeen. It returns whether
 // the version was created, and the evicted versions with the number of (node, image tag) entries each of them held
 // (see ActivityTree.NodeEntries).
@@ -1319,9 +995,7 @@ func (p *Profile) EnsureVersion(imageTag string, tags []string, maxImageTags int
 func (p *Profile) ensureVersionLocked(imageTag string, tags []string) (*VersionContext, bool) {
 	ctx, ok := p.versionContexts[imageTag]
 	if !ok {
-		ctx = &VersionContext{
-			EventTypeState: make(map[model.EventType]*EventTypeState),
-		}
+		ctx = &VersionContext{}
 		p.versionContexts[imageTag] = ctx
 	}
 	beforeLen, beforeCap := len(ctx.Tags), cap(ctx.Tags)
@@ -1441,9 +1115,6 @@ func (p *Profile) recordEditedVersionsLocked(now time.Time) {
 		return
 	}
 	edited := p.ActivityTree.Stats.TakeEditedImageTagIDs()
-	if !p.observedRollups {
-		return
-	}
 	ns := uint64(now.UnixNano())
 	for imageTagID := range edited {
 		// a version that saw no event has no node to edit
@@ -1500,55 +1171,6 @@ func (p *Profile) evictProfileVersion(retainedImageTag string) (string, int) {
 	return oldestImageTag, evictedNodes
 }
 
-// GetEventTypes returns the event types of the profile
-func (p *Profile) GetEventTypes() []model.EventType {
-	return p.eventTypes
-}
-
-// LoadFromNewProfile loads a new profile into the current profile
-func (p *Profile) LoadFromNewProfile(newProfile *Profile) {
-	p.Lock()
-	defer p.Unlock()
-
-	p.Metadata = newProfile.Metadata
-	p.selector = newProfile.selector
-	p.ActivityTree = newProfile.ActivityTree
-	p.ActivityTree.SetType("security_profile", p)
-	// patternCfg is not serialized; re-apply on reload
-	if p.treeOpts.pathPatterns.Enabled {
-		p.ActivityTree.Stats.SetPathPatternConfig(p.treeOpts.pathPatterns)
-	}
-	p.ActivityTree.KeepUnattributedActivity = p.treeOpts.unattributedActivity
-	p.Header = newProfile.Header
-	p.tags = newProfile.tags
-	p.versionContexts = newProfile.versionContexts
-	p.recomputeTagsHeapSizeLocked()
-
-	p.LoadedInKernel.Store(false)
-	p.ActivityTree.ComputeActivityTreeStats()
-
-	// if the input is an activity dump then change the selector to a profile selector
-	if newProfile.selector.Tag != "*" {
-		p.selector.Tag = "*"
-	}
-}
-
-// Reset empties all internal fields so that this profile can be used again in the future
-func (p *Profile) Reset() {
-	p.LoadedInKernel.Store(false)
-	p.LoadedNano.Store(0)
-	p.Instances = nil
-	// keep the profileCookie in case we end up reloading the profile from the cache
-}
-
-// ComputeSyscallsList computes the top level list of syscalls
-func (p *Profile) ComputeSyscallsList() []uint32 {
-	p.Lock()
-	defer p.Unlock()
-
-	return p.ActivityTree.ComputeSyscallsList()
-}
-
 // MatchesSelector is used to control how an event should be added to a profile
 func (p *Profile) MatchesSelector(entry *model.ProcessCacheEntry) bool {
 	if entry == nil {
@@ -1572,17 +1194,6 @@ func (p *Profile) MatchesSelector(entry *model.ProcessCacheEntry) bool {
 	return false
 }
 
-// NewProcessNodeCallback is called when a new process node is created
-func (p *Profile) NewProcessNodeCallback(_ *activity_tree.ProcessNode) {}
-
-// GetImageNameTag returns the image name and tag for the profiled container
-func (p *Profile) GetImageNameTag() (string, string) {
-	p.Lock()
-	defer p.Unlock()
-
-	return p.selector.Image, p.selector.Tag
-}
-
 func (p *Profile) getTimeOrderedVersionContexts() []*VersionContext {
 	var orderedVersions []*VersionContext
 
@@ -1598,54 +1209,4 @@ func (p *Profile) getTimeOrderedVersionContexts() []*VersionContext {
 		return 1
 	})
 	return orderedVersions
-}
-
-// GetVersionContextIndex returns the context of the given version if any
-func (p *Profile) GetVersionContextIndex(index int) *VersionContext {
-	p.Lock()
-	orderedVersions := p.getTimeOrderedVersionContexts()
-	p.Unlock()
-
-	if index >= len(orderedVersions) {
-		return nil
-	}
-	return orderedVersions[index]
-}
-
-// ListAllVersionStates prints the state of all versions of the profile
-func (p *Profile) ListAllVersionStates() {
-	p.Lock()
-	defer p.Unlock()
-
-	if len(p.versionContexts) > 0 {
-		fmt.Printf("### Profile: %+v\n", p.GetSelectorStr())
-		orderedVersions := p.getTimeOrderedVersionContexts()
-
-		var versionsBuilder strings.Builder
-		for version := range p.versionContexts {
-			versionsBuilder.WriteString(version)
-			versionsBuilder.WriteString(" ")
-		}
-		fmt.Printf("Versions: %s\n", versionsBuilder.String())
-
-		fmt.Printf("Global state: %s\n", p.getGlobalState().String())
-		for i, version := range orderedVersions {
-			fmt.Printf("Version %d:\n", i)
-			fmt.Printf("  - Tags: %+v\n", version.Tags)
-			fmt.Printf("  - First seen: %v\n", time.Unix(0, int64(version.FirstSeenNano)))
-			fmt.Printf("  - Last seen: %v\n", time.Unix(0, int64(version.LastSeenNano)))
-			fmt.Printf("  - Last edit: %v\n", time.Unix(0, int64(version.LastEditNano)))
-			fmt.Printf("  - Event types:\n")
-			for et, ets := range version.EventTypeState {
-				fmt.Printf("    . %s: %+v\n", et, ets.State.String())
-			}
-		}
-		fmt.Printf("Instances:\n")
-		p.InstancesLock.Lock()
-		defer p.InstancesLock.Unlock()
-		for _, instance := range p.Instances {
-			fmt.Printf("  - %+v\n", instance.GCroupCacheEntry.GetContainerID())
-		}
-
-	}
 }

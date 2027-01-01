@@ -141,9 +141,9 @@ func (t *RequestTracker) SendStats(client statsd.ClientInterface) error {
 		name    string
 		counter *atomic.Uint64
 	}{
-		{metrics.MetricDNSADCorrelationHits, &t.hits},
-		{metrics.MetricDNSADCorrelationMisses, &t.misses},
-		{metrics.MetricDNSADCorrelationCollisions, &t.collisions},
+		{metrics.MetricDNSSecurityProfileCorrelationHits, &t.hits},
+		{metrics.MetricDNSSecurityProfileCorrelationMisses, &t.misses},
+		{metrics.MetricDNSSecurityProfileCorrelationCollisions, &t.collisions},
 	} {
 		if err := client.Count(m.name, int64(m.counter.Swap(0)), []string{}, 1.0); err != nil {
 			return err

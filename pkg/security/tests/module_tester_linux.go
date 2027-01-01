@@ -135,45 +135,38 @@ runtime_security_config:
     enabled: {{ .SBOMEnabled }}
     host:
       enabled: {{ .HostSBOMEnabled }}
-  activity_dump:
-    enabled: false
+  security_profile:
+    enabled: true
 {{if .WorkloadProfileStorageDir}}
     local_storage:
       output_directory: {{ .WorkloadProfileStorageDir }}
 {{end}}
-{{if .EnableSecurityProfile}}
-    cgroup_differentiate_args: {{ .WorkloadProfileDifferentiateArgs }}
-{{if gt .WorkloadProfilePersistencePeriod 0}}
-    dump_duration: {{ .WorkloadProfilePersistencePeriod }}
-{{end}}
-{{end}}
-  security_profile:
-    enabled: {{ .EnableSecurityProfile }}
 {{if gt .SecurityProfileMaxImageTags 0}}
     max_image_tags: {{ .SecurityProfileMaxImageTags }}
 {{end}}
-    v2:
-      enabled: true
 {{if .EnableSecurityProfile}}
-      profile_reporting_delay:
-        time_based: {{ not .ProfileReportingWaitPersistence }}
-        duration: 0s
-      profiling_startup_delay: {{ .ProfilingStartupDelay }}
+    cgroup_differentiate_args: {{ .WorkloadProfileDifferentiateArgs }}
+{{if gt .WorkloadProfilePersistencePeriod 0}}
+    period: {{ .WorkloadProfilePersistencePeriod }}
+{{end}}
+    profile_reporting_delay:
+      time_based: {{ not .ProfileReportingWaitPersistence }}
+      duration: 0s
+    profiling_startup_delay: {{ .ProfilingStartupDelay }}
 {{if gt .SecurityProfileSampleRefreshPeriod 0}}
-      sample_refresh_period: {{ .SecurityProfileSampleRefreshPeriod }}
+    sample_refresh_period: {{ .SecurityProfileSampleRefreshPeriod }}
 {{end}}
 {{if .WorkloadProfileEventTypes}}
-      event_types: {{range .WorkloadProfileEventTypes}}
-      - {{. -}}
-      {{- end}}
-{{end}}
-{{if .AnomalyDetectionPerImageTag}}
-      anomaly_detection:
-        per_image_tag: true
+    event_types: {{range .WorkloadProfileEventTypes}}
+    - {{. -}}
+    {{- end}}
 {{end}}
     node_eviction_timeout: {{ .SecurityProfileNodeEvictionTimeout }}
     anomaly_detection:
       enabled: {{ .EnableAnomalyDetection }}
+{{if .AnomalyDetectionPerImageTag}}
+      per_image_tag: true
+{{end}}
 {{if gt .AnomalyDetectionEventCooldown 0}}
       event_cooldown: {{ .AnomalyDetectionEventCooldown }}
 {{end}}
@@ -1242,10 +1235,10 @@ type eventKeyValueFilter struct {
 //nolint:unused
 func waitForProbeEvent(test *testModule, action func() error, eventType model.EventType, filters ...eventKeyValueFilter) error {
 	return test.GetProbeEvent(test.t.Context(), action, func(event *model.Event) bool {
-		// Events forwarded solely for activity dumps are skipped by the rule engine, so they must
-		// not satisfy probe-event assertions either. Security profile v2 force-enables open/connect
+		// Events forwarded solely for security profiles are skipped by the rule engine, so they must
+		// not satisfy probe-event assertions either. Security profiles force-enable open/connect
 		// sampling, which would otherwise deliver approver-discarded events here and break negative checks.
-		if event.IsSavedByActivityDumps() {
+		if event.IsSavedBySecurityProfile() {
 			return false
 		}
 		for _, filter := range filters {

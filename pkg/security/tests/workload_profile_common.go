@@ -76,13 +76,13 @@ func workloadProfileTestOpts(storageDir string, tagger *FakeManualTagger) testOp
 	}
 }
 
-// getManagerV2 returns the workload profile manager of the test module
-func getManagerV2(test *testModule) (*securityprofile.ManagerV2, error) {
+// getProfileManager returns the workload profile manager of the test module
+func getProfileManager(test *testModule) (*securityprofile.Manager, error) {
 	p, ok := test.probe.PlatformProbe.(*sprobe.EBPFProbe)
 	if !ok {
 		return nil, errors.New("not supported")
 	}
-	m, ok := p.GetProfileManager().(*securityprofile.ManagerV2)
+	m, ok := p.GetProfileManager().(*securityprofile.Manager)
 	if !ok {
 		return nil, errors.New("the workload profile manager isn't running")
 	}
@@ -148,7 +148,7 @@ func startWorkloadProfileContainerWithRunArgs(t *testing.T, test *testModule, ta
 // waitForWorkloadProfile waits until the profile of the selector satisfies check, and returns its snapshot
 func waitForWorkloadProfile(t *testing.T, test *testModule, selector cgroupModel.WorkloadSelector, check func(p *profile.Profile) bool) (*profile.Profile, error) {
 	t.Helper()
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +173,7 @@ func waitForWorkloadProfile(t *testing.T, test *testModule, selector cgroupModel
 // getWorkloadProfile returns the current snapshot of the profile of the selector, or nil if the manager has none
 func getWorkloadProfile(t *testing.T, test *testModule, selector cgroupModel.WorkloadSelector) *profile.Profile {
 	t.Helper()
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}

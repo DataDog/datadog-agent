@@ -840,7 +840,7 @@ func TestFilterSavedByWorkloadProfileSampler(t *testing.T) {
 			}
 			if v, _ := event.GetFieldValue(filter.key); v == filter.value {
 				lock.Lock()
-				saved = append(saved, event.IsSavedByActivityDumps())
+				saved = append(saved, event.IsSavedBySecurityProfile())
 				lock.Unlock()
 			}
 		})
@@ -2316,7 +2316,7 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 		)
 	}, func(event *model.Event, rule *rules.Rule) {
 		assertTriggeredRule(t, rule, "test_connect")
-		assert.False(t, event.IsSavedByActivityDumps(), "matching connect should be approved by port approver, not sampler")
+		assert.False(t, event.IsSavedBySecurityProfile(), "matching connect should be approved by port approver, not sampler")
 	}, "test_connect")
 
 	err = test.GetProbeEvent(t.Context(), func() error {
@@ -2343,7 +2343,7 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 			"4242",
 		)
 	}, func(event *model.Event) bool {
-		if event.IsSavedByActivityDumps() {
+		if event.IsSavedBySecurityProfile() {
 			return false
 		}
 
@@ -2409,7 +2409,7 @@ func TestFilterBindAddrFamily(t *testing.T) {
 		)
 	}, func(event *model.Event, rule *rules.Rule) {
 		assertTriggeredRule(t, rule, "test_bind")
-		assert.False(t, event.IsSavedByActivityDumps(), "matching bind should be approved by port approver, not sampler")
+		assert.False(t, event.IsSavedBySecurityProfile(), "matching bind should be approved by port approver, not sampler")
 	}, "test_bind")
 
 	err = test.GetProbeEvent(t.Context(), func() error {
@@ -2433,7 +2433,7 @@ func TestFilterBindAddrFamily(t *testing.T) {
 			"4242",
 		)
 	}, func(event *model.Event) bool {
-		if event.IsSavedByActivityDumps() {
+		if event.IsSavedBySecurityProfile() {
 			return false
 		}
 

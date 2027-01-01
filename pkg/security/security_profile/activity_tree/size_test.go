@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,11 +20,10 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
-// newSizeTestTree builds an ActivityTree via NewActivityTree (so the cookie cache and
-// SyscallsMask are wired up correctly — EvictImageTag panics otherwise) and the test
+// newSizeTestTree builds an ActivityTree via NewActivityTree and the test
 // validator used by the rest of the suite.
 func newSizeTestTree() *ActivityTree {
-	return NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	return NewActivityTree(activityTreeInsertTestValidator{}, nil)
 }
 
 // newSizeTestProcessNode returns a ProcessNode populated enough that size() exercises every
@@ -100,17 +98,17 @@ func populateRichTree(t *testing.T, tree *ActivityTree, tagID uint64) *ProcessNo
 
 	for _, path := range []string{"/etc/passwd", "/var/log/syslog", "/tmp/a/b/c/d"} {
 		evt := newFileOpenEvent(path)
-		root.InsertFileEvent(&evt.Open.File, evt, tagID, Runtime, tree.Stats, false, nil, nil)
+		root.InsertFileEvent(&evt.Open.File, evt, tagID, Runtime, tree.Stats, nil, nil)
 	}
 
 	for _, name := range []string{"datadoghq.com", "example.org"} {
 		evt := newDNSEvent(name, 1)
-		root.InsertDNSEvent(evt, tagID, Runtime, tree.Stats, tree.DNSNames, false, 0)
+		root.InsertDNSEvent(evt, tagID, Runtime, tree.Stats, 0)
 	}
 
 	for _, port := range []uint16{80, 443, 8080} {
 		evt := newBindEvent(port)
-		root.InsertBindEvent(evt, tagID, Runtime, tree.Stats, false)
+		root.InsertBindEvent(evt, tagID, Runtime, tree.Stats)
 	}
 
 	child := newSizeTestProcessNode("child")
@@ -122,55 +120,15 @@ func populateRichTree(t *testing.T, tree *ActivityTree, tagID uint64) *ProcessNo
 	return root
 }
 
-// TestSizeBytes_EmptyTree confirms an empty tree reports zero on both the legacy V1
-// estimate (ApproximateSize) and the V2 accurate estimate (HeapSize) so neither metric
-// lies when no profile data exists yet.
+// TestSizeBytes_EmptyTree confirms an empty tree reports zero on the incremental
+// estimate (HeapSize) when no profile data exists yet.
 func TestSizeBytes_EmptyTree(t *testing.T) {
 	tree := newSizeTestTree()
 	assert.Equal(t, int64(0), tree.Stats.SizeBytes)
-	assert.Equal(t, int64(0), tree.Stats.ApproximateSize())
 	assert.Equal(t, int64(0), tree.Stats.HeapSize())
 }
 
-// TestApproximateSize_LegacyShallowSemantics locks in V1's legacy behavior: ApproximateSize
-// is *only* node counts × struct header sizes, regardless of SizeBytes. V1 thresholds
-// (activity_dump.max_dump_size, anomaly_detection.unstable_profile_size_threshold) are
-// tuned against this number — any drift here shifts production V1 behavior silently.
-func TestApproximateSize_LegacyShallowSemantics(t *testing.T) {
-	tests := []struct {
-		name  string
-		stats Stats
-	}{
-		{"process_only", Stats{ProcessNodes: 1}},
-		{"file_only", Stats{FileNodes: 10}},
-		{"dns_only", Stats{DNSNodes: 5}},
-		{"socket_only", Stats{SocketNodes: 3}},
-		{"imds_only", Stats{IMDSNodes: 2}},
-		{"syscall_only", Stats{SyscallNodes: 4}},
-		{"flow_only", Stats{FlowNodes: 7}},
-		{"connect_only", Stats{ConnectNodes: 3}},
-		{"capability_only", Stats{CapabilityNodes: 6}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Greater(t, tt.stats.ApproximateSize(), int64(0),
-				"every counted node type must contribute to ApproximateSize for %s", tt.name)
-		})
-	}
-}
-
-// TestApproximateSize_IgnoresSizeBytes nails down V1's invariant: ApproximateSize never
-// consults SizeBytes, even when it's set. If a future refactor wires SizeBytes into
-// ApproximateSize, V1 max-size and unstable-threshold behavior would change without anyone
-// touching the V1 config knobs.
-func TestApproximateSize_IgnoresSizeBytes(t *testing.T) {
-	stats := Stats{ProcessNodes: 1, SizeBytes: 999999}
-	expected := int64(unsafe.Sizeof(ProcessNode{}))
-	assert.Equal(t, expected, stats.ApproximateSize(),
-		"ApproximateSize must stay on the legacy shallow path (count × unsafe.Sizeof)")
-}
-
-// TestHeapSize_ReturnsSizeBytes verifies V2's accurate path: HeapSize returns the tracked
+// TestHeapSize_ReturnsSizeBytes verifies the accurate path: HeapSize returns the tracked
 // SizeBytes and never consults the node counts, even when they are non-zero. A tree whose
 // nodes were evicted keeps stale ProcessNodes counts, which must not leak into the size.
 func TestHeapSize_ReturnsSizeBytes(t *testing.T) {
@@ -265,14 +223,14 @@ func TestSizeBytes_DNSAppendChargesIncrementally(t *testing.T) {
 
 	// First request: creates the DNSNode.
 	first := newDNSEvent("api.datadoghq.com", 1) // A record
-	root.InsertDNSEvent(first, tagID, Runtime, tree.Stats, tree.DNSNames, false, 0)
+	root.InsertDNSEvent(first, tagID, Runtime, tree.Stats, 0)
 	sizeAfterFirst := tree.Stats.SizeBytes
 	require.Greater(t, sizeAfterFirst, int64(0))
 
 	// Second request for the same name but a different type: appends to dnsNode.Requests.
 	// The new Question.Name length plus any slice-cap growth must show up in SizeBytes.
 	second := newDNSEvent("api.datadoghq.com", 28) // AAAA record
-	root.InsertDNSEvent(second, tagID, Runtime, tree.Stats, tree.DNSNames, false, 0)
+	root.InsertDNSEvent(second, tagID, Runtime, tree.Stats, 0)
 	sizeAfterSecond := tree.Stats.SizeBytes
 
 	assert.Greater(t, sizeAfterSecond, sizeAfterFirst,
@@ -301,7 +259,7 @@ func TestSizeBytes_RecomputeIsIdempotent(t *testing.T) {
 	assert.Equal(t, first, second, "recomputeSizeBytes must be idempotent")
 }
 
-// TestSizeBytes_TagCycleNeverDrifts reproduces the V2 version-eviction cycle on a rich
+// TestSizeBytes_TagCycleNeverDrifts reproduces the version-eviction cycle on a rich
 // process tree (child process, file, DNS, bind, connect, syscalls, IMDS, capabilities,
 // network flow). At every step the incrementally tracked size must equal the recomputed
 // value without resetting SizeBytes mid-loop.
@@ -345,14 +303,14 @@ func TestSizeBytes_TagCycleNeverDrifts(t *testing.T) {
 
 	insertAll := func(tagID uint64) {
 		child.refreshLineage(tagID, time.Now(), tree.Stats)
-		root.InsertFileEvent(&fileEvt.Open.File, fileEvt, tagID, Runtime, tree.Stats, false, nil, nil)
-		root.InsertDNSEvent(dnsEvt, tagID, Runtime, tree.Stats, tree.DNSNames, false, 0)
-		root.InsertBindEvent(bindEvt, tagID, Runtime, tree.Stats, false)
-		root.InsertConnectEvent(connectEvt, tagID, Runtime, tree.Stats, false)
-		root.InsertSyscalls(syscallEvt, tagID, tree.SyscallsMask, tree.Stats, false)
-		root.InsertIMDSEvent(imdsEvt, tagID, Runtime, tree.Stats, false)
-		root.InsertCapabilitiesUsageEvent(capEvt, tagID, tree.Stats, false)
-		root.InsertNetworkFlowMonitorEvent(flowEvt, tagID, Runtime, tree.Stats, false)
+		root.InsertFileEvent(&fileEvt.Open.File, fileEvt, tagID, Runtime, tree.Stats, nil, nil)
+		root.InsertDNSEvent(dnsEvt, tagID, Runtime, tree.Stats, 0)
+		root.InsertBindEvent(bindEvt, tagID, Runtime, tree.Stats)
+		root.InsertConnectEvent(connectEvt, tagID, Runtime, tree.Stats)
+		root.InsertSyscalls(syscallEvt, tagID, tree.Stats)
+		root.InsertIMDSEvent(imdsEvt, tagID, Runtime, tree.Stats)
+		root.InsertCapabilitiesUsageEvent(capEvt, tagID, tree.Stats)
+		root.InsertNetworkFlowMonitorEvent(flowEvt, tagID, Runtime, tree.Stats)
 	}
 
 	assertMatchesRecompute := func(label string) {

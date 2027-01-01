@@ -153,7 +153,7 @@ type wpExampleDump struct {
 
 // persistAndCollectDumps persists the profiles, as the persistence ticker does, and returns the activity dump sent for
 // each image tag of the image
-func persistAndCollectDumps(t *testing.T, m *securityprofile.ManagerV2, stream *wpExampleDumpStream, image string, imageTags []string) map[string]wpExampleDump {
+func persistAndCollectDumps(t *testing.T, m *securityprofile.Manager, stream *wpExampleDumpStream, image string, imageTags []string) map[string]wpExampleDump {
 	t.Helper()
 	since := stream.count()
 	m.PersistAllProfiles()
@@ -533,7 +533,7 @@ func TestWorkloadProfileDedicatedExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -750,7 +750,7 @@ func TestWorkloadProfileDedicatedExampleEviction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}

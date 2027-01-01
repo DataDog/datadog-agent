@@ -891,7 +891,7 @@ func TestWorkloadProfileDedicatedTags(t *testing.T) {
 
 	v1Instance, v2Instance, p := startTwoImageTagsWorkload(t, test, tagger, syscallTester)
 
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -940,7 +940,7 @@ func TestWorkloadProfileDedicatedEvictedVersionTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1000,7 +1000,7 @@ func TestWorkloadProfileDedicatedStartupDelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1071,7 +1071,7 @@ func TestWorkloadProfileDedicatedWaitFirstPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1090,7 +1090,7 @@ func TestWorkloadProfileDedicatedWaitFirstPersistence(t *testing.T) {
 	}, dockerInstance)
 	if p := m.GetProfile(selector); p == nil {
 		t.Fatalf("no profile for %s", image)
-	} else if p.HasAlreadyBeenSent() {
+	} else if p.HasVersionBeenSent("v1") {
 		t.Fatal("the profile shouldn't have been persisted before the explicit persistence")
 	}
 	for _, et := range eventTypes {
@@ -1103,7 +1103,7 @@ func TestWorkloadProfileDedicatedWaitFirstPersistence(t *testing.T) {
 
 	// step 3: the first persistence of the profile opens the anomaly detection
 	m.PersistAllProfiles()
-	if p := m.GetProfile(selector); p == nil || !p.HasAlreadyBeenSent() {
+	if p := m.GetProfile(selector); p == nil || !p.HasVersionBeenSent("v1") {
 		t.Fatalf("the profile of %s should have been marked as sent after its persistence", image)
 	}
 	files, err := os.ReadDir(storageDir)
@@ -1175,7 +1175,7 @@ func TestWorkloadProfileDedicatedPersistence(t *testing.T) {
 		test.CloseTest()
 		t.Fatal(err)
 	}
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		test.CloseTest()
 		t.Fatal(err)
@@ -1269,7 +1269,7 @@ func TestWorkloadProfileDedicatedEventCooldownPersistence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := getManagerV2(test)
+		m, err := getProfileManager(test)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1355,7 +1355,7 @@ func TestWorkloadProfileDedicatedNodeEviction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := getManagerV2(test)
+	m, err := getProfileManager(test)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1502,7 +1502,7 @@ func TestWorkloadProfileDedicatedPathPatternsReload(t *testing.T) {
 		anomalies := collectAnomalies(t, test, openInContainer(dockerInstance, literalDir+"/42"), dockerInstance)
 		assert.True(t, hasOpenAnomaly(anomalies, literalDir+"/42"), "a file named like a pattern shouldn't match its siblings")
 
-		m, err := getManagerV2(test)
+		m, err := getProfileManager(test)
 		if err != nil {
 			t.Fatal(err)
 		}

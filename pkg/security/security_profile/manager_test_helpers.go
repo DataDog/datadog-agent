@@ -11,11 +11,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 )
 
-// NewTestManager creates a minimal Manager suitable for testing.
-// All feature-gated methods (LookupEventInProfiles, HasActiveActivityDump,
-// ProcessEvent, HandleCGroupTracingEvent, SyncTracedCgroups,
-// FillProfileContextFromWorkloadID) check their respective config flags
-// (SecurityProfileEnabled, ActivityDumpEnabled) and return early when disabled.
+// NewTestManager creates a minimal disabled Manager suitable for testing.
 func NewTestManager(cfg *config.Config) *Manager {
 	return &Manager{
 		config: cfg,

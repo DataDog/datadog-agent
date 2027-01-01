@@ -10,10 +10,7 @@ package probes
 
 import (
 	manager "github.com/DataDog/ebpf-manager"
-	"github.com/cilium/ebpf"
 	"golang.org/x/sys/unix"
-
-	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
 const (
@@ -23,7 +20,7 @@ const (
 	SyscallUsageTickerFunctionName = "syscall_usage_ticker"
 )
 
-// SyscallUsageFunctionNames returns the programs of the workload profiles v2 syscall sampler
+// SyscallUsageFunctionNames returns the programs of the workload profiles syscall sampler
 func SyscallUsageFunctionNames() []string {
 	return []string{SyscallUsageSysEnterFunctionName, SyscallUsageTickerFunctionName}
 }
@@ -51,7 +48,7 @@ func getSyscallMonitorProbes() []*manager.Probe {
 	}
 }
 
-// SyscallUsageSelectors returns the probes that send the syscalls sampled for workload profiles v2
+// SyscallUsageSelectors returns the probes that send the syscalls sampled for workload profiles
 func SyscallUsageSelectors() []manager.ProbesSelector {
 	var selectors []manager.ProbesSelector
 	for _, funcName := range SyscallUsageFunctionNames() {
@@ -61,48 +58,4 @@ func SyscallUsageSelectors() []manager.ProbesSelector {
 		})
 	}
 	return selectors
-}
-
-func getSyscallTableMap() *manager.Map {
-	m := &manager.Map{
-		Name: "syscall_table",
-	}
-
-	// initialize the content of the map with the syscalls ID of the current architecture
-	type syscallTableKey struct {
-		id  uint64
-		key uint64
-	}
-
-	m.Contents = []ebpf.MapKV{
-		{
-			Key: syscallTableKey{
-				id:  uint64(model.SysExit),
-				key: 1,
-			},
-			Value: uint8(1),
-		},
-		{
-			Key: syscallTableKey{
-				id:  uint64(model.SysExitGroup),
-				key: 1,
-			},
-			Value: uint8(1),
-		},
-		{
-			Key: syscallTableKey{
-				id:  uint64(model.SysExecve),
-				key: 2,
-			},
-			Value: uint8(1),
-		},
-		{
-			Key: syscallTableKey{
-				id:  uint64(model.SysExecveat),
-				key: 2,
-			},
-			Value: uint8(1),
-		},
-	}
-	return m
 }
