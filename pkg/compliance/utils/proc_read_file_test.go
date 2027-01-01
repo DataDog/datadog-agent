@@ -10,6 +10,8 @@ package utils
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -420,4 +422,50 @@ func TestReadProcessFileLimit_PathHandling(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPathInRoot(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer root.Close()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "mnt/pg"), 0755))
+	for name, target := range map[string]string{
+		"data": "/mnt/pg",
+		"up":   "../../../mnt",
+		"loop": "/loop",
+	} {
+		require.NoError(t, os.Symlink(target, filepath.Join(dir, name)))
+	}
+	for name, want := range map[string]string{
+		"/":                     ".",
+		"mnt":                   "mnt",
+		"/mnt/./pg/":            "mnt/pg",
+		"/../mnt":               "mnt",
+		"/data":                 "mnt/pg",
+		"/data/postgresql.conf": "mnt/pg/postgresql.conf",
+		"/up/pg":                "mnt/pg",
+	} {
+		path, err := PathInRoot(root, name)
+		assert.NoError(t, err, name)
+		assert.Equal(t, want, path, name)
+	}
+	_, err = PathInRoot(root, "/loop")
+	assert.ErrorIs(t, err, syscall.ELOOP)
+
+	long := "/data" + strings.Repeat("/.", maxLookups-3) // the link takes a lookup, and its target two
+	path, err := PathInRoot(root, long)
+	assert.NoError(t, err)
+	assert.Equal(t, "mnt/pg", path)
+	_, err = PathInRoot(root, long+"/.")
+	assert.ErrorIs(t, err, syscall.ELOOP)
+}
+
+func TestPathInRootSlash(t *testing.T) {
+	root, err := os.OpenRoot("/")
+	require.NoError(t, err)
+	defer root.Close()
+	path, err := PathInRoot(root, "/missing/file")
+	require.NoError(t, err)
+	assert.Equal(t, "missing/file", path)
 }

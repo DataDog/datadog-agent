@@ -1,0 +1,23 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    CSPM database benchmarks now report the databases that run on the host of
+    an Agent installed from a package. Agent 7.75 and later left them out.
+  - |
+    CSPM database benchmarks now follow the absolute symbolic links on the way
+    to the configuration of a database, such as the link of a data directory
+    moved to another disk.
+  - |
+    CSPM database benchmarks now report the PostgreSQL servers that run as
+    ``postmaster``, as those from RHEL 8 packages do.
+  - |
+    CSPM database benchmarks now read the configuration of PostgreSQL servers
+    from Debian and Ubuntu packages: the file that ``config_file`` gives on the
+    command line of the server, and the files of its ``conf.d`` directory.
