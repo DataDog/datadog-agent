@@ -183,10 +183,18 @@ func TestBuildUsageIndex(t *testing.T) {
 	}
 }
 
-// TestReportUsageIndex checks that the index of a report names the components
-// of its SBOM, with bom-refs simplified or not, and that the run of a file
+// TestReportUsageIndex checks that the index of a report names each package of
+// its SBOM once, with bom-refs simplified or not, and that the run of a file
 // credits the package that ships it.
 func TestReportUsageIndex(t *testing.T) {
+	express := ftypes.Package{
+		ID: "express@4.18.2", Name: "express", Version: "4.18.2",
+		Identifier: ftypes.PkgIdentifier{UID: "3"},
+		FilePath:   "app/node_modules/express/package.json",
+	}
+	other := express
+	other.Identifier.UID = "4"
+	other.FilePath = "web/node_modules/express/package.json"
 	report := &types.Report{
 		ArtifactName: "root",
 		ArtifactType: ftypes.TypeFilesystem,
@@ -210,14 +218,10 @@ func TestReportUsageIndex(t *testing.T) {
 				},
 			},
 			{
-				Target: "Node.js",
-				Class:  types.ClassLangPkg,
-				Type:   ftypes.NodePkg,
-				Packages: []ftypes.Package{{
-					ID: "express@4.18.2", Name: "express", Version: "4.18.2",
-					Identifier: ftypes.PkgIdentifier{UID: "3"},
-					FilePath:   "app/node_modules/express/package.json",
-				}},
+				Target:   "Node.js",
+				Class:    types.ClassLangPkg,
+				Type:     ftypes.NodePkg,
+				Packages: []ftypes.Package{express, express, other},
 			},
 		},
 	}
@@ -237,13 +241,17 @@ func TestReportUsageIndex(t *testing.T) {
 			names[c.GetBomRef()] = c.GetName()
 		}
 		var indexed []string
+		seen := make(map[string]bool)
 		for i := range index.Len() {
-			name, ok := names[index.Component(i).BOMRef]
-			require.True(t, ok, "bom-ref %q of the index outside the SBOM (simplified %v)", index.Component(i).BOMRef, simplify)
+			ref := index.Component(i).BOMRef
+			name, ok := names[ref]
+			require.True(t, ok, "bom-ref %q of the index outside the SBOM (simplified %v)", ref, simplify)
+			require.False(t, seen[ref], "bom-ref %q twice in the index (simplified %v)", ref, simplify)
+			seen[ref] = true
 			indexed = append(indexed, name)
 		}
 		slices.Sort(indexed)
-		assert.Equal(t, []string{"bash", "coreutils", "express"}, indexed)
+		assert.Equal(t, []string{"bash", "coreutils", "express", "express", "express"}, indexed)
 
 		ran := &usage.Report{KeyKind: usage.KeyHost}
 		for _, p := range []string{"/usr/bin/bash", "/app/node_modules/express/lib/router/index.js"} {
@@ -262,7 +270,7 @@ func TestReportUsageIndex(t *testing.T) {
 			}
 		}
 		slices.Sort(used)
-		assert.Equal(t, []string{"bash", "express"}, used, "simplified %v", simplify)
+		assert.Equal(t, []string{"bash", "express", "express"}, used, "simplified %v", simplify)
 	}
 
 	r, err := newReport("id", report, cyclonedx.NewMarshaler(""), reportOptions{})

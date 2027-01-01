@@ -24,7 +24,7 @@ import (
 )
 
 // componentRefs returns the bom-refs of the components of bom, by the UID of
-// their package. A package listed in several places shares its UID.
+// their package. Identical packages of one file share a UID.
 func componentRefs(bom *core.BOM) map[string][]string {
 	refs := make(map[string][]string)
 	for _, c := range bom.Components() {
@@ -41,10 +41,16 @@ func componentRefs(bom *core.BOM) map[string][]string {
 func buildUsageIndex(report *types.Report, refs map[string][]string, convertedRef func(string) string, serial string, scanStart, scanEnd time.Time, mergedSbin bool) *usage.Index {
 	b := usage.Builder{MergedSbin: mergedSbin}
 	shared := sharedPythonFiles(report)
+	added := make(map[string]bool)
 	for i := range report.Results {
 		result := &report.Results[i]
 		for j := range result.Packages {
 			pkg := &result.Packages[j]
+			// The first package with a UID adds the components of all that share it.
+			if added[pkg.Identifier.UID] {
+				continue
+			}
+			added[pkg.Identifier.UID] = true
 			anchors := usageAnchors(result, pkg)
 			if result.Type == ftypes.PythonPkg {
 				anchors = slices.DeleteFunc(anchors, func(p string) bool { return shared[p] })
