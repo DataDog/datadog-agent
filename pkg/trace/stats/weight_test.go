@@ -71,7 +71,14 @@ var sampleRateWeightCases = []struct {
 }{
 	{"quarter", 0.25, 4},
 	{"one", 1, 1},
-	{"tiny rate", 0x1p-1000, 0x1p1000},
+	{"5%", 0.05, 20},
+	{"1e-6", 1e-6, 1e6},
+	{"exactly at the floor", 0x1p-20, 0x1p20},
+	{"just below the floor", math.Nextafter(0x1p-20, 0), 1},
+	{"2^-21", 0x1p-21, 1},
+	{"tracestate th:ffffffffffffff (2^-56)", 0x1p-56, 1},
+	{"tracestate p:57 (2^-57)", 0x1p-57, 1},
+	{"tiny rate", 0x1p-1000, 1},
 	{"negative", -1, 1},
 	{"zero", 0, 1},
 	{"above one", 1.5, 1},
@@ -81,7 +88,7 @@ var sampleRateWeightCases = []struct {
 	{"subnormal rate with infinite inverse", math.SmallestNonzeroFloat64, 1},
 }
 
-func TestSpanWeightRejectsNonFiniteRates(t *testing.T) {
+func TestSpanWeightRejectsInvalidRates(t *testing.T) {
 	for _, tc := range sampleRateWeightCases {
 		t.Run(tc.name, func(t *testing.T) {
 			span := fixedSpan()
@@ -91,7 +98,7 @@ func TestSpanWeightRejectsNonFiniteRates(t *testing.T) {
 	}
 }
 
-func TestSpanWeightV1RejectsNonFiniteRates(t *testing.T) {
+func TestSpanWeightV1RejectsInvalidRates(t *testing.T) {
 	for _, tc := range sampleRateWeightCases {
 		t.Run(tc.name, func(t *testing.T) {
 			strings := idx.NewStringTable()

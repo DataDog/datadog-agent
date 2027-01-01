@@ -6,8 +6,6 @@
 package stats
 
 import (
-	"math"
-
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace/idx"
 )
@@ -15,19 +13,25 @@ import (
 // keySamplingRateGlobal is a metric key holding the global sampling rate.
 const keySamplingRateGlobal = "_sample_rate"
 
+// minSampleRate is the lowest _sample_rate used to scale APM stats. A lower
+// rate means more than about 1.05M hits for a single span, which is not a
+// realistic sampling setup, and any client can send it: either as an explicit
+// _sample_rate, or as a W3C tracestate ot=th / ot=p value that the OTLP path
+// turns into _sample_rate. One such span could otherwise add 2^56 or more hits
+// and saturate the weighted duration sums. 2^-20 (about 9.54e-7) still keeps
+// every sampling setup of 1e-6 or more, and it is exact in both tracestate
+// encodings (p:20 and th:fffff).
+const minSampleRate = 0x1p-20
+
 // This is a helper function to avoid duplicating the logic for calculating the weight.
-// Rates outside (0, 1], NaN, and rates too small for 1/rate to be finite
-// all yield the default weight of 1.
+// Rates outside [minSampleRate, 1] and NaN yield the default weight of 1, so a
+// rate that is too low is ignored, not clamped.
 func calculateWeight(sampleRate float64, ok bool) float64 {
 	// Negated form so NaN, for which every comparison is false, is rejected.
-	if !ok || !(sampleRate > 0.0 && sampleRate <= 1.0) {
+	if !ok || !(sampleRate >= minSampleRate && sampleRate <= 1.0) {
 		return 1
 	}
-	w := 1.0 / sampleRate
-	if math.IsInf(w, 0) {
-		return 1
-	}
-	return w
+	return 1.0 / sampleRate
 }
 
 // weight returns the weight of the span as defined for sampling, i.e. the
