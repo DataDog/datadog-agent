@@ -9,6 +9,7 @@ package hpflareextension
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net"
 	"net/http"
 
@@ -18,9 +19,12 @@ import (
 type server struct {
 	srv      *http.Server
 	listener net.Listener
+	// done is closed when the serve goroutine ends.
+	done chan struct{}
 }
 
-func newServer(endpoint string, handler http.Handler, ipcComp ipc.Component) (*server, error) {
+// newServer does not bind the endpoint. The collector can create an extension and never start it.
+func newServer(endpoint string, handler http.Handler, ipcComp ipc.Component) *server {
 	r := http.NewServeMux()
 	r.Handle("/", handler)
 
@@ -33,24 +37,42 @@ func newServer(endpoint string, handler http.Handler, ipcComp ipc.Component) (*s
 	s.TLSConfig = ipcComp.GetTLSServerConfig()
 	s.TLSConfig.ClientAuth = tls.RequireAndVerifyClientCert
 
-	listener, err := net.Listen("tcp", endpoint)
+	return &server{srv: s}
+}
+
+// start binds the endpoint and serves in a goroutine.
+// onError gets the serve error, except http.ErrServerClosed.
+func (s *server) start(onError func(error)) error {
+	listener, err := net.Listen("tcp", s.srv.Addr)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	s.listener = tls.NewListener(listener, s.srv.TLSConfig)
+	s.done = make(chan struct{})
 
-	tlsListener := tls.NewListener(listener, s.TLSConfig)
-
-	return &server{
-		srv:      s,
-		listener: tlsListener,
-	}, nil
-
+	go func() {
+		defer close(s.done)
+		if err := s.srv.Serve(s.listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			onError(err)
+		}
+	}()
+	return nil
 }
 
-func (s *server) start() error {
-	return s.srv.Serve(s.listener)
-}
-
+// shutdown returns when the endpoint is free and the serve goroutine has ended, or when ctx is done.
 func (s *server) shutdown(ctx context.Context) error {
-	return s.srv.Shutdown(ctx)
+	err := s.srv.Shutdown(ctx)
+	if s.listener == nil {
+		return err
+	}
+	// Shutdown closes only the listeners that Serve tracks. Serve can start after Shutdown, so close the listener here too.
+	if cerr := s.listener.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+		err = errors.Join(err, cerr)
+	}
+	select {
+	case <-s.done:
+	case <-ctx.Done():
+		err = errors.Join(err, ctx.Err())
+	}
+	return err
 }
