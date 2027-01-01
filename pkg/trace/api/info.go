@@ -30,6 +30,7 @@ type infoPayload struct {
 	SpanMetaStructs        bool          `json:"span_meta_structs"`
 	LongRunningSpans       bool          `json:"long_running_spans"`
 	SpanEvents             bool          `json:"span_events"`
+	V1ChunkEnvVersion      bool          `json:"v1_chunk_env_version"` // native v1 chunks override the payload env/app version via their "env"/"version" attributes
 	EvpProxyAllowedHeaders []string      `json:"evp_proxy_allowed_headers"`
 	Config                 reducedConfig `json:"config"`
 	PeerTags               []string      `json:"peer_tags"`
@@ -272,6 +273,7 @@ func (r *HTTPReceiver) makeInfoHandler() (hash string, handler http.HandlerFunc)
 		SpanMetaStructs:        true,
 		LongRunningSpans:       true,
 		SpanEvents:             true,
+		V1ChunkEnvVersion:      true,
 		EvpProxyAllowedHeaders: EvpProxyAllowedHeaders,
 		SpanKindsStatsComputed: spanKindsStatsComputed,
 		ObfuscationVersion:     obfuscationVersion,
