@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Autodiscovery no longer logs ``Unknown type: float64`` errors when it
+    resolves template variables in a configuration that contains floating
+    point numbers or large integers. The values were already kept as is;
+    only the error log is removed.

@@ -198,7 +198,9 @@ func (t TemplateResolver) ResolveDataWithTemplateVars(data []byte, res Resolvabl
 			}
 			top.set(s)
 
-		case nil, int, bool:
+		// Scalars that cannot hold a template variable are left as is. JSON decodes every
+		// number as float64, and YAML yields int64, uint64 or float64 depending on the value.
+		case nil, bool, int, int64, uint64, float64:
 
 		default:
 			log.Errorf("Unknown type: %T", elem)
