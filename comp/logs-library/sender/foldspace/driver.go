@@ -582,6 +582,10 @@ func (d *Driver) senderLoop(sender SenderID) {
 
 	var current Stream
 	var currentID StreamID
+	// lastEncoding is the dd-content-encoding the sender's last dial stamped,
+	// so the first one, a fallback to the JSON split and the return from it
+	// are each logged once.
+	var lastEncoding string
 	recvCancel := func() {}
 	var recvDone chan struct{}
 
@@ -676,8 +680,22 @@ func (d *Driver) senderLoop(sender SenderID) {
 						d.dispatch(progress)
 						continue
 					}
+					// Asked here, after the backoff and the credential wait, so
+					// only a stream that is dialed settles its encoding. A
+					// stream asked for and then abandoned would start
+					// JSplitStream's fallback without the intake having seen
+					// the token.
+					encoding := d.core.StreamContentEncoding(sender, effect.Stream)
+					if encoding != lastEncoding {
+						if lastEncoding == "" {
+							log.Infof("foldspace sender %d: stream %d carries dd-content-encoding %q", sender, effect.Stream, encoding)
+						} else {
+							log.Infof("foldspace sender %d: stream %d carries dd-content-encoding %q, after %q", sender, effect.Stream, encoding, lastEncoding)
+						}
+						lastEncoding = encoding
+					}
 					ctx, cancel := context.WithTimeout(stopCtx, d.connectTimeout)
-					stream, err := d.transport.OpenStream(ctx, sender, effect.Stream)
+					stream, err := d.transport.OpenStream(ctx, sender, effect.Stream, encoding)
 					cancel()
 					if err != nil {
 						progress := d.core.HandleStreamError(sender, effect.Stream, err.Error())

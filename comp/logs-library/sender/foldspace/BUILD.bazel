@@ -47,6 +47,7 @@ dd_agent_go_test(
         "grpc_test.go",
         "stale_stream_test.go",
         "stats_test.go",
+        "stream_encoding_test.go",
     ],
     embed = [":foldspace"],
     deps = [

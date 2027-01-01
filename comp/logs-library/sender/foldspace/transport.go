@@ -16,7 +16,10 @@ import (
 
 // Transport opens a stream for one sender generation.
 type Transport interface {
-	OpenStream(ctx context.Context, sender SenderID, stream StreamID) (Stream, error)
+	// OpenStream opens stream for sender, stamping its dd-content-encoding
+	// header with encoding, the token Core.StreamContentEncoding settled for
+	// it.
+	OpenStream(ctx context.Context, sender SenderID, stream StreamID, encoding string) (Stream, error)
 }
 
 // CredentialGate is implemented by a Transport whose senders can be waiting for
@@ -70,6 +73,16 @@ type FakeTransport struct {
 	// each stream opened with, in open order.
 	apiKey     string
 	openedKeys []string
+	// dialed is every OpenStream call's stream and encoding, in call order.
+	dialed []Dial
+}
+
+// Dial is one OpenStream call: the stream it opened and the encoding it
+// stamped.
+type Dial struct {
+	Sender   SenderID
+	Stream   StreamID
+	Encoding string
 }
 
 // NewFakeTransport returns a transport with n senders that acks OK.
@@ -96,9 +109,10 @@ func (t *FakeTransport) SetOpenError(sender SenderID, err error) {
 }
 
 // OpenStream returns a FakeStream that records writes and acks OK.
-func (t *FakeTransport) OpenStream(ctx context.Context, sender SenderID, _ StreamID) (Stream, error) {
+func (t *FakeTransport) OpenStream(ctx context.Context, sender SenderID, stream StreamID, encoding string) (Stream, error) {
 	t.mu.Lock()
 	t.dials++
+	t.dialed = append(t.dialed, Dial{Sender: sender, Stream: stream, Encoding: encoding})
 	if t.blockOpen {
 		t.mu.Unlock()
 		<-ctx.Done()
@@ -132,6 +146,14 @@ func (t *FakeTransport) Opens() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.opens
+}
+
+// Dialed returns every OpenStream call's sender, stream and encoding, in call
+// order.
+func (t *FakeTransport) Dialed() []Dial {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]Dial(nil), t.dialed...)
 }
 
 // Dials returns how many OpenStream calls have been made across all senders.

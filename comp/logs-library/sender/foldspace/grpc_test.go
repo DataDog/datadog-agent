@@ -114,7 +114,7 @@ func TestGRPCSendHonorsContextWhenStalled(t *testing.T) {
 		enc:    "identity",
 		method: statefulStreamFullMethod,
 	}
-	stream, err := transport.OpenStream(dialCtx, 0, 1)
+	stream, err := transport.OpenStream(dialCtx, 0, 1, "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = stream.Close() })
 
@@ -176,7 +176,7 @@ func TestGRPCOpenStreamHonorsContextWhenIntakeIsMute(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := transport.OpenStream(ctx, 0, 1)
+		_, err := transport.OpenStream(ctx, 0, 1, "")
 		done <- err
 	}()
 
@@ -230,7 +230,7 @@ func TestGRPCOpenStreamUsesConfiguredMethod(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	stream, err := transport.OpenStream(ctx, 0, 1)
+	stream, err := transport.OpenStream(ctx, 0, 1, "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = stream.Close() })
 	require.NoError(t, stream.Send(ctx, 7, []byte("ping")))
@@ -298,7 +298,7 @@ func TestGRPCRefreshesSecretsWhenIntakeRejectsKey(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			stream, err := transport.OpenStream(ctx, 0, 1)
+			stream, err := transport.OpenStream(ctx, 0, 1, "")
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = stream.Close() })
 			_ = stream.Send(ctx, 1, []byte("ping"))
@@ -331,7 +331,7 @@ func TestGRPCStreamReportsChangedCredentials(t *testing.T) {
 		enc:    "identity",
 		method: statefulStreamFullMethod,
 	}
-	stream, err := transport.OpenStream(ctx, 0, 1)
+	stream, err := transport.OpenStream(ctx, 0, 1, "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = stream.Close() })
 
@@ -421,6 +421,48 @@ func TestEncodingName(t *testing.T) {
 	assert.Equal(t, "identity", EncodingName(Identity))
 	assert.Equal(t, "zstd", EncodingName(Zstd))
 	assert.Equal(t, "fs-jsplit", EncodingName(JSplit))
+	assert.Equal(t, "fs-jsplit-stream;w=20;u=92682", EncodingName(JSplitStream))
+}
+
+// Each stream carries the encoding it was opened with, which under
+// JSplitStream can be the JSON split's fallback rather than the configured
+// token. An open that names none stamps the configured one.
+func TestGRPCStampsEachStreamsEncoding(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+	intake := &metadataIntake{headers: make(chan metadata.MD, 3)}
+	srv := NewStatefulIntakeServer(intake)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	transport := NewGRPCTransport(&DestinationConfig{
+		Senders: []SenderSpec{{ID: 0, Address: lis.Addr().String(), Class: Reliable, APIKey: func() string { return "key" }}},
+		Core:    Config{Compression: JSplitStream},
+	}, nil)
+	t.Cleanup(transport.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for i, encoding := range []string{EncodingName(JSplitStream), EncodingName(JSplit), ""} {
+		stream, err := transport.OpenStream(ctx, 0, StreamID(i+1), encoding)
+		require.NoError(t, err)
+		require.NoError(t, stream.Send(ctx, 1, []byte("ping")))
+		_, _, err = stream.Recv(ctx)
+		require.NoError(t, err)
+		require.NoError(t, stream.Close())
+		var md metadata.MD
+		select {
+		case md = <-intake.headers:
+		case <-ctx.Done():
+			t.Fatal("the intake did not receive stream metadata")
+		}
+		want := encoding
+		if want == "" {
+			want = EncodingName(JSplitStream)
+		}
+		assert.Equal(t, []string{want}, md.Get("dd-content-encoding"), "stream %d", i+1)
+	}
 }
 
 // A connection left without a stream past idleTimeout, as through a reconnect
@@ -452,7 +494,7 @@ func TestGRPCRedialsConnectionIdlePastTimeout(t *testing.T) {
 	defer cancel()
 	open := func() Stream {
 		t.Helper()
-		stream, err := transport.OpenStream(ctx, 0, 1)
+		stream, err := transport.OpenStream(ctx, 0, 1, "")
 		require.NoError(t, err)
 		return stream
 	}
@@ -534,7 +576,7 @@ func TestGRPCExtraHeaders(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, spec := range transport.specs {
-		stream, err := transport.OpenStream(ctx, spec.ID, 1)
+		stream, err := transport.OpenStream(ctx, spec.ID, 1, "")
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = stream.Close() })
 		require.NoError(t, stream.Send(ctx, 7, []byte("ping")))

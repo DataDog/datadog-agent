@@ -396,8 +396,8 @@ type leaseProbeTransport struct {
 	releasedAtSend []int64
 }
 
-func (t *leaseProbeTransport) OpenStream(ctx context.Context, sender SenderID, stream StreamID) (Stream, error) {
-	s, err := t.FakeTransport.OpenStream(ctx, sender, stream)
+func (t *leaseProbeTransport) OpenStream(ctx context.Context, sender SenderID, stream StreamID, encoding string) (Stream, error) {
+	s, err := t.FakeTransport.OpenStream(ctx, sender, stream, encoding)
 	if err != nil {
 		return nil, err
 	}

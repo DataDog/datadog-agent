@@ -10,15 +10,15 @@ library's own sources stay in its repository.
 
 | | |
 |---|---|
-| Source | `DataDog/foldspace`, crate `bindings/go/native` (`foldspace-go-ffi`) |
-| Commit | `39f2259a878f2fe69b23a17440de3294d9935ee9` (`ryan.hall/retired-bytes`, DataDog/foldspace#219) |
+| Source | `DataDog/foldspace-internal`, crate `bindings/go/native` (`foldspace-go-ffi`) |
+| Commit | `cd52329d875c22a59bec11a3678addc96abdec02` (DataDog/foldspace-internal#232, which adds `fs-jsplit-stream` on top of #219; its library code is that of `17d636c`) |
 | Rust | 1.94.0, per the library's `rust-toolchain.toml` |
 | ABI | 1, as asserted against `FOLDSPACE_ABI_VERSION` at construction |
 
 | Platform | sha256 |
 |---|---|
-| `linux_amd64/libfoldspace_go.so` | `a5b4a13c40351a1bfc0d82aafd981a516a726ff623b138427fe25df0aba3b5c6` |
-| `linux_arm64/libfoldspace_go.so` | `5ac4f3607d598e4615f094e45d6b92fe00386b165d72779f2adc9888e2c0b4fa` |
+| `linux_amd64/libfoldspace_go.so` | `fa21bf05cb2f2331003fdc4fea5957e899207f11491977f6301063ce02278218` |
+| `linux_arm64/libfoldspace_go.so` | `35114d5c09cc26fd32a59ac7300f2d1784f54f781f4e9fb9c3c6a87498d37756` |
 
 Platforms without a binary here cannot build the `foldspace` tag from this
 directory. Windows and AIX exclude the tag in `tasks/build_tags.bzl`. Darwin
@@ -44,7 +44,7 @@ because that is the one directory every macOS Docker VM shares by default;
 Colima shares nothing else.
 
 ```bash
-git -C <foldspace> worktree add ~/fs-pin 39f2259a878f2fe69b23a17440de3294d9935ee9
+git -C <foldspace> worktree add ~/fs-pin cd52329d875c22a59bec11a3678addc96abdec02
 
 IMAGE="registry.ddbuild.io/ci/datadog-agent-buildimages/linux:$(awk '/^  CI_IMAGE_LINUX:/ {print $2}' .gitlab-ci.yml)"
 docker run --rm --platform linux/arm64 \
@@ -75,7 +75,9 @@ pins. Check the result before vendoring it: the highest `GLIBC_` version under
 
 On an `amd64` host, the same command runs with `--platform linux/amd64`: the
 `amd64` image carries both cross compilers too, so neither arch is emulated.
-The libraries vendored here at `39f2259a` were built that way. A build on one
+The libraries vendored here at `cd52329d` were built that way, with Rust 1.94.0
+and the image at `v149319103-032fc782`. Their highest `GLIBC_` references are
+2.17 (`amd64`) and 2.18 (`arm64`). A build on one
 host arch is not bit-identical to a build on the other, because cargo's
 build-script directories, whose paths end up in the library, are hashed per
 host, so record the checksums of what you vendor rather than expecting a

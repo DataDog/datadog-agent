@@ -455,13 +455,100 @@ func TestCompressionKind(t *testing.T) {
 			assert.Zero(t, dest.Core.ZstdLevel)
 		})
 	}
-	for _, kind := range []string{"zstd", "gzip", "bogus"} {
+	for _, kind := range []string{"jsplit-stream", " JSplit-Stream "} {
 		t.Run(kind, func(t *testing.T) {
 			dest, err := build(t, kind)
-			require.ErrorContains(t, err, "logs_config.foldspace.compression_kind")
+			require.NoError(t, err)
+			assert.Equal(t, JSplitStream, dest.Core.Compression)
+			assert.Zero(t, dest.Core.ZstdLevel)
+			assert.Equal(t, "fs-jsplit-stream;w=20;u=92682", NewGRPCTransport(dest, nil).enc)
+		})
+	}
+	for _, kind := range []string{"zstd", "gzip", "bogus", "jsplit_stream", "fs-jsplit-stream"} {
+		t.Run(kind, func(t *testing.T) {
+			dest, err := build(t, kind)
+			require.ErrorContains(t, err, `logs_config.foldspace.compression_kind must be empty, "jsplit" or "jsplit-stream"`)
 			assert.Nil(t, dest)
 		})
 	}
+}
+
+// Under jsplit-stream, the state keys left unset take the settings
+// foldspace-internal#232 measured it at: 3 MiB of stream state with 256 KiB
+// and 768 KiB table budgets, on 15-minute streams. No other kind changes its
+// defaults.
+func TestJSplitStreamStateDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		kind     string
+		state    int
+		core     [2]int
+		reported [2]int
+	}{
+		{"empty", "", 10 * 1024 * 1024, [2]int{0, 0}, [2]int{libraryDictionaryBudget, libraryPatternBudget}},
+		{"jsplit", "jsplit", 10 * 1024 * 1024, [2]int{0, 0}, [2]int{libraryDictionaryBudget, libraryPatternBudget}},
+		{"jsplit-stream", "jsplit-stream", 3145728, [2]int{262144, 786432}, [2]int{262144, 786432}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			if tc.kind != "" {
+				cfg.SetInTest(compressionKindKey, tc.kind)
+			}
+			dest, logs := buildLogged(t, cfg, singleEndpoint())
+			assert.Equal(t, tc.state, dest.StateRequestBytes)
+			assert.Equal(t, tc.state, NewGRPCTransport(dest, nil).state)
+			assert.Equal(t, tc.core[0], dest.Core.DictionaryBudgetBytes)
+			assert.Equal(t, tc.core[1], dest.Core.PatternBudgetBytes)
+			assert.Equal(t, tc.reported[0], dest.Budgets.DictionaryBytes)
+			assert.Equal(t, tc.reported[1], dest.Budgets.PatternBytes)
+			assert.Equal(t, tc.state, dest.Budgets.StateRequestBytes)
+			assert.Equal(t, 15*time.Minute, dest.Core.StreamLifetime)
+			assert.NotContains(t, logs, "[WARN]", "a kind's own defaults are not warned about")
+		})
+	}
+}
+
+// The benchmark sets the kind through the environment, as the Agent image
+// reads it.
+func TestJSplitStreamFromEnv(t *testing.T) {
+	t.Setenv("DD_LOGS_CONFIG_FOLDSPACE_COMPRESSION_KIND", "jsplit-stream")
+	dest, err := BuildDestinationConfig(configmock.New(t), singleEndpoint())
+	require.NoError(t, err)
+	assert.Equal(t, JSplitStream, dest.Core.Compression)
+	assert.Equal(t, 3145728, dest.StateRequestBytes)
+	assert.Equal(t, 262144, dest.Core.DictionaryBudgetBytes)
+	assert.Equal(t, 786432, dest.Core.PatternBudgetBytes)
+}
+
+// A state key that is set wins over jsplit-stream's default, and a budget set
+// to zero still means the library's own.
+func TestJSplitStreamConfiguredStateWins(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest(compressionKindKey, "jsplit-stream")
+	cfg.SetInTest(stateRequestKey, 10*1024*1024)
+	cfg.SetInTest(dictionaryBudgetKey, 0)
+	cfg.SetInTest(patternBudgetKey, 2*1024*1024)
+	dest, _ := buildLogged(t, cfg, singleEndpoint())
+	assert.Equal(t, 10*1024*1024, dest.StateRequestBytes)
+	assert.Zero(t, dest.Core.DictionaryBudgetBytes)
+	assert.Equal(t, libraryDictionaryBudget, dest.Budgets.DictionaryBytes)
+	assert.Equal(t, 2*1024*1024, dest.Core.PatternBudgetBytes)
+}
+
+// Under jsplit-stream a negative budget falls back to the kind's default, not
+// the library's, and a state request of zero to its 3 MiB.
+func TestJSplitStreamOutOfRangeFallsBackToItsDefaults(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest(compressionKindKey, "jsplit-stream")
+	cfg.SetInTest(stateRequestKey, 0)
+	cfg.SetInTest(dictionaryBudgetKey, -1)
+	cfg.SetInTest(patternBudgetKey, -1)
+	dest, logs := buildLogged(t, cfg, singleEndpoint())
+	assert.Equal(t, 3145728, dest.StateRequestBytes)
+	assert.Equal(t, 262144, dest.Core.DictionaryBudgetBytes)
+	assert.Equal(t, 786432, dest.Core.PatternBudgetBytes)
+	assert.Contains(t, logs, "[WARN] "+dictionaryBudgetKey+" is -1; a budget cannot be negative, so the 262144 byte default for "+compressionKindKey+" applies")
+	assert.Contains(t, logs, "[WARN] "+patternBudgetKey+" is -1; a budget cannot be negative, so the 786432 byte default for "+compressionKindKey+" applies")
 }
 
 func TestCompressionKindEnvOverride(t *testing.T) {

@@ -107,16 +107,22 @@ func NewGRPCTransport(dest *DestinationConfig, secretsComp secrets.Component) *G
 // ends. NewStream waits under the stream's own context for the connection to
 // become ready, which an intake that accepts TCP and never sends its HTTP/2
 // preface leaves pending, so ctx is bound to that context only for the open.
-func (t *GRPCTransport) OpenStream(ctx context.Context, sender SenderID, _ StreamID) (Stream, error) {
+//
+// encoding is the stream's dd-content-encoding, as the core settled it for
+// this stream. Empty stamps the configured compression's token.
+func (t *GRPCTransport) OpenStream(ctx context.Context, sender SenderID, _ StreamID, encoding string) (Stream, error) {
 	conn, err := t.conn(ctx, sender)
 	if err != nil {
 		return nil, err
+	}
+	if encoding == "" {
+		encoding = t.enc
 	}
 	spec := t.specs[sender]
 	apiKey := spec.APIKey()
 	md := metadata.Pairs(
 		"dd-api-key", apiKey,
-		"dd-content-encoding", t.enc,
+		"dd-content-encoding", encoding,
 		"dd-state-request-bytes", strconv.Itoa(t.state),
 	)
 	for k, v := range t.extra {
@@ -364,14 +370,23 @@ func NewStatefulIntakeServer(srv StatefulIntakeServer, opts ...grpc.ServerOption
 	return s
 }
 
+// jsplitStreamEncoding is JSplitStream's token. Its parameters are the
+// library's: a 2^20-byte (1 MiB) zstd window and a UUID table of 92682
+// entries.
+const jsplitStreamEncoding = "fs-jsplit-stream;w=20;u=92682"
+
 // EncodingName is the dd-content-encoding header value, which is the name
-// foldspace_content_encoding gives the encoding.
+// foldspace_content_encoding gives the encoding. Under JSplitStream a stream
+// carries what Core.StreamContentEncoding settles for it instead, which can
+// fall back to JSplit's.
 func EncodingName(c Compression) string {
 	switch c {
 	case Zstd:
 		return "zstd"
 	case JSplit:
 		return "fs-jsplit"
+	case JSplitStream:
+		return jsplitStreamEncoding
 	default:
 		return "identity"
 	}

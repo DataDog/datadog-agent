@@ -61,12 +61,12 @@ type simultaneousFailureTransport struct {
 	opens       int
 }
 
-func (t *simultaneousFailureTransport) OpenStream(ctx context.Context, sender SenderID, stream StreamID) (Stream, error) {
+func (t *simultaneousFailureTransport) OpenStream(ctx context.Context, sender SenderID, stream StreamID, encoding string) (Stream, error) {
 	t.opens++
 	if t.opens == 1 {
 		return t.first, nil
 	}
-	s, err := t.base.OpenStream(ctx, sender, stream)
+	s, err := t.base.OpenStream(ctx, sender, stream, encoding)
 	if err != nil {
 		return nil, err
 	}
