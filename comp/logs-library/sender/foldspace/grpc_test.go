@@ -7,6 +7,7 @@ package foldspace
 
 import (
 	"context"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -529,6 +530,7 @@ func TestNewGRPCTransportRedialsIdleConnections(t *testing.T) {
 	assert.Len(t, transport.open, 2)
 	assert.Len(t, transport.idleSince, 2)
 	assert.NotNil(t, transport.now)
+	assert.Equal(t, streamCloseTimeout, transport.closeTimeout, "streams wait for the intake to end them before cancelling")
 }
 
 // metadataIntake acks every batch and reports each stream's metadata.
@@ -592,4 +594,227 @@ func TestGRPCExtraHeaders(t *testing.T) {
 		assert.Equal(t, []string{spec.APIKey()}, md.Get("dd-api-key"), "sender %d", spec.ID)
 		assert.Equal(t, []string{"4096"}, md.Get("dd-state-request-bytes"), "sender %d", spec.ID)
 	}
+}
+
+// closeIntake reports, once per stream, how the stream ended as the intake saw
+// it. It acks each batch as it arrives, or with holdAcks only once the client
+// half-closes, as batches still in flight when the client closes are. After the
+// half-close it lingers, then ends the stream with OK; mute never ends it.
+type closeIntake struct {
+	UnimplementedStatefulIntakeServer
+	holdAcks bool
+	linger   time.Duration
+	mute     bool
+	ended    chan closeObservation
+}
+
+type closeObservation struct {
+	received []uint32
+	// endedBy is what ended the intake's reading: io.EOF is the client's
+	// END_STREAM, a clean half-close; a Canceled status is its RST_STREAM.
+	endedBy error
+	// ackErr is the first ack the intake failed to send.
+	ackErr error
+	// cancelledBeforeStatus reports an RST_STREAM reaching the intake before
+	// it returned its status.
+	cancelledBeforeStatus bool
+	// cancelledAfter is how long a mute intake waited, after reading the
+	// half-close, for the client to cancel the stream.
+	cancelledAfter time.Duration
+}
+
+func (c *closeIntake) StatefulStream(stream grpc.BidiStreamingServer[StatefulBatch, BatchStatus]) error {
+	var obs closeObservation
+	defer func() { c.ended <- obs }()
+	ack := func(id uint32) {
+		if err := stream.Send(&BatchStatus{BatchID: id, Status: AckOK}); err != nil && obs.ackErr == nil {
+			obs.ackErr = err
+		}
+	}
+	for {
+		batch, err := stream.Recv()
+		if err != nil {
+			obs.endedBy = err
+			break
+		}
+		obs.received = append(obs.received, batch.BatchID)
+		if !c.holdAcks {
+			ack(batch.BatchID)
+		}
+	}
+	halfClosed := time.Now()
+	if c.mute {
+		<-stream.Context().Done()
+		obs.cancelledAfter = time.Since(halfClosed)
+		return nil
+	}
+	select {
+	case <-time.After(c.linger):
+	case <-stream.Context().Done():
+	}
+	if c.holdAcks {
+		for _, id := range obs.received {
+			ack(id)
+		}
+	}
+	obs.cancelledBeforeStatus = stream.Context().Err() != nil
+	return nil
+}
+
+// startCloseIntake serves intake over TCP and returns a transport dialing it
+// whose streams wait up to closeTimeout for the intake to end them.
+func startCloseIntake(t *testing.T, intake StatefulIntakeServer, closeTimeout time.Duration) *GRPCTransport {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+	srv := NewStatefulIntakeServer(intake)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	transport := NewGRPCTransport(&DestinationConfig{
+		Senders: []SenderSpec{{ID: 0, Address: lis.Addr().String(), Class: Reliable, APIKey: func() string { return "key" }}},
+		Core:    Config{Compression: JSplit},
+	}, nil)
+	transport.closeTimeout = closeTimeout
+	t.Cleanup(transport.Close)
+	return transport
+}
+
+func awaitCloseObservation(t *testing.T, intake *closeIntake) closeObservation {
+	t.Helper()
+	select {
+	case obs := <-intake.ended:
+		return obs
+	case <-time.After(5 * time.Second):
+		t.Fatal("the intake never finished the stream")
+		return closeObservation{}
+	}
+}
+
+// Close half-closes before it cancels: the intake reads END_STREAM, still
+// acknowledges the batches it had in flight, and ends the stream with its
+// status before any RST_STREAM reaches it. Cancelling first would end the
+// intake's reading with CANCELLED and fail those acks.
+func TestGRPCStreamCloseHalfClosesBeforeCancelling(t *testing.T) {
+	const linger = 200 * time.Millisecond
+	intake := &closeIntake{holdAcks: true, linger: linger, ended: make(chan closeObservation, 1)}
+	transport := startCloseIntake(t, intake, 5*time.Second)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	stream, err := transport.OpenStream(ctx, 0, 1, "")
+	require.NoError(t, err)
+	for id := uint32(1); id <= 3; id++ {
+		require.NoError(t, stream.Send(ctx, id, []byte("in flight")))
+	}
+
+	start := time.Now()
+	require.NoError(t, stream.Close())
+	elapsed := time.Since(start)
+
+	obs := awaitCloseObservation(t, intake)
+	assert.ErrorIs(t, obs.endedBy, io.EOF, "the intake must read a half-close, not a cancellation")
+	assert.Equal(t, []uint32{1, 2, 3}, obs.received)
+	assert.NoError(t, obs.ackErr, "the intake must be able to acknowledge what was in flight")
+	assert.False(t, obs.cancelledBeforeStatus, "no RST_STREAM may reach the intake before its status")
+	assert.GreaterOrEqual(t, elapsed, linger, "Close must wait for the intake to end the stream")
+	assert.Less(t, elapsed, 5*time.Second, "the intake's status, not the timeout, must end the wait")
+}
+
+// The driver's receive loop is usually blocked in Recv when the stream is
+// closed. grpc-go allows one receiver at a time, so Close leaves the reading to
+// that Recv, which returns the stream's clean end.
+func TestGRPCStreamCloseWaitsOutBlockedRecv(t *testing.T) {
+	intake := &closeIntake{holdAcks: true, linger: 100 * time.Millisecond, ended: make(chan closeObservation, 1)}
+	transport := startCloseIntake(t, intake, 5*time.Second)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	stream, err := transport.OpenStream(ctx, 0, 1, "")
+	require.NoError(t, err)
+	recvEnd := make(chan error, 1)
+	go func() {
+		for {
+			if _, _, err := stream.Recv(ctx); err != nil {
+				recvEnd <- err
+				return
+			}
+		}
+	}()
+	require.NoError(t, stream.Send(ctx, 1, []byte("one")))
+	require.NoError(t, stream.Send(ctx, 2, []byte("two")))
+	require.NoError(t, stream.Close())
+
+	obs := awaitCloseObservation(t, intake)
+	assert.ErrorIs(t, obs.endedBy, io.EOF)
+	assert.NoError(t, obs.ackErr)
+	assert.False(t, obs.cancelledBeforeStatus)
+	select {
+	case err := <-recvEnd:
+		assert.ErrorIs(t, err, io.EOF, "the blocked Recv must return the intake's OK status as io.EOF")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the blocked Recv never returned")
+	}
+}
+
+// An intake that never ends the stream cannot hold Close: the wait ends in the
+// cancel once closeTimeout passes, and the half-close still goes out first.
+func TestGRPCStreamCloseGivesUpOnSilentIntake(t *testing.T) {
+	const closeTimeout = 300 * time.Millisecond
+	for _, tc := range []struct {
+		name   string
+		intake StatefulIntakeServer
+	}{
+		{"reads the half-close and never answers", &closeIntake{mute: true, ended: make(chan closeObservation, 1)}},
+		{"never reads", stalledIntake{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := startCloseIntake(t, tc.intake, closeTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			stream, err := transport.OpenStream(ctx, 0, 1, "")
+			require.NoError(t, err)
+			require.NoError(t, stream.Send(ctx, 1, []byte("unanswered")))
+
+			closed := make(chan time.Duration, 1)
+			go func() {
+				start := time.Now()
+				_ = stream.Close()
+				closed <- time.Since(start)
+			}()
+			select {
+			case elapsed := <-closed:
+				assert.GreaterOrEqual(t, elapsed, closeTimeout)
+				assert.Less(t, elapsed, closeTimeout+time.Second)
+			case <-time.After(5 * time.Second):
+				t.Fatal("Close hung on an intake that never ends the stream")
+			}
+
+			if intake, ok := tc.intake.(*closeIntake); ok {
+				obs := awaitCloseObservation(t, intake)
+				assert.ErrorIs(t, obs.endedBy, io.EOF, "the half-close must precede the cancel")
+				assert.Greater(t, obs.cancelledAfter, closeTimeout/2, "the cancel must come only once the wait is over")
+			}
+		})
+	}
+}
+
+// The driver closes its streams through the same path, with its receive loop
+// running: stopping it half-closes its stream cleanly.
+func TestDriverStopHalfClosesItsStream(t *testing.T) {
+	intake := &closeIntake{ended: make(chan closeObservation, 1)}
+	transport := startCloseIntake(t, intake, 5*time.Second)
+	core := NewFakeCore(FakeCoreConfig{Classes: []SenderClass{Reliable}, Compression: JSplit})
+	sink := newChannelSink()
+	d := startEncodingDriver(t, core, transport, sink)
+
+	d.Offer(testMessage("before stopping"))
+	waitDurable(t, sink, 1)
+	d.Stop()
+
+	obs := awaitCloseObservation(t, intake)
+	assert.ErrorIs(t, obs.endedBy, io.EOF)
+	assert.NoError(t, obs.ackErr)
+	assert.False(t, obs.cancelledBeforeStatus)
 }
