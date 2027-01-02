@@ -6,5 +6,4 @@ BSD-3-Clause
 ISC
 MIT
 MPL-2.0
-Public Domain
 UPL-1.0

@@ -9,9 +9,13 @@ with Python's csv module and writes the sorted unique license names, one per lin
 import argparse
 import csv
 
+# License column values that are not actual licenses and have no license text to ship.
+_NO_LICENSE_TEXT_IDS = frozenset({"Public Domain"})
+
 
 def unique_licenses(csv_path):
-    """Returns the sorted unique values of the License column of a CSV file.
+    """Returns the sorted unique values of the License column of a CSV file,
+    excluding entries that have no license text to ship.
 
     Args:
         csv_path: path to a CSV file with Component,Origin,License,Copyright
@@ -21,7 +25,7 @@ def unique_licenses(csv_path):
         A sorted list of the unique license names.
     """
     with open(csv_path, newline="", encoding="utf-8") as f:
-        return sorted({row["License"] for row in csv.DictReader(f)})
+        return sorted({row["License"] for row in csv.DictReader(f)} - _NO_LICENSE_TEXT_IDS)
 
 
 def main():
