@@ -81,7 +81,7 @@ func (a *Agent) Insert(v float64, sampleRate float64) {
 		}
 	} else {
 		// use truncated 1 / sampleRate as count to match histograms
-		n := 1 / sampleRate
+		n := min(1/sampleRate, float64(a.room()))
 		a.Sketch.Basic.InsertN(v, n)
 		kc := KeyCount{
 			k: k,
@@ -90,6 +90,13 @@ func (a *Agent) Insert(v float64, sampleRate float64) {
 		a.CountBuf = append(a.CountBuf, kc)
 	}
 	a.flush()
+}
+
+// room returns how many more values the sketch can count, at least 1. Past
+// agentConfig.MaxCount() the uint16 bins no longer fit the bin limit and their
+// number grows with the count, so weighted inserts are capped to stay within it.
+func (a *Agent) room() int64 {
+	return max(int64(agentConfig.MaxCount())-a.Sketch.Basic.Cnt, 1)
 }
 
 // InsertInterpolate linearly interpolates a count from the given lower to upper bounds
@@ -116,6 +123,7 @@ func (a *Agent) InsertInterpolate(lower float64, upper float64, count uint) erro
 	if n <= 0 {
 		return errors.New(ErrNonMonotonicBoundaries)
 	}
+	count = min(count, uint(a.room()))
 	keys := make([]Key, 0, n)
 	for k := start; k <= end; k++ {
 		keys = append(keys, Key(k))
