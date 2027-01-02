@@ -212,3 +212,78 @@ func TestActionsRefuseRedirectOutsideHTTPAllowlist(t *testing.T) {
 		require.Equal(t, []string{http.MethodPost}, methods())
 	})
 }
+
+func TestRequestRendersOnlyConnectionHeaders(t *testing.T) {
+	var mu sync.Mutex
+	var received http.Header
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		received = r.Header.Clone()
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	credential := &privateconnection.PrivateCredentials{
+		Type:   privateconnection.TokenAuthType,
+		Tokens: []privateconnection.PrivateCredentialsToken{{Name: "token", Value: "connection-value-7f3a"}},
+		HttpDetails: privateconnection.HttpDetails{
+			BaseURL: server.URL,
+			Headers: []privateconnection.PrivateCredentialsToken{{Name: "Authorization", Value: "Bearer {{ token }}"}},
+		},
+	}
+	run := func(t *testing.T, credential *privateconnection.PrivateCredentials, headers map[string]string) http.Header {
+		t.Helper()
+		var requestHeaders []map[string]interface{}
+		for key, value := range headers {
+			requestHeaders = append(requestHeaders, map[string]interface{}{"key": key, "value": []string{value}})
+		}
+		task := newRequestTask(map[string]interface{}{"url": server.URL + "/resource", "requestHeaders": requestHeaders})
+		output, err := NewHttpRequestAction(newHTTPTestConfig(t, server.URL)).Run(context.Background(), task, credential)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, output.(*RequestOutputs).Status)
+		mu.Lock()
+		defer mu.Unlock()
+		return received
+	}
+
+	t.Run("connection header is rendered and overrides action header", func(t *testing.T) {
+		got := run(t, credential, map[string]string{"Authorization": "action-value"})
+		require.Equal(t, "Bearer connection-value-7f3a", got.Get("Authorization"))
+	})
+
+	t.Run("action header values are sent as given", func(t *testing.T) {
+		got := run(t, credential, map[string]string{"X-Token": "{{ token }}", "X-Credentials": "{{ Credentials }}", "X-Dollar": "{{ $credentials }}"})
+		require.Equal(t, "{{ token }}", got.Get("X-Token"))
+		require.Equal(t, "{{ Credentials }}", got.Get("X-Credentials"))
+		require.Equal(t, "{{ $credentials }}", got.Get("X-Dollar"))
+		require.Equal(t, "Bearer connection-value-7f3a", got.Get("Authorization"))
+	})
+
+	t.Run("unterminated action template is sent as given", func(t *testing.T) {
+		got := run(t, credential, map[string]string{"X-Literal": "{{ token"})
+		require.Equal(t, "{{ token", got.Get("X-Literal"))
+	})
+
+	t.Run("replaced connection header values are not rendered", func(t *testing.T) {
+		basicAuth := &privateconnection.PrivateCredentials{
+			Type: privateconnection.BasicAuthType,
+			Tokens: []privateconnection.PrivateCredentialsToken{
+				{Name: privateconnection.UsernameTokenName, Value: "user"},
+				{Name: privateconnection.PasswordTokenName, Value: "pass"},
+			},
+			HttpDetails: privateconnection.HttpDetails{
+				BaseURL: server.URL,
+				Headers: []privateconnection.PrivateCredentialsToken{
+					{Name: "Authorization", Value: "{{ password"},
+					{Name: "User-Agent", Value: "{{ username"},
+					{Name: "X-Dup", Value: "{{ username"},
+					{Name: "X-Dup", Value: "user={{ username }}"},
+				},
+			},
+		}
+		got := run(t, basicAuth, nil)
+		require.Equal(t, "Basic dXNlcjpwYXNz", got.Get("Authorization"))
+		require.Equal(t, "Datadog", got.Get("User-Agent"))
+		require.Equal(t, "user=user", got.Get("X-Dup"))
+	})
+}
