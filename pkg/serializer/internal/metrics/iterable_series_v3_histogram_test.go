@@ -55,7 +55,7 @@ func (p testExponentialPoints) GetOtelExponentialHistogramPoint(i int) (int64, b
 func newTestHistogramBuilder(t *testing.T, maxPoints int) (*payloadsBuilderV3, *PipelineContext) {
 	pipelineConfig := PipelineConfig{
 		Filter: AllowAllFilter{},
-		V3:     true,
+		Format: FormatV3,
 	}
 	pipelineContext := &PipelineContext{}
 	pb, err := newPayloadsBuilderV3(100_000, 1_000_000, maxPoints, noopimpl.New(), pipelineConfig, pipelineContext)

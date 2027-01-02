@@ -59,6 +59,18 @@ func (mf MapFilter) ToList() []string {
 	return slices.Sorted(maps.Keys(*mf.m))
 }
 
+// PayloadFormat is the intake payload format a pipeline produces.
+type PayloadFormat int
+
+const (
+	// FormatV2 is the protobuf format of the v2 intake.
+	FormatV2 PayloadFormat = iota
+	// FormatV1 is the JSON format of the v1 series intake.
+	FormatV1
+	// FormatV3 is the columnar protobuf format of the v3 intake.
+	FormatV3
+)
+
 // PipelineConfig contains properties that determine how a payload is
 // built.
 //
@@ -69,7 +81,7 @@ func (mf MapFilter) ToList() []string {
 // This type must be comparable.
 type PipelineConfig struct {
 	Filter Filter
-	V3     bool
+	Format PayloadFormat
 }
 
 // PipelineDestination describes how to deliver a payload to the intake.
@@ -140,9 +152,9 @@ func (ps PipelineSet) Add(conf PipelineConfig, dest PipelineDestination) {
 }
 
 // Send out payloads accumulated by the pipelines to their destinations.
-func (ps PipelineSet) Send(forwarder forwarder, headers http.Header) error {
-	for _, ctx := range ps {
-		if err := ctx.send(forwarder, headers); err != nil {
+func (ps PipelineSet) Send(forwarder forwarder, headers func(PayloadFormat) http.Header) error {
+	for conf, ctx := range ps {
+		if err := ctx.send(forwarder, headers(conf.Format)); err != nil {
 			return err
 		}
 	}

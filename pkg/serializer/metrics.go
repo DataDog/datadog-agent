@@ -97,15 +97,34 @@ func vectorSeriesUseV3(config config.Component) bool {
 	return config.GetBool("vector.metrics.use_v3_api.series")
 }
 
-func metricsEndpointFor(kind metricsKind, useV3 bool) transaction.Endpoint {
+// metricsFormat picks the payload format for a resolver. use_v2_api.series set to false
+// selects v1 for series on every resolver.
+func (s *Serializer) metricsFormat(r resolver.DomainResolver, kind metricsKind, zlib bool) metrics.PayloadFormat {
+	if kind == metricsKindSeries && !s.config.GetBool("use_v2_api.series") {
+		return metrics.FormatV1
+	}
+	if !metricsUseV3(r, s.config, s.logger, kind) {
+		return metrics.FormatV2
+	}
+	if zlib {
+		s.warnZlibDisablesV3()
+		return metrics.FormatV2
+	}
+	return metrics.FormatV3
+}
+
+func metricsEndpointFor(kind metricsKind, format metrics.PayloadFormat) transaction.Endpoint {
 	switch kind {
 	case metricsKindSeries:
-		if useV3 {
+		switch format {
+		case metrics.FormatV1:
+			return endpoints.V1SeriesEndpoint
+		case metrics.FormatV3:
 			return endpoints.V3SeriesEndpoint
 		}
 		return endpoints.SeriesEndpoint
 	case metricsKindSketches:
-		if useV3 {
+		if format == metrics.FormatV3 {
 			return endpoints.V3SketchSeriesEndpoint
 		}
 		return endpoints.SketchSeriesEndpoint
@@ -127,21 +146,16 @@ func (s *Serializer) buildPipelinesWithMRF(kind metricsKind, mrfFilter metrics.F
 	zlib := s.zlibForcesV2()
 
 	for _, resolver := range s.Forwarder.GetDomainResolvers() {
-		useV3 := metricsUseV3(resolver, s.config, s.logger, kind)
-		if zlib && useV3 {
-			s.warnZlibDisablesV3()
-			useV3 = false
-		}
-
+		format := s.metricsFormat(resolver, kind, zlib)
 		dest := metrics.PipelineDestination{
 			Resolver: resolver,
-			Endpoint: metricsEndpointFor(kind, useV3),
+			Endpoint: metricsEndpointFor(kind, format),
 		}
 
 		switch {
 		case resolver.IsLocal():
 			// Cluster agent only speaks v2
-			dest.Endpoint = metricsEndpointFor(kind, false)
+			dest.Endpoint = metricsEndpointFor(kind, metrics.FormatV2)
 
 			if autoscalingFilter != nil && kind == metricsKindSeries {
 				conf := metrics.PipelineConfig{
@@ -154,7 +168,7 @@ func (s *Serializer) buildPipelinesWithMRF(kind metricsKind, mrfFilter metrics.F
 			if mrfFilter != nil {
 				conf := metrics.PipelineConfig{
 					Filter: mrfFilter,
-					V3:     useV3,
+					Format: format,
 				}
 				pipelines.Add(conf, dest)
 			}
@@ -169,7 +183,7 @@ func (s *Serializer) buildPipelinesWithMRF(kind metricsKind, mrfFilter metrics.F
 			}
 			conf := metrics.PipelineConfig{
 				Filter: filter,
-				V3:     useV3,
+				Format: format,
 			}
 			pipelines.Add(conf, dest)
 		}
@@ -185,7 +199,7 @@ func (s *Serializer) buildPipelinesWithMRF(kind metricsKind, mrfFilter metrics.F
 func (s *Serializer) SketchesV2Domains() []string {
 	var domains []string
 	for conf, ctx := range s.buildPipelinesWithMRF(metricsKindSketches, metrics.AllowAllFilter{}) {
-		if conf.V3 {
+		if conf.Format != metrics.FormatV2 {
 			continue
 		}
 		for _, dest := range ctx.Destinations {

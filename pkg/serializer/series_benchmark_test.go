@@ -13,13 +13,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
 	metricscompression "github.com/DataDog/datadog-agent/comp/serializer/metricscompression/impl"
 	"github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	metricsserializer "github.com/DataDog/datadog-agent/pkg/serializer/internal/metrics"
-	"github.com/DataDog/datadog-agent/pkg/serializer/internal/stream"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
@@ -77,24 +75,23 @@ func BenchmarkSeries(b *testing.B) {
 	}
 	mockConfig := mock.New(b)
 	compressor := metricscompression.NewComponent(metricscompression.Requires{Cfg: mockConfig}).Comp
-	pb := func(series metrics.Series) (transaction.BytesPayloads, error) {
-		iterableSeries := metricsserializer.CreateIterableSeries(metricsserializer.CreateSerieSource(series))
-		pipelineConfig := metricsserializer.PipelineConfig{
-			Filter: metricsserializer.AllowAllFilter{},
+	marshalAs := func(format metricsserializer.PayloadFormat) func(metrics.Series) (transaction.BytesPayloads, error) {
+		return func(series metrics.Series) (transaction.BytesPayloads, error) {
+			iterableSeries := metricsserializer.CreateIterableSeries(metricsserializer.CreateSerieSource(series))
+			pipelineConfig := metricsserializer.PipelineConfig{
+				Filter: metricsserializer.AllowAllFilter{},
+				Format: format,
+			}
+			pipelines := metricsserializer.PipelineSet{pipelineConfig: {}}
+			err := iterableSeries.MarshalSplitCompressPipelines(mockConfig, compressor, pipelines)
+			if err != nil {
+				return nil, err
+			}
+			return pipelines.GetPayloads(), nil
 		}
-		pipelines := metricsserializer.PipelineSet{pipelineConfig: {}}
-		err := iterableSeries.MarshalSplitCompressPipelines(mockConfig, compressor, pipelines)
-		if err != nil {
-			return nil, err
-		}
-		return pipelines.GetPayloads(), nil
 	}
-
-	payloadBuilder := stream.NewJSONPayloadBuilder(true, mockConfig, compressor, logmock.New(b))
-	json := func(series metrics.Series) (transaction.BytesPayloads, error) {
-		iterableSeries := metricsserializer.CreateIterableSeries(metricsserializer.CreateSerieSource(series))
-		return payloadBuilder.BuildWithOnErrItemTooBigPolicy(iterableSeries, stream.DropItemOnErrItemTooBig)
-	}
+	pb := marshalAs(metricsserializer.FormatV2)
+	json := marshalAs(metricsserializer.FormatV1)
 
 	for _, items := range []int{5, 10, 100, 500, 1000, 10000, 100000} {
 		b.Run(fmt.Sprintf("%06d-items", items), func(b *testing.B) {

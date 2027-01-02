@@ -8425,8 +8425,7 @@ properties:
               Keys must exactly match the resolved primary URL (including any trailing dot)
               or a key in additional_endpoints. Unknown endpoints are rejected. A metric is sent
               if its normalized name matches this list or metric_prefix_allowlist for
-              the endpoint. Applies to series and sketches. Requires use_v2_api.series
-              to be enabled. Endpoints absent from both
+              the endpoint. Applies to series and sketches. Endpoints absent from both
               maps keep ordinary delivery. An endpoint with two empty lists receives
               no metrics. Policies are independent of Multi-Region Failover and require
               a restart to change. Experimental settings may change without compatibility.

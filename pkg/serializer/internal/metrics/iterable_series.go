@@ -7,7 +7,6 @@ package metrics
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 
 	jsoniter "github.com/json-iterator/go"
@@ -33,36 +32,11 @@ func CreateIterableSeries(source metrics.SerieSource) *IterableSeries {
 	}
 }
 
-// MoveNext moves to the next item.
-// This function skips the series when `NoIndex` is set at true as `NoIndex` is only supported by `MarshalSplitCompress`.
-func (series *IterableSeries) MoveNext() bool {
-	res := series.source.MoveNext()
-	for res {
-		serie := series.source.Current()
-		if serie == nil || !serie.NoIndex {
-			break
-		}
-		// Skip noIndex metric
-		res = series.source.MoveNext()
-	}
-	return res
-}
-
-// WriteHeader writes the payload header for this type
-func (series *IterableSeries) WriteHeader(stream *jsoniter.Stream) error {
-	return writeHeader(stream)
-}
-
 func writeHeader(stream *jsoniter.Stream) error {
 	stream.WriteObjectStart()
 	stream.WriteObjectField("series")
 	stream.WriteArrayStart()
 	return stream.Flush()
-}
-
-// WriteFooter writes the payload footer for this type
-func (series *IterableSeries) WriteFooter(stream *jsoniter.Stream) error {
-	return writeFooter(stream)
 }
 
 func writeFooter(stream *jsoniter.Stream) error {
@@ -71,37 +45,10 @@ func writeFooter(stream *jsoniter.Stream) error {
 	return stream.Flush()
 }
 
-// WriteCurrentItem writes the json representation of an item
-func (series *IterableSeries) WriteCurrentItem(stream *jsoniter.Stream) error {
-	current := series.source.Current()
-	if current == nil {
-		return errors.New("nil serie")
-	}
-	return writeItem(stream, current)
-}
-
 func writeItem(stream *jsoniter.Stream, serie *metrics.Serie) error {
 	serie.PopulateDeviceAndResources()
 	encodeSerie(serie, stream)
 	return stream.Flush()
-}
-
-// DescribeCurrentItem returns a text description for logs
-func (series *IterableSeries) DescribeCurrentItem() string {
-	current := series.source.Current()
-	if current == nil {
-		return "nil serie"
-	}
-	return describeItem(current)
-}
-
-// GetCurrentItemPointCount gets the number of points in the current serie
-func (series *IterableSeries) GetCurrentItemPointCount() int {
-	return len(series.source.Current().Points)
-}
-
-func describeItem(serie *metrics.Serie) string {
-	return fmt.Sprintf("name %q, %d points", serie.Name, len(serie.Points))
 }
 
 type serieWriter interface {
@@ -113,28 +60,32 @@ type serieWriter interface {
 // MarshalSplitCompressPipelines uses the stream compressor to marshal and
 // compress series payloads, allowing multiple variants to be generated in a
 // single pass over the input data. If a compressed payload is larger than the
-// max, a new payload will be generated. This method returns a slice of
-// compressed protobuf marshaled MetricPayload objects.
+// max, a new payload will be generated. Each pipeline's payloads are added to
+// its context in the pipeline's format.
 func (series *IterableSeries) MarshalSplitCompressPipelines(config config.Component, strategy compression.Component, pipelines PipelineSet) error {
 	pbs := make([]serieWriter, 0, len(pipelines))
 	var sw serieWriter
 	for pipelineConfig, pipelineContext := range pipelines {
-		if !pipelineConfig.V3 {
+		switch pipelineConfig.Format {
+		case FormatV1:
+			sw = newSeriesPayloadBuilderV1(config, strategy, pipelineConfig, pipelineContext)
+		case FormatV2:
 			bufferContext := marshaler.NewBufferContext()
 			pb, err := series.NewPayloadsBuilder(bufferContext, config, strategy, pipelineConfig, pipelineContext)
 			if err != nil {
 				return err
 			}
 			sw = &pb
-			pbs = append(pbs, sw)
-		} else {
+		case FormatV3:
 			pb, err := newSeriesPayloadBuilderV3WithConfig(config, strategy, pipelineConfig, pipelineContext)
 			if err != nil {
 				return err
 			}
 			sw = pb
-			pbs = append(pbs, sw)
+		default:
+			return fmt.Errorf("unsupported series payload format %d", pipelineConfig.Format)
 		}
+		pbs = append(pbs, sw)
 		err := sw.startPayload()
 		if err != nil {
 			return err

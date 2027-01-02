@@ -204,7 +204,6 @@ func TestSubmitIfStopped(t *testing.T) {
 	assert.NotNil(t, forwarder.SubmitSketchSeries(nil, make(http.Header)))
 	assert.NotNil(t, forwarder.SubmitHostMetadata(nil, make(http.Header)))
 	assert.NotNil(t, forwarder.SubmitMetadata(nil, make(http.Header)))
-	assert.NotNil(t, forwarder.SubmitV1Series(nil, make(http.Header)))
 	assert.NotNil(t, forwarder.SubmitSeries(nil, make(http.Header)))
 	assert.NotNil(t, forwarder.SubmitV1Intake(nil, transaction.Series, make(http.Header)))
 	assert.NotNil(t, forwarder.SubmitV1IntakeDirect(t.Context(), nil, transaction.Series, make(http.Header)))
@@ -546,9 +545,6 @@ func TestForwarderEndtoEnd(t *testing.T) {
 	}
 
 	// for each call, we send 2 payloads * 2 api_keys
-	incRequests(4)
-	assert.Nil(t, f.SubmitV1Series(payload, headers))
-
 	incRequests(4)
 	assert.Nil(t, f.SubmitSeries(payload, headers))
 

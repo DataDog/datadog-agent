@@ -54,7 +54,6 @@ func HasFeature(features, flag Features) bool { return features&flag != 0 }
 
 // Forwarder interface allows packages to send payload to the backend
 type Forwarder interface {
-	SubmitV1Series(payload transaction.BytesPayloads, extra http.Header) error
 	SubmitV1Intake(payload transaction.BytesPayloads, kind transaction.Kind, extra http.Header) error
 	SubmitV1CheckRuns(payload transaction.BytesPayloads, extra http.Header) error
 	SubmitHostMetadata(payload transaction.BytesPayloads, extra http.Header) error

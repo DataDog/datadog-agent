@@ -27,6 +27,7 @@ import (
 
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
+	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/endpoints"
 	forwarder "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/impl"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/resolver"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
@@ -356,36 +357,53 @@ func TestSendV1Series(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			f := &forwarder.MockedForwarder{}
+			f := setupMockForwarder(t)
 			mockConfig := configmock.New(t)
 			mockConfig.SetInTest("use_v2_api.series", false)
+			mockConfig.SetInTest("use_v3_api.series.enabled", "true") // ignored for v1
 			mockConfig.SetInTest("serializer_compressor_kind", tc.kind)
 
 			compressor := metricscompressionimpl.NewComponent(metricscompressionimpl.Requires{Cfg: mockConfig}).Comp
 			s := NewSerializer(f, nil, compressor, mockConfig, logmock.New(t), "testhost")
-			matcher := createJSONPayloadMatcher(
-				`{"series":[{"metric":"foo","points":[[1759241515,3.14],[1759241525,2.71]],`+
-					`"tags":["bar","baz"],"host":"localhost","device":"sda","type":"gauge",`+
-					`"interval":10,"source_type_name":"System"}]}`, s)
+			matcher := mock.MatchedBy(func(txn *transaction.HTTPTransaction) bool {
+				payload, err := s.Strategy.Decompress(txn.Payload.GetContent())
+				if err != nil {
+					return false
+				}
+				return assert.Equal(t, endpoints.V1SeriesEndpoint, txn.Endpoint) &&
+					assert.Subset(t, txn.Headers, s.jsonExtraHeadersWithCompression) &&
+					assert.Equal(t, 2, txn.Payload.GetPointCount()) &&
+					assert.Equal(t,
+						`{"series":[{"metric":"foo","points":[[1759241515,3.14],[1759241525,2.71]],`+
+							`"tags":["bar","baz"],"host":"localhost","device":"sda","type":"gauge",`+
+							`"interval":10,"source_type_name":"System"}]}`, string(payload))
+			})
+			f.On("SubmitTransaction", matcher).Return(nil).Times(1)
 
-			f.On("SubmitV1Series", matcher, s.jsonExtraHeadersWithCompression).Return(nil).Times(1)
-
-			err := s.SendIterableSeries(metricsserializer.CreateSerieSource(metrics.Series{&metrics.Serie{
-				Name:   "foo",
-				MType:  metrics.APIGaugeType,
-				Device: "sda",
-				Tags: tagset.NewCompositeTags(
-					[]string{"bar"},
-					[]string{"baz", "dd.internal.resource:ook:eek"},
-				),
-				Points: []metrics.Point{
-					{Ts: 1759241515, Value: 3.14},
-					{Ts: 1759241525, Value: 2.71},
+			err := s.SendIterableSeries(metricsserializer.CreateSerieSource(metrics.Series{
+				&metrics.Serie{
+					Name:   "foo",
+					MType:  metrics.APIGaugeType,
+					Device: "sda",
+					Tags: tagset.NewCompositeTags(
+						[]string{"bar"},
+						[]string{"baz", "dd.internal.resource:ook:eek"},
+					),
+					Points: []metrics.Point{
+						{Ts: 1759241515, Value: 3.14},
+						{Ts: 1759241525, Value: 2.71},
+					},
+					Host:           "localhost",
+					SourceTypeName: "System",
+					Interval:       10,
 				},
-				Host:           "localhost",
-				SourceTypeName: "System",
-				Interval:       10,
-			}}))
+				&metrics.Serie{
+					Name:    "not.indexed",
+					MType:   metrics.APIGaugeType,
+					Points:  []metrics.Point{{Ts: 1759241515, Value: 1}},
+					NoIndex: true,
+				},
+			}))
 			require.Nil(t, err)
 			f.AssertExpectations(t)
 		})
@@ -689,7 +707,7 @@ func TestSendWithDisabledKind(t *testing.T) {
 			f.AssertNotCalled(t, "SubmitV1IntakeDirect")
 			f.AssertNotCalled(t, "SubmitMetadata")
 			f.AssertNotCalled(t, "SubmitV1CheckRuns")
-			f.AssertNotCalled(t, "SubmitV1Series")
+			f.AssertNotCalled(t, "SubmitTransaction")
 			f.AssertNotCalled(t, "SubmitSketchSeries")
 
 			// We never disable metadata

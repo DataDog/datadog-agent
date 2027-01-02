@@ -50,7 +50,7 @@ func TestBuildPipelines(t *testing.T) {
 		dest := ctx.Destinations[0]
 		assert.Equal(t, metrics.AllowAllFilter{}, conf.Filter)
 		assert.Equal(t, "http://example.test", dest.Resolver.GetBaseDomain())
-		assert.True(t, conf.V3)
+		assert.Equal(t, metrics.FormatV3, conf.Format)
 		assert.Equal(t, endpoints.V3SeriesEndpoint, dest.Endpoint)
 	}
 }
@@ -78,7 +78,7 @@ func TestBuildPipelinesWithAdditionalEndpoints(t *testing.T) {
 	for conf, ctx := range pipelines {
 		assert.Equal(t, metrics.AllowAllFilter{}, conf.Filter)
 		require.Len(t, ctx.Destinations, 2)
-		assert.True(t, conf.V3)
+		assert.Equal(t, metrics.FormatV3, conf.Format)
 		urls := []string{}
 		for _, dest := range ctx.Destinations {
 			assert.Equal(t, endpoints.V3SeriesEndpoint, dest.Endpoint)
@@ -115,13 +115,13 @@ func TestBuildPipelinesWithAutoscalingFailover(t *testing.T) {
 		switch dest.Resolver.GetBaseDomain() {
 		case "http://example.test":
 			assert.Equal(t, metrics.AllowAllFilter{}, conf.Filter)
-			assert.True(t, conf.V3)
+			assert.Equal(t, metrics.FormatV3, conf.Format)
 			assert.Equal(t, endpoints.V3SeriesEndpoint, dest.Endpoint)
 		case "https://cluster.agent.svc":
 			assert.ElementsMatch(t,
 				config.GetStringSlice("autoscaling.failover.metrics"),
 				conf.Filter.(metrics.MapFilter).ToList())
-			assert.False(t, conf.V3)
+			assert.Equal(t, metrics.FormatV2, conf.Format)
 			assert.Equal(t, endpoints.SeriesEndpoint, dest.Endpoint)
 		default:
 			t.Fatal("unexpected destination address")
@@ -156,7 +156,7 @@ func TestBuildPipelinesWithAutoscalingFailoverEmptyList(t *testing.T) {
 		dest := ctx.Destinations[0]
 		assert.Equal(t, metrics.AllowAllFilter{}, conf.Filter)
 		assert.Equal(t, "http://example.test", dest.Resolver.GetBaseDomain())
-		assert.True(t, conf.V3)
+		assert.Equal(t, metrics.FormatV3, conf.Format)
 		assert.Equal(t, endpoints.V3SeriesEndpoint, dest.Endpoint)
 	}
 }
@@ -182,7 +182,7 @@ func TestBuildPipelinesWithMRFInactive(t *testing.T) {
 	for conf, ctx := range pipelines {
 		require.Len(t, ctx.Destinations, 1)
 		dest := ctx.Destinations[0]
-		assert.True(t, conf.V3)
+		assert.Equal(t, metrics.FormatV3, conf.Format)
 		assert.Equal(t, endpoints.V3SeriesEndpoint, dest.Endpoint)
 
 		switch dest.Resolver.GetBaseDomain() {
@@ -215,7 +215,7 @@ func TestBuildPipelinesWithMRFActive(t *testing.T) {
 
 	for conf, ctx := range pipelines {
 		require.Len(t, ctx.Destinations, 2)
-		assert.True(t, conf.V3)
+		assert.Equal(t, metrics.FormatV3, conf.Format)
 		for _, dest := range ctx.Destinations {
 			assert.Equal(t, endpoints.V3SeriesEndpoint, dest.Endpoint)
 
@@ -254,7 +254,7 @@ func TestBuildPipelinesWithMRFActiveFilter(t *testing.T) {
 	for conf, ctx := range pipelines {
 		require.Len(t, ctx.Destinations, 1)
 		dest := ctx.Destinations[0]
-		assert.True(t, conf.V3)
+		assert.Equal(t, metrics.FormatV3, conf.Format)
 		assert.Equal(t, endpoints.V3SeriesEndpoint, dest.Endpoint)
 
 		switch dest.Resolver.GetBaseDomain() {
@@ -267,6 +267,72 @@ func TestBuildPipelinesWithMRFActiveFilter(t *testing.T) {
 		default:
 			t.Fatal("unexpected destination address")
 		}
+	}
+}
+
+// With use_v2_api.series disabled, series go out as v1 on every resolver except the
+// cluster agent, with the same per-destination filters as v2 and v3.
+func TestBuildPipelinesSeriesV1(t *testing.T) {
+	for _, zlib := range []bool{false, true} {
+		t.Run(map[bool]string{false: "zstd", true: "zlib"}[zlib], func(t *testing.T) {
+			logger := logmock.New(t)
+			config := configmock.New(t)
+			config.SetInTest("dd_url", "http://example.test")
+			config.SetInTest("api_key", "test_key")
+			config.SetInTest("use_v2_api.series", false)
+			config.SetInTest("use_v3_api.series.enabled", "true")
+			config.SetInTest("use_v3_api.distributions.enabled", "true")
+			config.SetInTest("additional_endpoints", map[string][]string{
+				"http://another.test": {"test_key"},
+			})
+			config.SetInTest("multi_region_failover.enabled", true)
+			config.SetInTest("multi_region_failover.failover_metrics", true)
+			config.SetInTest("multi_region_failover.metric_allowlist", []string{"datadog.agent.running"})
+			config.SetInTest("multi_region_failover.dd_url", "http://mrf.example.test")
+			config.SetInTest("autoscaling.failover.enabled", true)
+			config.SetInTest("cluster_agent.enabled", true)
+			config.SetInTest("cluster_agent.url", "https://cluster.agent.svc")
+			config.SetInTest("cluster_agent.auth_token", "01234567890123456789012345678901")
+
+			f, err := defaultforwarderimpl.NewTestForwarder(defaultforwarder.Params{}, config, logger, &secretnooptypes.SecretNoop{})
+			require.NoError(t, err)
+			compressor := metricscompressionimpl.NewComponent(metricscompressionimpl.Requires{Cfg: config}).Comp
+			if zlib {
+				compressor = implzlib.New()
+			}
+			s := NewSerializer(f, nil, compressor, config, logger, "")
+
+			got := map[string]metrics.PipelineConfig{}
+			for conf, ctx := range s.buildPipelines(metricsKindSeries) {
+				for _, dest := range ctx.Destinations {
+					domain := dest.Resolver.GetBaseDomain()
+					got[domain] = conf
+					if conf.Format == metrics.FormatV1 {
+						assert.Equal(t, endpoints.V1SeriesEndpoint, dest.Endpoint, domain)
+					} else {
+						assert.Equal(t, endpoints.SeriesEndpoint, dest.Endpoint, domain)
+					}
+				}
+			}
+			require.Len(t, got, 4)
+
+			assert.Equal(t, metrics.PipelineConfig{Filter: metrics.AllowAllFilter{}, Format: metrics.FormatV1}, got["http://example.test"])
+			assert.Equal(t, metrics.PipelineConfig{Filter: metrics.AllowAllFilter{}, Format: metrics.FormatV1}, got["http://another.test"])
+			assert.Equal(t, metrics.FormatV1, got["http://mrf.example.test"].Format)
+			assert.Equal(t, []string{"datadog.agent.running"}, got["http://mrf.example.test"].Filter.(metrics.MapFilter).ToList())
+			assert.Equal(t, metrics.FormatV2, got["https://cluster.agent.svc"].Format)
+			assert.ElementsMatch(t,
+				config.GetStringSlice("autoscaling.failover.metrics"),
+				got["https://cluster.agent.svc"].Filter.(metrics.MapFilter).ToList())
+
+			wantSketches := metrics.FormatV3
+			if zlib {
+				wantSketches = metrics.FormatV2
+			}
+			for conf := range s.buildPipelines(metricsKindSketches) {
+				assert.Equal(t, wantSketches, conf.Format, "use_v2_api.series must not affect sketches")
+			}
+		})
 	}
 }
 
@@ -347,7 +413,7 @@ func TestSeriesV3ModeFalse(t *testing.T) {
 	require.Len(t, pipelines, 1)
 	for conf, ctx := range pipelines {
 		require.Len(t, ctx.Destinations, 1)
-		assert.False(t, conf.V3)
+		assert.Equal(t, metrics.FormatV2, conf.Format)
 		assert.Equal(t, endpoints.SeriesEndpoint, ctx.Destinations[0].Endpoint)
 	}
 }
@@ -375,7 +441,7 @@ func TestSeriesV3ModeDatadogOnly(t *testing.T) {
 			require.Len(t, ctx.Destinations, 1)
 			dest := ctx.Destinations[0]
 			require.Equal(t, "https://app.datadoghq.com", dest.Resolver.GetConfigName())
-			require.True(t, conf.V3, "Datadog URL must use v3 under datadog_only")
+			require.Equal(t, metrics.FormatV3, conf.Format, "Datadog URL must use v3 under datadog_only")
 			require.Equal(t, endpoints.V3SeriesEndpoint, dest.Endpoint)
 		},
 		// third-party URL stays on v2 under datadog_only
@@ -383,7 +449,7 @@ func TestSeriesV3ModeDatadogOnly(t *testing.T) {
 			require.Len(t, ctx.Destinations, 1)
 			dest := ctx.Destinations[0]
 			require.Equal(t, "http://my-proxy.example.test", dest.Resolver.GetConfigName())
-			require.False(t, conf.V3, "third-party URL must stay on v2 under datadog_only")
+			require.Equal(t, metrics.FormatV2, conf.Format, "third-party URL must stay on v2 under datadog_only")
 			require.Equal(t, endpoints.SeriesEndpoint, dest.Endpoint)
 		},
 	)
@@ -412,7 +478,7 @@ func TestSeriesV3PerURLOverride(t *testing.T) {
 			require.Len(t, ctx.Destinations, 1)
 			dest := ctx.Destinations[0]
 			require.Equal(t, "https://app.datadoghq.com", dest.Resolver.GetConfigName())
-			require.True(t, conf.V3, "default datadog_only must enable v3 for Datadog URLs")
+			require.Equal(t, metrics.FormatV3, conf.Format, "default datadog_only must enable v3 for Datadog URLs")
 			require.Equal(t, endpoints.V3SeriesEndpoint, dest.Endpoint)
 		},
 		// per-URL override pins the third-party URL to v2
@@ -420,7 +486,7 @@ func TestSeriesV3PerURLOverride(t *testing.T) {
 			require.Len(t, ctx.Destinations, 1)
 			dest := ctx.Destinations[0]
 			require.Equal(t, "http://third-party.example.test", dest.Resolver.GetConfigName())
-			require.False(t, conf.V3, "per-URL override must pin this URL to v2")
+			require.Equal(t, metrics.FormatV2, conf.Format, "per-URL override must pin this URL to v2")
 			require.Equal(t, endpoints.SeriesEndpoint, dest.Endpoint)
 		},
 	)
@@ -441,7 +507,7 @@ func TestSeriesV3VectorDivertedDefaultsToV2(t *testing.T) {
 	require.Len(t, pipelines, 1)
 	for conf, ctx := range pipelines {
 		require.Len(t, ctx.Destinations, 1)
-		assert.False(t, conf.V3)
+		assert.Equal(t, metrics.FormatV2, conf.Format)
 		assert.Equal(t, endpoints.SeriesEndpoint, ctx.Destinations[0].Endpoint)
 	}
 }
@@ -461,7 +527,7 @@ func TestSeriesV3VectorOptIn(t *testing.T) {
 	require.Len(t, pipelines, 1)
 	for conf, ctx := range pipelines {
 		require.Len(t, ctx.Destinations, 1)
-		assert.True(t, conf.V3)
+		assert.Equal(t, metrics.FormatV3, conf.Format)
 		assert.Equal(t, endpoints.V3SeriesEndpoint, ctx.Destinations[0].Endpoint)
 	}
 }
@@ -487,7 +553,7 @@ func TestSeriesV3ForcedToV2WhenCompressorImplIsZlib(t *testing.T) {
 	require.Len(t, pipelines, 1)
 	for conf, ctx := range pipelines {
 		require.Len(t, ctx.Destinations, 1)
-		assert.False(t, conf.V3, "a zlib compressor must force series to v2 regardless of the config string")
+		assert.Equal(t, metrics.FormatV2, conf.Format, "a zlib compressor must force series to v2 regardless of the config string")
 		assert.Equal(t, endpoints.SeriesEndpoint, ctx.Destinations[0].Endpoint)
 	}
 }
@@ -560,8 +626,8 @@ func TestSketchesV3Mode(t *testing.T) {
 			got := map[string]bool{}
 			for conf, ctx := range s.buildPipelines(metricsKindSketches) {
 				for _, dest := range ctx.Destinations {
-					got[dest.Resolver.GetConfigName()] = conf.V3
-					if conf.V3 {
+					got[dest.Resolver.GetConfigName()] = conf.Format == metrics.FormatV3
+					if conf.Format == metrics.FormatV3 {
 						assert.Equal(t, endpoints.V3SketchSeriesEndpoint, dest.Endpoint)
 					} else {
 						assert.Equal(t, endpoints.SketchSeriesEndpoint, dest.Endpoint)
@@ -589,7 +655,7 @@ func TestSketchesV3VectorDivertedStaysV2(t *testing.T) {
 	require.Len(t, pipelines, 1)
 	for conf, ctx := range pipelines {
 		require.Len(t, ctx.Destinations, 1)
-		assert.False(t, conf.V3)
+		assert.Equal(t, metrics.FormatV2, conf.Format)
 		assert.Equal(t, endpoints.SketchSeriesEndpoint, ctx.Destinations[0].Endpoint)
 	}
 }
@@ -613,7 +679,7 @@ func TestSketchesV3ForcedToV2WhenCompressorImplIsZlib(t *testing.T) {
 	require.Len(t, pipelines, 1)
 	for conf, ctx := range pipelines {
 		require.Len(t, ctx.Destinations, 1)
-		assert.False(t, conf.V3, "a zlib compressor must force sketches to v2")
+		assert.Equal(t, metrics.FormatV2, conf.Format, "a zlib compressor must force sketches to v2")
 		assert.Equal(t, endpoints.SketchSeriesEndpoint, ctx.Destinations[0].Endpoint)
 	}
 }

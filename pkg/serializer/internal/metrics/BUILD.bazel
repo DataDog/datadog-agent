@@ -8,6 +8,7 @@ go_library(
         "endpoint_filter.go",
         "events.go",
         "iterable_series.go",
+        "iterable_series_v1.go",
         "iterable_series_v3.go",
         "origin_mapping.go",
         "pipeline.go",
@@ -50,6 +51,7 @@ dd_agent_go_test(
         "endpoint_filter_test.go",
         "events_test.go",
         "iterable_series_test.go",
+        "iterable_series_v1_test.go",
         "iterable_series_v3_histogram_test.go",
         "iterable_series_v3_test.go",
         "origin_mapping_test.go",
@@ -63,6 +65,7 @@ dd_agent_go_test(
     embed = [":metrics"],
     gotags_sets = [["zlib"]],
     deps = [
+        "//comp/core/config",
         "//comp/core/log/mock",
         "//comp/forwarder/defaultforwarder/endpoints",
         "//comp/forwarder/defaultforwarder/resolver",
