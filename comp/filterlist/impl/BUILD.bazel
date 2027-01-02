@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "impl",
     srcs = [
+        "corechecks.go",
         "filterlist.go",
         "noop_filterlist.go",
         "prefixlist.go",
@@ -30,6 +31,7 @@ go_library(
 dd_agent_go_test(
     name = "impl_test",
     srcs = [
+        "corechecks_test.go",
         "filterlist_test.go",
         "rc_test.go",
         "tagfilterlist_test.go",

@@ -9718,6 +9718,39 @@ properties:
 
       A prefix does not need to end on a segment boundary: `sys` matches both `system.cpu` and
       `sys.cpu`.
+  metric_filterlist_core_checks:
+    node_type: section
+    type: object
+    visibility: public
+    description: |-
+      Removes the least used metrics of the cpu, disk, file_handle, io, memory and network checks,
+      in addition to metric_filterlist. Metrics are matched by name, so a metric with the same name
+      from another source, such as DogStatsD, is also removed.
+    tags:
+    - template_section:Agent
+    properties:
+      remove_least_used:
+        node_type: setting
+        type: integer
+        default: 0
+        enum:
+        - 0
+        - 50
+        - 80
+        visibility: public
+        description: |-
+          Number of least used metrics to remove: 0 (remove nothing), 50 or 80.
+          The 80 metrics include the 50 metrics.
+      except_exact:
+        node_type: setting
+        type: array
+        default: []
+        items:
+          type: string
+        visibility: public
+        description: |-
+          Exact metric names to keep, even if remove_least_used removes them.
+          Matches from metric_filterlist and metric_filterlist_prefix still drop the metric.
   metric_tag_filterlist:
     node_type: setting
     type: array
