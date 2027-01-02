@@ -30,9 +30,24 @@ func UpdateEventMonitorOpts(opts *eventmonitor.Opts, config *config.Config) {
 // DisableRuntimeSecurity disables all the runtime security features
 func DisableRuntimeSecurity(config *config.Config) {
 	config.Probe.NetworkEnabled = false
-	config.RuntimeSecurity.ActivityDumpEnabled = false
+	// NewConfig turns capabilities monitoring on for security profiles, before CWS is known to be off.
+	config.Probe.CapabilitiesMonitoringEnabled = false
 	config.RuntimeSecurity.SecurityProfileEnabled = false
 	config.RuntimeSecurity.SysCtlEnabled = false
+	// The SBOM resolver serves the package fields of CWS alone.
+	config.RuntimeSecurity.SBOMResolverEnabled = false
+	config.RuntimeSecurity.SBOMResolverHostEnabled = false
+	// The task storage syscall cache allocates on every hooked syscall entry and frees on exit; the LRU hash costs
+	// less per syscall. Only the default changes: an explicit setting is kept.
+	if !syscallTaskStorageConfigured() {
+		config.Probe.EventStreamUseSyscallTaskStorage = false
+	}
+}
+
+func syscallTaskStorageConfigured() bool {
+	sp := pkgconfigsetup.SystemProbe()
+	return sp.IsConfigured("event_monitoring_config.event_stream.use_syscall_task_storage") ||
+		sp.IsConfigured("runtime_security_config.event_stream.use_syscall_task_storage")
 }
 
 // platform specific init function

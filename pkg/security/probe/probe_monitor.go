@@ -55,7 +55,7 @@ func (m *EBPFMonitors) Init() error {
 	p := m.ebpfProbe
 
 	// instantiate a new event statistics monitor
-	m.eventStreamMonitor, err = eventstream.NewEventStreamMonitor(p.config.Probe, p.Erpc, p.Manager.Get(), p.statsdClient, p.onEventLost, p.useRingBuffers)
+	m.eventStreamMonitor, err = eventstream.NewEventStreamMonitor(p.config.Probe, p.Erpc, p.Manager.Get(), p.statsdClient, p.useRingBuffers)
 	if err != nil {
 		return fmt.Errorf("couldn't create the events statistics monitor: %w", err)
 	}
@@ -85,7 +85,7 @@ func (m *EBPFMonitors) Init() error {
 		}
 	}
 
-	m.eventSampleMonitor, err = eventsample.NewEventSampleMonitor(p.Manager.Get(), p.statsdClient)
+	m.eventSampleMonitor, err = eventsample.NewEventSampleMonitor(p.Manager.Get(), p.Erpc, p.statsdClient, p.useRingBuffers)
 	if err != nil {
 		return fmt.Errorf("couldn't create the event sample monitor: %w", err)
 	}
@@ -138,6 +138,12 @@ func (m *EBPFMonitors) SendStats() error {
 		if resolvers.SBOMResolver != nil {
 			if err := resolvers.SBOMResolver.SendStats(); err != nil {
 				return fmt.Errorf("failed to send sbom_resolver stats: %w", err)
+			}
+		}
+
+		if resolvers.UsageRecorder != nil {
+			if err := resolvers.UsageRecorder.SendStats(); err != nil {
+				return fmt.Errorf("failed to send sbom_usage stats: %w", err)
 			}
 		}
 
@@ -231,8 +237,7 @@ func (m *EBPFMonitors) ProcessEvent(event *model.Event, scrubber *utils.Scrubber
 		return
 	}
 
-	var notCritical *path.ErrPathResolutionNotCritical
-	if errors.As(event.Error, &notCritical) {
+	if _, ok := errors.AsType[*path.ErrPathResolutionNotCritical](event.Error); ok {
 		return
 	}
 
@@ -244,8 +249,7 @@ func (m *EBPFMonitors) ProcessEvent(event *model.Event, scrubber *utils.Scrubber
 		)
 	}
 
-	var pathErr *path.ErrPathResolution
-	if errors.As(event.Error, &pathErr) {
+	if pathErr, ok := errors.AsType[*path.ErrPathResolution](event.Error); ok {
 		m.ebpfProbe.probe.DispatchCustomEvent(
 			NewAbnormalEvent(m.ebpfProbe.GetAgentContainerContext(), events.AbnormalPathRuleID, events.AbnormalPathRuleDesc, event, scrubber, pathErr.Err, opts),
 		)
@@ -257,8 +261,7 @@ func (m *EBPFMonitors) ProcessEvent(event *model.Event, scrubber *utils.Scrubber
 		)
 	}
 
-	var brokenLineageErr *model.ErrProcessBrokenLineage
-	if errors.As(event.Error, &brokenLineageErr) {
+	if _, ok := errors.AsType[*model.ErrProcessBrokenLineage](event.Error); ok {
 		m.ebpfProbe.probe.DispatchCustomEvent(
 			NewAbnormalEvent(m.ebpfProbe.GetAgentContainerContext(), events.BrokenProcessLineageErrorRuleID, events.BrokenProcessLineageErrorRuleDesc, event, scrubber, event.Error, opts),
 		)

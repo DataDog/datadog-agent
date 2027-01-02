@@ -50,6 +50,7 @@ const (
 	DDInfraDefaultInternalRegistry               = "aws/defaultInternalRegistry"
 	DDInfraDefaultInternalDockerhubMirror        = "aws/defaultInternalDockerhubMirror"
 	DDInfraDefaultDatadogPublicRegistry          = "aws/defaultDatadogPublicRegistry"
+	DDInfraDefaultDatadogDevRegistry             = "aws/defaultDatadogDevRegistry"
 	DDInfraUseMacosCompatibleSubnets             = "aws/useMacosCompatibleSubnets"
 	DDInfraDefaultLeaseBucket                    = "aws/defaultLeaseBucket"
 	DDInfraTrackSSHActivity                      = "aws/trackSSHActivity"
@@ -191,6 +192,12 @@ func (e *Environment) InternalDockerhubMirror() string {
 // inside the account.
 func (e *Environment) DatadogPublicRegistry() string {
 	return e.GetStringWithDefault(e.InfraConfig, DDInfraDefaultDatadogPublicRegistry, e.envDefault.ddInfra.defaultDatadogPublicRegistry)
+}
+
+// DatadogDevRegistry returns the registry of the Datadog dev images: the Docker Hub
+// pull-through cache when the account has one, registry.datadoghq.com otherwise.
+func (e *Environment) DatadogDevRegistry() string {
+	return e.GetStringWithDefault(e.InfraConfig, DDInfraDefaultDatadogDevRegistry, e.envDefault.ddInfra.defaultDatadogDevRegistry)
 }
 
 // IsAWS reports that this environment provisions resources on AWS.

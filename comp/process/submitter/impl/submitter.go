@@ -19,7 +19,7 @@ import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	"github.com/DataDog/datadog-agent/comp/process/agent"
 	forwarders "github.com/DataDog/datadog-agent/comp/process/forwarders/def"
-	"github.com/DataDog/datadog-agent/comp/process/hostinfo/def"
+	hostinfo "github.com/DataDog/datadog-agent/comp/process/hostinfo/def"
 	submitterComp "github.com/DataDog/datadog-agent/comp/process/submitter/def"
 	"github.com/DataDog/datadog-agent/comp/process/types"
 	processRunner "github.com/DataDog/datadog-agent/pkg/process/runner"
@@ -46,8 +46,8 @@ type dependencies struct {
 type Provides struct {
 	compdef.Out
 
-	RTResponseNotifier <-chan types.RTResponse
-	Submitter          submitterComp.Component
+	RTNotifier *types.RTNotifier
+	Submitter  submitterComp.Component
 }
 
 // NewComponent creates a new submitter component.
@@ -73,7 +73,7 @@ func NewComponent(deps dependencies) (Provides, error) {
 		Submitter: &submitterImpl{
 			s: s,
 		},
-		RTResponseNotifier: s.GetRTNotifierChan(),
+		RTNotifier: s.GetRTNotifier(),
 	}, nil
 }
 

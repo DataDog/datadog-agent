@@ -29,8 +29,6 @@ enum event_type
     EVENT_PRCTL,
     EVENT_SETSOCKOPT,
 
-    EVENT_LAST_APPROVER = EVENT_SETSOCKOPT,
-
     EVENT_MOUNT,
     EVENT_UMOUNT,
     EVENT_FORK,
@@ -47,7 +45,7 @@ enum event_type
     EVENT_INIT_MODULE,
     EVENT_DELETE_MODULE,
     EVENT_SIGNAL,
-    EVENT_CGROUP_TRACING,
+    EVENT_CGROUP_TRACING, // deprecated
     EVENT_DNS,
     EVENT_DNS_RESPONSE_SHORT,
     EVENT_DNS_RESPONSE_FULL,
@@ -79,6 +77,9 @@ enum event_type
     EVENT_SETSID,
     EVENT_NOP,
     EVENT_SOCKET,
+
+    EVENT_LAST_APPROVER = EVENT_SOCKET,
+
     EVENT_UNSHARE_MNTNS,
     EVENT_OTEL_PROCESS_CTX,
     EVENT_SETNS,
@@ -90,10 +91,10 @@ enum event_type
 enum
 {
     EVENT_FLAGS_ASYNC = 1 << 0, // async, mostly io_uring
-    EVENT_FLAGS_SAVED_BY_AD = 1 << 1, // event send because of activity dump
-    EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE = 1 << 2, // event is a AD sample
+    EVENT_FLAGS_SAVED_BY_SECURITY_PROFILE = 1 << 1, // event sent because of security profile
+    // EventFlagsActivityDumpSample = 1 << 2 isn't used anymore
     // EventFlagsSecurityProfileInProfile = 1<<3 isn't used in kernel space
-    EVENT_FLAGS_ANOMALY_DETECTION_EVENT = 1 << 4, // event is an anomaly detection event
+    // EventFlagsAnomalyDetectionEvent = 1 << 4 isn't used in kernel space
     EVENT_FLAGS_INTERNAL = 1 << 5, // event used to keep track of internal caches & resources
 };
 
@@ -111,12 +112,10 @@ enum
 
 enum
 {
-    RESOLVER_FLAG_ACTIVITY_DUMP_RUNNING = 1 << 0, // defines if an activity dump is running
-    RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP = 1 << 1, // defines if the dentry should have been discarded, but was saved because of an activity dump
+    RESOLVER_FLAG_SAVED_BY_SECURITY_PROFILE = 1 << 1, // defines if the dentry should have been discarded, but was saved because of a security profile
     RESOLVER_FLAG_APPLY_DISCARDERS = 1 << 2, // defines whether to apply the discarders or not
-    RESOLVER_FLAG_BASENAME_APPROVED = 1 << 3, // defines that the dentry was approved by basename during the dentry resolution
-    SAMPLE_REFRESH_NEEDED = 1 << 4, // a sample refresh event should be emitted for this dedup cookie
-    RESOLVER_FLAG_SAMPLED = 1 << 5, // defines that the event was sampled, so it bypasses the discarders
+    SAMPLE_REFRESH_NEEDED = 1 << 3, // a sample refresh event should be emitted for this dedup cookie
+    RESOLVER_FLAG_SAMPLED = 1 << 4, // defines that the event was sampled, so it bypasses the discarders
 };
 
 enum policy_mode
@@ -141,6 +140,7 @@ enum BASENAME_APPROVER_TYPE
     LEAF_BASENAME = 0,
     LEAF_BASENAME_PREFIX = 1,
     PARENT_BASENAME = 2,
+    LEAF_BASENAME_SUFFIX = 3,
 };
 
 enum SYSCALL_STATE
@@ -159,6 +159,12 @@ enum MONITOR_KEYS
     APPROVER_MONITOR_KEY,
     DNS_FILTERED_KEY,
     EVENT_SAMPLE_MONITOR_KEY
+};
+
+enum excluded_cgroup_flags
+{
+    EXCLUDED_CGROUP_HOST = 1 << 0,
+    EXCLUDED_CGROUP_PROFILE = 1 << 1,
 };
 
 enum tls_format

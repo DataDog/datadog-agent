@@ -1,0 +1,30 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+ATTR_VERSION = "2.6.0"
+
+ATTR_URL = "https://download.savannah.nongnu.org/releases/attr/attr-{0}.tar.xz".format(ATTR_VERSION)
+
+# Read by attr.BUILD.bazel for the package_metadata purl.
+constants_repo(
+    name = "attr_constants",
+    items = {
+        "URL": ATTR_URL,
+        "VERSION": ATTR_VERSION,
+    },
+)
+
+http_archive(
+    name = "attr",
+    files = {
+        "BUILD.bazel": "//deps/attr:attr.BUILD.bazel",
+        "config-linux-x86_64.h": "//deps/attr:config-linux-x86_64.h",
+        "config-linux-arm64.h": "//deps/attr:config-linux-arm64.h",
+    },
+    sha256 = "6c8a2148a7b85043b68492bce43316b0e2e214fc4e628c7ede078e76e216330b",
+    strip_prefix = "attr-{}".format(ATTR_VERSION),
+    urls = [
+        ATTR_URL,
+    ],
+)

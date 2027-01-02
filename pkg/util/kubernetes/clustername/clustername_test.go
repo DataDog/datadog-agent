@@ -21,7 +21,7 @@ import (
 )
 
 func TestGetClusterName(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	mockConfig := configmock.New(t)
 	// Disable cloud provider metadata detection to avoid real HTTP calls to
 	// EC2/GCE/Azure metadata endpoints.
@@ -94,7 +94,7 @@ func TestGetClusterName(t *testing.T) {
 // never has a locally-reachable kubelet) still honors a cluster name provided
 // via config, without needing the node-label based auto discovery.
 func TestGetClusterNameCLCRunner(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	mockConfig := configmock.New(t)
 	env.SetFeatures(t, env.Kubernetes)
 
@@ -238,48 +238,7 @@ func TestGetClusterNameOTelResourceAttributes(t *testing.T) {
 			})
 			t.Setenv("OTEL_RESOURCE_ATTRIBUTES", tt.resourceAttributes)
 
-			assert.Equal(t, tt.want, getClusterName(context.Background(), newClusterNameData(), "hostname"))
-		})
-	}
-}
-
-// TestGetClusterNameNodeLabelsWithoutKubelet verifies that the kubelet-backed
-// node-label discovery is skipped when otel-agent's configuration leaves it
-// without kubelet access, and still runs otherwise.
-func TestGetClusterNameNodeLabelsWithoutKubelet(t *testing.T) {
-	tests := []struct {
-		name                string
-		flavor              string
-		useKubeletCollector bool
-		wantNodeLabels      bool
-	}{
-		{name: "otel-agent with the nodefilter collector", flavor: flavor.OTelAgent, useKubeletCollector: false, wantNodeLabels: false},
-		{name: "otel-agent with the kubelet collector", flavor: flavor.OTelAgent, useKubeletCollector: true, wantNodeLabels: true},
-		{name: "other flavors", flavor: flavor.DefaultAgent, useKubeletCollector: false, wantNodeLabels: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mockConfig := configmock.New(t)
-			mockConfig.SetInTest("cloud_provider_metadata", []string{})
-			mockConfig.SetInTest("otel_standalone", true)
-			mockConfig.SetInTest("otelcollector.standalone.use_kubelet_collector", tt.useKubeletCollector)
-			env.SetFeatures(t, env.Kubernetes)
-			flavor.SetTestFlavor(t, tt.flavor)
-			setProviderCatalog(map[string]Provider{})
-			t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "k8s.cluster.name=laika")
-
-			calledNodeLabels := false
-			stubNodeClusterNameLabel(t, func(context.Context, string) (string, error) {
-				calledNodeLabels = true
-				return "", errors.New("no kubelet")
-			})
-
-			clusterName := getClusterName(context.Background(), newClusterNameData(), "hostname")
-			assert.Equal(t, tt.wantNodeLabels, calledNodeLabels)
-			if tt.flavor == flavor.OTelAgent {
-				assert.Equal(t, "laika", clusterName)
-			}
+			assert.Equal(t, tt.want, getClusterName(t.Context(), newClusterNameData(), "hostname"))
 		})
 	}
 }

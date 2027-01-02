@@ -8,7 +8,6 @@
 package external
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -27,12 +26,10 @@ import (
 	autoscalingstore "github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/store"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestProcess(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	// setup podwatcher
 	pw := workload.NewPodWatcher(nil, nil)
@@ -81,7 +78,7 @@ func TestProcess(t *testing.T) {
 						Name: "cpu",
 						Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 							Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-							Utilization: pointer.Ptr(int32(80)),
+							Utilization: new(int32(80)),
 						},
 					},
 				},
@@ -111,7 +108,7 @@ func TestProcess(t *testing.T) {
 						Name: "cpu",
 						Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 							Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-							Utilization: pointer.Ptr(int32(70)),
+							Utilization: new(int32(70)),
 						},
 					},
 				},

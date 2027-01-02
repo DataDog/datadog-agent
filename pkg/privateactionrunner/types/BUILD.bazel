@@ -20,7 +20,15 @@ go_library(
 
 dd_agent_go_test(
     name = "types_test",
-    srcs = ["task_test.go"],
+    srcs = [
+        "key_test.go",
+        "task_test.go",
+        "verification_key_test.go",
+    ],
     embed = [":types"],
-    deps = ["@com_github_stretchr_testify//assert"],
+    deps = [
+        "//pkg/proto/pbgo/privateactionrunner/privateactions",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
 )

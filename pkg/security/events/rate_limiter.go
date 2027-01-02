@@ -56,20 +56,35 @@ type Limiter interface {
 // RateLimiter describes a set of rule rate limiters
 type RateLimiter struct {
 	sync.RWMutex
-	limiters     map[rules.RuleID]Limiter
-	statsdClient statsd.ClientInterface
-	config       *config.RuntimeSecurityConfig
+	limiters map[rules.RuleID]Limiter
+	// limiters of the previous rule set: events evaluated against it can still be sent after it was replaced
+	previousLimiters map[rules.RuleID]Limiter
+	statsdClient     statsd.ClientInterface
+	config           *config.RuntimeSecurityConfig
 }
 
-// NewRateLimiter initializes an empty rate limiter
+// NewRateLimiter initializes a rate limiter that knows only the custom rules until a rule set is applied
 func NewRateLimiter(config *config.RuntimeSecurityConfig, client statsd.ClientInterface) *RateLimiter {
 	rl := &RateLimiter{
-		limiters:     make(map[string]Limiter),
 		statsdClient: client,
 		config:       config,
 	}
+	rl.limiters = rl.newCustomLimiters(AllCustomRuleIDs())
 
 	return rl
+}
+
+func (rl *RateLimiter) newCustomLimiters(customRuleIDs []eval.RuleID) map[string]Limiter {
+	limiters := make(map[string]Limiter)
+
+	for _, id := range customRuleIDs {
+		limiters[id] = NewStdLimiter(rate.Every(defaultEvery), defaultBurst)
+	}
+
+	// override if there is more specific defs
+	rl.applyBaseLimitersFromDefault(limiters)
+
+	return limiters
 }
 
 func (rl *RateLimiter) applyBaseLimitersFromDefault(limiters map[string]Limiter) {
@@ -91,14 +106,7 @@ func (rl *RateLimiter) Apply(ruleSet *rules.RuleSet, customRuleIDs []eval.RuleID
 	rl.Lock()
 	defer rl.Unlock()
 
-	newLimiters := make(map[string]Limiter)
-
-	for _, id := range customRuleIDs {
-		newLimiters[id] = NewStdLimiter(rate.Every(defaultEvery), defaultBurst)
-	}
-
-	// override if there is more specific defs
-	rl.applyBaseLimitersFromDefault(newLimiters)
+	newLimiters := rl.newCustomLimiters(customRuleIDs)
 
 	var err error
 	for _, rule := range ruleSet.GetRules() {
@@ -123,6 +131,7 @@ func (rl *RateLimiter) Apply(ruleSet *rules.RuleSet, customRuleIDs []eval.RuleID
 		}
 	}
 
+	rl.previousLimiters = rl.limiters
 	rl.limiters = newLimiters
 }
 
@@ -132,6 +141,9 @@ func (rl *RateLimiter) Allow(ruleID string, event Event) bool {
 	defer rl.RUnlock()
 
 	limiter, ok := rl.limiters[ruleID]
+	if !ok {
+		limiter, ok = rl.previousLimiters[ruleID]
+	}
 	if !ok {
 		seclog.Errorf("Rule %s not found in rate limiter", ruleID)
 		return false
@@ -146,8 +158,11 @@ func (rl *RateLimiter) GetStats() map[string][]utils.LimiterStat {
 	defer rl.Unlock()
 
 	stats := make(map[string][]utils.LimiterStat)
+	for ruleID, limiter := range rl.previousLimiters {
+		stats[ruleID] = append(stats[ruleID], limiter.SwapStats()...)
+	}
 	for ruleID, limiter := range rl.limiters {
-		stats[ruleID] = limiter.SwapStats()
+		stats[ruleID] = append(stats[ruleID], limiter.SwapStats()...)
 	}
 	return stats
 }

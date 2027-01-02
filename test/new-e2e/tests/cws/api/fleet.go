@@ -7,6 +7,7 @@ package api
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/DataDog/datadog-api-client-go/v2/api/datadogV2"
 )
@@ -31,10 +32,8 @@ func (c *Client) IsProductEnabled(hostname, product string) (bool, error) {
 		if agent.Attributes.GetHostname() != hostname {
 			continue
 		}
-		for _, p := range agent.Attributes.GetEnabledProducts() {
-			if p == product {
-				return true, nil
-			}
+		if slices.Contains(agent.Attributes.GetEnabledProducts(), product) {
+			return true, nil
 		}
 		return false, nil
 	}

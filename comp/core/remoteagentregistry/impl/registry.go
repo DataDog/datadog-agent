@@ -27,11 +27,11 @@ import (
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	"github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/expvarcompat"
-	remoteagentregistryStatus "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/status"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	"github.com/DataDog/datadog-agent/comp/core/status"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	remotehealth "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/def"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -48,10 +48,11 @@ type Requires struct {
 
 // Provides defines the output of the remoteagentregistry component
 type Provides struct {
-	Comp          remoteagentregistry.Component
-	ExpvarSource  expvarcompat.Source
-	FlareProvider flaretypes.Provider
-	Status        status.InformationProvider
+	Comp           remoteagentregistry.Component
+	ExpvarSource   expvarcompat.Source
+	FlareProvider  flaretypes.Provider
+	Status         status.InformationProvider
+	HealthProvider remotehealth.Provider `group:"healthplatform_remote_provider"`
 }
 
 // NewComponent creates a new remoteagent component
@@ -64,25 +65,32 @@ func NewComponent(reqs Requires) Provides {
 	registry := newRegistry(reqs)
 
 	return Provides{
-		Comp:          registry,
-		ExpvarSource:  registry.getRemoteAgentExpvars,
-		FlareProvider: flaretypes.NewProvider(registry.fillFlare),
-		Status:        status.NewInformationProvider(remoteagentregistryStatus.GetProvider(registry)),
+		Comp:           registry,
+		ExpvarSource:   registry.getRemoteAgentExpvars,
+		FlareProvider:  flaretypes.NewProviderWithTimeout(registry.fillFlare, registry.flareQueryTimeout),
+		Status:         status.NewInformationProvider(statusProvider{registry: registry}),
+		HealthProvider: remotehealth.Provider{Collect: registry.collectHealth},
 	}
 }
 
 func newRegistry(reqs Requires) *remoteAgentRegistry {
 	shutdownChan := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
 	eventSubscribers := append([]*remoteagentregistry.EventSubscriber{}, reqs.EventSubscribers...)
 	eventSubscribers = append(eventSubscribers, newSecretsRefreshEventSubscriber(reqs.Secrets))
 	registry := &remoteAgentRegistry{
-		conf:             reqs.Config,
-		ipc:              reqs.Ipc,
-		agentMap:         make(map[string]*remoteAgentClient),
-		shutdownChan:     shutdownChan,
-		telemetry:        reqs.Telemetry,
-		telemetryStore:   newTelemetryStore(reqs.Telemetry),
-		eventSubscribers: eventSubscribers,
+		conf:                 reqs.Config,
+		ipc:                  reqs.Ipc,
+		agentMap:             make(map[string]*remoteAgentClient),
+		shutdownChan:         shutdownChan,
+		telemetry:            reqs.Telemetry,
+		telemetryStore:       newTelemetryStore(reqs.Telemetry),
+		eventSubscribers:     eventSubscribers,
+		telemetryAccumulator: newRemoteTelemetryAccumulator(),
+		ctx:                  ctx,
+		cancel:               cancel,
+
+		telemetryBaselineDelay: telemetryBaselineInitialDelay,
 	}
 
 	reqs.Lifecycle.Append(compdef.Hook{
@@ -91,6 +99,7 @@ func newRegistry(reqs Requires) *remoteAgentRegistry {
 			return nil
 		},
 		OnStop: func(context.Context) error {
+			cancel()
 			shutdownChan <- struct{}{}
 			return nil
 		},
@@ -206,6 +215,14 @@ type remoteAgentRegistry struct {
 	telemetry         telemetry.Component
 	telemetryStore    *telemetryStore
 	expvarCache       remoteExpvarCache
+	// telemetryAccumulator turns the running totals reported by remote agents into totals since this Core Agent first
+	// saw each remote process.
+	telemetryAccumulator *remoteTelemetryAccumulator
+	// telemetryBaselineDelay is the wait before the first baseline scrape of a new remote agent.
+	telemetryBaselineDelay time.Duration
+	// ctx is canceled when the registry stops, to end background work.
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	// eventSubscribers receive Remote Agent events reported via ReportRemoteAgentEvent. The slice is
 	// set once at construction and is immutable afterwards, so it needs no lock.
@@ -235,6 +252,11 @@ func (ra *remoteAgentRegistry) RegisterRemoteAgent(registration *remoteagentregi
 	// indexing remoteAgent client by its sessionID
 	ra.agentMap[remoteAgentClient.RegisteredAgent.SessionID] = remoteAgentClient
 	ra.telemetryStore.remoteAgentRegistered.Inc(remoteAgentClient.RegisteredAgent.SanitizedDisplayName)
+
+	// Record what the remote agent has counted so far as its baseline, before this Core Agent reports any of it.
+	if slices.Contains(remoteAgentClient.services, TelemetryServiceName) {
+		go ra.primeTelemetryBaseline(remoteAgentClient.RegisteredAgent.SessionID)
+	}
 
 	return remoteAgentClient.RegisteredAgent.SessionID, recommendedRefreshInterval, nil
 }

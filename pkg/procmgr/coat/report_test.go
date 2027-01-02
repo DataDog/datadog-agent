@@ -61,7 +61,7 @@ func TestReportIncludesEveryProcessNotJustCatalogServices(t *testing.T) {
 		},
 	})
 
-	report := collector.Report(context.Background(), ScrubOptions{})
+	report := collector.Report(t.Context(), ScrubOptions{})
 
 	require.Len(t, report.Processes, 2,
 		"the report must cover every supervised process, not only the migratable catalog")
@@ -82,7 +82,7 @@ func TestReportSetsDaemonServiceStateWhenConnectFails(t *testing.T) {
 
 	collector := NewCollectorWithClient(t.TempDir(), &mockClient{connectErr: os.ErrNotExist})
 
-	report := collector.Report(context.Background(), ScrubOptions{})
+	report := collector.Report(t.Context(), ScrubOptions{})
 
 	assert.False(t, report.Daemon.Reachable)
 	assert.NotEmpty(t, report.DaemonError)
@@ -92,26 +92,38 @@ func TestReportSetsDaemonServiceStateWhenConnectFails(t *testing.T) {
 }
 
 // The notes are the only thing in the report that tells a reader where to look when a process will
-// not start, so they must not name an artifact this platform never produces. Only the Windows
-// service writes a log file the flare collects: the Unix daemon starts with no log file and its
-// systemd unit sets no StandardOutput, so its lines go to the journal, which the flare cannot read
-// as dd-agent and therefore does not ship.
+// not start, so they must not name an artifact this platform never produces. Windows and Linux
+// write dd-procmgr.log (collected into the flare when the Agent logs to its default directory);
+// Linux systemd hosts also send supervised-process output and fallback lines to the journal.
+// macOS writes no dd-procmgr.log and captures stdout/stderr via launchd to launchd_procmgr.log.
 func TestReportNotesPointAtALogThisPlatformActuallyHas(t *testing.T) {
 	notes := strings.Join(reportNotes(), "\n")
 
 	require.Contains(t, notes, daemonLogLocation(),
 		"the notes must name where the daemon log can be read on this platform")
 
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		assert.Contains(t, notes, "dd-procmgr.log",
 			"the Windows service writes this file and the flare collects it")
-		return
+	case "linux":
+		assert.Contains(t, notes, "dd-procmgr.log",
+			"the Linux daemon writes this file, and the flare collects it when the Agent logs to its default directory")
+		assert.Contains(t, notes, "journalctl",
+			"on systemd hosts the journal carries supervised-process output and any fallback output")
+	case "darwin":
+		assert.NotContains(t, notes, "dd-procmgr.log",
+			"nothing writes dd-procmgr.log on macOS, so pointing support at it sends them nowhere")
+		assert.NotContains(t, notes, "journalctl",
+			"macOS has no systemd journal, so pointing support at journalctl sends them nowhere")
+		assert.Contains(t, notes, "launchd_procmgr.log",
+			"launchd captures dd-procmgrd stdout and stderr to launchd_procmgr.log on macOS")
+	default:
+		assert.NotContains(t, notes, "dd-procmgr.log",
+			"nothing writes this file off Linux and Windows, so pointing support at it sends them nowhere")
+		assert.Contains(t, notes, "journalctl",
+			"the daemon logs to stdout and systemd captures it, so the journal is where the reason is")
 	}
-
-	assert.NotContains(t, notes, "dd-procmgr.log",
-		"nothing writes this file off Windows, so pointing support at it sends them nowhere")
-	assert.Contains(t, notes, "journalctl",
-		"the daemon logs to stdout and systemd captures it, so the journal is where the reason is")
 }
 
 // dd-procmgrd reports Failed both for a spawn that never produced a process and for a process that
@@ -149,7 +161,7 @@ func TestReportUnreachableDaemonIsRecordedNotDropped(t *testing.T) {
 		connectErr: errors.New("open \\\\.\\pipe\\datadog-procmgrd: file does not exist"),
 	})
 
-	report := collector.Report(context.Background(), ScrubOptions{})
+	report := collector.Report(t.Context(), ScrubOptions{})
 
 	assert.False(t, report.Daemon.Reachable)
 	assert.Contains(t, report.DaemonError, "connect to dd-procmgrd",
@@ -164,7 +176,7 @@ func TestReportStatusFailureIsRecorded(t *testing.T) {
 		daemonErr: errors.New("deadline exceeded"),
 	})
 
-	report := collector.Report(context.Background(), ScrubOptions{})
+	report := collector.Report(t.Context(), ScrubOptions{})
 
 	assert.Contains(t, report.DaemonError, "dd-procmgrd status")
 	assert.Contains(t, report.DaemonError, "deadline exceeded")
@@ -176,7 +188,7 @@ func TestReportListFailureKeepsDaemonState(t *testing.T) {
 		listErr: errors.New("list failed"),
 	})
 
-	report := collector.Report(context.Background(), ScrubOptions{})
+	report := collector.Report(t.Context(), ScrubOptions{})
 
 	assert.True(t, report.Daemon.Reachable, "a failed list must not discard the status we did get")
 	assert.Empty(t, report.DaemonError)
@@ -192,7 +204,7 @@ func TestReportDescribeFailureFallsBackToListData(t *testing.T) {
 		describeErr: errors.New("describe failed"),
 	})
 
-	report := collector.Report(context.Background(), ScrubOptions{})
+	report := collector.Report(t.Context(), ScrubOptions{})
 
 	process := reportProcessByName(t, report, "datadog-agent-process")
 	assert.Equal(t, uint32(42), process.PID, "a failed describe must keep the data List already gave us")
@@ -225,7 +237,7 @@ func TestReportDistinguishesGatedProcessFromInertCatalogEntry(t *testing.T) {
 		},
 	})
 
-	report := collector.Report(context.Background(), ScrubOptions{})
+	report := collector.Report(t.Context(), ScrubOptions{})
 
 	gated := reportProcessByName(t, report, "datadog-agent-process")
 	assert.Equal(t, ProcessStateSkipped, gated.State)
@@ -251,7 +263,7 @@ func TestReportSeparatesCrashLoopFromFailedSpawn(t *testing.T) {
 		},
 	})
 
-	report := collector.Report(context.Background(), ScrubOptions{})
+	report := collector.Report(t.Context(), ScrubOptions{})
 
 	looper := reportProcessByName(t, report, "crash-looper")
 	assert.Equal(t, uint32(5), looper.RestartCount)
@@ -280,7 +292,7 @@ func TestReportServicesExplainStoppedLegacyService(t *testing.T) {
 		},
 	})
 
-	report := collector.Report(context.Background(), ScrubOptions{})
+	report := collector.Report(t.Context(), ScrubOptions{})
 
 	var found bool
 	for _, service := range report.Services {
@@ -302,7 +314,7 @@ func TestReportMarshalsToReadableJSON(t *testing.T) {
 		},
 	})
 
-	raw, err := json.Marshal(collector.Report(context.Background(), ScrubOptions{}))
+	raw, err := json.Marshal(collector.Report(t.Context(), ScrubOptions{}))
 	require.NoError(t, err)
 
 	var decoded map[string]any
@@ -335,7 +347,7 @@ func TestReportRedactsSecretArguments(t *testing.T) {
 		},
 	})
 
-	proc := reportProcessByName(t, collector.Report(context.Background(), ScrubOptions{}), "datadog-agent-process")
+	proc := reportProcessByName(t, collector.Report(t.Context(), ScrubOptions{}), "datadog-agent-process")
 
 	// Asserted as the whole argv rather than as absences: NotContains compares whole elements, so a
 	// value that leaked only part of itself, which is how this went wrong before, would satisfy it.
@@ -744,7 +756,7 @@ func TestReportHonoursOperatorWordsBesideDefaultOnes(t *testing.T) {
 		},
 	})
 
-	report := collector.Report(context.Background(), ScrubOptions{CustomSensitiveWords: []string{"*tenant*"}})
+	report := collector.Report(t.Context(), ScrubOptions{CustomSensitiveWords: []string{"*tenant*"}})
 
 	proc := reportProcessByName(t, report, "datadog-agent-process")
 	assert.NotContains(t, strings.Join(proc.Args, " "), "leaked-beside-a-default-flag",
@@ -758,7 +770,7 @@ func TestReportHonoursOperatorWordsBesideDefaultOnes(t *testing.T) {
 // checked without spending it.
 func TestFlareContextEndsBeforeTheCallerStopsWaiting(t *testing.T) {
 	t.Run("a caller without a deadline gets the collection budget", func(t *testing.T) {
-		ctx, cancel := flareContext(context.Background())
+		ctx, cancel := flareContext(t.Context())
 		defer cancel()
 
 		deadline, ok := ctx.Deadline()
@@ -767,7 +779,7 @@ func TestFlareContextEndsBeforeTheCallerStopsWaiting(t *testing.T) {
 	})
 
 	t.Run("a generous caller deadline leaves the collection budget binding", func(t *testing.T) {
-		parent, cancelParent := context.WithTimeout(context.Background(), time.Hour)
+		parent, cancelParent := context.WithTimeout(t.Context(), time.Hour)
 		defer cancelParent()
 		ctx, cancel := flareContext(parent)
 		defer cancel()
@@ -778,7 +790,7 @@ func TestFlareContextEndsBeforeTheCallerStopsWaiting(t *testing.T) {
 
 	t.Run("a tighter caller deadline binds instead, less the write margin", func(t *testing.T) {
 		callerDeadline := time.Now().Add(flareCollectionBudget / 2)
-		parent, cancelParent := context.WithDeadline(context.Background(), callerDeadline)
+		parent, cancelParent := context.WithDeadline(t.Context(), callerDeadline)
 		defer cancelParent()
 		ctx, cancel := flareContext(parent)
 		defer cancel()
@@ -798,7 +810,7 @@ func TestFlareContextEndsBeforeTheCallerStopsWaiting(t *testing.T) {
 // outlive an expired parent, so a daemon that hangs until the budget is gone would otherwise leave
 // every "systemctl is-active" failing on arrival and every service reporting management_mode "none".
 func TestDaemonCallsLeaveTimeForTheServiceSweep(t *testing.T) {
-	collection, cancel := flareContext(context.Background())
+	collection, cancel := flareContext(t.Context())
 	defer cancel()
 	collectionDeadline, ok := collection.Deadline()
 	require.True(t, ok)
@@ -825,7 +837,7 @@ func TestAShortCallerBudgetStillLeavesTheServiceSweepReserve(t *testing.T) {
 	// lowering the status budget past it fails this test instead of silently changing behaviour.
 	const shortestSupportedCallerBudget = 4 * time.Second
 
-	parent, cancelParent := context.WithTimeout(context.Background(), shortestSupportedCallerBudget)
+	parent, cancelParent := context.WithTimeout(t.Context(), shortestSupportedCallerBudget)
 	defer cancelParent()
 
 	collection, cancelCollection := flareContext(parent)
@@ -847,7 +859,7 @@ func TestAShortCallerBudgetStillLeavesTheServiceSweepReserve(t *testing.T) {
 // When the remaining budget is no larger than the reserve, carving it out would leave the daemon
 // calls already expired. Prefer giving them the full budget over failing every RPC on arrival.
 func TestDaemonPhaseSkipsReserveWhenBudgetIsNoLargerThanReserve(t *testing.T) {
-	parent, cancel := context.WithTimeout(context.Background(), serviceSweepReserve)
+	parent, cancel := context.WithTimeout(t.Context(), serviceSweepReserve)
 	defer cancel()
 	parentDeadline, ok := parent.Deadline()
 	require.True(t, ok)
@@ -888,7 +900,7 @@ func (c *blockingClient) Connect(ctx context.Context) (ProcmgrSession, error) {
 // fail on something the code under test does not control.
 func TestReportYieldsAReportWhenTheCallerIsAlmostOutOfTime(t *testing.T) {
 	callerDeadline := time.Now().Add(flareWriteMargin / 2)
-	ctx, cancel := context.WithDeadline(context.Background(), callerDeadline)
+	ctx, cancel := context.WithDeadline(t.Context(), callerDeadline)
 	defer cancel()
 
 	client := &blockingClient{}
@@ -910,4 +922,85 @@ func TestReportYieldsAReportWhenTheCallerIsAlmostOutOfTime(t *testing.T) {
 	assert.NotEmpty(t, report.Notes, "and still carry the guidance for reading it")
 	assert.Len(t, report.Services, len(migratableServices),
 		"the catalog is read from disk, so it survives a daemon that never answered")
+}
+
+func TestSelectProcmgrSocketPath(t *testing.T) {
+	t.Run("env override wins without probing", func(t *testing.T) {
+		probed := false
+		got := selectProcmgrSocketPath("/custom/dd-procmgrd.sock", "linux", func(string) bool {
+			probed = true
+			return true
+		}, defaultProcmgrSocketLinux, aioProcmgrSocketLinux)
+		assert.Equal(t, "/custom/dd-procmgrd.sock", got)
+		assert.False(t, probed, "explicit DD_PM_SOCKET_PATH must not probe candidate paths")
+	})
+
+	t.Run("windows returns named pipe without probing", func(t *testing.T) {
+		probed := false
+		got := selectProcmgrSocketPath("", "windows", func(string) bool {
+			probed = true
+			return true
+		}, defaultProcmgrSocketLinux, aioProcmgrSocketLinux)
+		assert.Equal(t, defaultProcmgrSocketWin, got)
+		assert.False(t, probed, "probing a Windows named pipe opens it")
+	})
+
+	t.Run("unix prefers primary socket when both exist", func(t *testing.T) {
+		got := selectProcmgrSocketPath("", "linux", func(string) bool {
+			return true
+		}, defaultProcmgrSocketLinux, aioProcmgrSocketLinux)
+		assert.Equal(t, defaultProcmgrSocketLinux, got)
+	})
+
+	t.Run("unix falls back to AIO socket when only fallback exists", func(t *testing.T) {
+		got := selectProcmgrSocketPath("", "linux", func(path string) bool {
+			return path == aioProcmgrSocketLinux
+		}, defaultProcmgrSocketLinux, aioProcmgrSocketLinux)
+		assert.Equal(t, aioProcmgrSocketLinux, got)
+	})
+
+	t.Run("unix returns primary socket when neither exists", func(t *testing.T) {
+		got := selectProcmgrSocketPath("", "linux", func(string) bool {
+			return false
+		}, defaultProcmgrSocketLinux, aioProcmgrSocketLinux)
+		assert.Equal(t, defaultProcmgrSocketLinux, got)
+	})
+}
+
+func TestSelectProcmgrSocketPathWithRealFiles(t *testing.T) {
+	dir := t.TempDir()
+	primary := filepath.Join(dir, "primary.sock")
+	fallback := filepath.Join(dir, "fallback.sock")
+	statExists := func(path string) bool {
+		_, err := os.Stat(path)
+		return err == nil
+	}
+
+	// Neither exists: returns primary.
+	assert.Equal(t, primary, selectProcmgrSocketPath("", "linux", statExists, primary, fallback))
+
+	// Only fallback exists: returns fallback.
+	require.NoError(t, os.WriteFile(fallback, nil, 0o600))
+	assert.Equal(t, fallback, selectProcmgrSocketPath("", "linux", statExists, primary, fallback))
+
+	// Both exist: prefers primary.
+	require.NoError(t, os.WriteFile(primary, nil, 0o600))
+	assert.Equal(t, primary, selectProcmgrSocketPath("", "linux", statExists, primary, fallback))
+}
+
+func TestDefaultClientResolvesSocketPathAtConnectTime(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix os.Stat path check does not apply on Windows")
+	}
+
+	t.Setenv("DD_PM_SOCKET_PATH", "")
+	client := newDefaultClient()
+
+	lateSocket := filepath.Join(t.TempDir(), "late.sock")
+	t.Setenv("DD_PM_SOCKET_PATH", lateSocket)
+
+	_, err := client.Connect(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), lateSocket,
+		"default client must resolve the socket path at Connect time rather than freezing it at NewCollector time")
 }

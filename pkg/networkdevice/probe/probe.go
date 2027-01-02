@@ -56,7 +56,7 @@ func Scan(ctx context.Context, workers int, targets []string, opts Options) ([]R
 func scanOne(ctx context.Context, target string, opts Options) Result {
 	res := Result{Target: target}
 	if opts.Ping != nil {
-		res.Ping = pingprobe.Run(target, *opts.Ping)
+		res.Ping = pingprobe.Run(ctx, target, *opts.Ping)
 	}
 	if ctx.Err() != nil {
 		return res
@@ -92,12 +92,10 @@ func scan(ctx context.Context, workers int, targets []string, run func(context.C
 			return collected(results), ctx.Err()
 		}
 
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-sem }()
 			results[i] = run(ctx, target)
-		}()
+		})
 	}
 	wg.Wait()
 

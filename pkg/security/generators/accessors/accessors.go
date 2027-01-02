@@ -141,7 +141,7 @@ func isBasicTypeForGettersOnly(kind string) bool {
 
 func qualifiedType(module *common.Module, kind string) string {
 	switch kind {
-	case "int", "string", "bool":
+	case "int", "string", "bool", dictType:
 		return kind
 	default:
 		return module.SourcePkgPrefix + kind
@@ -332,23 +332,23 @@ func handleIterator(module *common.Module, field seclField, fieldType, iterator,
 	}
 
 	module.Iterators[alias] = &common.StructField{
-		Name:             prefixedFieldName,
-		ReturnType:       qualifiedType(module, iterator),
-		Event:            event,
-		OrigType:         qualifiedType(module, fieldType),
-		IsOrigTypePtr:    isPointer,
-		IsArray:          isArray,
-		Weight:           field.weight,
-		CommentText:      fieldCommentText,
-		OpOverrides:      opOverrides,
-		Helper:           field.helper,
-		SkipADResolution: field.skipADResolution,
-		Check:            field.check,
-		SetHandler:       field.setHandler,
-		Ref:              field.ref,
-		RestrictedTo:     restrictedTo,
-		ReadOnly:         field.readOnly,
-		DefaultValue:     field.defaultValue,
+		Name:                          prefixedFieldName,
+		ReturnType:                    qualifiedType(module, iterator),
+		Event:                         event,
+		OrigType:                      qualifiedType(module, fieldType),
+		IsOrigTypePtr:                 isPointer,
+		IsArray:                       isArray,
+		Weight:                        field.weight,
+		CommentText:                   fieldCommentText,
+		OpOverrides:                   opOverrides,
+		Helper:                        field.helper,
+		SkipSecurityProfileResolution: field.skipSecurityProfileResolution,
+		Check:                         field.check,
+		SetHandler:                    field.setHandler,
+		Ref:                           field.ref,
+		RestrictedTo:                  restrictedTo,
+		ReadOnly:                      field.readOnly,
+		DefaultValue:                  field.defaultValue,
 	}
 
 	lengthField := addLengthOpField(module, alias, module.Iterators[alias])
@@ -377,31 +377,31 @@ func handleFieldWithHandler(module *common.Module, field seclField, aliasPrefix,
 	}
 
 	newStructField := &common.StructField{
-		Prefix:           prefix,
-		Name:             prefixedFieldName,
-		BasicType:        origTypeToBasicType(fieldType),
-		Struct:           containerStructName,
-		Handler:          handler,
-		ReturnType:       origTypeToBasicType(fieldType),
-		Event:            event,
-		OrigType:         fieldType,
-		Iterator:         fieldIterator,
-		IsArray:          isArray,
-		Weight:           field.weight,
-		CommentText:      fieldCommentText,
-		OpOverrides:      opOverrides,
-		Helper:           field.helper,
-		SkipADResolution: field.skipADResolution,
-		IsOrigTypePtr:    isPointer,
-		Check:            field.check,
-		SetHandler:       field.setHandler,
-		Alias:            alias,
-		AliasPrefix:      aliasPrefix,
-		GettersOnly:      field.gettersOnly,
-		Ref:              field.ref,
-		RestrictedTo:     restrictedTo,
-		ReadOnly:         field.readOnly,
-		DefaultValue:     field.defaultValue,
+		Prefix:                        prefix,
+		Name:                          prefixedFieldName,
+		BasicType:                     origTypeToBasicType(fieldType),
+		Struct:                        containerStructName,
+		Handler:                       handler,
+		ReturnType:                    origTypeToBasicType(fieldType),
+		Event:                         event,
+		OrigType:                      fieldType,
+		Iterator:                      fieldIterator,
+		IsArray:                       isArray,
+		Weight:                        field.weight,
+		CommentText:                   fieldCommentText,
+		OpOverrides:                   opOverrides,
+		Helper:                        field.helper,
+		SkipSecurityProfileResolution: field.skipSecurityProfileResolution,
+		IsOrigTypePtr:                 isPointer,
+		Check:                         field.check,
+		SetHandler:                    field.setHandler,
+		Alias:                         alias,
+		AliasPrefix:                   aliasPrefix,
+		GettersOnly:                   field.gettersOnly,
+		Ref:                           field.ref,
+		RestrictedTo:                  restrictedTo,
+		ReadOnly:                      field.readOnly,
+		DefaultValue:                  field.defaultValue,
 	}
 	module.Fields[alias] = newStructField
 
@@ -435,6 +435,27 @@ func getFieldName(expr ast.Expr) string {
 	}
 }
 
+// markDict marks the field exposed under the alias as a dictionary
+func markDict(module *common.Module, aliasPrefix, alias string) {
+	if aliasPrefix != "" {
+		alias = aliasPrefix + "." + alias
+	}
+	module.Fields[alias].IsDict = true
+}
+
+// dictType is the type of the dictionary fields, the only one supported
+const dictType = "map[string]string"
+
+// getDictType returns the type of a dictionary field
+func getDictType(fieldName string, mapType *ast.MapType) string {
+	key, _ := mapType.Key.(*ast.Ident)
+	value, _ := mapType.Value.(*ast.Ident)
+	if key == nil || key.Name != "string" || value == nil || value.Name != "string" {
+		panic(fmt.Sprintf("dictionary field %s: only %s is supported", fieldName, dictType))
+	}
+	return dictType
+}
+
 func getFieldIdentName(expr ast.Expr) (name string, isPointer bool, isArray bool) {
 	switch expr.(type) {
 	case *ast.StarExpr:
@@ -447,22 +468,22 @@ func getFieldIdentName(expr ast.Expr) (name string, isPointer bool, isArray bool
 }
 
 type seclField struct {
-	name                   string
-	iterator               string
-	handler                string
-	helper                 bool // mark the handler as just a helper and not a real resolver. Won't be called by ResolveFields
-	skipADResolution       bool
-	lengthField            bool
-	rootDomainField        bool
-	weight                 int64
-	check                  string
-	setHandler             string
-	exposedAtEventRootOnly bool // fields that should only be exposed at the root of an event, i.e. `parent` should not be exposed for an `ancestor` of a process
-	containerStructName    string
-	gettersOnly            bool //  a field that is not exposed via SECL, but still has an accessor generated
-	ref                    string
-	readOnly               bool
-	defaultValue           string
+	name                          string
+	iterator                      string
+	handler                       string
+	helper                        bool // mark the handler as just a helper and not a real resolver. Won't be called by ResolveFields
+	skipSecurityProfileResolution bool
+	lengthField                   bool
+	rootDomainField               bool
+	weight                        int64
+	check                         string
+	setHandler                    string
+	exposedAtEventRootOnly        bool // fields that should only be exposed at the root of an event, i.e. `parent` should not be exposed for an `ancestor` of a process
+	containerStructName           string
+	gettersOnly                   bool //  a field that is not exposed via SECL, but still has an accessor generated
+	ref                           string
+	readOnly                      bool
+	defaultValue                  string
 }
 
 func parseFieldDef(def string) (seclField, error) {
@@ -510,8 +531,8 @@ func parseFieldDef(def string) (seclField, error) {
 						field.lengthField = true
 					case "root_domain":
 						field.rootDomainField = true
-					case "skip_ad":
-						field.skipADResolution = true
+					case "skip_security_profile":
+						field.skipSecurityProfileResolution = true
 					case "exposed_at_event_root_only":
 						field.exposedAtEventRootOnly = true
 					case "getters_only":
@@ -634,10 +655,19 @@ func handleSpecRecursive(module *common.Module, astFiles *AstFiles, spec interfa
 				prefixedFieldName = fmt.Sprintf("%s.%s", prefix, fieldBasename)
 			}
 
+			mapType, isDict := field.Type.(*ast.MapType)
+			if isDict {
+				fieldType = getDictType(prefixedFieldName, mapType)
+			}
+
 			for _, seclField := range fields {
 				alias := seclField.name
 
 				handleNonEmbedded(module, seclField, aliasPrefix, alias, prefixedFieldName, fieldEvent, restrictedTo, fieldType, isPointer, isArray)
+
+				if isDict && (seclField.iterator != "" || seclField.lengthField || seclField.rootDomainField) {
+					panic(fmt.Sprintf("dictionary field %s: iterator, length and root_domain aren't supported", prefixedFieldName))
+				}
 
 				if seclFieldIterator := seclField.iterator; seclFieldIterator != "" {
 					fieldIterator = handleIterator(module, seclField, fieldType, seclFieldIterator, aliasPrefix, prefixedFieldName, fieldEvent, restrictedTo, fieldCommentText, opOverrides, isPointer, isArray)
@@ -645,6 +675,9 @@ func handleSpecRecursive(module *common.Module, astFiles *AstFiles, spec interfa
 
 				if handler := seclField.handler; handler != "" {
 					handleFieldWithHandler(module, seclField, aliasPrefix, prefix, prefixedFieldName, fieldType, seclField.containerStructName, fieldEvent, restrictedTo, fieldCommentText, opOverrides, handler, isPointer, isArray, fieldIterator)
+					if isDict {
+						markDict(module, aliasPrefix, alias)
+					}
 
 					delete(dejavu, fieldBasename)
 					continue
@@ -660,8 +693,11 @@ func handleSpecRecursive(module *common.Module, astFiles *AstFiles, spec interfa
 					continue
 				}
 
-				if isBasicType(fieldType) {
+				if isBasicType(fieldType) || isDict {
 					handleBasic(module, seclField, fieldBasename, alias, aliasPrefix, prefix, fieldType, fieldEvent, restrictedTo, opOverrides, fieldCommentText, seclField.containerStructName, fieldIterator, isArray)
+					if isDict {
+						markDict(module, aliasPrefix, alias)
+					}
 				} else {
 					spec := astFiles.LookupSymbol(fieldType)
 					if spec != nil {
@@ -688,6 +724,10 @@ func handleSpecRecursive(module *common.Module, astFiles *AstFiles, spec interfa
 			for _, seclField := range gettersOnlyFields {
 				alias := seclField.name
 
+				if isDict {
+					panic(fmt.Sprintf("dictionary field %s: getters only fields aren't supported", prefixedFieldName))
+				}
+
 				handleNonEmbedded(module, seclField, aliasPrefix, alias, prefixedFieldName, fieldEvent, restrictedTo, fieldType, isPointer, isArray)
 
 				if seclFieldIterator := seclField.iterator; seclFieldIterator != "" {
@@ -696,7 +736,6 @@ func handleSpecRecursive(module *common.Module, astFiles *AstFiles, spec interfa
 
 				if handler := seclField.handler; handler != "" {
 					handleFieldWithHandler(module, seclField, aliasPrefix, prefix, prefixedFieldName, fieldType, seclField.containerStructName, fieldEvent, restrictedTo, fieldCommentText, opOverrides, handler, isPointer, isArray, fieldIterator)
-
 					delete(dejavu, fieldBasename)
 					continue
 				}
@@ -1094,8 +1133,8 @@ func getFieldHandlersChecks(allFields map[string]*common.StructField, field *com
 
 	var res []string
 
-	if field.SkipADResolution {
-		res = append(res, "!forADs")
+	if field.SkipSecurityProfileResolution {
+		res = append(res, "!forSecurityProfile")
 	}
 
 	if len(field.RestrictedTo) != 0 {
@@ -1203,6 +1242,10 @@ func getFieldRestrictions(field *common.StructField) string {
 }
 
 func getFieldReflectType(field *common.StructField) string {
+	if field.IsDict {
+		return "reflect.Map"
+	}
+
 	switch field.ReturnType {
 	case "string":
 		return "reflect.String"

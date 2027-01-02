@@ -138,16 +138,6 @@ type K8sProcessorContext struct {
 	NodeName   string
 }
 
-// ECSProcessorContext holds ECS resource processing attributes
-type ECSProcessorContext struct {
-	BaseProcessorContext
-	AWSAccountID string
-	ClusterName  string
-	Region       string
-	SystemInfo   *model.SystemInfo
-	Hostname     string
-}
-
 // Handlers is the interface that is to be implemented for every resource type
 // and provides a way to plug in code at different levels of the Processor
 // logic.
@@ -241,6 +231,27 @@ func NewProcessor(h Handlers) *Processor {
 	}
 }
 
+// ListProcessor processes the listed resources of a collector: with handlers, one resource at a time, or with a custom
+// processor, like the cluster processor that aggregates the nodes into one cluster. It returns the numbers of listed and
+// processed resources, with processed at -1 after a panic.
+type ListProcessor interface {
+	Process(ctx ProcessorContext, list interface{}) (result ProcessResult, listed, processed int, err error)
+}
+
+// NewHandlerListProcessor returns the list processor of handlers, which cannot fail.
+func NewHandlerListProcessor(h Handlers) ListProcessor {
+	return handlerListProcessor{processor: NewProcessor(h)}
+}
+
+type handlerListProcessor struct {
+	processor *Processor
+}
+
+func (p handlerListProcessor) Process(ctx ProcessorContext, list interface{}) (ProcessResult, int, int, error) {
+	result, listed, processed := p.processor.Process(ctx, list)
+	return result, listed, processed, nil
+}
+
 // Handlers returns handlers used by the processor.
 func (p *Processor) Handlers() Handlers {
 	return p.h
@@ -268,7 +279,7 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 	for _, rawResource := range rawList {
 		// Attempt an early cache check on the raw resource before the expensive
 		// DeepCopy, model extraction, and tagger lookup. This fires for all typed
-		// k8s resources (every handler except Pod and ECS Task) where the resource
+		// k8s resources (every handler except Pod) where the resource
 		// version is available directly without model extraction.
 		cacheChecked := false
 		if rawVersion := p.h.ResourceVersionFromRaw(ctx, rawResource); rawVersion != "" {
@@ -301,8 +312,8 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 		resourceUID := p.h.ResourceUID(ctx, resource)
 		resourceVersion := p.h.ResourceVersion(ctx, resource, resourceMetadataModel)
 
-		// For handlers that could not pre-check (Pod with custom version hashing,
-		// ECS Task), perform the cache check now using the extracted model version.
+		// For handlers that could not pre-check (Pod with custom version hashing),
+		// perform the cache check now using the extracted model version.
 		if !cacheChecked {
 			if orchestrator.SkipKubernetesResource(resourceUID, resourceVersion, ctx.GetNodeType()) {
 				continue
@@ -334,6 +345,9 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 
 		resourceMetadataModels = append(resourceMetadataModels, resourceMetadataModel)
 
+		// Resources from a metadata-only informer have no spec or data, so consumers must not read them as full objects.
+		_, isMetadata := resource.(*metav1.PartialObjectMetadata)
+
 		// Add resource manifest
 		resourceManifestModels = append(resourceManifestModels, &model.Manifest{
 			Type:            int32(ctx.GetNodeType()),
@@ -348,6 +362,7 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 			Kind:         ctx.GetKind(),
 			ApiVersion:   ctx.GetAPIVersion(),
 			NodeName:     p.h.GetNodeName(ctx, resource),
+			IsMetadata:   isMetadata,
 		})
 	}
 
@@ -369,7 +384,7 @@ func ChunkManifest(ctx ProcessorContext, buildManifestBody func(ctx ProcessorCon
 	chunkCount := len(chunks)
 	manifestMessages := make([]model.MessageBody, 0, chunkCount)
 
-	for i := 0; i < chunkCount; i++ {
+	for i := range chunkCount {
 		manifestMessages = append(manifestMessages, buildManifestBody(ctx, chunks[i], chunkCount))
 	}
 
@@ -384,7 +399,7 @@ func ChunkMetadata(ctx ProcessorContext, p *Processor, resourceMetadataModels, r
 
 	chunkCount := len(chunks)
 	metadataMessages := make([]model.MessageBody, 0, chunkCount)
-	for i := 0; i < chunkCount; i++ {
+	for i := range chunkCount {
 		metadataMessages = append(metadataMessages, p.h.BuildMessageBody(ctx, chunks[i], chunkCount))
 	}
 

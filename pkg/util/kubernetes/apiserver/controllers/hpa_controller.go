@@ -89,7 +89,11 @@ func (h *autoscalersController) runHPA(stopCh <-chan struct{}) {
 		return
 	}
 
-	wait.Until(h.worker, time.Second, stopCh)
+	// wait.Until only checks stopCh between two runs of the worker, and the worker
+	// blocks in the queue's Get() until the queue is shut down: run it in the
+	// background, and let the deferred ShutDown make it return once stopCh is closed.
+	go wait.Until(h.worker, time.Second, stopCh)
+	<-stopCh
 }
 
 // enableHPA adds the handlers to the autoscalersController to support HPAs.

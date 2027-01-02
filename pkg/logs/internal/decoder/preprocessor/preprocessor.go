@@ -95,6 +95,8 @@ func (p *Preprocessor) tokenizeLabelAndAggregate(msg *message.Message) {
 func (p *Preprocessor) sample(completed AggregatedMessageWithTokens) {
 	if out := p.sampler.Process(completed.Msg, completed.Tokens); out != nil {
 		p.outputChan <- out
+	} else if checkpoint := completed.Msg.RawDataLenForCheckpoint(); checkpoint > 0 {
+		p.outputChan <- message.NewCheckpointOnlyMessage(checkpoint)
 	}
 }
 

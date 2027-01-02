@@ -131,7 +131,7 @@ func readContextsFileV2(filePath string) (map[uint64]contextEntryV2, error) {
 		}
 
 		numRows := int(rec.NumRows())
-		for i := 0; i < numRows; i++ {
+		for i := range numRows {
 			if isNull(i) {
 				continue
 			}
@@ -375,7 +375,7 @@ func streamMetricFileV2(filePath string, contexts map[uint64]contextEntryV2, fn 
 		}
 
 		ctxVI, valVI, tsVI, srcVI := 0, 0, 0, 0
-		for i := 0; i < numRows; i++ {
+		for i := range numRows {
 			ctxNull := ctxKeyDef[i] < ctxKeyMaxDef
 			var ctxKey uint64
 			if !ctxNull {
@@ -572,7 +572,7 @@ func streamLogFileV2(filePath string, contexts map[uint64]contextEntryV2, fn fun
 		}
 
 		ctxVI, tsVI, contentVI := 0, 0, 0
-		for i := 0; i < numRows; i++ {
+		for i := range numRows {
 			ctxNull := ctxKeyBuf == nil || ctxKeyDef[i] < ctxKeyMaxDef
 			var ctxKey uint64
 			if !ctxNull {
@@ -602,18 +602,21 @@ func streamLogFileV2(filePath string, contexts map[uint64]contextEntryV2, fn fun
 				continue
 			}
 
-			// Extract hostname and source from the pre-built tag slice.
-			var hostname, source string
+			// Extract hostname, source, and service from the pre-built tag slice.
+			var hostname, source, service string
 			for _, tag := range entry.Tags {
 				if strings.HasPrefix(tag, "host:") {
 					hostname = tag[len("host:"):]
 				} else if strings.HasPrefix(tag, "source:") {
 					source = tag[len("source:"):]
+				} else if strings.HasPrefix(tag, "service:") && service == "" {
+					service = tag[len("service:"):]
 				}
 			}
 
 			if err := fn(recorderdef.LogData{
 				Source:      source,
+				Service:     service,
 				Hostname:    hostname,
 				TimestampMs: tsMs,
 				Content:     content,

@@ -1,0 +1,19 @@
+GDS Version: 1.20.0.109 
+NVFS statistics(ver: 4.0)
+NVFS Driver(version: 2.31.5)
+IO stats: Enabled, peer IO stats: Enabled
+Logging level: info
+
+Active Shadow-Buffer (MiB): 0
+Active Process: 0
+Batches				: n=0 ok=0 err=0 Avg-Submit-Latency(usec)=0
+Reads				: n=1267044 ok=1267044 err=0 readMiB=1267040 io_state_err=4
+Reads				: Bandwidth(MiB/s)=67143 Avg-Latency(usec)=42
+Sparse Reads		        : n=1267040 io=1267040 holes=1267040 pages=324362240 
+Writes				: n=4 ok=4 err=0 writeMiB=0 io_state_err=4 pg-cache=0 pg-cache-fail=0 pg-cache-eio=0
+Writes				: Bandwidth(MiB/s)=0 Avg-Latency(usec)=0
+Mmap				: n=12 ok=12 err=0 munmap=12
+Bar1-map			: n=12 ok=12 err=0 free=12 callbacks=0 active=0 delay-frees=0
+Error				: cpu-gpu-pages=0 sg-ext=0 dma-map=0 dma-ref=0
+Ops				: Read=0 Write=0 BatchIO=0
+GPU 0000:31:00.0  uuid:b9d836e2-27b9-2749-e00e-794cd8c80451 : Registered_MiB=0 Cache_MiB=0 max_pinned_MiB=4 cross_root_port(%)=100

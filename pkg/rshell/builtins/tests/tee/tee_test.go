@@ -197,7 +197,7 @@ func TestTeeRejectsTooManyFileOperands(t *testing.T) {
 	dir := t.TempDir()
 	count := tee.MaxFileOperands + 1
 	names := make([]string, 0, count)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		names = append(names, fmt.Sprintf("f%d.txt", i))
 	}
 	script := "tee " + strings.Join(names, " ")
@@ -212,7 +212,7 @@ func TestTeeAllowsExactlyMaxFileOperands(t *testing.T) {
 	dir := t.TempDir()
 	count := tee.MaxFileOperands
 	names := make([]string, 0, count)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		names = append(names, fmt.Sprintf("f%d.txt", i))
 	}
 	script := "tee " + strings.Join(names, " ")
@@ -250,7 +250,7 @@ func TestTeeEscapesNewlineInOperandDiagnostic(t *testing.T) {
 	// break in the operand portion of the message; every line of stderr
 	// output must start with "tee:" rather than the forged continuation
 	// text landing on its own unprefixed line.
-	for _, line := range strings.Split(strings.TrimRight(stderr, "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(stderr, "\n"), "\n") {
 		if line == "" {
 			continue
 		}

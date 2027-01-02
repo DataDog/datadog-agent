@@ -11,12 +11,17 @@ package storage
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
+	"github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
+	"github.com/DataDog/datadog-agent/pkg/security/metrics"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
 )
@@ -144,6 +149,31 @@ func TestDirectory(t *testing.T) {
 	})
 }
 
+func TestDirectoryShortImagesBySelector(t *testing.T) {
+	dir := t.TempDir()
+	request := config.StorageRequest{Type: config.LocalStorage, Format: config.Profile}
+
+	d, err := NewDirectory(dir, 10)
+	require.NoError(t, err)
+
+	withShortImage := newProfileWithSelector("with", "image1", "*")
+	withShortImage.profile.EnsureVersion("v1", []string{"short_image:app"}, 4)
+	withoutShortImage := newProfileWithSelector("without", "image2", "*")
+
+	for _, p := range []*profileWithSelector{withShortImage, withoutShortImage} {
+		b, err := p.profile.Encode(request.Format)
+		require.NoError(t, err)
+		require.NoError(t, d.Persist(request, p.profile, b))
+	}
+
+	expected := map[cgroupModel.WorkloadSelector]string{withShortImage.selector: "app"}
+	assert.Equal(t, expected, d.ShortImagesBySelector())
+
+	reloaded, err := NewDirectory(dir, 10)
+	require.NoError(t, err)
+	assert.Equal(t, expected, reloaded.ShortImagesBySelector())
+}
+
 func TestClearLocalProfilesOnStart(t *testing.T) {
 	write := func(t *testing.T, dir, name, contents string) string {
 		t.Helper()
@@ -195,4 +225,123 @@ func TestDirectoryPersistRejectsUnsafeNames(t *testing.T) {
 
 	_, err = os.Stat(filepath.Join(rootDir, "escaped."+request.Format.String()))
 	assert.ErrorIs(t, err, os.ErrNotExist, "no file must be written outside of the profiles directory")
+}
+
+func TestNewDirectoryRemovesInvalidProfileFiles(t *testing.T) {
+	testDir := t.TempDir()
+
+	corruptedPath := filepath.Join(testDir, "corrupted.profile")
+	require.NoError(t, os.WriteFile(corruptedPath, []byte("not-valid-protobuf"), 0400))
+
+	noMetadataRaw, err := (&adprotov1.SecurityProfile{
+		Selector: &adprotov1.ProfileSelector{ImageName: "img", ImageTag: "tag"},
+	}).MarshalVT()
+	require.NoError(t, err)
+	noMetadataPath := filepath.Join(testDir, "no-metadata.profile")
+	require.NoError(t, os.WriteFile(noMetadataPath, noMetadataRaw, 0400))
+
+	noSelectorRaw, err := (&adprotov1.SecurityProfile{
+		Metadata: &adprotov1.Metadata{Name: "no-selector"},
+	}).MarshalVT()
+	require.NoError(t, err)
+	noSelectorPath := filepath.Join(testDir, "no-selector.profile")
+	require.NoError(t, os.WriteFile(noSelectorPath, noSelectorRaw, 0400))
+
+	valid := newProfileWithSelector("valid", "image1", "tag1")
+	validBuf, err := valid.profile.Encode(config.Profile)
+	require.NoError(t, err)
+	validPath := filepath.Join(testDir, "valid.profile")
+	require.NoError(t, os.WriteFile(validPath, validBuf.Bytes(), 0400))
+
+	var unreadablePath string
+	if os.Geteuid() != 0 {
+		unreadablePath = filepath.Join(testDir, "unreadable.profile")
+		require.NoError(t, os.WriteFile(unreadablePath, validBuf.Bytes(), 0000))
+	}
+
+	d, err := NewDirectory(testDir, 10)
+	require.NoError(t, err)
+
+	for _, invalidPath := range []string{corruptedPath, noMetadataPath, noSelectorPath} {
+		_, err := os.Stat(invalidPath)
+		assert.ErrorIsf(t, err, os.ErrNotExist, "invalid profile file %s should be removed", invalidPath)
+	}
+
+	if unreadablePath != "" {
+		_, err = os.Stat(unreadablePath)
+		require.NoError(t, err, "unreadable profile file must not be removed")
+	}
+
+	_, err = profile.LoadProtoFromFile(filepath.Join(testDir, "missing.profile"))
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, profile.ErrDecodeProtobufProfile)
+
+	_, err = os.Stat(validPath)
+	require.NoError(t, err)
+
+	loaded := profile.New()
+	ok, err := d.Load(&valid.selector, loaded)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, valid.profile.Metadata.Name, loaded.Metadata.Name)
+}
+
+func TestDirectoryPersistWithoutImageTags(t *testing.T) {
+	d, err := NewDirectory(t.TempDir(), 10)
+	require.NoError(t, err)
+
+	request := config.StorageRequest{
+		Type:   config.LocalStorage,
+		Format: config.Protobuf,
+	}
+
+	p := profile.New()
+	p.Metadata.Name = "no-image-tags"
+	p.Metadata.ContainerID = "0123456789abcdef"
+	require.Nil(t, p.GetWorkloadSelector())
+
+	b, err := p.Encode(request.Format)
+	require.NoError(t, err)
+	require.NotPanics(t, func() { err = d.Persist(request, p, b) })
+	require.ErrorIs(t, err, ErrUnresolvedWorkloadSelector)
+
+	_, err = os.Stat(filepath.Join(d.directoryPath, "no-image-tags."+request.Format.String()))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	assert.Zero(t, d.profiles.Len())
+}
+
+// countRecorder records the counts sent through Count, per tags.
+type countRecorder struct {
+	statsd.NoOpClient
+	counts map[string]int64
+}
+
+func (r *countRecorder) Count(name string, value int64, tags []string, _ float64) error {
+	slices.Sort(tags)
+	r.counts[name+"|"+strings.Join(tags, ",")] += value
+	return nil
+}
+
+// A profile evicted by the LRU is counted as deleted with its workload and the max_profiles reason, once.
+func TestDirectoryDeletedTelemetry(t *testing.T) {
+	testDir := t.TempDir()
+	d, err := NewDirectory(testDir, 1)
+	require.NoError(t, err)
+
+	request := config.StorageRequest{Type: config.LocalStorage, Format: config.Profile, OutputDirectory: testDir}
+	for _, p := range []*profileWithSelector{newProfileWithSelector("profile1", "image1", "tag1"), newProfileWithSelector("profile2", "image2", "tag2")} {
+		b, err := p.profile.Encode(request.Format)
+		require.NoError(t, err)
+		require.NoError(t, d.Persist(request, p.profile, b))
+	}
+
+	recorder := &countRecorder{counts: map[string]int64{}}
+	d.SendDeletedTelemetry(recorder)
+	assert.Equal(t, map[string]int64{
+		metrics.MetricSecurityProfileLocalStorageProfilesDeleted + "|profile_image_name:image1,profile_image_tag:tag1,reason:max_profiles": 1,
+	}, recorder.counts)
+
+	recorder.counts = map[string]int64{}
+	d.SendDeletedTelemetry(recorder)
+	assert.Empty(t, recorder.counts, "a deletion is sent once")
 }

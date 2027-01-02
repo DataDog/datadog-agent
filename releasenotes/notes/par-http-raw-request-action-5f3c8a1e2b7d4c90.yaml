@@ -1,0 +1,6 @@
+---
+features:
+  - |
+    The Private Action Runner adds the ``com.datadoghq.http.rawRequest`` action,
+    which lets Datadog services send an HTTP request through the runner and
+    receive the raw response.

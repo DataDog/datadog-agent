@@ -56,6 +56,25 @@ func (m *mockTagsProvider) GetTags(ctx context.Context, runnerID, hostname strin
 	return tags
 }
 
+func TestNewConnectionsAPIClientEndpointSelection(t *testing.T) {
+	for _, tc := range []struct {
+		fakeIntake, site, wantURL string
+	}{
+		{"false", "datadoghq.eu", "https://api.datadoghq.eu"},
+		{"false", "", "https://api."},
+		{"true", "datadoghq.eu", "http://fake-intake.example.test:8080"},
+	} {
+		t.Run(tc.fakeIntake+"/"+tc.site, func(t *testing.T) {
+			t.Setenv("DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS", tc.fakeIntake)
+			cfg := mock.New(t)
+			cfg.SetInTest("dd_url", "http://fake-intake.example.test:8080/")
+			client, err := NewConnectionsAPIClient(cfg, tc.site, "test-api-key", "test-app-key")
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantURL, client.baseUrl)
+		})
+	}
+}
+
 func TestNewConnectionAPIClient_ValidCredentials(t *testing.T) {
 	cfg := mock.New(t)
 	apiKey := "test-api-key"
@@ -70,6 +89,29 @@ func TestNewConnectionAPIClient_ValidCredentials(t *testing.T) {
 	assert.NotEmpty(t, client.baseUrl)
 	assert.Equal(t, "test-api-key", client.apiKey)
 	assert.Equal(t, "test-app-key", client.appKey)
+}
+
+func TestConnectionsUsePAROverride(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		assert.Equal(t, "/prefix"+createConnectionEndpoint, r.URL.Path)
+		assert.Equal(t, "api-key", r.Header.Get("DD-API-KEY"))
+		assert.Equal(t, "app-key", r.Header.Get("DD-APPLICATION-KEY"))
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	cfg := mock.New(t)
+	cfg.SetInTest("private_action_runner.par_dd_url", server.URL+"/prefix/")
+	cfg.SetInTest("private_action_runner.enabled", true)
+	cfg.SetInTest("remote_configuration.rc_dd_url", "https://rc-proxy.example.com")
+	client, err := NewConnectionsAPIClient(cfg, "datadoghq.eu", "api-key", "app-key")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err = client.CreateConnection(ctx, ConnectionDefinition{IntegrationType: "HTTP", Credentials: CredentialConfig{Type: "HTTPNoAuth"}}, "runner", "runner-name", nil)
+	require.Error(t, err)
+	assert.EqualValues(t, 1, requests.Load())
 }
 
 func TestBuildConnectionRequest_NoAdditionalFields(t *testing.T) {
@@ -156,7 +198,7 @@ func TestCreateConnection_Success(t *testing.T) {
 
 	tags := []string{"runner-id:runner-id-123", "hostname:test-hostname"}
 
-	err := client.CreateConnection(context.Background(), httpDef, "runner-id-123", "runner-name-abc", tags)
+	err := client.CreateConnection(t.Context(), httpDef, "runner-id-123", "runner-name-abc", tags)
 
 	require.NoError(t, err)
 	assert.Equal(t, "POST", receivedMethod)
@@ -184,7 +226,7 @@ func TestCreateConnection_MissingAppKey(t *testing.T) {
 		},
 	}
 
-	err := client.CreateConnection(context.Background(), httpDef, "runner-id-123", "runner-name-abc", nil)
+	err := client.CreateConnection(t.Context(), httpDef, "runner-id-123", "runner-name-abc", nil)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "app key is required")
@@ -238,7 +280,7 @@ func TestCreateConnection_ErrorResponses(t *testing.T) {
 
 			tags := []string{"runner-id:runner-id-123"}
 
-			err := client.CreateConnection(context.Background(), httpDef, "runner-id-123", "runner-name-abc", tags)
+			err := client.CreateConnection(t.Context(), httpDef, "runner-id-123", "runner-name-abc", tags)
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.expectedError)
@@ -248,9 +290,9 @@ func TestCreateConnection_ErrorResponses(t *testing.T) {
 }
 
 func TestCreateConnection_RetriesOn5xxThenSucceeds(t *testing.T) {
-	var hits int32
+	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		n := atomic.AddInt32(&hits, 1)
+		n := hits.Add(1)
 		if n < 3 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"errors": ["temporary"]}`))
@@ -272,16 +314,16 @@ func TestCreateConnection_RetriesOn5xxThenSucceeds(t *testing.T) {
 		Credentials:     CredentialConfig{Type: "HTTPNoAuth"},
 	}
 
-	err := client.CreateConnection(context.Background(), httpDef, "runner-id-123", "runner-name", []string{"tag:1"})
+	err := client.CreateConnection(t.Context(), httpDef, "runner-id-123", "runner-name", []string{"tag:1"})
 
 	require.NoError(t, err)
-	assert.EqualValues(t, 3, atomic.LoadInt32(&hits), "should have retried until success")
+	assert.EqualValues(t, 3, hits.Load(), "should have retried until success")
 }
 
 func TestCreateConnection_NoRetryOn4xx(t *testing.T) {
-	var hits int32
+	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&hits, 1)
+		hits.Add(1)
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"errors": ["forbidden"]}`))
 	}))
@@ -295,11 +337,11 @@ func TestCreateConnection_NoRetryOn4xx(t *testing.T) {
 		Credentials:     CredentialConfig{Type: "HTTPNoAuth"},
 	}
 
-	err := client.CreateConnection(context.Background(), httpDef, "runner-id-123", "runner-name", []string{"tag:1"})
+	err := client.CreateConnection(t.Context(), httpDef, "runner-id-123", "runner-name", []string{"tag:1"})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "403")
-	assert.EqualValues(t, 1, atomic.LoadInt32(&hits), "4xx must not be retried")
+	assert.EqualValues(t, 1, hits.Load(), "4xx must not be retried")
 }
 
 func TestCreateConnection_5xxExhaustsBudgetThenFails(t *testing.T) {
@@ -318,7 +360,7 @@ func TestCreateConnection_5xxExhaustsBudgetThenFails(t *testing.T) {
 	}
 
 	start := time.Now()
-	err := client.CreateConnection(context.Background(), httpDef, "runner-id-123", "runner-name", []string{"tag:1"})
+	err := client.CreateConnection(t.Context(), httpDef, "runner-id-123", "runner-name", []string{"tag:1"})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "500")

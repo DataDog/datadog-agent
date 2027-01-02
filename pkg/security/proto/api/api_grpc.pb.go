@@ -175,10 +175,6 @@ const (
 	SecurityModuleCmd_GetLoadedPolicies_FullMethodName    = "/api.SecurityModuleCmd/GetLoadedPolicies"
 	SecurityModuleCmd_DumpNetworkNamespace_FullMethodName = "/api.SecurityModuleCmd/DumpNetworkNamespace"
 	SecurityModuleCmd_DumpDiscarders_FullMethodName       = "/api.SecurityModuleCmd/DumpDiscarders"
-	SecurityModuleCmd_DumpActivity_FullMethodName         = "/api.SecurityModuleCmd/DumpActivity"
-	SecurityModuleCmd_ListActivityDumps_FullMethodName    = "/api.SecurityModuleCmd/ListActivityDumps"
-	SecurityModuleCmd_StopActivityDump_FullMethodName     = "/api.SecurityModuleCmd/StopActivityDump"
-	SecurityModuleCmd_TranscodingRequest_FullMethodName   = "/api.SecurityModuleCmd/TranscodingRequest"
 	SecurityModuleCmd_ListSecurityProfiles_FullMethodName = "/api.SecurityModuleCmd/ListSecurityProfiles"
 	SecurityModuleCmd_SaveSecurityProfile_FullMethodName  = "/api.SecurityModuleCmd/SaveSecurityProfile"
 )
@@ -196,11 +192,6 @@ type SecurityModuleCmdClient interface {
 	GetLoadedPolicies(ctx context.Context, in *GetLoadedPoliciesParams, opts ...grpc.CallOption) (*GetLoadedPoliciesMessage, error)
 	DumpNetworkNamespace(ctx context.Context, in *DumpNetworkNamespaceParams, opts ...grpc.CallOption) (*DumpNetworkNamespaceMessage, error)
 	DumpDiscarders(ctx context.Context, in *DumpDiscardersParams, opts ...grpc.CallOption) (*DumpDiscardersMessage, error)
-	// Activity dumps
-	DumpActivity(ctx context.Context, in *ActivityDumpParams, opts ...grpc.CallOption) (*ActivityDumpMessage, error)
-	ListActivityDumps(ctx context.Context, in *ActivityDumpListParams, opts ...grpc.CallOption) (*ActivityDumpListMessage, error)
-	StopActivityDump(ctx context.Context, in *ActivityDumpStopParams, opts ...grpc.CallOption) (*ActivityDumpStopMessage, error)
-	TranscodingRequest(ctx context.Context, in *TranscodingRequestParams, opts ...grpc.CallOption) (*TranscodingRequestMessage, error)
 	// Security Profiles
 	ListSecurityProfiles(ctx context.Context, in *SecurityProfileListParams, opts ...grpc.CallOption) (*SecurityProfileListMessage, error)
 	SaveSecurityProfile(ctx context.Context, in *SecurityProfileSaveParams, opts ...grpc.CallOption) (*SecurityProfileSaveMessage, error)
@@ -304,46 +295,6 @@ func (c *securityModuleCmdClient) DumpDiscarders(ctx context.Context, in *DumpDi
 	return out, nil
 }
 
-func (c *securityModuleCmdClient) DumpActivity(ctx context.Context, in *ActivityDumpParams, opts ...grpc.CallOption) (*ActivityDumpMessage, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ActivityDumpMessage)
-	err := c.cc.Invoke(ctx, SecurityModuleCmd_DumpActivity_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *securityModuleCmdClient) ListActivityDumps(ctx context.Context, in *ActivityDumpListParams, opts ...grpc.CallOption) (*ActivityDumpListMessage, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ActivityDumpListMessage)
-	err := c.cc.Invoke(ctx, SecurityModuleCmd_ListActivityDumps_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *securityModuleCmdClient) StopActivityDump(ctx context.Context, in *ActivityDumpStopParams, opts ...grpc.CallOption) (*ActivityDumpStopMessage, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ActivityDumpStopMessage)
-	err := c.cc.Invoke(ctx, SecurityModuleCmd_StopActivityDump_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *securityModuleCmdClient) TranscodingRequest(ctx context.Context, in *TranscodingRequestParams, opts ...grpc.CallOption) (*TranscodingRequestMessage, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(TranscodingRequestMessage)
-	err := c.cc.Invoke(ctx, SecurityModuleCmd_TranscodingRequest_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *securityModuleCmdClient) ListSecurityProfiles(ctx context.Context, in *SecurityProfileListParams, opts ...grpc.CallOption) (*SecurityProfileListMessage, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SecurityProfileListMessage)
@@ -377,11 +328,6 @@ type SecurityModuleCmdServer interface {
 	GetLoadedPolicies(context.Context, *GetLoadedPoliciesParams) (*GetLoadedPoliciesMessage, error)
 	DumpNetworkNamespace(context.Context, *DumpNetworkNamespaceParams) (*DumpNetworkNamespaceMessage, error)
 	DumpDiscarders(context.Context, *DumpDiscardersParams) (*DumpDiscardersMessage, error)
-	// Activity dumps
-	DumpActivity(context.Context, *ActivityDumpParams) (*ActivityDumpMessage, error)
-	ListActivityDumps(context.Context, *ActivityDumpListParams) (*ActivityDumpListMessage, error)
-	StopActivityDump(context.Context, *ActivityDumpStopParams) (*ActivityDumpStopMessage, error)
-	TranscodingRequest(context.Context, *TranscodingRequestParams) (*TranscodingRequestMessage, error)
 	// Security Profiles
 	ListSecurityProfiles(context.Context, *SecurityProfileListParams) (*SecurityProfileListMessage, error)
 	SaveSecurityProfile(context.Context, *SecurityProfileSaveParams) (*SecurityProfileSaveMessage, error)
@@ -421,18 +367,6 @@ func (UnimplementedSecurityModuleCmdServer) DumpNetworkNamespace(context.Context
 }
 func (UnimplementedSecurityModuleCmdServer) DumpDiscarders(context.Context, *DumpDiscardersParams) (*DumpDiscardersMessage, error) {
 	return nil, status.Error(codes.Unimplemented, "method DumpDiscarders not implemented")
-}
-func (UnimplementedSecurityModuleCmdServer) DumpActivity(context.Context, *ActivityDumpParams) (*ActivityDumpMessage, error) {
-	return nil, status.Error(codes.Unimplemented, "method DumpActivity not implemented")
-}
-func (UnimplementedSecurityModuleCmdServer) ListActivityDumps(context.Context, *ActivityDumpListParams) (*ActivityDumpListMessage, error) {
-	return nil, status.Error(codes.Unimplemented, "method ListActivityDumps not implemented")
-}
-func (UnimplementedSecurityModuleCmdServer) StopActivityDump(context.Context, *ActivityDumpStopParams) (*ActivityDumpStopMessage, error) {
-	return nil, status.Error(codes.Unimplemented, "method StopActivityDump not implemented")
-}
-func (UnimplementedSecurityModuleCmdServer) TranscodingRequest(context.Context, *TranscodingRequestParams) (*TranscodingRequestMessage, error) {
-	return nil, status.Error(codes.Unimplemented, "method TranscodingRequest not implemented")
 }
 func (UnimplementedSecurityModuleCmdServer) ListSecurityProfiles(context.Context, *SecurityProfileListParams) (*SecurityProfileListMessage, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSecurityProfiles not implemented")
@@ -623,78 +557,6 @@ func _SecurityModuleCmd_DumpDiscarders_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
-func _SecurityModuleCmd_DumpActivity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ActivityDumpParams)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(SecurityModuleCmdServer).DumpActivity(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: SecurityModuleCmd_DumpActivity_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SecurityModuleCmdServer).DumpActivity(ctx, req.(*ActivityDumpParams))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _SecurityModuleCmd_ListActivityDumps_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ActivityDumpListParams)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(SecurityModuleCmdServer).ListActivityDumps(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: SecurityModuleCmd_ListActivityDumps_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SecurityModuleCmdServer).ListActivityDumps(ctx, req.(*ActivityDumpListParams))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _SecurityModuleCmd_StopActivityDump_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ActivityDumpStopParams)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(SecurityModuleCmdServer).StopActivityDump(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: SecurityModuleCmd_StopActivityDump_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SecurityModuleCmdServer).StopActivityDump(ctx, req.(*ActivityDumpStopParams))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _SecurityModuleCmd_TranscodingRequest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(TranscodingRequestParams)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(SecurityModuleCmdServer).TranscodingRequest(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: SecurityModuleCmd_TranscodingRequest_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SecurityModuleCmdServer).TranscodingRequest(ctx, req.(*TranscodingRequestParams))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _SecurityModuleCmd_ListSecurityProfiles_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SecurityProfileListParams)
 	if err := dec(in); err != nil {
@@ -773,22 +635,6 @@ var SecurityModuleCmd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DumpDiscarders",
 			Handler:    _SecurityModuleCmd_DumpDiscarders_Handler,
-		},
-		{
-			MethodName: "DumpActivity",
-			Handler:    _SecurityModuleCmd_DumpActivity_Handler,
-		},
-		{
-			MethodName: "ListActivityDumps",
-			Handler:    _SecurityModuleCmd_ListActivityDumps_Handler,
-		},
-		{
-			MethodName: "StopActivityDump",
-			Handler:    _SecurityModuleCmd_StopActivityDump_Handler,
-		},
-		{
-			MethodName: "TranscodingRequest",
-			Handler:    _SecurityModuleCmd_TranscodingRequest_Handler,
 		},
 		{
 			MethodName: "ListSecurityProfiles",

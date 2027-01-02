@@ -9,6 +9,7 @@
 package model
 
 import (
+	"slices"
 	"sync"
 
 	"go.uber.org/atomic"
@@ -25,8 +26,9 @@ type CacheEntry struct {
 	cgroupContext    model.CGroupContext
 	containerContext model.ContainerContext
 
-	deleted atomic.Bool
-	pids    map[uint32]bool
+	deleted     atomic.Bool
+	pids        map[uint32]bool
+	extraInodes []uint64
 }
 
 // NewCacheEntry returns a new instance of a CacheEntry
@@ -82,6 +84,38 @@ func (cgce *CacheEntry) GetCGroupInode() uint64 {
 	return cgce.cgroupContext.CGroupPathKey.Inode
 }
 
+// AddCGroupInode records an additional cgroup inode sharing this entry's cgroup path
+func (cgce *CacheEntry) AddCGroupInode(inode uint64) {
+	if inode == 0 || inode == cgce.GetCGroupInode() {
+		return
+	}
+	cgce.lock.Lock()
+	defer cgce.lock.Unlock()
+	if !slices.Contains(cgce.extraInodes, inode) {
+		cgce.extraInodes = append(cgce.extraInodes, inode)
+	}
+}
+
+// RemoveCGroupInode removes an additional cgroup inode when evicted from the path-key cache
+func (cgce *CacheEntry) RemoveCGroupInode(inode uint64) {
+	cgce.lock.Lock()
+	defer cgce.lock.Unlock()
+	cgce.extraInodes = slices.DeleteFunc(cgce.extraInodes, func(v uint64) bool {
+		return v == inode
+	})
+}
+
+// GetCGroupInodes returns all cgroup inodes associated with this cache entry
+func (cgce *CacheEntry) GetCGroupInodes() []uint64 {
+	cgce.lock.RLock()
+	defer cgce.lock.RUnlock()
+	inodes := make([]uint64, 0, 1+len(cgce.extraInodes))
+	if primary := cgce.cgroupContext.CGroupPathKey.Inode; primary != 0 {
+		inodes = append(inodes, primary)
+	}
+	return append(inodes, cgce.extraInodes...)
+}
+
 // IsCGroupContextResolved returns whether the cgroup context is resolved
 func (cgce *CacheEntry) IsCGroupContextResolved() bool {
 	return cgce.cgroupContext.IsResolved()
@@ -97,14 +131,24 @@ func (cgce *CacheEntry) IsCGroupContextNull() bool {
 	return cgce.cgroupContext.IsNull()
 }
 
-// CallReleaseCallbacks releases the callbacks of the cache entry
-func (cgce *CacheEntry) CallReleaseCallbacks() {
-	if cgce.containerContext.Releasable != nil {
-		cgce.containerContext.Releasable.CallReleaseCallback()
-	}
+// CallCGroupReleaseCallback calls the release callback of the cgroup context
+func (cgce *CacheEntry) CallCGroupReleaseCallback() {
 	if cgce.cgroupContext.Releasable != nil {
 		cgce.cgroupContext.Releasable.CallReleaseCallback()
 	}
+}
+
+// CallContainerReleaseCallback calls the release callback of the container context
+func (cgce *CacheEntry) CallContainerReleaseCallback() {
+	if cgce.containerContext.Releasable != nil {
+		cgce.containerContext.Releasable.CallReleaseCallback()
+	}
+}
+
+// CallReleaseCallbacks releases the callbacks of the cache entry
+func (cgce *CacheEntry) CallReleaseCallbacks() {
+	cgce.CallContainerReleaseCallback()
+	cgce.CallCGroupReleaseCallback()
 }
 
 // GetPIDs returns the list of pids
@@ -120,6 +164,14 @@ func (cgce *CacheEntry) GetPIDs() []uint32 {
 	}
 
 	return pids
+}
+
+// HasPIDs returns whether the cache entry contains at least one pid
+func (cgce *CacheEntry) HasPIDs() bool {
+	cgce.lock.RLock()
+	defer cgce.lock.RUnlock()
+
+	return len(cgce.pids) > 0
 }
 
 // RemovePID removes the provided pid from the list of pids and return the new size

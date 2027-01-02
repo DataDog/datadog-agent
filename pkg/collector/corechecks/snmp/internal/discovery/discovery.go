@@ -174,13 +174,14 @@ func (d *Discovery) discoverDevices() {
 				subnet:    &subnet,
 				currentIP: jobIP,
 			}
-			jobs <- job
-
+			// Send via select so Stop can interrupt the dispatch loop when there are
+			// fewer workers than addresses to scan (with none, the plain send would
+			// block forever).
 			select {
+			case jobs <- job:
 			case <-d.stop:
 				log.Debugf("subnet %s: Stop scheduling devices", d.config.Network)
 				return
-			default:
 			}
 		}
 

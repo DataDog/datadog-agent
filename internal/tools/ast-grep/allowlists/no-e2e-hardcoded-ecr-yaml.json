@@ -1,0 +1,5 @@
+{
+  "test/new-e2e/tests/ndm/netflow/compose/netflowCompose.yaml": 1,
+  "test/new-e2e/tests/ndm/snmp/compose-vm/snmpCompose.yaml": 1,
+  "test/new-e2e/tests/ndm/snmp/compose/snmpCompose.yaml": 1
+}

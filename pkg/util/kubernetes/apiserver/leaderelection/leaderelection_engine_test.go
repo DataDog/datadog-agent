@@ -8,7 +8,6 @@
 package leaderelection
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -41,11 +40,11 @@ func TestCreateLeaderTokenIfNotExists(t *testing.T) {
 			lockType:     rl.LeasesResourceLock,
 			expectsError: false,
 			verifyFunc: func(t *testing.T, client *fake.Clientset) {
-				_, err := client.CoordinationV1().Leases(tokenNamespace).Get(context.TODO(), tokenName, metav1.GetOptions{})
+				_, err := client.CoordinationV1().Leases(tokenNamespace).Get(t.Context(), tokenName, metav1.GetOptions{})
 				require.NoError(t, err)
 
 				// Regression test: check that it does not create a ConfigMap too
-				_, err = client.CoreV1().ConfigMaps(tokenNamespace).Get(context.TODO(), tokenName, metav1.GetOptions{})
+				_, err = client.CoreV1().ConfigMaps(tokenNamespace).Get(t.Context(), tokenName, metav1.GetOptions{})
 				require.True(t, errors.IsNotFound(err))
 			},
 		},
@@ -54,10 +53,10 @@ func TestCreateLeaderTokenIfNotExists(t *testing.T) {
 			lockType:     cmLock.ConfigMapsResourceLock,
 			expectsError: false,
 			verifyFunc: func(t *testing.T, client *fake.Clientset) {
-				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Get(context.TODO(), tokenName, metav1.GetOptions{})
+				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Get(t.Context(), tokenName, metav1.GetOptions{})
 				require.NoError(t, err)
 
-				_, err = client.CoordinationV1().Leases(tokenNamespace).Get(context.TODO(), tokenName, metav1.GetOptions{})
+				_, err = client.CoordinationV1().Leases(tokenNamespace).Get(t.Context(), tokenName, metav1.GetOptions{})
 				require.True(t, errors.IsNotFound(err))
 			},
 		},
@@ -66,18 +65,16 @@ func TestCreateLeaderTokenIfNotExists(t *testing.T) {
 			lockType: rl.LeasesResourceLock,
 			setupFunc: func(client *fake.Clientset) error {
 				lease := &coordinationv1.Lease{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      tokenName,
-						Namespace: tokenNamespace,
-					},
-					Spec: coordinationv1.LeaseSpec{},
+					Name:      tokenName,
+					Namespace: tokenNamespace,
+					Spec:      coordinationv1.LeaseSpec{},
 				}
-				_, err := client.CoordinationV1().Leases(tokenNamespace).Create(context.TODO(), lease, metav1.CreateOptions{})
+				_, err := client.CoordinationV1().Leases(tokenNamespace).Create(t.Context(), lease, metav1.CreateOptions{})
 				return err
 			},
 			expectsError: false,
 			verifyFunc: func(t *testing.T, client *fake.Clientset) {
-				_, err := client.CoordinationV1().Leases(tokenNamespace).Get(context.TODO(), tokenName, metav1.GetOptions{})
+				_, err := client.CoordinationV1().Leases(tokenNamespace).Get(t.Context(), tokenName, metav1.GetOptions{})
 				require.NoError(t, err)
 			},
 		},
@@ -86,17 +83,15 @@ func TestCreateLeaderTokenIfNotExists(t *testing.T) {
 			lockType: cmLock.ConfigMapsResourceLock,
 			setupFunc: func(client *fake.Clientset) error {
 				configMap := &corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      tokenName,
-						Namespace: tokenNamespace,
-					},
+					Name:      tokenName,
+					Namespace: tokenNamespace,
 				}
-				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Create(context.TODO(), configMap, metav1.CreateOptions{})
+				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Create(t.Context(), configMap, metav1.CreateOptions{})
 				return err
 			},
 			expectsError: false,
 			verifyFunc: func(t *testing.T, client *fake.Clientset) {
-				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Get(context.TODO(), tokenName, metav1.GetOptions{})
+				_, err := client.CoreV1().ConfigMaps(tokenNamespace).Get(t.Context(), tokenName, metav1.GetOptions{})
 				require.NoError(t, err)
 			},
 		},
@@ -161,6 +156,45 @@ func TestCreateLeaderTokenIfNotExists(t *testing.T) {
 			if test.verifyFunc != nil {
 				test.verifyFunc(t, client)
 			}
+		})
+	}
+}
+
+func TestOnStoppedLeading(t *testing.T) {
+	tests := []struct {
+		name             string
+		identityBefore   string
+		expectedIdentity string
+	}{
+		{
+			name:             "still recorded as leader",
+			identityBefore:   "self",
+			expectedIdentity: "",
+		},
+		{
+			name:             "new leader already reported",
+			identityBefore:   "other",
+			expectedIdentity: "other",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := fake.NewClientset()
+			client.PrependReactor("patch", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, &corev1.Pod{}, nil
+			})
+			le := &LeaderEngine{
+				coreClient:     client.CoreV1(),
+				HolderIdentity: "self",
+				leaderMetric:   &dummyGauge{},
+			}
+			le.updateLeaderIdentity(tt.identityBefore)
+
+			le.onStoppedLeading()
+
+			assert.Equal(t, tt.expectedIdentity, le.GetLeader())
+			assert.False(t, le.IsLeader())
 		})
 	}
 }

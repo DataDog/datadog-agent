@@ -7,6 +7,7 @@ package preprocessor
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,7 +40,7 @@ func genCombiningCall() *rapid.Generator[combiningCall] {
 		label := rapid.SampledFrom([]Label{startGroup, noAggregate, aggregate}).Draw(t, "label")
 		nTokens := rapid.IntRange(0, 4).Draw(t, "nTokens")
 		tokens := make([]Token, nTokens)
-		for i := 0; i < nTokens; i++ {
+		for i := range nTokens {
 			tokens[i] = Token(rapid.IntRange(0, int(End)-1).Draw(t, "token"))
 		}
 		return combiningCall{content: content, label: label, tokens: tokens}
@@ -637,7 +638,7 @@ func TestCombiningAggregator_StartGroupBoundary_Property(t *testing.T) {
 
 		ag := NewCombiningAggregator(200, false, false, status.NewInfoRegistry())
 		ag.Process(newMessage("S1 leader"), startGroup, BorrowedTokens{})
-		for i := 0; i < nContinuations; i++ {
+		for range nContinuations {
 			ag.Process(newMessage("cont"), aggregate, BorrowedTokens{})
 		}
 		// New startGroup should flush prior bucket.
@@ -679,7 +680,7 @@ func TestCombiningAggregator_NoAggregateFlushes_Property(t *testing.T) {
 
 		ag := NewCombiningAggregator(200, false, false, status.NewInfoRegistry())
 		ag.Process(newMessage("S leader"), startGroup, BorrowedTokens{})
-		for i := 0; i < nContinuations; i++ {
+		for range nContinuations {
 			ag.Process(newMessage("cont"), aggregate, BorrowedTokens{})
 		}
 		// noAggregate should flush prior bucket + emit current.
@@ -768,7 +769,7 @@ func TestCombiningAggregator_MultiLineSourceTag_Property(t *testing.T) {
 
 		ag := NewCombiningAggregator(lineLimit, false, true, status.NewInfoRegistry())
 		ag.Process(newMessage("leader"), startGroup, BorrowedTokens{})
-		for i := 0; i < nContinuations; i++ {
+		for range nContinuations {
 			ag.Process(newMessage("more"), aggregate, BorrowedTokens{})
 		}
 		emitted := captureCombiningEmissions(ag.Process(newMessage("trigger"), startGroup, BorrowedTokens{}))
@@ -780,13 +781,7 @@ func TestCombiningAggregator_MultiLineSourceTag_Property(t *testing.T) {
 		if !e.isMultiLine {
 			t.Fatal("MultiLineSourceTag precondition: emission should be multi-line")
 		}
-		hasTag := false
-		for _, tag := range e.tags {
-			if tag == multiLineTag {
-				hasTag = true
-				break
-			}
-		}
+		hasTag := slices.Contains(e.tags, multiLineTag)
 		if !hasTag {
 			t.Fatalf("MultiLineSourceTag violated: %d-line combined emission missing tag %q; tags=%v", 1+nContinuations, multiLineTag, e.tags)
 		}

@@ -11,15 +11,18 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	stdlog "log"
+	"math"
 	"mime"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -369,6 +372,8 @@ func (r *HTTPReceiver) Start() {
 		r.server.IdleTimeout = r.conf.ReceiverIdleTimeout
 	}
 
+	serving := false
+
 	if r.conf.ReceiverPort > 0 {
 		addr := net.JoinHostPort(r.conf.ReceiverHost, strconv.Itoa(r.conf.ReceiverPort))
 
@@ -418,6 +423,7 @@ func (r *HTTPReceiver) Start() {
 				r.telemetryCollector.SendStartupError(telemetry.CantStartHttpServer, err)
 			}
 		}()
+		serving = true
 		log.Infof("Listening for traces at http://%s", addr)
 	} else {
 		log.Debug("HTTP receiver disabled by config (apm_config.receiver_port: 0).")
@@ -456,6 +462,7 @@ func (r *HTTPReceiver) Start() {
 						r.telemetryCollector.SendStartupError(telemetry.CantStartUdsServer, err)
 					}
 				}()
+				serving = true
 				log.Infof("Listening for traces at unix://%s", path)
 			}
 		} else {
@@ -479,7 +486,12 @@ func (r *HTTPReceiver) Start() {
 				r.telemetryCollector.SendStartupError(telemetry.CantStartWindowsPipeServer, err)
 			}
 		}()
+		serving = true
 		log.Infof("Listening for traces on Windows pipe %q. Security descriptor is %q", pipepath, secdec)
+	}
+
+	if serving && r.conf.OnReceiverServing != nil {
+		r.conf.OnReceiverServing()
 	}
 
 	go func() {
@@ -939,10 +951,26 @@ type StatsProcessor interface {
 func (r *HTTPReceiver) handleStats(w http.ResponseWriter, req *http.Request) {
 	defer r.timing.Since("datadog.trace_agent.receiver.stats_process_ms", time.Now())
 
-	rd := apiutil.NewLimitedReader(req.Body, r.conf.MaxRequestBytes)
+	// Allow one byte past the limit so a body of exactly MaxRequestBytes reads to EOF.
+	limit := r.conf.MaxRequestBytes
+	if limit < math.MaxInt64 {
+		limit++
+	}
+	rd := apiutil.NewLimitedReader(req.Body, limit)
 	req.Header.Set("Accept", "application/msgpack")
 	in := &pb.ClientStatsPayload{}
-	if err := msgp.Decode(rd, in); err != nil {
+	var err error
+	if req.ContentLength > r.conf.MaxRequestBytes {
+		err = apiutil.ErrLimitedReaderLimitReached
+	} else {
+		// Decode from the buffered body: the streaming decoder allocates each string
+		// at its declared length before reading it.
+		var body []byte
+		if body, err = io.ReadAll(rd); err == nil {
+			_, err = in.UnmarshalMsg(body)
+		}
+	}
+	if err != nil {
 		log.Errorf("Error decoding pb.ClientStatsPayload: %v", err)
 		tags := append(r.tagStats(V06, req, "").AsTags(), "reason:decode")
 		_ = r.statsd.Count("datadog.trace_agent.receiver.stats_payload_rejected", 1, tags, 1)
@@ -1067,7 +1095,7 @@ func (r *HTTPReceiver) handleTraces(v Version, w http.ResponseWriter, req *http.
 				ts.TracesDropped.DecodingError.Add(tracen)
 			}
 		}
-		log.Errorf("Cannot decode %s traces payload: %v", v, err)
+		log.Errorf("Cannot decode %s traces payload (%s): %v", v, r.decodeErrorClient(req), err)
 		return
 	}
 	if n, ok := r.replyOK(req, v, w); ok {
@@ -1111,6 +1139,42 @@ func (r *HTTPReceiver) handleTraces(v Version, w http.ResponseWriter, req *http.
 		ContainerTags:          ctags,
 	}
 	sendPayload(r, r.out, payload)
+}
+
+// decodeErrorClientTagKeys are the container tags that decodeErrorClient
+// logs. They name the client app. The lang and tracer version are not logged:
+// they are already tags on the datadog.trace_agent.receiver.* metrics.
+var decodeErrorClientTagKeys = []string{
+	"service", "kube_namespace", "kube_deployment", "pod_name", "task_family", "ecs_service", "container_name", "short_image",
+}
+
+// decodeErrorClient describes the client that sent a traces payload that
+// could not be decoded, so that an operator can find the app from the log
+// line. The payload is not usable, so it uses only the request: the
+// Content-Length, the remote address, the container ID that the headers or
+// the connection give, and a few tags of that container. It runs only on the
+// decode error path; the container ID and tags lookups are the same that a
+// successful request does.
+func (r *HTTPReceiver) decodeErrorClient(req *http.Request) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "content_length:%d, remote_addr:%q", req.ContentLength, req.RemoteAddr)
+	var containerID string
+	if r.containerIDProvider != nil {
+		containerID = r.containerIDProvider.GetContainerID(req.Context(), req.Header)
+	}
+	fmt.Fprintf(&b, ", container_id:%q", containerID)
+	if containerID == "" || r.conf.ContainerTags == nil {
+		return b.String()
+	}
+	for _, tag := range getContainerTagsList(r.conf.ContainerTags, containerID) {
+		key, value, _ := strings.Cut(tag, ":")
+		if slices.Contains(decodeErrorClientTagKeys, key) {
+			// Quote the value: it can come from the client's environment
+			// (for example DD_SERVICE) and must not break the log line.
+			fmt.Fprintf(&b, ", %s:%q", key, value)
+		}
+	}
+	return b.String()
 }
 
 // handleTracesV1 knows how to handle a bunch of traces and converts them to the internal format if needed
@@ -1191,13 +1255,15 @@ func (r *HTTPReceiver) handleTracesV1(v Version, w http.ResponseWriter, req *htt
 		case msgp.ErrShortBytes:
 			ts.TracesDropped.MSGPShortBytes.Add(tracen)
 		default:
-			if err, ok := err.(net.Error); ok && err.Timeout() {
+			if nerr, ok := err.(net.Error); ok && nerr.Timeout() {
 				ts.TracesDropped.Timeout.Add(tracen)
+			} else if errors.Is(err, idx.ErrDuplicateStreamingString) {
+				ts.TracesDropped.DuplicateStreamingString.Add(tracen)
 			} else {
 				ts.TracesDropped.DecodingError.Add(tracen)
 			}
 		}
-		log.Errorf("Cannot decode %s traces payload: %v", v, err)
+		log.Errorf("Cannot decode %s traces payload (%s): %v", v, r.decodeErrorClient(req), err)
 		return
 	}
 	if n, ok := r.replyOK(req, v, w); ok {

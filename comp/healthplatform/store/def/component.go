@@ -12,8 +12,37 @@ package store
 // team: fleet-remediation
 
 import (
+	"errors"
+
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
+	"go.uber.org/fx"
 )
+
+// NewIssueLimits overrides the default limit of 100 pending `ReportIssue` of new issues per IssueType.
+// The store's total bound still applies.
+type NewIssueLimits map[string]int
+
+// NewIssueLimitsProvider provides NewIssueLimits from an fx constructor. When
+// several set one IssueType, the highest limit wins.
+type NewIssueLimitsProvider struct {
+	fx.Out
+
+	Limits NewIssueLimits `group:"health_platform_new_issue_limits"`
+}
+
+// ErrQueueFull is returned when the store dropped a change, which nothing
+// retries:
+//   - any change, while the store is stopping;
+//   - a report of a new issue, when too many are pending for its IssueType
+//     or in total;
+//   - before the store restored its saved issues, a resolution of an unknown
+//     issue (not held, nothing pending, not resolved within the last day),
+//     when too many are pending. Once restored, such a resolution changes
+//     nothing: it is accepted without error and dropped. A repeat of a
+//     pending resolution adds nothing, so it is never dropped.
+//
+// Drops are counted in health_platform.operations_dropped.
+var ErrQueueFull = errors.New("health platform dropped the change: the store is stopping, or too many changes of its kind are pending")
 
 // IssuesObserver holds the channels the store writes issue events into.
 // It is the extension point for reactive integrations — e.g. an MCP server
@@ -33,9 +62,21 @@ type Component interface {
 
 	// ReportIssue records a new or ongoing issue keyed by issue.Id. Two calls
 	// with the same issue.Id update the same instance (state machine: new →
-	// ongoing). issue.IssueName is used as the issue-type key for telemetry
-	// and persistence. Call ResolveIssue to mark an issue as resolved.
+	// ongoing). issue.IssueName is the issue-type key for persistence, and
+	// issue.IssueType tags its telemetry. Call ResolveIssue to mark an issue as
+	// resolved.
+	//
+	// ReportIssue never blocks: it records the report, which a worker applies
+	// later, so a query to the store right after it may not see it yet. Each
+	// issue has at most one pending change: a later report or resolution of the
+	// same issue.Id replaces it, so only the outcome of the latest applies. An
+	// unknown severity is stored as ISSUE_SEVERITY_UNSPECIFIED. Returns an
+	// error on invalid input (including non-UTF-8 IssueName or IssueType), or
+	// ErrQueueFull.
 	ReportIssue(issue *healthplatformpayload.Issue) error
+
+	// ReconcileIssues reports issues for owner and, with resolveOmitted once the store restored, resolves the owner's other active or pending issues.
+	ReconcileIssues(owner string, issues []*healthplatformpayload.Issue, resolveOmitted bool) error
 
 	// =========================================================================
 	// Query Methods
@@ -53,11 +94,10 @@ type Component interface {
 	// =========================================================================
 
 	// ResolveIssue marks the issue with the given IssueId as resolved.
-	// No-op if no such issue is currently active.
-	ResolveIssue(issueID string)
-
-	// ResolveAllIssues marks every active issue as resolved.
-	ResolveAllIssues()
+	// No-op if no such issue is active. Like ReportIssue, it doesn't wait. The
+	// resolution of an issue the store holds, has pending, or resolved within
+	// the last day is always kept while the store runs; see ErrQueueFull.
+	ResolveIssue(issueID string) error
 
 	// GetActiveIssueIDsByIssueName returns the IDs of all currently active issues
 	// with the given IssueName (e.g. "Docker Socket Permission").

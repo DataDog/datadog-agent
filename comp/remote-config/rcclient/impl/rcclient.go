@@ -136,7 +136,6 @@ func (rc *rcClient) createGRPCClient() error {
 	rc.client, err = client.NewUnverifiedGRPCClient(
 		ipcAddress,
 		pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()),
-		rc.IPC.GetAuthToken(),
 		rc.IPC.GetTLSClientConfig(),
 		optsWithDefault...,
 	)
@@ -148,7 +147,6 @@ func (rc *rcClient) createGRPCClient() error {
 		rc.clientMRF, err = client.NewUnverifiedMRFGRPCClient(
 			ipcAddress,
 			pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()),
-			rc.IPC.GetAuthToken(),
 			rc.IPC.GetTLSClientConfig(),
 			optsWithDefault...,
 		)

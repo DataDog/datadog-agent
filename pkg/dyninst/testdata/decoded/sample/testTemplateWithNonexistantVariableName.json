@@ -77,13 +77,19 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "nonexistentVariable",
+            "message": "failed to resolve reference \"nonexistentVariable\""
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "{error: failed to resolve reference \"nonexistentVariable\"}",
+    "message": "{failed to resolve reference \"nonexistentVariable\"}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

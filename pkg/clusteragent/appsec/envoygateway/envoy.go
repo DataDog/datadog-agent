@@ -27,7 +27,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 )
 
 const (
@@ -133,8 +132,11 @@ func (e *envoyGatewayInjectionPattern) Added(ctx context.Context, obj *unstructu
 		}
 	}
 
-	_, err := e.client.Resource(extensionGVR).Namespace(namespace).Get(ctx, extProcName, metav1.GetOptions{})
+	existing, err := e.client.Resource(extensionGVR).Namespace(namespace).Get(ctx, extProcName, metav1.GetOptions{})
 	if err == nil {
+		if !appsecconfig.IsManagedByDatadog(existing.GetLabels()) {
+			e.logger.Warnf("EnvoyExtensionPolicy %s/%s was not created by the Datadog Cluster Agent, leaving it as is", namespace, extProcName)
+		}
 		e.logger.Debug("Envoy extension policy already exists")
 		return nil
 	}
@@ -183,13 +185,14 @@ func (e *envoyGatewayInjectionPattern) Deleted(ctx context.Context, obj *unstruc
 	name := obj.GetName()
 
 	e.logger.Debugf("Processing deleted gateway for envoygateway: %s/%s", name, namespace)
-	_, err := e.client.Resource(extensionGVR).Namespace(namespace).Get(ctx, extProcName, metav1.GetOptions{})
-	if errors.IsNotFound(err) {
+	policy, err := e.client.Resource(extensionGVR).Namespace(namespace).Get(ctx, extProcName, metav1.GetOptions{})
+	policyDeleted := errors.IsNotFound(err)
+	if policyDeleted && e.Mode() == appsecconfig.InjectionModeSidecar {
 		e.logger.Debug("Envoy extension policy already deleted")
 		return nil
 	}
 
-	if err != nil {
+	if err != nil && !policyDeleted {
 		return fmt.Errorf("could not check if Envoy extension policy was already deleted: %w", err)
 	}
 
@@ -199,6 +202,23 @@ func (e *envoyGatewayInjectionPattern) Deleted(ctx context.Context, obj *unstruc
 	}
 	if !alone {
 		e.logger.Debugf("Skipping Envoy extension policy creation for gateway %s/%s: not alone in namespace", namespace, name)
+		return nil
+	}
+
+	if policyDeleted {
+		// An earlier attempt may have deleted the policy and then failed to clean up the grant
+		if err := e.grantManager.RemoveNamespaceToGrant(ctx, namespace); err != nil {
+			return fmt.Errorf("could not remove namespace %s from ReferenceGrant: %w", namespace, err)
+		}
+		return nil
+	}
+
+	if !appsecconfig.IsManagedByDatadog(policy.GetLabels()) {
+		e.logger.Warnf("Not deleting EnvoyExtensionPolicy %s/%s: it was not created by the Datadog Cluster Agent", namespace, extProcName)
+		if e.Mode() == appsecconfig.InjectionModeSidecar {
+			// Added still created the Backend in that case
+			return e.deleteBackend(ctx, namespace)
+		}
 		return nil
 	}
 
@@ -259,51 +279,41 @@ func (e *envoyGatewayInjectionPattern) createEnvoyExtensionPolicy(ctx context.Co
 func (e *envoyGatewayInjectionPattern) newPolicy(namespace string) egv1a1.EnvoyExtensionPolicy {
 	backendRefs := []egv1a1.BackendRef{
 		{
-			BackendObjectReference: gwapiv1.BackendObjectReference{
-				Name:      gwapiv1.ObjectName(e.config.Processor.ServiceName),
-				Namespace: ptr.To(gwapiv1.Namespace(e.config.Processor.Namespace)),
-				Port:      ptr.To(gwapiv1.PortNumber(e.config.Processor.Port)),
-			},
+			Name:      gwapiv1.ObjectName(e.config.Processor.ServiceName),
+			Namespace: new(gwapiv1.Namespace(e.config.Processor.Namespace)),
+			Port:      new(gwapiv1.PortNumber(e.config.Processor.Port)),
 		},
 	}
 	if e.Mode() == appsecconfig.InjectionModeSidecar {
 		backendRefs = []egv1a1.BackendRef{
 			{
-				BackendObjectReference: gwapiv1.BackendObjectReference{
-					Group: ptr.To(gwapiv1.Group("gateway.envoyproxy.io")),
-					Kind:  ptr.To(gwapiv1.Kind("Backend")),
-					Name:  gwapiv1.ObjectName(extProcName),
-				},
+				Group: new(gwapiv1.Group("gateway.envoyproxy.io")),
+				Kind:  new(gwapiv1.Kind("Backend")),
+				Name:  gwapiv1.ObjectName(extProcName),
 			},
 		}
 	}
 
 	return egv1a1.EnvoyExtensionPolicy{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "gateway.envoyproxy.io/v1alpha1",
-			Kind:       "EnvoyExtensionPolicy",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        extProcName,
-			Namespace:   namespace,
-			Labels:      e.config.CommonLabels,
-			Annotations: e.config.CommonAnnotations,
-		},
+		APIVersion:  "gateway.envoyproxy.io/v1alpha1",
+		Kind:        "EnvoyExtensionPolicy",
+		Name:        extProcName,
+		Namespace:   namespace,
+		Labels:      e.config.CommonLabels,
+		Annotations: e.config.CommonAnnotations,
 		Spec: egv1a1.EnvoyExtensionPolicySpec{
 			PolicyTargetReferences: egv1a1.PolicyTargetReferences{
 				TargetSelectors: []egv1a1.TargetSelector{
 					{
 						Kind:  "Gateway",
-						Group: ptr.To(gwapiv1.Group("gateway.networking.k8s.io")),
+						Group: new(gwapiv1.Group("gateway.networking.k8s.io")),
 					},
 				},
 			},
 			ExtProc: []egv1a1.ExtProc{
 				{
-					FailOpen: ptr.To(true),
-					BackendCluster: egv1a1.BackendCluster{
-						BackendRefs: backendRefs,
-					},
+					FailOpen:    new(true),
+					BackendRefs: backendRefs,
 					ProcessingMode: &egv1a1.ExtProcProcessingMode{
 						AllowModeOverride: true,
 						Request:           &egv1a1.ProcessingModeOptions{},

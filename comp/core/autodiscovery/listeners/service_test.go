@@ -53,7 +53,7 @@ func TestServiceFilterTemplatesEmptyOverrides(t *testing.T) {
 		return filterConfigsDropped(svc.filterTemplatesEmptyOverrides, configs...)
 	}
 
-	entity := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: "container", ID: "testy"}}
+	entity := &workloadmeta.Container{Kind: "container", ID: "testy"}
 	fileTpl := integration.Config{Provider: names.File, LogsConfig: []byte(`{"source":"file"}`)}
 	nonFileTpl := integration.Config{Provider: "something-else", LogsConfig: []byte(`{"source":"nonfile"}`)}
 	nothingDropped := []integration.Config{}
@@ -89,7 +89,7 @@ func TestServiceFilterTemplatesOverriddenChecks(t *testing.T) {
 		return filterConfigsDropped(svc.filterTemplatesOverriddenChecks, configs...)
 	}
 
-	entity := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: "container", ID: "testy"}}
+	entity := &workloadmeta.Container{Kind: "container", ID: "testy"}
 	fooTpl := integration.Config{Name: "foo", Provider: names.File, LogsConfig: []byte(`{"source":"foo"}`)}
 	barTpl := integration.Config{Name: "bar", Provider: names.File, LogsConfig: []byte(`{"source":"bar"}`)}
 	fooInstrTpl := integration.Config{Name: "foo", Provider: names.InstrumentationChecks, LogsConfig: []byte(`{"source":"foo-instr"}`)}
@@ -133,7 +133,7 @@ func TestServiceFilterTemplatesInstrumentationOverFile(t *testing.T) {
 		return filterConfigsDropped(svc.filterTemplatesInstrumentationOverFile, configs...)
 	}
 
-	entity := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: "container", ID: "testy"}}
+	entity := &workloadmeta.Container{Kind: "container", ID: "testy"}
 	fooFileTpl := integration.Config{Name: "foo", Provider: names.File, LogsConfig: []byte(`{"source":"foo-file"}`)}
 	fooInstrTpl := integration.Config{Name: "foo", Provider: names.InstrumentationChecks, LogsConfig: []byte(`{"source":"foo-instr"}`)}
 	barFileTpl := integration.Config{Name: "bar", Provider: names.File, LogsConfig: []byte(`{"source":"bar-file"}`)}
@@ -167,7 +167,7 @@ func TestServiceFilterTemplatesInstrumentationOverFile(t *testing.T) {
 }
 
 func TestServiceFilterTemplatesDiscovery(t *testing.T) {
-	entity := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: "container", ID: "redis-1"}}
+	entity := &workloadmeta.Container{Kind: "container", ID: "redis-1"}
 
 	mkSvc := func(idx *StaticConfigIndex) *WorkloadService {
 		return &WorkloadService{entity: entity, staticConfigIndex: idx}
@@ -479,4 +479,31 @@ func TestServiceFilterTemplatesCCA(t *testing.T) {
 		assert.Equal(t, nothingDropped,
 			filterDrops(&WorkloadService{}, noLogsTpl, logsTpl, ccaTpl))
 	})
+}
+
+func TestWorkloadServiceEqualExclusion(t *testing.T) {
+	container := &workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "foo",
+		Runtime: workloadmeta.ContainerRuntimeContainerd,
+	}
+
+	base := &WorkloadService{entity: container}
+	assert.True(t, base.Equal(&WorkloadService{entity: container}))
+	assert.False(t, base.Equal(&WorkloadService{entity: container, metricsExcluded: true}))
+	assert.False(t, base.Equal(&WorkloadService{entity: container, logsExcluded: true}))
+	assert.False(t, base.Equal(&WorkloadService{entity: container, imageName: "webapp"}))
+}
+
+func TestWorkloadServiceGetImageName(t *testing.T) {
+	container := &workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "foo",
+		Runtime: workloadmeta.ContainerRuntimeContainerd,
+	}
+	pod := &workloadmeta.KubernetesPod{
+		Kind: workloadmeta.KindKubernetesPod, ID: "bar",
+	}
+
+	assert.Equal(t, "webapp", (&WorkloadService{entity: container, imageName: "webapp"}).GetImageName())
+	assert.Equal(t, unknownContainerImageName, (&WorkloadService{entity: container}).GetImageName())
+	assert.Empty(t, (&WorkloadService{entity: pod}).GetImageName())
 }

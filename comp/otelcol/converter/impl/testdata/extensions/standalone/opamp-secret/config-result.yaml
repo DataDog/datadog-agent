@@ -1,0 +1,57 @@
+receivers:
+  otlp:
+
+exporters:
+  nop:
+
+extensions:
+  opamp:
+    server:
+      http:
+        endpoint: https://opamp.datadoghq.com/v1/opamp
+        headers:
+          DD-API-KEY: ggggg77777
+          X-Other-Secret: "ENC[vault://dd-api-key]"
+  opamp/ws:
+    server:
+      ws:
+        endpoint: wss://opamp.example.internal/v1/opamp
+        headers:
+          dd-api-key: ggggg77777
+  opamp/padded:
+    server:
+      http:
+        endpoint: https://opamp.datadoghq.com/v1/opamp
+        headers:
+          DD-API-KEY: ggggg77777
+  opamp/custom:
+    server:
+      http:
+        endpoint: https://opamp.example.internal/v1/opamp
+        headers:
+          DD-API-KEY: "ENC[vault://other-org-key]"
+  pprof/dd-autoconfigured:
+  health_check/dd-autoconfigured:
+  zpages/dd-autoconfigured:
+    endpoint: "localhost:55679"
+  dogtel/dd-autoconfigured:
+
+service:
+  extensions:
+    [
+      pprof/dd-autoconfigured,
+      zpages/dd-autoconfigured,
+      health_check/dd-autoconfigured,
+      opamp,
+      dogtel/dd-autoconfigured,
+    ]
+  pipelines:
+    traces:
+      receivers: [nop]
+      exporters: [nop]
+    metrics:
+      receivers: [nop]
+      exporters: [nop]
+    logs:
+      receivers: [nop]
+      exporters: [nop]

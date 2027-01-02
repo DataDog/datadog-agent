@@ -1,0 +1,6 @@
+---
+enhancements:
+  - |
+    The Agent inventory metadata payload now includes the
+    ``feature_data_plane_enabled`` field, reflecting the
+    ``data_plane.enabled`` configuration option.

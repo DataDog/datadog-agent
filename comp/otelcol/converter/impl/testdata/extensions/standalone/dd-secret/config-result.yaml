@@ -1,0 +1,31 @@
+receivers:
+  otlp:
+
+exporters:
+  nop:
+
+extensions:
+  datadog:
+    api:
+      key: ggggg77777
+      site: datadoghq.eu
+    hostname: test-host
+  datadog/plain:
+    api:
+      key: user-supplied-key
+      site: us5.datadoghq.com
+    hostname: test-host
+  dogtel/dd-autoconfigured:
+
+service:
+  extensions: [datadog, datadog/plain, dogtel/dd-autoconfigured]
+  pipelines:
+    traces:
+      receivers: [nop]
+      exporters: [nop]
+    metrics:
+      receivers: [nop]
+      exporters: [nop]
+    logs:
+      receivers: [nop]
+      exporters: [nop]

@@ -24,11 +24,10 @@ import (
 // this benchmark automatically reflects the new cost.
 func BenchmarkDetection_SeriesCount(b *testing.B) {
 	for _, numSeries := range []int{5, 10, 20, 50, 200} {
-		numSeries := numSeries
 		b.Run(fmt.Sprintf("series=%d", numSeries), func(b *testing.B) {
 			storage := buildSyntheticStorage(numSeries, 600)
-			detectors, correlators, _, _, _ := defaultCatalog().Instantiate(benchmarkSettings)
-			e := newEngine(engineConfig{
+			detectors, correlators, _, _, _ := instantiateForTest(b, defaultCatalog(), benchmarkSettings)
+			e := mustNewEngine(engineConfig{
 				storage:     storage,
 				detectors:   detectors,
 				correlators: correlators,
@@ -42,7 +41,7 @@ func BenchmarkDetection_SeriesCount(b *testing.B) {
 				newSec := int64(600 + i)
 
 				b.StopTimer()
-				for s := 0; s < numSeries; s++ {
+				for s := range numSeries {
 					value := 100.0 + rng.Float64()*10
 					e.Storage().Add("ns", fmt.Sprintf("metric_%d", s), value, newSec, nil)
 				}
@@ -65,11 +64,10 @@ func BenchmarkDetection_AdvanceFrequency(b *testing.B) {
 	const numSeries = 50
 
 	for _, newSecs := range []int{1, 5, 10, 30} {
-		newSecs := newSecs
 		b.Run(fmt.Sprintf("newSecs=%d", newSecs), func(b *testing.B) {
 			storage := buildSyntheticStorage(numSeries, 600)
-			detectors, correlators, _, _, _ := defaultCatalog().Instantiate(benchmarkSettings)
-			e := newEngine(engineConfig{
+			detectors, correlators, _, _, _ := instantiateForTest(b, defaultCatalog(), benchmarkSettings)
+			e := mustNewEngine(engineConfig{
 				storage:     storage,
 				detectors:   detectors,
 				correlators: correlators,
@@ -85,7 +83,7 @@ func BenchmarkDetection_AdvanceFrequency(b *testing.B) {
 
 				b.StopTimer()
 				for sec := baseSec; sec <= latestSec; sec++ {
-					for s := 0; s < numSeries; s++ {
+					for s := range numSeries {
 						value := 100.0 + rng.Float64()*10
 						e.Storage().Add("ns", fmt.Sprintf("metric_%d", s), value, sec, nil)
 					}

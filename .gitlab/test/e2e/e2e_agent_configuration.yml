@@ -3,22 +3,34 @@
 # Owned by: agent-configuration, fleet-automation, fleet-remediation, remote-config, agent-devx
 
 .on_rc_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/remote-config/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - pkg/config/remote/**/*
         - comp/remote-config/**/*
-        - test/new-e2e/tests/remote-config/**/*
       compare_to: $COMPARE_TO_BRANCH
 
 .on_subcommands_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/agent-subcommands/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - cmd/**/*
         - pkg/**/*
         - comp/**/*
-        - test/new-e2e/tests/agent-subcommands/**/*
       compare_to: $COMPARE_TO_BRANCH
 
 new-e2e-agent-configuration:
@@ -36,6 +48,7 @@ new-e2e-agent-subcommands:
   extends: .new_e2e_template_needs_deb_x64
   rules:
     - !reference [.on_subcommands_or_e2e_changes]
+    - !reference [.on_adp_version_bump] # TestADPGuardSuite runs ADP DogStatsD
     - !reference [.dynamic_tests] # The job will always be created on any Go code modification, tests are skipped dynamically in the job
     - !reference [.manual]
   variables:

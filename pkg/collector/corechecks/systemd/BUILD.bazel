@@ -20,10 +20,14 @@ go_library(
         "//pkg/metrics/servicecheck",
         "//pkg/util/log",
         "//pkg/util/option",
-        "@com_github_coreos_go_systemd_v22//dbus",
-        "@com_github_godbus_dbus_v5//:dbus",
         "@in_yaml_go_yaml_v3//:yaml",
-    ],
+    ] + select({
+        "@platforms//os:aix": [],
+        "//conditions:default": [
+            "@com_github_coreos_go_systemd_v22//dbus",
+            "@com_github_godbus_dbus_v5//:dbus",
+        ],
+    }),  # keep: systemd and dbus don't build for AIX
 )
 
 dd_agent_go_test(

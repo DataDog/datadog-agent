@@ -19,7 +19,7 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
-	"github.com/DataDog/datadog-agent/pkg/util/compression/impl-noop"
+	noopimpl "github.com/DataDog/datadog-agent/pkg/util/compression/impl-noop"
 	"github.com/DataDog/datadog-agent/pkg/util/quantile"
 )
 
@@ -267,6 +267,63 @@ func BenchmarkPayloadsBuilderV3(b *testing.B) {
 	if err != nil {
 		b.Fatalf("writeSerie: %v", err)
 	}
+}
+
+func BenchmarkPayloadsBuilderV3SortedTags(b *testing.B) {
+	const ts = 1756737057.1
+	for _, n := range []int{5, 15, 30} {
+		tags := make([]string, n)
+		for i := range n {
+			tags[i] = fmt.Sprintf("tag_key_%02d:tag_value_%02d", i, i)
+		}
+		b.Run(fmt.Sprintf("sorted_%d_tags", n), func(b *testing.B) {
+			serie := &metrics.Serie{
+				Name:   "system.cpu.user",
+				Tags:   tagset.NewCompositeTags(tags[:n/2], tags[n/2:]),
+				Points: []metrics.Point{{Ts: ts, Value: 3.14}},
+			}
+			pipelineConfig := PipelineConfig{Filter: AllowAllFilter{}, V3: true}
+			pipelineContext := &PipelineContext{}
+			pb, err := newPayloadsBuilderV3(500_000, 2_000_000, 10_000, noopimpl.New(), pipelineConfig, pipelineContext)
+			if err != nil {
+				b.Fatalf("new: %v", err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				if err := pb.writeSerie(serie); err != nil {
+					b.Fatalf("writeSerie: %v", err)
+				}
+				pipelineContext.payloads = pipelineContext.payloads[:0]
+			}
+		})
+	}
+
+	unsorted := make([]string, 15)
+	for i := range 15 {
+		unsorted[i] = fmt.Sprintf("tag_key_%02d:tag_value_%02d", 14-i, 14-i)
+	}
+	b.Run("unsorted_15_tags", func(b *testing.B) {
+		serie := &metrics.Serie{
+			Name:   "system.cpu.user",
+			Tags:   tagset.NewCompositeTags(unsorted[:7], unsorted[7:]),
+			Points: []metrics.Point{{Ts: ts, Value: 3.14}},
+		}
+		pipelineConfig := PipelineConfig{Filter: AllowAllFilter{}, V3: true}
+		pipelineContext := &PipelineContext{}
+		pb, err := newPayloadsBuilderV3(500_000, 2_000_000, 10_000, noopimpl.New(), pipelineConfig, pipelineContext)
+		if err != nil {
+			b.Fatalf("new: %v", err)
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			if err := pb.writeSerie(serie); err != nil {
+				b.Fatalf("writeSerie: %v", err)
+			}
+			pipelineContext.payloads = pipelineContext.payloads[:0]
+		}
+	})
 }
 
 func TestPayloadBuildersV3_Split(t *testing.T) {
@@ -699,9 +756,9 @@ func TestNewSketchesPayloadBuilderV3WithConfig(t *testing.T) {
 
 	t.Run("specific", func(t *testing.T) {
 		cfg := configmock.New(t)
-		cfg.SetInTest("serializer_experimental_use_v3_api.sketches.max_compressed_payload_size", 110_000)
-		cfg.SetInTest("serializer_experimental_use_v3_api.sketches.max_uncompressed_payload_size", 330_000)
-		cfg.SetInTest("serializer_experimental_use_v3_api.sketches.max_points_per_payload", 43)
+		cfg.SetInTest("use_v3_api.distributions.max_compressed_payload_size", 110_000)
+		cfg.SetInTest("use_v3_api.distributions.max_uncompressed_payload_size", 330_000)
+		cfg.SetInTest("use_v3_api.distributions.max_points_per_payload", 43)
 
 		pipelineConfig := PipelineConfig{
 			Filter: AllowAllFilter{},

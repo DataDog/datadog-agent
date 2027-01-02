@@ -1,0 +1,25 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "packages",
+    srcs = ["packages.go"],
+    importpath = "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//test/e2e-framework/components/os",
+        "//test/e2e-framework/testing/runner",
+        "//test/e2e-framework/testing/runner/parameters",
+    ],
+)
+
+dd_agent_go_test(
+    name = "packages_test",
+    srcs = ["packages_test.go"],
+    embed = [":packages"],
+    deps = [
+        "//test/e2e-framework/components/os",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

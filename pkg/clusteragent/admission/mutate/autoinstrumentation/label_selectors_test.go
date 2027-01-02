@@ -12,10 +12,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation"
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common/testutil"
 )
 
 func NewFakeLabelSelector() *autoinstrumentation.LabelSelectors {
@@ -37,6 +39,7 @@ func TestLabelSelectorsConfig(t *testing.T) {
 				Enabled:            false,
 				OnDemand:           true,
 				MutateUnlabelled:   false,
+				APMBasic:           true,
 				DisabledNamespaces: []string{},
 			},
 		},
@@ -47,14 +50,14 @@ func TestLabelSelectorsConfig(t *testing.T) {
 				"admission_controller.mutate_unlabelled":         true,
 				"admission_controller.add_aks_selectors":         true,
 				"apm_config.instrumentation.disabled_namespaces": []string{"foo"},
-				"apm_config.instrumentation.apm_basic.enabled":   true,
+				"apm_config.instrumentation.apm_basic.enabled":   false,
 				"instrumentation_crd_controller.enabled":         true,
 			},
 			expected: &autoinstrumentation.LabelSelectorsConfig{
 				Enabled:            true,
 				OnDemand:           false,
 				MutateUnlabelled:   true,
-				APMBasic:           true,
+				APMBasic:           false,
 				DisabledNamespaces: []string{"foo"},
 			},
 		},
@@ -62,9 +65,50 @@ func TestLabelSelectorsConfig(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			mockConfig := mutatecommon.FakeConfigWithValues(t, test.config)
+			mockConfig := testutil.FakeConfigWithValues(t, test.config)
 			actual := autoinstrumentation.NewLabelSelectorsConfig(mockConfig)
 			require.Equal(t, test.expected, actual)
+		})
+	}
+}
+
+func TestAPMBasicDefaultObjectSelector(t *testing.T) {
+	for _, disabled := range []bool{false, true} {
+		name := "default enabled"
+		if disabled {
+			name = "explicitly disabled"
+		}
+		t.Run(name, func(t *testing.T) {
+			values := map[string]any{
+				"apm_config.instrumentation.enabled":     false,
+				"apm_config.instrumentation.on_demand":   false,
+				"admission_controller.mutate_unlabelled": false,
+				"gpu.tracing.enabled":                    false,
+			}
+			if disabled {
+				values["apm_config.instrumentation.apm_basic.enabled"] = false
+			}
+			cfg := autoinstrumentation.NewLabelSelectorsConfig(testutil.FakeConfigWithValues(t, values))
+			_, objectSelector := autoinstrumentation.NewLabelSelectors(cfg).Get(false)
+			require.NotNil(t, objectSelector)
+			selector, err := metav1.LabelSelectorAsSelector(objectSelector)
+			require.NoError(t, err)
+
+			for _, tc := range []struct {
+				name   string
+				labels labels.Set
+				want   bool
+			}{
+				{name: "no admission label", labels: labels.Set{}, want: !disabled},
+				{name: "APM Basic label only", labels: labels.Set{"admission.datadoghq.com/apm-basic.enabled": "true"}, want: !disabled},
+				{name: "general admission opt-in", labels: labels.Set{common.EnabledLabelKey: "true"}, want: true},
+				{name: "explicit opt-out", labels: labels.Set{common.EnabledLabelKey: "false"}, want: false},
+				{name: "opt-out overrides APM Basic label", labels: labels.Set{common.EnabledLabelKey: "false", "admission.datadoghq.com/apm-basic.enabled": "true"}, want: false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					require.Equal(t, tc.want, selector.Matches(tc.labels))
+				})
+			}
 		})
 	}
 }
@@ -245,7 +289,7 @@ func TestWebhookAKSSelectors(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			mockConfig := mutatecommon.FakeConfigWithValues(t, map[string]any{
+			mockConfig := testutil.FakeConfigWithValues(t, map[string]any{
 				"apm_config.instrumentation.enabled":     true,
 				"admission_controller.add_aks_selectors": test.addAKSSelectors,
 			})

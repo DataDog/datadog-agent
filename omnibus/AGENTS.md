@@ -23,14 +23,10 @@ omnibus/
 ├── package-scripts/ ← Pre/post install shell scripts for deb and rpm packages
 │   ├── agent-deb/  (preinst, postinst, prerm, postrm)
 │   ├── agent-rpm/  (preinst, posttrans, prerm)
-│   ├── dogstatsd-deb/
-│   ├── dogstatsd-rpm/
 │   ├── ddot-deb/
 │   ├── ddot-rpm/
 │   ├── installer-deb/
-│   ├── installer-rpm/
-│   ├── iot-agent-deb/
-│   └── iot-agent-rpm/
+│   └── installer-rpm/
 ├── resources/      ← Static assets (macOS entitlements, etc.)
 ├── files/          ← Static files bundled into packages
 ├── lib/            ← Ruby helpers (ostools.rb, project_helpers.rb, custom packagers)
@@ -45,8 +41,7 @@ Each `.rb` file defines one top-level distributable and its Bazel counterpart:
 |---|---|---|
 | `agent.rb` | `//packages/agent/linux:{debian,rpm}` | Mostly migrated |
 | `dogstatsd.rb` | `//packages/dogstatsd:{debian,rpm}` | Skeleton only |
-| `iot-agent.rb` | `//packages/iot:{debian,rpm}` | Skeleton only |
-| `ddot.rb` | `//packages/ddot:{debian,rpm}` | Skeleton only |
+| `ddot.rb` | `//packages/ddot:{debian,rpm}` | Binary and example config; FIPS, Windows and dependency version stamping pending |
 | `installer.rb` | *(not yet started)* | Not started |
 | `agent-binaries.rb` | *(not yet started)* | Not started |
 
@@ -62,8 +57,7 @@ Each `.rb` file fetches and builds one component. Key recipes and their Bazel eq
 | `python3.rb` | `//packages/install_dir/embedded:all_files` (via `@cpython`) |
 | `installer.rb` | *(pending)* |
 | `datadog-dogstatsd.rb` | *(pending — part of `//packages/dogstatsd`)* |
-| `datadog-iot-agent.rb` | *(pending — part of `//packages/iot`)* |
-| `datadog-otel-agent.rb` | *(pending — part of `//packages/ddot`)* |
+| `datadog-otel-agent.rb` | `//packages/ddot:ddot_components` |
 
 ## How Omnibus Builds Work
 
@@ -95,7 +89,7 @@ when set, omnibus skips building and just repackages a pre-built tarball.
 | `linux_target?` / `windows_target?` | `select({"@platforms//os:linux": ..., "@platforms//os:windows": ...})` |
 | `redhat_target?` / `debian_target?` | *(pending — no distro constraint yet; use `# TODO: select()`)* |
 | `AGENT_FLAVOR` env var | `//packages/agent:flavor` string flag |
-| `fips_mode?` | `//packages/agent:fips_flavor` config setting |
+| `fips_mode?` | `//bazel/platforms:fips` constraint, carried by `//bazel/platforms:<os>_<cpu>_fips` platforms |
 | `heroku_target?` | dedicated package: `//packages/heroku` |
 | `build_version ENV['PACKAGE_VERSION']` | Bazel stamping *(TODO — hardcoded `"7"` for now)* |
 | `strip_build` | *(TODO — not yet migrated)* |

@@ -22,3 +22,15 @@ type Action interface {
 		credential *privateconnection.PrivateCredentials,
 	) (interface{}, error)
 }
+
+// WithCustomTimeout supplies a positive, constant execution timeout in seconds.
+type WithCustomTimeout interface {
+	CustomTimeoutSeconds() int32
+}
+
+// WithSensitiveErrors marks actions whose errors may contain sensitive data, such
+// as script output. The executor keeps those errors out of the Agent log; the task
+// result still carries them.
+type WithSensitiveErrors interface {
+	HasSensitiveErrors() bool
+}

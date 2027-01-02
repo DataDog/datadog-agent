@@ -71,7 +71,3 @@ The `ETCDConfigProvider` reads the check configs from etcd.
 ### `ZookeeperConfigProvider`
 
 The `ZookeeperConfigProvider` reads the check configs from zookeeper.
-
-### `GPUConfigProvider`
-
-The `GPUConfigProvider` generates check configs from visible GPUs on the host.

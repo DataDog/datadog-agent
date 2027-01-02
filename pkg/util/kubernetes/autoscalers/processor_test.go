@@ -22,7 +22,6 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	le "github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection/metrics"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -152,7 +151,7 @@ func TestProcessor_UpdateExternalMetrics(t *testing.T) {
 						makePoints(penTime, 14), // Force the penultimate point to be considered fresh at all time(< externalMaxAge)
 						makePoints(0, 27),
 					},
-					Scope: pointer.Ptr("foo:bar"),
+					Scope: new("foo:bar"),
 				},
 			},
 			map[string]custommetrics.ExternalMetricValue{
@@ -186,7 +185,7 @@ func TestProcessor_UpdateExternalMetrics(t *testing.T) {
 						makePoints(penTime, 14), // Force the penultimate point to be considered fresh at all time(< externalMaxAge)
 						makePoints(0, 27),
 					},
-					Scope: pointer.Ptr("foo:bar"),
+					Scope: new("foo:bar"),
 				},
 			},
 			map[string]custommetrics.ExternalMetricValue{
@@ -221,7 +220,7 @@ func TestProcessor_UpdateExternalMetrics(t *testing.T) {
 						makePoints(1431492453000, 14), // Force the point to be considered outdated at all time(> externalMaxAge)
 						makePoints(0, 1000),           // Force the point to be considered fresh at all time(< externalMaxAge)
 					},
-					Scope: pointer.Ptr("2foo:bar"),
+					Scope: new("2foo:bar"),
 				},
 			},
 			map[string]custommetrics.ExternalMetricValue{
@@ -241,7 +240,7 @@ func TestProcessor_UpdateExternalMetrics(t *testing.T) {
 			datadogClientComp.SetQueryMetricsFunc(func(_ int64, _ int64, query string) ([]datadog.Series, error) {
 				series := append([]datadog.Series(nil), tt.series...)
 				for i := range series {
-					series[i].Expression = pointer.Ptr(query)
+					series[i].Expression = new(query)
 				}
 				return series, nil
 			})
@@ -324,7 +323,7 @@ func TestValidateExternalMetricsBatching(t *testing.T) {
 						makePoints(penTime, 14), // Force the penultimate point to be considered fresh at all time(< externalMaxAge)
 						makePoints(0, 27),
 					},
-					Scope: pointer.Ptr("foo:bar"),
+					Scope: new("foo:bar"),
 				},
 			},
 			batchCalls: 1,
@@ -345,7 +344,7 @@ func TestValidateExternalMetricsBatching(t *testing.T) {
 						makePoints(penTime, 14), // Force the penultimate point to be considered fresh at all time(< externalMaxAge)
 						makePoints(0, 27),
 					},
-					Scope: pointer.Ptr("foo:bar"),
+					Scope: new("foo:bar"),
 				},
 			},
 			batchCalls: 5,
@@ -366,7 +365,7 @@ func TestValidateExternalMetricsBatching(t *testing.T) {
 						makePoints(penTime, 14), // Force the penultimate point to be considered fresh at all time(< externalMaxAge)
 						makePoints(0, 27),
 					},
-					Scope: pointer.Ptr("foo:bar"),
+					Scope: new("foo:bar"),
 				},
 			},
 			batchCalls: 21,
@@ -387,7 +386,7 @@ func TestValidateExternalMetricsBatching(t *testing.T) {
 						makePoints(penTime, 14), // Force the penultimate point to be considered fresh at all time(< externalMaxAge)
 						makePoints(0, 27),
 					},
-					Scope: pointer.Ptr("foo:bar"),
+					Scope: new("foo:bar"),
 				},
 			},
 			batchCalls: 0,
@@ -436,6 +435,61 @@ func TestValidateExternalMetricsBatching(t *testing.T) {
 	}
 }
 
+func TestMakeChunksOverLimitQuery(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.Set("external_metrics_provider.chunk_size", 35, pkgconfigmodel.SourceLocalConfigProcess)
+
+	// Escaped length of a query is len + extraQueryCharacters, so these are well on each side of the limit.
+	long1 := randStringRune(maxCharactersPerChunk + 1386)
+	long2 := randStringRune(maxCharactersPerChunk + 10)
+	short1 := randStringRune(3874)
+	short2 := randStringRune(100)
+	short3 := randStringRune(200)
+
+	tests := []struct {
+		desc     string
+		batch    []string
+		expected [][]string
+	}{
+		{
+			desc:     "over-limit query first does not drop the following queries",
+			batch:    []string{long1, short1, short2},
+			expected: [][]string{{short1, short2}},
+		},
+		{
+			desc:     "over-limit query in the middle",
+			batch:    []string{short1, long1, short2},
+			expected: [][]string{{short1, short2}},
+		},
+		{
+			desc:     "over-limit query last",
+			batch:    []string{short1, short2, long1},
+			expected: [][]string{{short1, short2}},
+		},
+		{
+			desc:     "several over-limit queries interleaved",
+			batch:    []string{long1, short2, long2, short3, long1},
+			expected: [][]string{{short2, short3}},
+		},
+		{
+			desc:     "queries overflowing the chunk are still split after an over-limit query",
+			batch:    []string{long1, short1, short1, short2},
+			expected: [][]string{{short1}, {short1, short2}},
+		},
+		{
+			desc:     "only over-limit queries",
+			batch:    []string{long1, long2},
+			expected: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.desc, func(t *testing.T) {
+			assert.Equal(t, tt.expected, makeChunks(tt.batch))
+		})
+	}
+}
+
 func lambdaMakeChunks(numChunks int, chunkToExpand custommetrics.ExternalMetricValue) []string {
 	expanded := make([]string, 0, numChunks)
 	for i := 0; i <= numChunks; i++ {
@@ -454,10 +508,8 @@ func TestProcessor_ProcessHPAs(t *testing.T) {
 		{
 			"process valid hpa external metric",
 			autoscalingv2.HorizontalPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "default",
-					Name:      "foo",
-				},
+				Namespace: "default",
+				Name:      "foo",
 				Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 					Metrics: []autoscalingv2.MetricSpec{
 						{
@@ -488,10 +540,8 @@ func TestProcessor_ProcessHPAs(t *testing.T) {
 		{
 			"process hpa external metrics",
 			autoscalingv2.HorizontalPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "default",
-					Name:      "foo",
-				},
+				Namespace: "default",
+				Name:      "foo",
 				Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 					Metrics: []autoscalingv2.MetricSpec{
 						{

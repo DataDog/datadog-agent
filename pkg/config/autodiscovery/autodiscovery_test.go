@@ -107,6 +107,16 @@ func TestDiscoverComponentsFromEnvForProcess(t *testing.T) {
 	})
 }
 
+func TestDiscoverComponentsFromEnvForNVML(t *testing.T) {
+	configmock.SetDefaultConfigType(t, "yaml")
+	cfg := configmock.NewFromYAML(t, ``)
+	flavor.SetTestFlavor(t, flavor.DefaultAgent)
+	env.SetFeatures(t, env.NVML)
+
+	providers, _ := DiscoverComponentsFromEnv(cfg)
+	assert.False(t, containsProvider(providers, "gpu"))
+}
+
 func TestDiscoverComponentsFromConfigForDDI(t *testing.T) {
 	configmock.SetDefaultConfigType(t, "yaml")
 

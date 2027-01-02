@@ -1,8 +1,8 @@
 diff --git a/go/private/rules/BUILD.bazel b/go/private/rules/BUILD.bazel
-index 25d8e37f..37ef7b5d 100644
+index e4afa80..0953df0 100644
 --- a/go/private/rules/BUILD.bazel
 +++ b/go/private/rules/BUILD.bazel
-@@ -150,6 +150,7 @@ bzl_library(
+@@ -158,6 +158,7 @@ bzl_library(
          "//go/private:mode",
          "//go/private:platforms",
          "//go/private:providers",
@@ -10,16 +10,16 @@ index 25d8e37f..37ef7b5d 100644
      ],
  )
  
-@@ -163,6 +164,7 @@ bzl_library(
+@@ -171,6 +172,7 @@ bzl_library(
      deps = [
          "//go/private:providers",
          "//go/private/rules:transition",
 +        "//go/private/tools:copy_cmd",
+         "@rules_cc//cc/common",
      ],
  )
- 
 diff --git a/go/private/rules/cross.bzl b/go/private/rules/cross.bzl
-index d21b0d27..b2caae69 100644
+index fbef0e9..c4cd97c 100644
 --- a/go/private/rules/cross.bzl
 +++ b/go/private/rules/cross.bzl
 @@ -21,6 +21,7 @@ load(
@@ -43,7 +43,7 @@ index d21b0d27..b2caae69 100644
              files = depset([new_executable]),
              runfiles = old_default_info.default_runfiles,
 diff --git a/go/private/rules/transition.bzl b/go/private/rules/transition.bzl
-index c0b2e2aa..f5a1fadd 100644
+index 8dabf5e..617b447 100644
 --- a/go/private/rules/transition.bzl
 +++ b/go/private/rules/transition.bzl
 @@ -16,6 +16,7 @@ load(
@@ -54,7 +54,7 @@ index c0b2e2aa..f5a1fadd 100644
  load(
      "//go/private:mode.bzl",
      "LINKMODES",
-@@ -45,6 +46,9 @@ TRANSITIONED_GO_SETTING_KEYS = [
+@@ -43,6 +44,9 @@ TRANSITIONED_GO_SETTING_KEYS = [
      "//go/config:pgoprofile",
  ]
  
@@ -64,7 +64,7 @@ index c0b2e2aa..f5a1fadd 100644
  def _deduped_and_sorted(strs):
      return sorted({s: None for s in strs}.keys())
  
-@@ -304,11 +308,14 @@ def _go_reset_target_impl(ctx):
+@@ -306,11 +310,14 @@ def _go_reset_target_impl(ctx):
          # executable (important in the case of proto plugins), put it in a
          # subdirectory named after the label to prevent collisions.
          new_executable = ctx.actions.declare_file(paths.join(ctx.label.name, original_executable.basename))
@@ -85,7 +85,7 @@ index c0b2e2aa..f5a1fadd 100644
  
      providers.append(
 diff --git a/go/private/tools/BUILD.bazel b/go/private/tools/BUILD.bazel
-index 1852c9c8..f95d6ba7 100644
+index 1852c9c..f95d6ba 100644
 --- a/go/private/tools/BUILD.bazel
 +++ b/go/private/tools/BUILD.bazel
 @@ -25,3 +25,9 @@ bzl_library(
@@ -100,7 +100,7 @@ index 1852c9c8..f95d6ba7 100644
 +)
 diff --git a/go/private/tools/copy_cmd.bzl b/go/private/tools/copy_cmd.bzl
 new file mode 100644
-index 00000000..43c69991
+index 0000000..43c6999
 --- /dev/null
 +++ b/go/private/tools/copy_cmd.bzl
 @@ -0,0 +1,45 @@

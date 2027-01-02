@@ -111,10 +111,8 @@ func NetworkSelectors(hasFentry, hasCgroupSocket, haveIOURing bool) []manager.Pr
 func SyscallMonitorSelectors() []manager.ProbesSelector {
 	return []manager.ProbesSelector{
 		&manager.ProbeSelector{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "sys_enter",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "sys_enter",
 		},
 	}
 }
@@ -132,6 +130,17 @@ func SnapshotSelectors(fentry bool) []manager.ProbesSelector {
 	}
 }
 
+// HostUserNSCapabilitiesHooks lists the hooks that collect the capabilities checked against the initial user namespace
+var HostUserNSCapabilitiesHooks = []string{"hook_capable", "hook_netlink_capable"}
+
+func hostUserNSCapabilitiesSelectors() []manager.ProbesSelector {
+	selectors := make([]manager.ProbesSelector, 0, len(HostUserNSCapabilitiesHooks))
+	for _, funcName := range HostUserNSCapabilitiesHooks {
+		selectors = append(selectors, hookFunc(funcName))
+	}
+	return selectors
+}
+
 // GetCapabilitiesMonitoringSelectors returns the list of probes that should be activated for capabilities monitoring
 func GetCapabilitiesMonitoringSelectors() []manager.ProbesSelector {
 	return []manager.ProbesSelector{
@@ -140,10 +149,8 @@ func GetCapabilitiesMonitoringSelectors() []manager.ProbesSelector {
 				hookFunc("hook_security_capable"),
 				hookFunc("rethook_security_capable"),
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						UID:          SecurityAgentUID,
-						EBPFFuncName: "capabilities_usage_ticker",
-					},
+					UID:          SecurityAgentUID,
+					EBPFFuncName: "capabilities_usage_ticker",
 				},
 				// override_creds/revert_creds are inlined since kernel 6.13, so they are best-effort:
 				// where attachable (< 6.13, including kernels without BTF) they drive the override
@@ -154,10 +161,7 @@ func GetCapabilitiesMonitoringSelectors() []manager.ProbesSelector {
 				}},
 				// these only collect the caps checked against the initial/host user ns:
 				// capabilities monitoring still works if these cannot be attached, so they are best-effort
-				&manager.BestEffort{Selectors: []manager.ProbesSelector{
-					hookFunc("hook_capable"),
-					hookFunc("hook_netlink_capable"),
-				}},
+				&manager.BestEffort{Selectors: hostUserNSCapabilitiesSelectors()},
 			},
 		},
 	}
@@ -183,6 +187,36 @@ func GetNetworkSelectors(hasFentry, hasCgroupSocket, haveIOURing bool) []manager
 	}
 
 	return selectors
+}
+
+// PathResolutionSelectorsKey is the GetSelectorsPerEventType key for the hooks that keep CWS's file,
+// mount and credential state current. They're only needed when path resolution is enabled (CWS, or
+// SBOM usage enrichment). Consumers that only use process lifecycle events (CNM, USM, GPU) don't need
+// them. It isn't an event type: use TakePathResolutionSelectors to remove it from the map before
+// treating the remaining keys as event types.
+//
+// Without path resolution:
+//   - The open, rename, unlink, link, rmdir, mount, umount, selinux, setuid, setgid and capset event
+//     types get no hooks, because their hooks live only under this key. chmod, chown and utimes
+//     lose the security_inode_setattr hook they share. A consumer that requests one of them gets
+//     no events (or incomplete ones), and no error is reported.
+//   - The userspace process cache keeps the credentials (uid, gid, capabilities, session) a process
+//     had at exec time, because the set*uid/setgid/capset/setsid hooks are what report changes.
+//     The kernel still tracks credential changes through commit_creds.
+//
+// Non-CWS consumers subscribe only to process lifecycle events and don't read those credentials.
+const PathResolutionSelectorsKey = "path_resolution"
+
+// TakePathResolutionSelectors removes the PathResolutionSelectorsKey entry from selectorsPerEventType, so
+// that every remaining key is "*" or an event type. It returns that entry's selectors if they should be
+// attached (path resolution enabled, or all probes forced on), and nil otherwise.
+func TakePathResolutionSelectors(selectorsPerEventType map[eval.EventType][]manager.ProbesSelector, pathResolutionEnabled, enableAllProbes bool) []manager.ProbesSelector {
+	selectors := selectorsPerEventType[PathResolutionSelectorsKey]
+	delete(selectorsPerEventType, PathResolutionSelectorsKey)
+	if pathResolutionEnabled || enableAllProbes {
+		return selectors
+	}
+	return nil
 }
 
 // GetSelectorsPerEventType returns the list of probes that should be activated for each event
@@ -274,7 +308,7 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			&manager.AllOf{Selectors: []manager.ProbesSelector{
 				&manager.OneOf{
 					Selectors: []manager.ProbesSelector{
-						&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{UID: SecurityAgentUID, EBPFFuncName: "sched_process_fork"}},
+						&manager.ProbeSelector{UID: SecurityAgentUID, EBPFFuncName: "sched_process_fork"},
 						hookFunc("rethook_get_task_pid"),
 					},
 				},
@@ -284,6 +318,12 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 					hookFunc("hook_bprm_execve"),
 					hookFunc("hook_security_bprm_check"),
 				}},
+				&manager.BestEffort{Selectors: []manager.ProbesSelector{
+					&manager.AllOf{Selectors: []manager.ProbesSelector{
+						hookFunc("hook_get_vfs_caps_from_disk"),
+						hookFunc("rethook_get_vfs_caps_from_disk"),
+					}},
+				}},
 				hookFunc("hook_setup_new_exec_interp"),
 				// kernels < 4.17 will rely on the tracefs events interface to attach kprobes, which requires event names to be unique
 				// because the setup_new_exec_interp and setup_new_exec_args_envs probes are attached to the same function, we rely on using a secondary uid for that purpose
@@ -292,7 +332,6 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 				hookFunc("hook_mprotect_fixup"),
 				hookFunc("hook_exit_itimers"),
 				hookFunc("hook_do_dentry_open"),
-				hookFunc("hook_vfs_open"),
 				hookFunc("hook_commit_creds"),
 				hookFunc("hook_switch_task_namespaces"),
 				&manager.OneOf{Selectors: []manager.ProbesSelector{
@@ -335,6 +374,15 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			}},
 			&manager.OneOf{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "execve", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "execveat", hasFentry, EntryAndExit)},
+
+			// ioctl probes. security_file_ioctl is also the kernel entry point for eRPC requests from
+			// userspace, which are needed without CWS (e.g. the ring buffer usage stats).
+			&manager.AllOf{Selectors: []manager.ProbesSelector{
+				hookFunc("hook_security_file_ioctl"),
+			}},
+		},
+		// The following probes are only activated when path resolution is enabled (CWS or SBOM usage)
+		PathResolutionSelectorsKey: {
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "setuid", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "setuid16", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "setgid", hasFentry, EntryAndExit)},
@@ -381,10 +429,12 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			&manager.OneOf{Selectors: []manager.ProbesSelector{
 				hookFunc("hook_terminate_walk"),
 			}},
+			// vfs_open only acts on an open started by one of the open syscall probes above
+			hookFunc("hook_vfs_open"),
 
 			// iouring
 			&manager.BestEffort{Selectors: []manager.ProbesSelector{
-				&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{UID: SecurityAgentUID, EBPFFuncName: "io_uring_create"}},
+				&manager.ProbeSelector{UID: SecurityAgentUID, EBPFFuncName: "io_uring_create"},
 				&manager.OneOf{Selectors: []manager.ProbesSelector{
 					hookFunc("hook_io_allocate_scq_urings"),
 					hookFunc("hook_io_sq_offload_start"),
@@ -470,11 +520,6 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			}},
 			&manager.OneOf{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "unlink", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: unlinkIOUringProbes},
-
-			// ioctl probes
-			&manager.AllOf{Selectors: []manager.ProbesSelector{
-				hookFunc("hook_security_file_ioctl"),
-			}},
 
 			// Link
 			&manager.AllOf{Selectors: []manager.ProbesSelector{
@@ -747,10 +792,8 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			// perf_event probes
 			&manager.AllOf{Selectors: []manager.ProbesSelector{
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						UID:          SecurityAgentUID,
-						EBPFFuncName: "network_stats_worker",
-					},
+					UID:          SecurityAgentUID,
+					EBPFFuncName: "network_stats_worker",
 				},
 			}},
 		},
@@ -759,10 +802,8 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 		"sysctl": {
 			&manager.AllOf{Selectors: []manager.ProbesSelector{
 				&manager.ProbeSelector{
-					ProbeIdentificationPair: manager.ProbeIdentificationPair{
-						UID:          SecurityAgentUID,
-						EBPFFuncName: SysCtlProbeFunctionName,
-					},
+					UID:          SecurityAgentUID,
+					EBPFFuncName: SysCtlProbeFunctionName,
 				},
 				hookFunc("hook_proc_sys_call_handler"),
 			}},
@@ -795,7 +836,7 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 	}
 
 	// Register the network event types so they are correctly reflected in the enabled_events map when
-	// requested by rules, activity dumps, security profiles or event sampling. The probes that track
+	// requested by rules, security profiles or event sampling. The probes that track
 	// network interfaces and sockets are activated in updateProbes whenever the network
 	// feature is enabled (see GetNetworkSelectors), because they are required to track these resources.
 	networkEventTypes := model.GetEventTypePerCategory(model.NetworkCategory)[model.NetworkCategory]
@@ -807,7 +848,7 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 
 	if ShouldUseModuleLoadTracepoint() {
 		selectorsPerEventTypeStore["load_module"] = append(selectorsPerEventTypeStore["load_module"], &manager.BestEffort{Selectors: []manager.ProbesSelector{
-			&manager.ProbeSelector{ProbeIdentificationPair: manager.ProbeIdentificationPair{UID: SecurityAgentUID, EBPFFuncName: "module_load"}},
+			&manager.ProbeSelector{UID: SecurityAgentUID, EBPFFuncName: "module_load"},
 		}})
 	}
 

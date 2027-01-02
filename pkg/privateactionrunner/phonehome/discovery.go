@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	phonehomedef "github.com/DataDog/datadog-agent/comp/privateactionrunner/phonehome/def"
@@ -27,7 +29,7 @@ func validate(ctx context.Context, client *http.Client, endpoint, apiKey string,
 	if apiKey == "" {
 		return discovery{reason: phonehomedef.ReasonInvalidCredentials, delay: slowRetry}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/api/v2/validate", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(endpoint, "/")+"/api/v2/validate", nil)
 	if err != nil {
 		return discovery{reason: phonehomedef.ReasonInvalidEndpoint, delay: slowRetry}
 	}
@@ -64,10 +66,8 @@ func validate(ctx context.Context, client *http.Client, endpoint, apiKey string,
 	if !*result.Data.Attributes.Valid {
 		return discovery{reason: phonehomedef.ReasonInvalidCredentials, delay: slowRetry}
 	}
-	for _, scope := range result.Data.Attributes.Scopes {
-		if scope == "private_action_runner_enroll" {
-			return discovery{eligible: true, reason: phonehomedef.ReasonScopePresent, delay: pollInterval}
-		}
+	if slices.Contains(result.Data.Attributes.Scopes, "private_action_runner_enroll") {
+		return discovery{eligible: true, reason: phonehomedef.ReasonScopePresent, delay: pollInterval}
 	}
 	return discovery{reason: phonehomedef.ReasonMissingEnrollmentScope, delay: pollInterval}
 }

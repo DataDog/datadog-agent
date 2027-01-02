@@ -122,22 +122,23 @@ func (c *deviceEventsCollector) Collect() ([]Sample, error) {
 		}
 
 		tags := []string{
-			"type:" + strconv.Itoa(int(xidCode)),
+			"type:" + strconv.Itoa(int(xidCode)), // kept for backward compatibility; same value as xid_code
+			"xid_code:" + strconv.FormatUint(xidCode, 10),
 			"origin:" + xidOrigin,
 		}
 
 		samples = append(samples, &Metric{
-			baseSample: baseSample{priority: Medium, tags: tags},
-			Name:       xidErrorsCountMetricName,
-			Value:      float64(intervalCounts[xidCode]),
-			Type:       metrics.CountType,
+			priority: Medium, tags: tags,
+			Name:  xidErrorsCountMetricName,
+			Value: float64(intervalCounts[xidCode]),
+			Type:  metrics.CountType,
 		})
 
 		samples = append(samples, &Metric{
-			baseSample: baseSample{priority: Medium, tags: tags},
-			Name:       xidErrorsTotalMetricName,
-			Value:      float64(accumulatedCount),
-			Type:       metrics.GaugeType,
+			priority: Medium, tags: tags,
+			Name:  xidErrorsTotalMetricName,
+			Value: float64(accumulatedCount),
+			Type:  metrics.GaugeType,
 		})
 	}
 

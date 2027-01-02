@@ -506,7 +506,7 @@ func TestInsertFileEvent_DatedLogsQuietNextMonth(t *testing.T) {
 	}
 	at.ProcessNodes = []*ProcessNode{pn}
 	for _, p := range []string{"/var/log/app/app-2024-01-15.log", "/var/log/app/app-2024-01-16.log"} {
-		insertTestPath(pn, p, at.Stats, false)
+		insertTestPath(pn, p, at.Stats)
 	}
 
 	at.FinalizePatterns()
@@ -515,8 +515,8 @@ func TestInsertFileEvent_DatedLogsQuietNextMonth(t *testing.T) {
 	if !assert.Equal(t, []string{"app-<date>.log"}, childrenNames(app.Children)) {
 		return
 	}
-	assert.False(t, insertTestPath(pn, "/var/log/app/app-2024-02-01.log", at.Stats, true))
-	assert.True(t, insertTestPath(pn, "/var/log/app/app-evil.log", at.Stats, true))
+	assert.False(t, insertTestPath(pn, "/var/log/app/app-2024-02-01.log", at.Stats))
+	assert.True(t, insertTestPath(pn, "/var/log/app/app-evil.log", at.Stats))
 }
 
 func TestInsertFileEvent_BareAlnumDirectoryKeepsCheckingBelow(t *testing.T) {
@@ -527,7 +527,7 @@ func TestInsertFileEvent_BareAlnumDirectoryKeepsCheckingBelow(t *testing.T) {
 	}
 	at.ProcessNodes = []*ProcessNode{pn}
 	for _, id := range []string{"5nVjCHLMxA", "Qx7bK2pLmZ", "a9Fk3JdW0e"} {
-		insertTestPath(pn, "/var/folders/"+id+"/T/cache", at.Stats, false)
+		insertTestPath(pn, "/var/folders/"+id+"/T/cache", at.Stats)
 	}
 
 	at.FinalizePatterns()
@@ -536,27 +536,27 @@ func TestInsertFileEvent_BareAlnumDirectoryKeepsCheckingBelow(t *testing.T) {
 	if !assert.Equal(t, []string{"<alnum>"}, childrenNames(folders.Children)) {
 		return
 	}
-	assert.False(t, insertTestPath(pn, "/var/folders/Zq8wX7vB6n/T/cache", at.Stats, true))
-	assert.True(t, insertTestPath(pn, "/var/folders/Zq8wX7vB6n", at.Stats, true), "a file must not match a directory-only pattern")
-	assert.True(t, insertTestPath(pn, "/var/folders/Zq8wX7vB6n/T/evil", at.Stats, true), "paths below the pattern are still checked")
+	assert.False(t, insertTestPath(pn, "/var/folders/Zq8wX7vB6n/T/cache", at.Stats))
+	assert.True(t, insertTestPath(pn, "/var/folders/Ab9cD8eF7g", at.Stats), "a file must not match a directory-only pattern")
+	assert.True(t, insertTestPath(pn, "/var/folders/Mn4pQ5rS6t/T/evil", at.Stats), "paths below the pattern are still checked")
 }
 
 func TestInsertFileEvent_DirectoryOpenMatchesDirectoryOnlyPattern(t *testing.T) {
 	at, pn := newPatternTestTree()
 	ids := []string{"5nVjCHLMxA", "Qx7bK2pLmZ", "a9Fk3JdW0e"}
 	for _, id := range ids {
-		insertTestEvent(pn, newTestDirOpen("/var/folders/"+id), 1, at.Stats, false)
-		insertTestPath(pn, "/var/folders/"+id+"/T/cache", at.Stats, false)
+		insertTestEvent(pn, newTestDirOpen("/var/folders/"+id), 1, at.Stats)
+		insertTestPath(pn, "/var/folders/"+id+"/T/cache", at.Stats)
 	}
 	at.FinalizePatterns()
 	pn.Files["var"] = reloadFileNode(pn.Files["var"])
 	require.Equal(t, []string{"<alnum>"}, childrenNames(pn.Files["var"].Children["folders"].Children))
 
-	assert.False(t, insertTestEvent(pn, newTestDirOpen("/var/folders/"+ids[0]), 1, at.Stats, true), "known directory")
-	assert.False(t, insertTestEvent(pn, newTestDirOpen("/var/folders/Zq8wX7vB6n"), 1, at.Stats, true), "new directory")
+	assert.False(t, insertTestEvent(pn, newTestDirOpen("/var/folders/"+ids[0]), 1, at.Stats), "known directory")
+	assert.False(t, insertTestEvent(pn, newTestDirOpen("/var/folders/Zq8wX7vB6n"), 1, at.Stats), "new directory")
 	file := newTestEvent("/var/folders/Zq8wX7vB6n")
 	file.Open.File.Mode = syscall.S_IFREG
-	assert.True(t, insertTestEvent(pn, file, 1, at.Stats, true), "a file must not match a directory-only pattern")
+	assert.True(t, insertTestEvent(pn, file, 1, at.Stats), "a file must not match a directory-only pattern")
 }
 
 func TestMergeChildren_HexHashesGroupTogether(t *testing.T) {
@@ -610,16 +610,6 @@ func TestCollapseBucket_RewritesPathnames(t *testing.T) {
 	}
 }
 
-func TestRulePathFromProfilePath(t *testing.T) {
-	assert.Equal(t, `~"/var/job/*/out.log"`, rulePathFromProfilePath("/var/job/<num>/out.log", []bool{false, false, true, false}))
-	assert.Equal(t, `~"/tmp/sess-*"`, rulePathFromProfilePath("/tmp/sess-<alpha>", []bool{false, true}))
-	assert.Equal(t, `"/etc/passwd"`, rulePathFromProfilePath("/etc/passwd", []bool{false, false}))
-	assert.Equal(t, `~"/var/run/docker/overlay2/*/merged"`, rulePathFromProfilePath("/var/run/docker/overlay2/<container_id>/merged", []bool{false, false, false, false, true, false}))
-	assert.Equal(t, `~"/sys/fs/cgroup/kubepods-*.slice"`, rulePathFromProfilePath("/sys/fs/cgroup/kubepods-<any>.slice", []bool{false, false, false, true}))
-	// a real file named like a placeholder is not a glob
-	assert.Equal(t, `"/tmp/<any>"`, rulePathFromProfilePath("/tmp/<any>", []bool{false, false}))
-}
-
 // The PathsReducer writes placeholders, so its output is a pattern node
 // from the first event, in every tree type.
 func TestInsertFileEvent_ReducerWritesPatternNodes(t *testing.T) {
@@ -633,7 +623,7 @@ func TestInsertFileEvent_ReducerWritesPatternNodes(t *testing.T) {
 			reducer := NewPathsReducer()
 			insert := func(path string) bool {
 				ev := newTestEvent(path)
-				isNew, _ := pn.InsertFileEvent(&ev.Open.File, ev, 1, Unknown, stats, false, reducer, nil)
+				isNew, _ := pn.InsertFileEvent(&ev.Open.File, ev, 1, Unknown, stats, reducer, nil)
 				return isNew
 			}
 
@@ -655,9 +645,9 @@ func TestInsertFileEvent_ReducerWritesPatternNodes(t *testing.T) {
 func TestInsertFileEvent_UUIDNamesMergeThroughReducer(t *testing.T) {
 	at, pn := newPatternTestTree()
 	reducer := NewPathsReducer()
-	insert := func(path string, dryRun bool) bool {
+	insert := func(path string) bool {
 		ev := newTestEvent(path)
-		isNew, _ := pn.InsertFileEvent(&ev.Open.File, ev, 1, Unknown, at.Stats, dryRun, reducer, nil)
+		isNew, _ := pn.InsertFileEvent(&ev.Open.File, ev, 1, Unknown, at.Stats, reducer, nil)
 		return isNew
 	}
 
@@ -666,12 +656,12 @@ func TestInsertFileEvent_UUIDNamesMergeThroughReducer(t *testing.T) {
 		"c9f0f895-fb98-4b91-8c2d-1a2b3c4d5e6f",
 		"45c48cce-2e2d-4fbd-a1b2-c3d4e5f60718",
 	} {
-		insert("/srv/app/"+id+".json", false)
+		insert("/srv/app/" + id + ".json")
 	}
 	at.FinalizePatterns()
 
 	require.Equal(t, []string{"<uuid>.json"}, childrenNames(pn.Files["srv"].Children["app"].Children))
-	assert.False(t, insert("/srv/app/6512bd43-d9ca-4a6e-8f1b-0c1d2e3f4a5b.json", true))
+	assert.False(t, insert("/srv/app/6512bd43-d9ca-4a6e-8f1b-0c1d2e3f4a5b.json"))
 }
 
 func TestInsertFileEvent_PlaceholderLikeFileNameStaysLiteral(t *testing.T) {
@@ -680,7 +670,7 @@ func TestInsertFileEvent_PlaceholderLikeFileNameStaysLiteral(t *testing.T) {
 	reducer := NewPathsReducer()
 	insert := func(path string) bool {
 		ev := newTestEvent(path)
-		isNew, _ := pn.InsertFileEvent(&ev.Open.File, ev, 1, Unknown, stats, false, reducer, nil)
+		isNew, _ := pn.InsertFileEvent(&ev.Open.File, ev, 1, Unknown, stats, reducer, nil)
 		return isNew
 	}
 
@@ -696,15 +686,6 @@ func TestInsertFileEvent_PlaceholderLikeFileNameStaysLiteral(t *testing.T) {
 	assert.False(t, tmp.Children["<any>"].IsPattern)
 	assert.True(t, insert("/tmp/other"), "nor after a reload")
 	assert.False(t, insert("/tmp/<any>"), "the literal file itself is still known")
-
-	at := &ActivityTree{Stats: stats, ProcessNodes: []*ProcessNode{pn}}
-	fimPaths, _ := at.ExtractPaths(false, true, false)
-	var rulePaths []string
-	for _, paths := range fimPaths {
-		rulePaths = append(rulePaths, paths...)
-	}
-	assert.Contains(t, rulePaths, `"/tmp/<any>"`)
-	assert.NotContains(t, rulePaths, `~"/tmp/*"`)
 }
 
 func TestMergeChildren_SkipsPlaceholderLikeNames(t *testing.T) {
@@ -850,9 +831,9 @@ func TestInsertFileEvent_PatternAbsorbsVariants(t *testing.T) {
 	stats := enablePatternsTestStats()
 
 	count := stats.PathPatternConfig().MaxChildren + 1
-	for i := 0; i < count; i++ {
+	for i := range count {
 		triple := string(rune('a'+i)) + string(rune('a'+i)) + string(rune('a'+i))
-		insertTestPath(pn, "/tmp/sess-"+triple+"/file", stats, false)
+		insertTestPath(pn, "/tmp/sess-"+triple+"/file", stats)
 	}
 
 	tmp, ok := pn.Files["tmp"]
@@ -863,7 +844,7 @@ func TestInsertFileEvent_PatternAbsorbsVariants(t *testing.T) {
 	assert.Greater(t, stats.FileNodesMerged, int64(0))
 }
 
-func TestInsertFileEvent_AnomalyDryRunQuietOnVariants(t *testing.T) {
+func TestInsertFileEvent_PatternQuietOnVariants(t *testing.T) {
 	pn := &ProcessNode{
 		Files:    make(map[string]*FileNode),
 		NodeBase: NewNodeBase(),
@@ -871,12 +852,12 @@ func TestInsertFileEvent_AnomalyDryRunQuietOnVariants(t *testing.T) {
 	stats := enablePatternsTestStats()
 
 	for _, s := range []string{"aaa", "bbb", "ccc", "ddd", "eee"} {
-		insertTestPath(pn, "/tmp/sess-"+s+"/file", stats, false)
+		insertTestPath(pn, "/tmp/sess-"+s+"/file", stats)
 	}
 	mergeChildren(pn.Files["tmp"].Children, 3, stats)
 
 	before := stats.FileNodes
-	isNew := insertTestPath(pn, "/tmp/sess-zzz/file", stats, true)
+	isNew := insertTestPath(pn, "/tmp/sess-zzz/file", stats)
 	assert.False(t, isNew)
 	assert.Equal(t, before, stats.FileNodes)
 	assert.Greater(t, stats.FilePatternLookupHits, int64(0))
@@ -891,7 +872,7 @@ func TestFinalizePatterns_MergesBelowMaxChildren(t *testing.T) {
 	at.ProcessNodes = []*ProcessNode{pn}
 
 	for _, s := range []string{"aaa", "bbb", "ccc"} {
-		insertTestPath(pn, "/tmp/sess-"+s+"/file", at.Stats, false)
+		insertTestPath(pn, "/tmp/sess-"+s+"/file", at.Stats)
 	}
 
 	tmp := pn.Files["tmp"]
@@ -913,7 +894,7 @@ func newPatternTestTree() (*ActivityTree, *ProcessNode) {
 
 func insertTestPathNode(pn *ProcessNode, path string, stats *Stats) *NodeBase {
 	ev := newTestEvent(path)
-	_, nb := pn.InsertFileEvent(&ev.Open.File, ev, 1, Unknown, stats, false, nil, nil)
+	_, nb := pn.InsertFileEvent(&ev.Open.File, ev, 1, Unknown, stats, nil, nil)
 	return nb
 }
 
@@ -939,7 +920,7 @@ func TestSizeBytes_MatchesRecomputeAcrossMerges(t *testing.T) {
 	// distinct separators keep the families in distinct buckets
 	for _, family := range []string{"job-", "task_", "run."} {
 		for i := 1; i <= 6; i++ {
-			insertTestEvent(pn, newTestEvent("/tmp/"+family+strconv.Itoa(i)+"/config"), v1, at.Stats, false)
+			insertTestEvent(pn, newTestEvent("/tmp/"+family+strconv.Itoa(i)+"/config"), v1, at.Stats)
 		}
 	}
 	tmp := pn.Files["tmp"]
@@ -950,11 +931,11 @@ func TestSizeBytes_MatchesRecomputeAcrossMerges(t *testing.T) {
 	require.Equal(t, []string{"job-<num>", "run.<num>", "task_<num>"}, childrenNames(tmp.Children))
 	inSync("finalize")
 
-	insertTestEvent(pn, newTestEvent("/tmp/job-7/config"), v2, at.Stats, false)
-	insertTestEvent(pn, newTestEvent("/tmp/extra/file"), v2, at.Stats, false)
+	insertTestEvent(pn, newTestEvent("/tmp/job-7/config"), v2, at.Stats)
+	insertTestEvent(pn, newTestEvent("/tmp/extra/file"), v2, at.Stats)
 	open := newTestEvent("/tmp")
 	open.Type = uint32(model.FileOpenEventType)
-	insertTestEvent(pn, open, v1, at.Stats, false)
+	insertTestEvent(pn, open, v1, at.Stats)
 	require.NotNil(t, tmp.Open)
 	inSync("lookups under a new tag and enrichment")
 
@@ -977,22 +958,24 @@ func TestFinalizePatterns_RecordsMovedNodes(t *testing.T) {
 	require.NotNil(t, pattern)
 	want := &pattern.Children["file"].NodeBase
 	for _, leaf := range leaves {
+		assert.Same(t, want, leaf.Live(), "a folded node should lead to the node that absorbed it")
 		if to, ok := moved[leaf]; ok {
 			leaf = to
 		}
 		assert.Same(t, want, leaf)
 	}
 	assert.Empty(t, at.Stats.TakeMovedNodes())
+	assert.Same(t, want, want.Live())
 }
 
 func TestInsertFileEvent_NewFileUnderPatternGetsPatternPath(t *testing.T) {
 	at, pn := newPatternTestTree()
 	for _, s := range []string{"aaa", "bbb", "ccc"} {
-		insertTestPath(pn, "/tmp/sess-"+s+"/file", at.Stats, false)
+		insertTestPath(pn, "/tmp/sess-"+s+"/file", at.Stats)
 	}
 	at.FinalizePatterns()
 
-	insertTestPath(pn, "/tmp/sess-zzz/new.log", at.Stats, false)
+	insertTestPath(pn, "/tmp/sess-zzz/new.log", at.Stats)
 
 	leaf := pn.Files["tmp"].Children["sess-<alpha>"].Children["new.log"]
 	require.NotNil(t, leaf)
@@ -1028,7 +1011,7 @@ func TestFinalizePatterns_PreservesFixedAlphaTopLevelDirs(t *testing.T) {
 		"/usr/lib/libc.so.6",
 		"/proc/self/status",
 	} {
-		insertTestPath(pn, p, at.Stats, false)
+		insertTestPath(pn, p, at.Stats)
 	}
 
 	at.FinalizePatterns()
@@ -1057,7 +1040,7 @@ func TestInsertFileEvent_AnomalyRaisedOnCrossClassVariant(t *testing.T) {
 	stats := enablePatternsTestStats()
 
 	for _, id := range []string{"1", "42", "1337", "99999"} {
-		insertTestPath(pn, "/var/log/job/"+id, stats, false)
+		insertTestPath(pn, "/var/log/job/"+id, stats)
 	}
 	job := pn.Files["var"].Children["log"].Children["job"]
 	mergeChildren(job.Children, 3, stats)
@@ -1065,7 +1048,7 @@ func TestInsertFileEvent_AnomalyRaisedOnCrossClassVariant(t *testing.T) {
 		return
 	}
 
-	isNew := insertTestPath(pn, "/var/log/job/malicious_binary", stats, true)
+	isNew := insertTestPath(pn, "/var/log/job/malicious_binary", stats)
 	assert.True(t, isNew, "cross-class candidate must surface as a new entry")
 }
 
@@ -1077,12 +1060,12 @@ func TestInsertFileEvent_SameShapeStillQuiet(t *testing.T) {
 	stats := enablePatternsTestStats()
 
 	for _, id := range []string{"1", "42", "1337", "99999"} {
-		insertTestPath(pn, "/var/log/job/"+id, stats, false)
+		insertTestPath(pn, "/var/log/job/"+id, stats)
 	}
 	mergeChildren(pn.Files["var"].Children["log"].Children["job"].Children, 3, stats)
 
 	before := stats.FilePatternLookupHits
-	isNew := insertTestPath(pn, "/var/log/job/8675309", stats, true)
+	isNew := insertTestPath(pn, "/var/log/job/8675309", stats)
 	assert.False(t, isNew, "same-shape numeric variant must match the trained pattern")
 	assert.Greater(t, stats.FilePatternLookupHits, before)
 }
@@ -1098,9 +1081,9 @@ func TestInsertFileEvent_ReturnsLiveNodeAfterMerge(t *testing.T) {
 
 	count := stats.PathPatternConfig().MaxChildren + 1
 	var last *NodeBase
-	for i := 0; i < count; i++ {
+	for i := range count {
 		ev := newTestEvent("/data/" + strconv.Itoa(1000+i))
-		_, last = pn.InsertFileEvent(&ev.Open.File, ev, 1, Unknown, stats, false, nil, nil)
+		_, last = pn.InsertFileEvent(&ev.Open.File, ev, 1, Unknown, stats, nil, nil)
 	}
 
 	data := pn.Files["data"]
@@ -1110,9 +1093,8 @@ func TestInsertFileEvent_ReturnsLiveNodeAfterMerge(t *testing.T) {
 	}
 }
 
-// Pattern merging must be a no-op on trees that did not opt in (v1
-// profiles, activity dumps).
-func TestInsertFileEvent_DisabledByDefaultOnV1Trees(t *testing.T) {
+// Pattern merging must be a no-op on trees that did not opt in.
+func TestInsertFileEvent_DisabledByDefault(t *testing.T) {
 	pn := &ProcessNode{
 		Files:    make(map[string]*FileNode),
 		NodeBase: NewNodeBase(),
@@ -1121,9 +1103,9 @@ func TestInsertFileEvent_DisabledByDefaultOnV1Trees(t *testing.T) {
 	assert.False(t, stats.PathPatternConfig().Enabled)
 
 	count := DefaultPathPatternConfig().MaxChildren + 5
-	for i := 0; i < count; i++ {
+	for i := range count {
 		triple := string(rune('a'+i)) + string(rune('a'+i)) + string(rune('a'+i))
-		insertTestPath(pn, "/tmp/sess-"+triple+"/file", stats, false)
+		insertTestPath(pn, "/tmp/sess-"+triple+"/file", stats)
 	}
 
 	tmp, ok := pn.Files["tmp"]
@@ -1149,12 +1131,12 @@ func TestInsertFileEvent_DisabledByDefaultOnV1Trees(t *testing.T) {
 func TestPathPatterns_InvalidUTF8Names(t *testing.T) {
 	at, pn := newPatternTestTree()
 	count := at.Stats.PathPatternConfig().MaxChildren + 1
-	for i := 0; i < count; i++ {
-		insertTestPath(pn, "/tmp/\xff-"+strconv.Itoa(i), at.Stats, false)
+	for i := range count {
+		insertTestPath(pn, "/tmp/\xff-"+strconv.Itoa(i), at.Stats)
 	}
 	at.FinalizePatterns()
 	assert.Len(t, pn.Files["tmp"].Children, count)
-	assert.False(t, insertTestPath(pn, "/tmp/\xff-0", at.Stats, true))
+	assert.False(t, insertTestPath(pn, "/tmp/\xff-0", at.Stats))
 }
 
 func TestFinalizePatterns_SplitsDigitsOnlyFromMixedNames(t *testing.T) {
@@ -1168,7 +1150,7 @@ func TestFinalizePatterns_SplitsDigitsOnlyFromMixedNames(t *testing.T) {
 	} {
 		at, pn := newPatternTestTree()
 		for _, n := range tc.names {
-			insertTestPath(pn, "/tmp/"+n, at.Stats, false)
+			insertTestPath(pn, "/tmp/"+n, at.Stats)
 		}
 		at.FinalizePatterns()
 
@@ -1176,7 +1158,7 @@ func TestFinalizePatterns_SplitsDigitsOnlyFromMixedNames(t *testing.T) {
 		assert.Equal(t, tc.want, childrenNames(tmp.Children), "%v", tc.names)
 		reloaded := reloadFileNode(tmp)
 		for _, n := range tc.names {
-			assert.False(t, insertTestPath(pn, "/tmp/"+n, at.Stats, true), n)
+			assert.False(t, insertTestPath(pn, "/tmp/"+n, at.Stats), n)
 			_, ok := findChildWithPatternFallback(reloaded.Children, new(*childIndex), n, true, at.Stats)
 			assert.True(t, ok, "%s after reload", n)
 		}
@@ -1193,23 +1175,23 @@ func TestFinalizePatterns_FoldsCoveredLeafPatterns(t *testing.T) {
 
 	at, pn := newPatternTestTree()
 	for _, n := range append([]string{"job.sess1", "job.sess2", "job.sess3"}, random...) {
-		insertTestPath(pn, "/tmp/"+n, at.Stats, false)
+		insertTestPath(pn, "/tmp/"+n, at.Stats)
 	}
 	at.FinalizePatterns()
 	assert.Equal(t, []string{"job.<alnum>"}, childrenNames(pn.Files["tmp"].Children))
-	assert.False(t, insertTestPath(pn, "/tmp/job.sess42", at.Stats, true))
+	assert.False(t, insertTestPath(pn, "/tmp/job.sess42", at.Stats))
 
 	at, pn = newPatternTestTree()
 	for _, n := range []string{"job.sess1", "job.sess2", "job.sess3"} {
-		insertTestPath(pn, "/tmp/"+n+"/conf", at.Stats, false)
+		insertTestPath(pn, "/tmp/"+n+"/conf", at.Stats)
 	}
 	for _, n := range random {
-		insertTestPath(pn, "/tmp/"+n+"/data", at.Stats, false)
+		insertTestPath(pn, "/tmp/"+n+"/data", at.Stats)
 	}
 	at.FinalizePatterns()
 	assert.Equal(t, []string{"job.<alnum>", "job.sess<num>"}, childrenNames(pn.Files["tmp"].Children))
-	assert.False(t, insertTestPath(pn, "/tmp/job.sess7/conf", at.Stats, true))
-	assert.True(t, insertTestPath(pn, "/tmp/job.sess7/data", at.Stats, true))
+	assert.False(t, insertTestPath(pn, "/tmp/job.sess7/conf", at.Stats))
+	assert.True(t, insertTestPath(pn, "/tmp/job.sess7/data", at.Stats))
 }
 
 func TestPatternCovers(t *testing.T) {
@@ -1236,10 +1218,10 @@ func TestPatternCovers(t *testing.T) {
 
 func TestInsertFileEvent_MergesInRounds(t *testing.T) {
 	at, pn := newPatternTestTree()
-	insert := func(name string) { insertTestPath(pn, "/data/"+name, at.Stats, false) }
+	insert := func(name string) { insertTestPath(pn, "/data/"+name, at.Stats) }
 	firstRound := at.Stats.PathPatternConfig().MaxChildren + 1
 
-	for i := 0; i < firstRound; i++ {
+	for i := range firstRound {
 		insert(fixedAlnumName(i))
 	}
 	data := pn.Files["data"]
@@ -1261,13 +1243,13 @@ func TestInsertFileEvent_MergeRoundFoldsCoveredPatterns(t *testing.T) {
 	at, pn := newPatternTestTree()
 	require.Equal(t, at.Stats.PathPatternConfig().MaxChildren+1, len(random)+5)
 	for i := 1; i <= 5; i++ {
-		insertTestPath(pn, "/tmp/job.sess"+strconv.Itoa(i), at.Stats, false)
+		insertTestPath(pn, "/tmp/job.sess"+strconv.Itoa(i), at.Stats)
 	}
 	for _, n := range random {
-		insertTestPath(pn, "/tmp/job."+n, at.Stats, false)
+		insertTestPath(pn, "/tmp/job."+n, at.Stats)
 	}
 	assert.Equal(t, []string{"job.<alnum>"}, childrenNames(pn.Files["tmp"].Children))
-	assert.False(t, insertTestPath(pn, "/tmp/job.sess42", at.Stats, true))
+	assert.False(t, insertTestPath(pn, "/tmp/job.sess42", at.Stats))
 }
 
 func TestFindChildWithPatternFallback_FollowsChildrenChanges(t *testing.T) {
@@ -1328,7 +1310,7 @@ func BenchmarkInsertFileEvent_UnmergeableSiblings(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				at, pn := newPatternTestTree()
 				for _, p := range paths {
-					insertTestPath(pn, p, at.Stats, false)
+					insertTestPath(pn, p, at.Stats)
 				}
 			}
 		})
@@ -1379,7 +1361,7 @@ func newTestFileLeaf(name string) *FileNode {
 
 func newTestEvent(path string) *model.Event {
 	return &model.Event{
-		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		FieldHandlers: &model.FakeFieldHandlers{},
 		Open: model.OpenEvent{File: model.FileEvent{
 			IsPathnameStrResolved: true,
 			PathnameStr:           path,
@@ -1389,8 +1371,12 @@ func newTestEvent(path string) *model.Event {
 
 // reloadFileNode round-trips fn through the profile protobuf encoding.
 func reloadFileNode(fn *FileNode) *FileNode {
-	encoded := fileActivityNodeToProto(fn, func(uint64) string { return "" })
-	return protoDecodeFileActivityNode(encoded, func(string) uint64 { return 0 })
+	// round-trip the image tag IDs, as the encoding of the whole tree
+	encoded := fileActivityNodeToProto(fn, tagEncoding{tagName: func(id uint64) string { return strconv.FormatUint(id, 10) }})
+	return protoDecodeFileActivityNode(encoded, func(tag string) uint64 {
+		id, _ := strconv.ParseUint(tag, 10, 64)
+		return id
+	})
 }
 
 func newTestDirOpen(path string) *model.Event {
@@ -1399,12 +1385,12 @@ func newTestDirOpen(path string) *model.Event {
 	return ev
 }
 
-func insertTestPath(pn *ProcessNode, path string, stats *Stats, dryRun bool) bool {
-	return insertTestEvent(pn, newTestEvent(path), 1, stats, dryRun)
+func insertTestPath(pn *ProcessNode, path string, stats *Stats) bool {
+	return insertTestEvent(pn, newTestEvent(path), 1, stats)
 }
 
-func insertTestEvent(pn *ProcessNode, ev *model.Event, imageTagID uint64, stats *Stats, dryRun bool) bool {
-	isNew, _ := pn.InsertFileEvent(&ev.Open.File, ev, imageTagID, Unknown, stats, dryRun, nil, nil)
+func insertTestEvent(pn *ProcessNode, ev *model.Event, imageTagID uint64, stats *Stats) bool {
+	isNew, _ := pn.InsertFileEvent(&ev.Open.File, ev, imageTagID, Unknown, stats, nil, nil)
 	return isNew
 }
 

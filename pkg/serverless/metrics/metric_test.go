@@ -8,7 +8,6 @@
 package metrics
 
 import (
-	"context"
 	"net/http"
 	"os"
 	"runtime"
@@ -24,6 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core"
 	delegatedauthmock "github.com/DataDog/datadog-agent/comp/core/delegatedauth/mock"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
+	schemanoopimpl "github.com/DataDog/datadog-agent/comp/core/schema/noop-impl"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
 	nooptagger "github.com/DataDog/datadog-agent/comp/core/tagger/impl-noop"
@@ -59,7 +59,7 @@ func TestConstructionDoesNotBlock(t *testing.T) {
 		t.Skip("known to fail on the macOS Gitlab runners because of the already running Agent")
 	}
 	mockConfig := configmock.New(t)
-	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t))
+	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t), &schemanoopimpl.SchemaNoop{}, false)
 	deps := metricstest.New(t, nooptagger.NewComponent())
 	metricAgent := &ServerlessMetricAgent{Demux: deps.Demux}
 	assert.NotNil(t, metricAgent.Demux)
@@ -113,7 +113,7 @@ func TestStopDrainsBeforeFlush(t *testing.T) {
 
 func testStopDrainsBeforeFlush(t *testing.T) {
 	mockConfig := configmock.New(t)
-	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t))
+	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t), &schemanoopimpl.SchemaNoop{}, false)
 	// Gate Stop()'s per-worker sample drain (and the incomplete-bucket flush),
 	// the same way serverless-init does via preloadEarly.
 	mockConfig.SetInTest("dogstatsd_flush_incomplete_buckets", true)
@@ -132,7 +132,7 @@ func testStopDrainsBeforeFlush(t *testing.T) {
 	)
 
 	const iterations = 100
-	for i := 0; i < iterations; i++ {
+	for range iterations {
 		opts := aggregator.DefaultAgentDemultiplexerOptions()
 		opts.FlushInterval = time.Hour // disable automatic flushes
 		opts.DontStartForwarders = true
@@ -163,7 +163,7 @@ type wrappedDemux struct {
 
 func TestStopDrainsThroughWrappedDemux(t *testing.T) {
 	mockConfig := configmock.New(t)
-	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t))
+	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t), &schemanoopimpl.SchemaNoop{}, false)
 	mockConfig.SetInTest("dogstatsd_flush_incomplete_buckets", true)
 
 	cf := newCountingForwarder()
@@ -211,7 +211,7 @@ func TestShutdownCascadeFlushesLateSample(t *testing.T) {
 		t.Skip("known to fail on the macOS Gitlab runners because of the already running Agent")
 	}
 	mockConfig := configmock.New(t)
-	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t))
+	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t), &schemanoopimpl.SchemaNoop{}, false)
 	// Enable the flush-on-stop gate the cascade relies on, mirroring the
 	// override cmd/serverless-init sets in preloadEarly.
 	mockConfig.SetInTest("dogstatsd_flush_incomplete_buckets", true)
@@ -229,7 +229,7 @@ func TestShutdownCascadeFlushesLateSample(t *testing.T) {
 
 	// Drive the shutdown cascade: OnStop fires dsdServer.stop -> demux.Stop()
 	// -> forwarder.Stop in reverse construction order.
-	require.NoError(t, app.Stop(context.Background()))
+	require.NoError(t, app.Stop(t.Context()))
 
 	require.Equal(t, int64(1), cf.sketchCount.Load(),
 		"the OnStop cascade must drain and flush the late sample to the forwarder")
@@ -242,7 +242,7 @@ func TestShutdownCascadeFlushesLateSample(t *testing.T) {
 // test covers.
 func TestFlushAllDeliversOpenBucketSample(t *testing.T) {
 	mockConfig := configmock.New(t)
-	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t))
+	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t), &schemanoopimpl.SchemaNoop{}, false)
 
 	cf := newCountingForwarder()
 
@@ -281,7 +281,7 @@ func TestFlushAllDeliversOpenBucketSample(t *testing.T) {
 // from the still-open bucket.
 func TestFlushSkipsOpenBucket(t *testing.T) {
 	mockConfig := configmock.New(t)
-	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t))
+	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t), &schemanoopimpl.SchemaNoop{}, false)
 
 	cf := newCountingForwarder()
 

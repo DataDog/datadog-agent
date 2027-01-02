@@ -23,6 +23,7 @@ type ResolverInterface interface {
 	ResolveMountRoot(mountID uint32, pid uint32) (string, model.MountSource, model.MountOrigin, error)
 	ResolveMountPath(mountID uint32, pid uint32) (string, model.MountSource, model.MountOrigin, error)
 	ResolveMount(mountID uint32, pid uint32) (*model.Mount, model.MountSource, model.MountOrigin, error)
+	SyncMountIfStale(mountID uint32, pid uint32, reason string) (bool, error)
 	SendStats() error
 	SetPidMntNs(pid uint32, ns uint32)
 	ToJSON() ([]byte, error)

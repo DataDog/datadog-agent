@@ -27,7 +27,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/aggregator/internal/tags"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
-	"github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/hosttags"
@@ -169,11 +168,6 @@ func initAgentDemultiplexer(log log.Component,
 	hostname string) *AgentDemultiplexer {
 	// prepare the multiple forwarders
 	// -------------------------------
-	if pkgconfigsetup.Datadog().GetBool("telemetry.enabled") && pkgconfigsetup.Datadog().GetBool("telemetry.dogstatsd_origin") && !pkgconfigsetup.Datadog().GetBool("aggregator_use_tags_store") {
-		log.Warn("DogStatsD origin telemetry is not supported when aggregator_use_tags_store is disabled.")
-		pkgconfigsetup.Datadog().Set("telemetry.dogstatsd_origin", false, model.SourceAgentRuntime)
-	}
-
 	// prepare the serializer
 	// ----------------------
 
@@ -197,9 +191,9 @@ func initAgentDemultiplexer(log log.Component,
 
 	statsdWorkers := make([]*timeSamplerWorker, statsdPipelinesCount)
 
-	for i := 0; i < statsdPipelinesCount; i++ {
+	for i := range statsdPipelinesCount {
 		// the sampler
-		tagsStore := tags.NewStore(pkgconfigsetup.Datadog().GetBool("aggregator_use_tags_store"), fmt.Sprintf("timesampler #%d", i))
+		tagsStore := tags.NewStore(fmt.Sprintf("timesampler #%d", i))
 
 		statsdSampler := NewTimeSampler(TimeSamplerID(i), bucketSize, tagsStore, tagger, agg.hostname)
 		statsdSampler.dogStatsDLookback = options.DogStatsDLookback
@@ -219,7 +213,7 @@ func initAgentDemultiplexer(log log.Component,
 		noAggWorkers = make([]*noAggregationStreamWorker, workersCount)
 		noAggSerializers = make([]serializer.MetricSerializer, workersCount)
 		noAggSamplesChan = make(chan metrics.MetricSampleBatch, pkgconfigsetup.Datadog().GetInt("dogstatsd_queue_size"))
-		for i := 0; i < workersCount; i++ {
+		for i := range workersCount {
 			noAggSerializers[i] = serializer.NewSerializerWithEndpointRouting(sharedForwarder, orchestratorForwarder, compressor, pkgconfigsetup.Datadog(), log, hostname, options.MetricsEndpointRouting)
 			noAggWorkers[i] = newNoAggregationStreamWorker(
 				pkgconfigsetup.Datadog().GetInt("dogstatsd_no_aggregation_pipeline_batch_size"),
@@ -244,12 +238,10 @@ func initAgentDemultiplexer(log log.Component,
 		aggregator: agg,
 
 		// Output
-		dataOutputs: dataOutputs{
-			forwarders: forwarders{},
+		forwarders: forwarders{},
 
-			sharedSerializer: sharedSerializer,
-			noAggSerializers: noAggSerializers,
-		},
+		sharedSerializer: sharedSerializer,
+		noAggSerializers: noAggSerializers,
 
 		hostTagProvider: hosttags.NewHostTagProvider(),
 		senders:         newSenders(agg),
@@ -257,13 +249,11 @@ func initAgentDemultiplexer(log log.Component,
 		filterList: filterList,
 
 		// statsd time samplers
-		statsd: statsd{
-			pipelinesCount:     statsdPipelinesCount,
-			workers:            statsdWorkers,
-			metricSamplePool:   metricSamplePool,
-			noAggStreamWorkers: noAggWorkers,
-			noAggSamplesChan:   noAggSamplesChan,
-		},
+		pipelinesCount:     statsdPipelinesCount,
+		workers:            statsdWorkers,
+		metricSamplePool:   metricSamplePool,
+		noAggStreamWorkers: noAggWorkers,
+		noAggSamplesChan:   noAggSamplesChan,
 	}
 
 	return demux
@@ -427,7 +417,7 @@ func (d *AgentDemultiplexer) flushLoop() {
 			if ok && trigger != nil {
 				// Final flush requested
 				shutdownEvent := d.takePendingShutdownEvent()
-				d.flushToSerializer(trigger.time, trigger.waitForSerializer, trigger.forceFlushAll)
+				d.flushToSerializer(*trigger)
 				d.sendAgentShutdownEvent(shutdownEvent)
 				if trigger.blockChan != nil {
 					trigger.blockChan <- struct{}{}
@@ -436,13 +426,13 @@ func (d *AgentDemultiplexer) flushLoop() {
 			return
 		// manual flush sequence
 		case trigger := <-d.flushChan:
-			d.flushToSerializer(trigger.time, trigger.waitForSerializer, trigger.forceFlushAll)
+			d.flushToSerializer(trigger)
 			if trigger.blockChan != nil {
 				trigger.blockChan <- struct{}{}
 			}
 		// automatic flush sequence
 		case t := <-flushTicker:
-			d.flushToSerializer(t, false, false)
+			d.flushToSerializer(trigger{time: t})
 		}
 	}
 }
@@ -476,6 +466,7 @@ func (d *AgentDemultiplexer) Stop() {
 		blockChan:         make(chan struct{}),
 		waitForSerializer: true,
 		forceFlushAll:     forceFlushAll,
+		final:             true,
 	}
 
 	select {
@@ -546,7 +537,9 @@ func (d *AgentDemultiplexer) ForceFlushToSerializer(start time.Time, waitForSeri
 // If one day a better (faster?) solution is needed, we could either consider:
 // - to have an implementation of SendIterableSeries listening on multiple sinks in parallel, or,
 // - to have a thread-safe implementation of the underlying `util.BufferedChan`.
-func (d *AgentDemultiplexer) flushToSerializer(start time.Time, waitForSerializer bool, forceFlushAll bool) {
+func (d *AgentDemultiplexer) flushToSerializer(flush trigger) {
+	start, waitForSerializer, forceFlushAll := flush.time, flush.waitForSerializer, flush.forceFlushAll
+
 	d.m.RLock()
 	defer d.m.RUnlock()
 
@@ -567,13 +560,11 @@ func (d *AgentDemultiplexer) flushToSerializer(start time.Time, waitForSerialize
 			for _, worker := range d.statsd.workers {
 				// order the flush to the time sampler, and wait, in a different routine
 				t := flushTrigger{
-					trigger: trigger{
-						time:          start,
-						blockChan:     make(chan struct{}),
-						forceFlushAll: forceFlushAll,
-					},
-					sketchesSink: sketchesSink,
-					seriesSink:   seriesSink,
+					time:          start,
+					blockChan:     make(chan struct{}),
+					forceFlushAll: forceFlushAll,
+					sketchesSink:  sketchesSink,
+					seriesSink:    seriesSink,
 				}
 
 				worker.flushChan <- t
@@ -591,14 +582,13 @@ func (d *AgentDemultiplexer) flushToSerializer(start time.Time, waitForSerialize
 
 			if d.aggregator != nil {
 				t := flushTrigger{
-					trigger: trigger{
-						time:              start,
-						blockChan:         make(chan struct{}),
-						waitForSerializer: waitForSerializer,
-						forceFlushAll:     forceFlushAll,
-					},
-					sketchesSink: sketchesSink,
-					seriesSink:   seriesSink,
+					time:              start,
+					blockChan:         make(chan struct{}),
+					waitForSerializer: waitForSerializer,
+					forceFlushAll:     forceFlushAll,
+					final:             flush.final,
+					sketchesSink:      sketchesSink,
+					seriesSink:        seriesSink,
 				}
 
 				d.aggregator.flushChan <- t
@@ -633,7 +623,7 @@ func (d *AgentDemultiplexer) GetEventPlatformForwarder() (eventplatform.Forwarde
 	return d.aggregator.GetEventPlatformForwarder()
 }
 
-func (d *AgentDemultiplexer) SetAggregatorTagFilterList(tagMatcher filterlist.TagMatcher) {
+func (d *AgentDemultiplexer) SetAggregatorTagFilterList(tagMatcher metricname.TagMatcher) {
 	d.m.RLock()
 	defer d.m.RUnlock()
 

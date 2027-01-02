@@ -50,9 +50,7 @@ type subscriber struct {
 func (w *workloadmeta) start(ctx context.Context) {
 	w.firstCollectorReady = make(chan struct{})
 
-	w.startWg.Add(1)
-	go func() {
-		defer w.startWg.Done()
+	w.startWg.Go(func() {
 		health := health.RegisterLiveness("workloadmeta-store")
 		for {
 			select {
@@ -62,6 +60,9 @@ func (w *workloadmeta) start(ctx context.Context) {
 				telemetry.PendingEventBundles.Dec()
 				w.handleEvents(evs)
 
+			case source := <-w.unexpectedSourceCh:
+				w.stopExpectingSource(source)
+
 			case <-ctx.Done():
 				err := health.Deregister()
 				if err != nil {
@@ -70,22 +71,18 @@ func (w *workloadmeta) start(ctx context.Context) {
 				return
 			}
 		}
-	}()
+	})
 
 	// Start collectors in the background so we don't block the pull goroutine
 	// for the full retry duration (which can cause E2E timeouts when context
 	// is cancelled during slow startup).
-	w.startWg.Add(1)
-	go func() {
-		defer w.startWg.Done()
-		if err := w.startCandidatesWithRetry(ctx); err != nil {
+	w.startWg.Go(func() {
+		if err := w.startCandidatesWithRetry(ctx); err != nil && ctx.Err() == nil {
 			w.log.Errorf("error starting collectors: %s", err)
 		}
-	}()
+	})
 
-	w.startWg.Add(1)
-	go func() {
-		defer w.startWg.Done()
+	w.startWg.Go(func() {
 		pullTicker := time.NewTicker(minCollectorPullInterval)
 
 		// Wait for at least one collector or timeout before first pull, so we
@@ -130,7 +127,7 @@ func (w *workloadmeta) start(ctx context.Context) {
 				return
 			}
 		}
-	}()
+	})
 
 	w.log.Info("workloadmeta store initialized successfully")
 }
@@ -474,6 +471,42 @@ func (w *workloadmeta) GetKubernetesKueueResourceFlavor(id string) (*wmdef.Kuber
 	return entity.(*wmdef.KubernetesKueueResourceFlavor), nil
 }
 
+// ListKubernetesKueueResourceFlavors implements Store#ListKubernetesKueueResourceFlavors
+func (w *workloadmeta) ListKubernetesKueueResourceFlavors() []*wmdef.KubernetesKueueResourceFlavor {
+	entities := w.listEntitiesByKind(wmdef.KindKubernetesKueueResourceFlavor)
+
+	flavors := make([]*wmdef.KubernetesKueueResourceFlavor, 0, len(entities))
+	for _, entity := range entities {
+		flavors = append(flavors, entity.(*wmdef.KubernetesKueueResourceFlavor))
+	}
+
+	return flavors
+}
+
+// ListKubernetesKueueTopologies implements Store#ListKubernetesKueueTopologies
+func (w *workloadmeta) ListKubernetesKueueTopologies() []*wmdef.KubernetesKueueTopology {
+	entities := w.listEntitiesByKind(wmdef.KindKubernetesKueueTopology)
+
+	topologies := make([]*wmdef.KubernetesKueueTopology, 0, len(entities))
+	for _, entity := range entities {
+		topologies = append(topologies, entity.(*wmdef.KubernetesKueueTopology))
+	}
+
+	return topologies
+}
+
+// ListKubernetesKAITopologies implements Store#ListKubernetesKAITopologies
+func (w *workloadmeta) ListKubernetesKAITopologies() []*wmdef.KubernetesKAITopology {
+	entities := w.listEntitiesByKind(wmdef.KindKubernetesKAITopology)
+
+	topologies := make([]*wmdef.KubernetesKAITopology, 0, len(entities))
+	for _, entity := range entities {
+		topologies = append(topologies, entity.(*wmdef.KubernetesKAITopology))
+	}
+
+	return topologies
+}
+
 // GetKubernetesKueueWorkload implements Store#GetKubernetesKueueWorkload
 func (w *workloadmeta) GetKubernetesKueueWorkload(id string) (*wmdef.KubernetesKueueWorkload, error) {
 	entity, err := w.getEntityByKind(wmdef.KindKubernetesKueueWorkload, id)
@@ -599,6 +632,7 @@ func (w *workloadmeta) ListGPUs() []*wmdef.GPU {
 }
 
 // Notify implements Store#Notify
+// Callers must not hold storeMut: a full queue can block until handleEvents acquires it.
 func (w *workloadmeta) Notify(events []wmdef.CollectorEvent) {
 	if len(events) > 0 {
 		telemetry.PendingEventBundles.Inc()
@@ -609,15 +643,15 @@ func (w *workloadmeta) Notify(events []wmdef.CollectorEvent) {
 // ResetProcesses implements Store#ResetProcesses
 func (w *workloadmeta) ResetProcesses(newProcesses []wmdef.Entity, source wmdef.Source) {
 	w.storeMut.RLock()
-	defer w.storeMut.RUnlock()
 
 	var events []wmdef.CollectorEvent
 	newProcessEntities := classifyByKindAndID(newProcesses)[wmdef.KindProcess]
 
 	processStore := w.store[wmdef.KindProcess]
-	// Remove outdated stored processes
+	// Remove processes that are no longer present. Changed processes are
+	// updated by their set event below, so they must not be unset first.
 	for ID, storedProcess := range processStore {
-		if newP, found := newProcessEntities[ID]; !found || storedProcess.cached != newP {
+		if _, found := newProcessEntities[ID]; !found {
 			events = append(events, wmdef.CollectorEvent{
 				Type:   wmdef.EventTypeUnset,
 				Source: source,
@@ -635,13 +669,13 @@ func (w *workloadmeta) ResetProcesses(newProcesses []wmdef.Entity, source wmdef.
 		})
 	}
 
+	w.storeMut.RUnlock()
 	w.Notify(events)
 }
 
 // Reset implements Store#Reset
 func (w *workloadmeta) Reset(newEntities []wmdef.Entity, source wmdef.Source) {
 	w.storeMut.RLock()
-	defer w.storeMut.RUnlock()
 
 	var events []wmdef.CollectorEvent
 
@@ -675,6 +709,7 @@ func (w *workloadmeta) Reset(newEntities []wmdef.Entity, source wmdef.Source) {
 		}
 	}
 
+	w.storeMut.RUnlock()
 	w.Notify(events)
 }
 
@@ -750,7 +785,11 @@ func (w *workloadmeta) startCandidatesWithRetry(ctx context.Context) error {
 	if err != nil {
 		// Close so the pull goroutine unblocks instead of waiting for firstPullWaitTimeout.
 		w.firstCollectorReadyOnce.Do(func() { close(w.firstCollectorReady) })
-		w.log.Warnf("workloadmeta failed to start collectors: %s", err)
+		if ctx.Err() != nil {
+			w.log.Debugf("workloadmeta stopped before all collectors started: %s", err)
+		} else {
+			w.log.Warnf("workloadmeta failed to start collectors: %s", err)
+		}
 	}
 	return err
 }
@@ -783,6 +822,9 @@ func (w *workloadmeta) startCandidates(ctx context.Context) bool {
 			})
 		} else {
 			w.log.Infof("workloadmeta collector %q could not start. error: %s", id, err)
+			if source, ok := collectorSources[id]; ok {
+				w.unexpectedSourceCh <- source
+			}
 		}
 
 		// Remove non-retriable and successfully started collectors
@@ -794,6 +836,50 @@ func (w *workloadmeta) startCandidates(ctx context.Context) bool {
 		w.collectorsInitialized = wmdef.CollectorsStarting
 	}
 	return len(w.candidates) == 0
+}
+
+// stopExpectingSource removes a source from the expected sources and notifies
+// subscribers about the cached entities that become complete as a result.
+// It must run on the event loop, like handleEvents.
+func (w *workloadmeta) stopExpectingSource(source wmdef.Source) {
+	w.storeMut.Lock()
+	w.subscribersMut.Lock()
+	defer w.subscribersMut.Unlock()
+
+	filteredEvents := make(map[subscriber][]wmdef.Event, len(w.subscribers))
+	for _, kind := range w.completeness.removeSource(source) {
+		for _, cachedEntity := range w.store[kind] {
+			reportedSources := cachedEntity.reportedSources()
+			if slices.Contains(reportedSources, source) || !w.completeness.isComplete(kind, reportedSources) {
+				continue
+			}
+
+			for _, sub := range w.subscribers {
+				if !sub.filter.MatchKind(kind) || !sub.filter.MatchSource(source) || !sub.filter.MatchEventType(wmdef.EventTypeSet) {
+					continue
+				}
+
+				entity := cachedEntity.get(sub.filter.Source())
+				if entity == nil || !sub.filter.MatchEntity(entity) {
+					continue
+				}
+
+				filteredEvents[sub] = append(filteredEvents[sub], wmdef.Event{
+					Type:       wmdef.EventTypeSet,
+					Entity:     entity,
+					IsComplete: true,
+				})
+			}
+		}
+	}
+
+	w.storeMut.Unlock()
+
+	for _, sub := range w.subscribers {
+		if evs := filteredEvents[sub]; len(evs) > 0 {
+			w.notifyChannel(sub.name, sub.ch, evs, true)
+		}
+	}
 }
 
 func (w *workloadmeta) updateCollectorStatus(status wmdef.CollectorStatus) {
@@ -889,6 +975,13 @@ func (w *workloadmeta) handleEvents(evs []wmdef.CollectorEvent) {
 
 		cachedEntity, ok := entitiesOfKind[entityID.ID]
 
+		// Keep the old merged claim until the update is applied, including
+		// partial source unsets. The index always follows the merged store.
+		var previousKueueWorkload *wmdef.KubernetesKueueWorkload
+		if ok && entityID.Kind == wmdef.KindKubernetesKueueWorkload {
+			previousKueueWorkload = cachedEntity.cached.(*wmdef.KubernetesKueueWorkload)
+		}
+
 		switch ev.Type {
 		case wmdef.EventTypeSet:
 			if !ok {
@@ -959,6 +1052,14 @@ func (w *workloadmeta) handleEvents(evs []wmdef.CollectorEvent) {
 			}
 		default:
 			w.log.Errorf("cannot handle event of type %d. event dump: %+v", ev.Type, ev)
+		}
+
+		if entityID.Kind == wmdef.KindKubernetesKueueWorkload {
+			var current *wmdef.KubernetesKueueWorkload
+			if stored := entitiesOfKind[entityID.ID]; stored != nil {
+				current = stored.cached.(*wmdef.KubernetesKueueWorkload)
+			}
+			w.updateKueueWorkloadIndex(previousKueueWorkload, current)
 		}
 
 		for _, sub := range w.subscribers {
@@ -1095,7 +1196,7 @@ func (w *workloadmeta) notifyChannel(name string, ch chan wmdef.EventBundle, eve
 	case <-time.After(closeEventBundleChTimeout):
 		// Timeout sending to channel - subscriber not reading, events will be lost
 		log.Errorf("collector %q dropped %d event(s) after %v timeout, subscriber is not reading from channel. This may cause data inconsistency for this subscriber.", name, len(bundle.Events), closeEventBundleChTimeout)
-		telemetry.NotificationsSent.Inc(name, telemetry.StatusError)
+		telemetry.NotificationsSent.Inc(name, telemetry.StatusError, "true")
 		// Close acknowledgment channel to prevent resource leak
 		close(bundle.Ch)
 		return
@@ -1104,10 +1205,10 @@ func (w *workloadmeta) notifyChannel(name string, ch chan wmdef.EventBundle, eve
 	if wait {
 		select {
 		case <-bundle.Ch:
-			telemetry.NotificationsSent.Inc(name, telemetry.StatusSuccess)
+			telemetry.NotificationsSent.Inc(name, telemetry.StatusSuccess, "false")
 		case <-time.After(eventBundleChTimeout):
 			log.Warnf("collector %q did not close the event bundle channel in time, continuing with downstream collectors. bundle size: %d", name, len(bundle.Events))
-			telemetry.NotificationsSent.Inc(name, telemetry.StatusError)
+			telemetry.NotificationsSent.Inc(name, telemetry.StatusError, "false")
 		}
 	}
 }

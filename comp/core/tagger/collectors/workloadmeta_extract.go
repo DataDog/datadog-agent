@@ -26,6 +26,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fargate"
 	gpuutil "github.com/DataDog/datadog-agent/pkg/util/gpu"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kueue"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/tmplvar"
 )
@@ -138,29 +139,26 @@ var (
 
 func (c *WorkloadMetaCollector) processEvents(evBundle workloadmeta.EventBundle) {
 	var tagInfos []*types.TagInfo
-	var kaiPodGroupIDs map[string]struct{}
 
 	// Autoscaler targets with changes in this bundle
 	autoscalerTargets := make(map[workloadmeta.AutoscalerTarget]struct{})
+	var changed []dependency
 
 	for _, ev := range evBundle.Events {
-		entity := ev.Entity
-		entityID := entity.GetID()
+		entityID := ev.Entity.GetID()
 
 		if entityID.Kind == workloadmeta.KindKubeletMetrics ||
-			entityID.Kind == workloadmeta.KindKubelet {
+			entityID.Kind == workloadmeta.KindKubelet ||
+			entityID.Kind == workloadmeta.KindKubernetesKueueTopology ||
+			entityID.Kind == workloadmeta.KindKubernetesKAITopology {
 			// No tags. Ignore
 			continue
 		}
 
+		changed = append(changed, c.dependencies.changed(ev, dependencyKeys(ev.Entity))...)
+
 		if entityID.Kind == workloadmeta.KindKubernetesKAIPodGroup {
-			// PodGroups have no tags, but the tags of their pods depend on
-			// them. A bundle can hold one PodGroup per pod, so pods are
-			// retagged once per bundle rather than once per PodGroup.
-			if kaiPodGroupIDs == nil {
-				kaiPodGroupIDs = make(map[string]struct{})
-			}
-			kaiPodGroupIDs[entityID.ID] = struct{}{}
+			// PodGroups have no tags of their own
 			continue
 		}
 
@@ -174,7 +172,7 @@ func (c *WorkloadMetaCollector) processEvents(evBundle workloadmeta.EventBundle)
 			// are added to the pods of the workloads they target and to the
 			// autoscaled workload entities used by KSM, so the pods and
 			// entities of the previous and the new target need to be updated.
-			autoscaler := entity.(*workloadmeta.KubernetesAutoscaler)
+			autoscaler := ev.Entity.(*workloadmeta.KubernetesAutoscaler)
 			// Set events don't carry the previous target, so it comes from
 			// the index
 			if previous, found := c.autoscalers[entityID.ID]; found {
@@ -189,83 +187,40 @@ func (c *WorkloadMetaCollector) processEvents(evBundle workloadmeta.EventBundle)
 
 		switch ev.Type {
 		case workloadmeta.EventTypeSet:
-			taggerEntityID := common.BuildTaggerEntityID(entityID)
-
-			// keep track of children of this entity from previous
-			// iterations ...
-			unseen := make(map[types.EntityID]struct{})
-			for childTaggerID := range c.children[taggerEntityID] {
-				unseen[childTaggerID] = struct{}{}
-			}
-
-			// ... and create a new empty map to store the children
-			// seen in this iteration.
-			c.children[taggerEntityID] = make(map[types.EntityID]struct{})
-
-			switch entityID.Kind {
-			case workloadmeta.KindContainer:
-				tagInfos = append(tagInfos, c.handleContainer(ev)...)
-			case workloadmeta.KindKubernetesPod:
-				tagInfos = append(tagInfos, c.handleKubePod(ev)...)
-			case workloadmeta.KindECSTask:
-				tagInfos = append(tagInfos, c.handleECSTask(ev)...)
-			case workloadmeta.KindContainerImageMetadata:
-				tagInfos = append(tagInfos, c.handleContainerImage(ev)...)
-			case workloadmeta.KindKubernetesMetadata:
-				tagInfos = append(tagInfos, c.handleKubeMetadata(ev)...)
-			case workloadmeta.KindKubernetesNode:
-				tagInfos = append(tagInfos, c.handleKubeNode(ev)...)
-			case workloadmeta.KindProcess:
-				tagInfos = append(tagInfos, c.handleProcess(ev)...)
-				tagInfos = append(tagInfos, c.retagProcessContainer(ev.Entity)...)
-			case workloadmeta.KindKubernetesDeployment:
-				tagInfos = append(tagInfos, c.handleKubeDeployment(ev)...)
-			case workloadmeta.KindKubernetesKueueQueue:
-				tagInfos = append(tagInfos, c.handleKubeKueueQueue(ev)...)
-				tagInfos = append(tagInfos, c.retagKueueDependentPods(ev.Entity)...)
-			case workloadmeta.KindKubernetesKueueResourceFlavor:
-				tagInfos = append(tagInfos, c.handleKubeKueueResourceFlavor(ev)...)
-				tagInfos = append(tagInfos, c.retagKueueDependentPods(ev.Entity)...)
-			case workloadmeta.KindKubernetesKueueWorkload:
-				tagInfos = append(tagInfos, c.handleKubeKueueWorkload(ev)...)
-				tagInfos = append(tagInfos, c.retagKueueDependentPods(ev.Entity)...)
-			case workloadmeta.KindGPU:
-				tagInfos = append(tagInfos, c.handleGPU(ev)...)
-			case workloadmeta.KindCRD:
-				tagInfos = append(tagInfos, c.handleCRD(ev)...)
-			case workloadmeta.KindKubeCapabilities:
-				tagInfos = append(tagInfos, c.handleKubeCapabilities(ev)...)
-			default:
-				log.Errorf("cannot handle event for entity %q with kind %q", entityID.ID, entityID.Kind)
-			}
-
-			// remove the children seen in this iteration from the
-			// unseen list ...
-			for childTaggerID := range c.children[taggerEntityID] {
-				delete(unseen, childTaggerID)
-			}
-
-			// ... and remove entities for everything that has been
-			// left
-			source := buildTaggerSource(entityID)
-			tagInfos = append(tagInfos, c.handleDeleteChildren(source, unseen)...)
+			tagInfos = append(tagInfos, c.tagEntity(ev)...)
+			tagInfos = append(tagInfos, c.retagProcessContainer(ev.Entity)...)
 
 		case workloadmeta.EventTypeUnset:
+			c.dependencies.forget(entityID)
+			delete(c.lastEvents, entityID)
 			tagInfos = append(tagInfos, c.handleDelete(ev)...)
-			// A removed Kueue entity is no longer in the store, so the pods
-			// that used it get re-tagged without it.
-			tagInfos = append(tagInfos, c.retagKueueDependentPods(ev.Entity)...)
 			tagInfos = append(tagInfos, c.retagProcessContainer(ev.Entity)...)
 
 		default:
 			log.Errorf("cannot handle event of type %d", ev.Type)
 		}
-
 	}
 
-	tagInfos = append(tagInfos, c.retagKAIDependentPods(kaiPodGroupIDs)...)
+	// The readers of the entities of the bundle are re-tagged from their last
+	// event once the whole bundle is tagged, including the readers tagged
+	// above: their first pass may have used state that later events of the
+	// bundle changed, like the completeness of a container.
+	retagged := make(map[workloadmeta.EntityID]struct{})
+	for _, dep := range changed {
+		for _, readerID := range c.dependencies.readersOf(dep) {
+			if _, ok := retagged[readerID]; ok {
+				continue
+			}
+			retagged[readerID] = struct{}{}
+
+			if readerEv, ok := c.lastEvents[readerID]; ok {
+				tagInfos = append(tagInfos, c.tagEntity(readerEv)...)
+			}
+		}
+	}
+
 	if len(autoscalerTargets) > 0 {
-		tagInfos = append(tagInfos, c.retagAutoscalerDependentPods(autoscalerTargets)...)
+		tagInfos = append(tagInfos, c.retagAutoscalerDependentPods(autoscalerTargets, retagged)...)
 		tagInfos = append(tagInfos, c.handleAutoscaledWorkloads(autoscalerTargets)...)
 	}
 
@@ -274,6 +229,116 @@ func (c *WorkloadMetaCollector) processEvents(evBundle workloadmeta.EventBundle)
 	}
 
 	evBundle.Acknowledge()
+}
+
+// tagEntity tags the entity of a set event, from the entity's own event or
+// from its last one when an entity it depends on changes, and records the
+// entities its handler looked up, so that changes to them re-tag it.
+func (c *WorkloadMetaCollector) tagEntity(ev workloadmeta.Event) []*types.TagInfo {
+	c.store.startTracking()
+	tagInfos := c.handleSet(ev)
+	dependencies := c.store.stopTracking()
+	c.recordDependencies(ev, dependencies)
+	return tagInfos
+}
+
+// recordDependencies records what the entity of ev was tagged from: its
+// dependencies, and the event itself for the entities that can be re-tagged
+// without an event of their own, those with dependencies and pods, which
+// autoscaler changes re-tag.
+func (c *WorkloadMetaCollector) recordDependencies(ev workloadmeta.Event, dependencies map[dependency]struct{}) {
+	id := ev.Entity.GetID()
+	c.dependencies.replace(id, dependencies)
+	if len(dependencies) > 0 || id.Kind == workloadmeta.KindKubernetesPod {
+		c.lastEvents[id] = ev
+	} else {
+		delete(c.lastEvents, id)
+	}
+}
+
+func (c *WorkloadMetaCollector) handleSet(ev workloadmeta.Event) []*types.TagInfo {
+	var tagInfos []*types.TagInfo
+
+	entityID := ev.Entity.GetID()
+	taggerEntityID := common.BuildTaggerEntityID(entityID)
+
+	// keep track of children of this entity from previous
+	// iterations ...
+	unseen := make(map[types.EntityID]struct{})
+	for childTaggerID := range c.children[taggerEntityID] {
+		unseen[childTaggerID] = struct{}{}
+	}
+
+	// ... and create a new empty map to store the children
+	// seen in this iteration.
+	c.children[taggerEntityID] = make(map[types.EntityID]struct{})
+
+	tagInfos = append(tagInfos, c.handleKind(ev)...)
+
+	// remove the children seen in this iteration from the
+	// unseen list ...
+	for childTaggerID := range c.children[taggerEntityID] {
+		delete(unseen, childTaggerID)
+	}
+
+	// ... and remove entities for everything that has been
+	// left
+	source := buildTaggerSource(entityID)
+	tagInfos = append(tagInfos, c.handleDeleteChildren(source, unseen)...)
+
+	return tagInfos
+}
+
+// handleKind tags the entity of a set event with the handler of its kind.
+func (c *WorkloadMetaCollector) handleKind(ev workloadmeta.Event) []*types.TagInfo {
+	entityID := ev.Entity.GetID()
+
+	switch entityID.Kind {
+	case workloadmeta.KindContainer:
+		return c.handleContainer(ev)
+	case workloadmeta.KindKubernetesPod:
+		return c.handleKubePod(ev)
+	case workloadmeta.KindECSTask:
+		return c.handleECSTask(ev)
+	case workloadmeta.KindContainerImageMetadata:
+		return c.handleContainerImage(ev)
+	case workloadmeta.KindKubernetesMetadata:
+		return c.handleKubeMetadata(ev)
+	case workloadmeta.KindKubernetesNode:
+		return c.handleKubeNode(ev)
+	case workloadmeta.KindProcess:
+		return c.handleProcess(ev)
+	case workloadmeta.KindKubernetesDeployment:
+		return c.handleKubeDeployment(ev)
+	case workloadmeta.KindKubernetesKueueQueue:
+		return c.handleKubeKueueQueue(ev)
+	case workloadmeta.KindKubernetesKueueResourceFlavor:
+		return c.handleKubeKueueResourceFlavor(ev)
+	case workloadmeta.KindKubernetesKueueWorkload:
+		return c.handleKubeKueueWorkload(ev)
+	case workloadmeta.KindGPU:
+		return c.handleGPU(ev)
+	case workloadmeta.KindCRD:
+		return c.handleCRD(ev)
+	case workloadmeta.KindKubeCapabilities:
+		return c.handleKubeCapabilities(ev)
+	default:
+		log.Errorf("cannot handle event for entity %q with kind %q", entityID.ID, entityID.Kind)
+		return nil
+	}
+}
+
+// dependencyKeys returns the keys that lookups by reference find the entity
+// by, recorded by readers with trackKey.
+func dependencyKeys(entity workloadmeta.Entity) []string {
+	switch e := entity.(type) {
+	case *workloadmeta.KubernetesKueueWorkload:
+		// Pods without a Workload name find theirs by its job-uid label
+		if uid := kueue.JobUID(e); uid != "" {
+			return []string{kueueJobKey(e.Namespace, uid)}
+		}
+	}
+	return nil
 }
 
 func (c *WorkloadMetaCollector) handleContainer(ev workloadmeta.Event) []*types.TagInfo {
@@ -1169,6 +1234,10 @@ func ExtractGPUTags(gpu *workloadmeta.GPU, tagList *taglist.TagList) {
 	tagList.AddLow(tags.GPUSharingMode, sharingModeTagValue(gpu))
 	tagList.AddLow(tags.GPUMIGProfile, migProfileTagValue(gpu))
 	tagList.AddLow(tags.GPUPCIBusID, strings.ToLower(gpu.PCIBusID))
+	// AMD only for now: the NVML index isn't guaranteed stable across reboots.
+	if strings.EqualFold(gpu.Vendor, "amd") && gpu.Index >= 0 {
+		tagList.AddLow(tags.GPUIndex, strconv.Itoa(gpu.Index))
+	}
 	tagList.AddLow(tags.GPUNVLinkVersion, gpu.NVLinkVersion)
 	tagList.AddLow(tags.GPUNVLinkCapable, strconv.FormatBool(gpu.NVLinkVersion != "not_nvlink_capable" && gpu.NVLinkVersion != ""))
 	if gpu.FabricClusterUUID != "" {
@@ -1428,7 +1497,9 @@ func (c *WorkloadMetaCollector) extractKueueResourceFlavorTags(flavor *workloadm
 	c.addResourceLabelsAndAnnotationsAsTags(groupResource, flavor.Labels, flavor.Annotations, tagList)
 }
 
-func (c *WorkloadMetaCollector) extractKueueWorkloadAndRelatedTags(workload *workloadmeta.KubernetesKueueWorkload, podSetName string, tagList *taglist.TagList) {
+// extractKueueWorkloadAndRelatedTags adds the tags of the Workload and of its
+// queues and flavors, and returns the name of its ClusterQueue, if known.
+func (c *WorkloadMetaCollector) extractKueueWorkloadAndRelatedTags(workload *workloadmeta.KubernetesKueueWorkload, podSetName string, tagList *taglist.TagList) string {
 	// Add first the workload identification tags
 	tagList.AddOrchestrator(tags.KueueWorkload, workload.Name)
 	if workload.UID != "" {
@@ -1479,6 +1550,8 @@ func (c *WorkloadMetaCollector) extractKueueWorkloadAndRelatedTags(workload *wor
 
 		c.extractKueueResourceFlavorTags(flavor, tagList)
 	}
+
+	return clusterQueueName
 }
 
 func (c *WorkloadMetaCollector) extractKueueQueueTagsFromQueueName(namespace string, tagList *taglist.TagList, queueType workloadmeta.KueueQueueType, queueName string) *workloadmeta.KubernetesKueueQueue {
@@ -1536,11 +1609,14 @@ func kueueQueueGroupResource(queueType workloadmeta.KueueQueueType) string {
 func (c *WorkloadMetaCollector) extractTagsFromPodKueueInfo(pod *workloadmeta.KubernetesPod, tagList *taglist.TagList) {
 	// The associated workload object is the main source of information for Kueue. If it is available, we use it to extract the tags
 	// If not, we fall back to the pod labels and annotations to get the queue names and their tags
-	workload := c.getKueueWorkloadForPod(pod)
-	if workload != nil {
-		c.extractKueueWorkloadAndRelatedTags(workload, pod.Labels[kubernetes.KueuePodSetLabelKey], tagList)
+	workload, err := c.store.GetKubernetesKueueWorkloadForPod(pod)
+	if err == nil {
+		clusterQueueName := c.extractKueueWorkloadAndRelatedTags(workload, pod.Labels[kubernetes.KueuePodSetLabelKey], tagList)
+		addKueueSchedulerTags(workload.Name, clusterQueueName, tagList)
 		return
 	}
+	// Missing Workloads are expected. Workloadmeta logs ambiguity when it
+	// first appears, so repeated retags do not repeat the warning.
 
 	clusterQueueName := pod.Labels[kubernetes.KueueClusterQueueNameLabelKey]
 	localQueueName := pod.Labels[kubernetes.KueueLocalQueueNameLabelKey]
@@ -1548,6 +1624,9 @@ func (c *WorkloadMetaCollector) extractTagsFromPodKueueInfo(pod *workloadmeta.Ku
 		// plain pods will not have the local-queue-name label but instead the queue-name one, so
 		// fall back to that one
 		localQueueName = pod.Labels[kubernetes.KueueQueueNameLabelKey]
+	}
+	if localQueueName == "" && clusterQueueName == "" {
+		return
 	}
 
 	localQueue := c.extractKueueQueueTagsFromQueueName(pod.Namespace, tagList, workloadmeta.KueueLocalQueue, localQueueName)
@@ -1558,113 +1637,43 @@ func (c *WorkloadMetaCollector) extractTagsFromPodKueueInfo(pod *workloadmeta.Ku
 		clusterQueueName = localQueue.ClusterQueueName
 	}
 	_ = c.extractKueueQueueTagsFromQueueName(pod.Namespace, tagList, workloadmeta.KueueClusterQueue, clusterQueueName)
+	addKueueSchedulerTags("", clusterQueueName, tagList)
 }
 
-func kueueWorkloadNameForPod(pod *workloadmeta.KubernetesPod) string {
-	workloadName := pod.Annotations[kubernetes.KueueWorkloadAnnotationKey]
-	if workloadName == "" {
-		// Known limitation: for plain-Pod groups the Kueue Workload object name
-		// is not guaranteed to equal the pod-group-name label value. When they
-		// diverge, the lookup in getKueueWorkloadForPod fails and we fall back
-		// to pod-label queue tags (fail-closed, no incorrect tags).
-		workloadName = pod.Labels[kubernetes.KueuePodGroupNameLabelKey]
-	}
-	return workloadName
+// addKueueSchedulerTags adds the tags shared by all batch schedulers. The
+// scheduler queue is the ClusterQueue, as it is the Kueue queue that holds the
+// quota; LocalQueues only point namespaces to it.
+func addKueueSchedulerTags(workloadName, clusterQueueName string, tagList *taglist.TagList) {
+	tagList.AddLow(tags.Scheduler, "kueue")
+	tagList.AddLow(tags.SchedulerQueue, clusterQueueName)
+	tagList.AddOrchestrator(tags.SchedulerWorkload, workloadName)
 }
 
-func podHasKueueInfo(pod *workloadmeta.KubernetesPod) bool {
-	return kueueWorkloadNameForPod(pod) != "" ||
-		pod.Labels[kubernetes.KueueClusterQueueNameLabelKey] != "" ||
-		pod.Labels[kubernetes.KueueLocalQueueNameLabelKey] != "" ||
-		pod.Labels[kubernetes.KueueQueueNameLabelKey] != ""
-}
-
-// retagKueueDependentPods recomputes the tags of the pods whose Kueue tags can
-// depend on the given Kueue entity.
-func (c *WorkloadMetaCollector) retagKueueDependentPods(entity workloadmeta.Entity) []*types.TagInfo {
-	if !isKueueKind(entity.GetID().Kind) {
-		return nil
-	}
-
-	return c.retagPods(func(pod *workloadmeta.KubernetesPod) bool {
-		return kueueEntityAffectsPod(entity, pod)
-	})
-}
-
-// retagKAIDependentPods recomputes the tags of the pods that reference one of
-// the given KAI PodGroups.
-func (c *WorkloadMetaCollector) retagKAIDependentPods(podGroupIDs map[string]struct{}) []*types.TagInfo {
-	if len(podGroupIDs) == 0 {
-		return nil
-	}
-
-	return c.retagPods(func(pod *workloadmeta.KubernetesPod) bool {
-		podGroupName := pod.Annotations[kubernetes.KAIPodGroupAnnotationKey]
-		if podGroupName == "" {
-			return false
-		}
-		_, ok := podGroupIDs[workloadmeta.GenerateKAIPodGroupEntityID(pod.Namespace, podGroupName)]
-		return ok
-	})
-}
-
-// retagPods recomputes the tags of the pods for which affected returns true.
-// Pod tags are computed from the scheduler entities in the store at that time,
-// and setting, changing or removing those entities later does not generate a
-// new event for the pod.
-func (c *WorkloadMetaCollector) retagPods(affected func(*workloadmeta.KubernetesPod) bool) []*types.TagInfo {
+// retagPods recomputes the tags of the pods for which affected returns true,
+// from their last event if they have one, skipping the pods already re-tagged.
+// Pod tags are computed from the entities in the store at that time, and
+// changes to those entities don't generate a new event for the pod.
+func (c *WorkloadMetaCollector) retagPods(affected func(*workloadmeta.KubernetesPod) bool, retagged map[workloadmeta.EntityID]struct{}) []*types.TagInfo {
 	var tagInfos []*types.TagInfo
 	for _, pod := range c.store.ListKubernetesPods() {
-		if !affected(pod) {
+		ev, ok := c.lastEvents[pod.EntityID]
+		if !ok {
+			ev = workloadmeta.Event{
+				Type:       workloadmeta.EventTypeSet,
+				Entity:     pod,
+				IsComplete: c.entityCompleteness[pod.EntityID],
+			}
+		}
+		if !affected(ev.Entity.(*workloadmeta.KubernetesPod)) {
 			continue
 		}
-		tagInfos = append(tagInfos, c.handleKubePod(workloadmeta.Event{
-			Type:       workloadmeta.EventTypeSet,
-			Entity:     pod,
-			IsComplete: c.entityCompleteness[pod.EntityID],
-		})...)
+		if _, ok := retagged[pod.EntityID]; ok {
+			continue
+		}
+		retagged[pod.EntityID] = struct{}{}
+		tagInfos = append(tagInfos, c.tagEntity(ev)...)
 	}
 	return tagInfos
-}
-
-func isKueueKind(kind workloadmeta.Kind) bool {
-	return kind == workloadmeta.KindKubernetesKueueWorkload ||
-		kind == workloadmeta.KindKubernetesKueueQueue ||
-		kind == workloadmeta.KindKubernetesKueueResourceFlavor
-}
-
-// kueueEntityAffectsPod reports whether the tags of the pod can depend on the
-// given Kueue entity.
-func kueueEntityAffectsPod(entity workloadmeta.Entity, pod *workloadmeta.KubernetesPod) bool {
-	switch e := entity.(type) {
-	case *workloadmeta.KubernetesKueueWorkload:
-		return pod.Namespace == e.Namespace && kueueWorkloadNameForPod(pod) == e.Name
-	case *workloadmeta.KubernetesKueueQueue:
-		// Pods can reach a queue through their Workload, so matching them
-		// exactly would need a Workload lookup per pod. Queue events are rare,
-		// so match every Kueue pod that can use the queue instead.
-		return podHasKueueInfo(pod) && (e.QueueType == workloadmeta.KueueClusterQueue || pod.Namespace == e.Namespace)
-	case *workloadmeta.KubernetesKueueResourceFlavor:
-		return kueueWorkloadNameForPod(pod) != ""
-	default:
-		return false
-	}
-}
-
-func (c *WorkloadMetaCollector) getKueueWorkloadForPod(pod *workloadmeta.KubernetesPod) *workloadmeta.KubernetesKueueWorkload {
-	workloadName := kueueWorkloadNameForPod(pod)
-	if workloadName == "" {
-		return nil
-	}
-
-	workloadID := workloadmeta.GenerateKueueWorkloadEntityID(pod.Namespace, workloadName)
-	workload, err := c.store.GetKubernetesKueueWorkload(workloadID)
-	if err != nil || workload == nil {
-		log.Debugf("Could not get Kueue workload entity for namespace %s and name %s: %v", pod.Namespace, workloadName, err)
-		return nil
-	}
-
-	return workload
 }
 
 func (c *WorkloadMetaCollector) extractTagsFromPodKAIInfo(pod *workloadmeta.KubernetesPod, tagList *taglist.TagList) {
@@ -1678,7 +1687,7 @@ func (c *WorkloadMetaCollector) extractTagsFromPodKAIInfo(pod *workloadmeta.Kube
 
 	if podGroup != nil {
 		tagList.AddOrchestrator(tags.SchedulerWorkload, podGroup.Name)
-		tagList.AddOrchestrator(tags.KAIWorkload, podGroup.Name)
+		tagList.AddOrchestrator(tags.KAIPodGroup, podGroup.Name)
 		groupResource := kubernetes.KAIPodGroupResourceName + "." + kubernetes.KAIGroupName
 		c.addResourceLabelsAndAnnotationsAsTags(groupResource, podGroup.Labels, podGroup.Annotations, tagList)
 		queueName = podGroup.QueueName
@@ -1749,7 +1758,7 @@ func (c *WorkloadMetaCollector) extractTagsFromPodAutoscalers(pod *workloadmeta.
 // retagAutoscalerDependentPods recomputes the tags of the pods of the given
 // autoscaler targets. Pod tags depend on the autoscalers, but autoscaler
 // changes don't generate pod events, so the pods need to be re-tagged here.
-func (c *WorkloadMetaCollector) retagAutoscalerDependentPods(targets map[workloadmeta.AutoscalerTarget]struct{}) []*types.TagInfo {
+func (c *WorkloadMetaCollector) retagAutoscalerDependentPods(targets map[workloadmeta.AutoscalerTarget]struct{}, retagged map[workloadmeta.EntityID]struct{}) []*types.TagInfo {
 	return c.retagPods(func(pod *workloadmeta.KubernetesPod) bool {
 		target, ok := pod.AutoscalerTarget()
 		if !ok {
@@ -1757,13 +1766,13 @@ func (c *WorkloadMetaCollector) retagAutoscalerDependentPods(targets map[workloa
 		}
 		_, affected := targets[target]
 		return affected
-	})
+	}, retagged)
 }
 
 func (c *WorkloadMetaCollector) handleAutoscaledWorkloads(targets map[workloadmeta.AutoscalerTarget]struct{}) []*types.TagInfo {
 	tagInfos := make([]*types.TagInfo, 0, len(targets))
 	for target := range targets {
-		entityID := types.NewKubernetesAutoscaledWorkloadEntityID(string(target.Kind), target.Namespace, target.Name)
+		entityID := common.BuildAutoscaledWorkloadEntityID(target)
 
 		kinds := c.autoscalersByTarget[target]
 		if len(kinds) == 0 {

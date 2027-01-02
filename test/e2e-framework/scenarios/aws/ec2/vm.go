@@ -27,8 +27,12 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 )
 
+// defaultHostOS is the OS of a VM whose options set none, and the base that a host selected from the stack
+// config (applyHostSelection) starts from, so both always agree.
+var defaultHostOS = os.UbuntuDefault
+
 // NewVM creates an EC2 Instance and returns a Remote component.
-// Without any parameter it creates an Ubuntu VM on AMD64 architecture.
+// Without any parameter it creates a defaultHostOS (Ubuntu, AMD64) VM.
 func NewVM(e aws.Environment, name string, params ...VMOption) (*remote.Host, error) {
 	vmArgs, err := buildArgs(params...)
 	if err != nil {
@@ -223,6 +227,24 @@ func NewVM(e aws.Environment, name string, params ...VMOption) (*remote.Host, er
 			return err
 		}
 
+		if isMacOSPoolMember && poolAcquired.Found && !isCI {
+			// The imported Instance's own IgnoreChanges(["tags", ...]) only protects its tags
+			// attribute; the pool identity tags live in separate aws:ec2/tag:Tag resources
+			// declared by RegisterPoolMember on the run that first registered this member.
+			// Re-declaring them here (same name, so same URNs) keeps Pulumi from seeing them as
+			// no longer part of the program and deleting them. The runner's own options
+			// (Parent/DependsOn) are used rather than opts: by this point opts also carries this
+			// Instance's pulumi.Import/IgnoreChanges, which don't apply to these Tag resources.
+			//
+			// Only a local run does this: it acquires the member it owns (Acquire filters on
+			// its username), from the stack that registered it. A CI run acquires any idle
+			// member, from a stack that never declared these tags, and writing them would hand
+			// a developer's member to the CI user.
+			if err := ec2.TagPoolMember(e, name, instance.ID().ToStringOutput(), username, c.OS.Runner().PulumiOptions()...); err != nil {
+				return err
+			}
+		}
+
 		if isMacOSPoolMember && !poolAcquired.Found {
 			// Freshly created local instance: bake its current disk state into a golden
 			// AMI now that InitHost's setup has completed. The runner's options carry a
@@ -288,7 +310,8 @@ func NewVM(e aws.Environment, name string, params ...VMOption) (*remote.Host, er
 
 func defaultVMArgs(e aws.Environment, vmArgs *vmArgs) error {
 	if vmArgs.osInfo == nil {
-		vmArgs.osInfo = &os.UbuntuDefault
+		osInfo := defaultHostOS
+		vmArgs.osInfo = &osInfo
 	}
 
 	if vmArgs.instanceProfile == "" {

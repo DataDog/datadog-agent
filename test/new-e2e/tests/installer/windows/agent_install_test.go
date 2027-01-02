@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build !e2eunit
-
 package installer
 
 import (
@@ -50,7 +48,7 @@ func (s *testAgentInstallSuite) installAgent() {
 	// Arrange
 
 	// Act
-	output, err := s.Installer().InstallPackage(consts.AgentPackage)
+	output, err := s.Installer().InstallPackage(s.CurrentAgentVersion().OCIPackage())
 
 	// Assert
 	s.Require().NoErrorf(err, "failed to install the Datadog Agent package: %s", output)

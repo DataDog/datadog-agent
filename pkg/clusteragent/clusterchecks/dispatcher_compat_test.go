@@ -23,6 +23,7 @@ import (
 	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
+	le "github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection/metrics"
 )
 
 // kubeGroups declares the "kube" runner group claiming the kube-family checks.
@@ -37,7 +38,7 @@ func newGroupDispatcher(t *testing.T, groups string) *dispatcher {
 		require.NoError(t, json.Unmarshal([]byte(groups), &declared))
 	}
 	configmock.New(t).SetInTest("cluster_checks.runner_groups", declared)
-	return newDispatcher(taggerfxmock.SetupFakeTagger(t))
+	return newDispatcher(taggerfxmock.SetupFakeTagger(t), nil)
 }
 
 // registerWorker registers a worker in the given runner group ("" for a
@@ -130,9 +131,9 @@ func TestDispatchRespectsRunnerGroups(t *testing.T) {
 
 			d.store.RLock()
 			assert.Equal(t, tt.want, d.groupNodes(d.checkGroup[tt.check]))
+			node, anyNode := d.getNodeToScheduleCheck(tt.check)
 			d.store.RUnlock()
 
-			node, anyNode := d.getNodeToScheduleCheck(tt.check)
 			assert.True(t, anyNode)
 			if len(tt.want) == 0 {
 				assert.Empty(t, node)
@@ -147,22 +148,26 @@ func TestDispatchRespectsRunnerGroups(t *testing.T) {
 func TestAddWithNoGroupWorkerDangles(t *testing.T) {
 	d := newGroupDispatcher(t, kubeGroups)
 	registerWorker(t, d, "agent-1", "10.0.0.1", types.NodeTypeNodeAgent, "")
+	gauge := danglingConfigs.WithValues(le.JoinLeaderValue, "kube")
+	initial := gauge.Get()
 
 	// The kube group has no live worker: the claimed config dangles instead
 	// of falling back to the general worker.
-	assert.False(t, d.add(generateIntegration("kubernetes_state_core")))
+	config := generateIntegration("kubernetes_state_core")
+	assert.False(t, d.add(config))
 	d.store.RLock()
 	assert.Len(t, d.store.danglingConfigs, 1)
 	d.store.RUnlock()
+	assert.Equal(t, initial+1, gauge.Get())
 
 	// Once a kube worker registers, the dangling config is dispatched to it.
 	registerWorker(t, d, "kube-1", "10.0.0.2", types.NodeTypeCLCRunner, "kube")
-	dangling := d.retrieveDangling()
-	require.Len(t, dangling, 1)
-	assert.True(t, d.add(dangling[0]))
+	d.dispatchDangling()
 	d.store.RLock()
-	assert.Equal(t, "kube-1", d.store.digestToNode[dangling[0].Digest()])
+	assert.Empty(t, d.store.danglingConfigs)
+	assert.Equal(t, "kube-1", d.store.digestToNode[config.Digest()])
 	d.store.RUnlock()
+	assert.Equal(t, initial, gauge.Get())
 
 	requireNotLocked(t, d.store)
 }

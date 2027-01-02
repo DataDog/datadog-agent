@@ -16,7 +16,7 @@ import (
 //go:embed fixtures/sample_config*
 var fixturesFS embed.FS
 
-// baseInstallerPackageSuite is the base test suite for tests of the installer MSI
+// baseInstallerPackageSuite is the base test suite for tests of the Datadog Installer bundled in the Agent MSI
 type baseInstallerPackageSuite struct {
 	BaseSuite
 }
@@ -32,17 +32,6 @@ func (s *baseInstallerPackageSuite) freshInstall() {
 	// Assert
 	s.requireInstalled()
 	// the service cannot start because of the missing API key
-	s.requireRunning()
-}
-
-func (s *baseInstallerPackageSuite) startServiceWithConfigFile() {
-	// Arrange
-	s.Env().RemoteHost.CopyFileFromFS(fixturesFS, "fixtures/sample_config_enabled", consts.ConfigPath)
-
-	// Act
-	s.Require().NoError(common.StartService(s.Env().RemoteHost, consts.ServiceName))
-
-	// Assert
 	s.requireRunning()
 }
 

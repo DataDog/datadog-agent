@@ -81,20 +81,20 @@ func TestDataConcurrentAccess(t *testing.T) {
 	const iterations = 100
 
 	var wg sync.WaitGroup
-	for g := 0; g < writers; g++ {
+	for g := range writers {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < iterations; i++ {
+			for i := range iterations {
 				d.Set(fmt.Sprintf("writer-%d", g), i)
 			}
 		}(g)
 	}
-	for g := 0; g < readers; g++ {
+	for g := range readers {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < iterations; i++ {
+			for range iterations {
 				_ = d.Get()["writer-0"]
 				payload := d.GetPayload(map[string]interface{}{"reader": g}, "uuid")
 				_ = payload.Metadata["writer-0"]
@@ -103,7 +103,7 @@ func TestDataConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 
-	for g := 0; g < writers; g++ {
+	for g := range writers {
 		assert.Equal(t, iterations-1, d.Get()[fmt.Sprintf("writer-%d", g)])
 	}
 }
@@ -208,4 +208,50 @@ func TestDataGetConfigs(t *testing.T) {
 	sort.Strings(expected)
 
 	assert.Equal(t, expected, keys)
+}
+
+func TestDataGetConfigsFullConfigurationSetting(t *testing.T) {
+	build := func(t *testing.T, overrides map[string]any) *Data {
+		hostname, _ := hostnamemock.NewMock("data-hostname")
+		return NewData(config.NewMockWithOverrides(t, overrides), logmock.New(t), hostname)
+	}
+
+	t.Run("setting on by default", func(t *testing.T) {
+		d := build(t, map[string]any{"inventories_configuration_enabled": true})
+		data := make(map[string]interface{})
+		d.getConfigs(data)
+		assert.Contains(t, data, "full_configuration")
+	})
+
+	t.Run("setting off", func(t *testing.T) {
+		d := build(t, map[string]any{
+			"inventories_configuration_enabled":      true,
+			"inventories_full_configuration_enabled": false,
+		})
+		data := make(map[string]interface{})
+		d.getConfigs(data)
+		assert.NotContains(t, data, "full_configuration")
+		for _, k := range []string{
+			"provided_configuration",
+			"file_configuration",
+			"environment_variable_configuration",
+			"agent_runtime_configuration",
+			"fleet_policies_configuration",
+			"remote_configuration",
+			"cli_configuration",
+			"source_local_configuration",
+		} {
+			assert.Contains(t, data, k)
+		}
+	})
+
+	t.Run("configuration disabled", func(t *testing.T) {
+		d := build(t, map[string]any{
+			"inventories_configuration_enabled":      false,
+			"inventories_full_configuration_enabled": true,
+		})
+		data := make(map[string]interface{})
+		d.getConfigs(data)
+		assert.Empty(t, data)
+	})
 }

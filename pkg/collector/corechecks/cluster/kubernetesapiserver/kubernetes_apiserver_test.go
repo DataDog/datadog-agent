@@ -13,7 +13,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
-	obj "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
@@ -38,9 +37,7 @@ func TestParseComponentStatus(t *testing.T) {
 				Conditions: []v1.ComponentCondition{
 					expectedComp,
 				},
-				ObjectMeta: obj.ObjectMeta{
-					Name: "Zookeeper",
-				},
+				Name: "Zookeeper",
 			},
 		},
 	}
@@ -51,9 +48,7 @@ func TestParseComponentStatus(t *testing.T) {
 				Conditions: []v1.ComponentCondition{
 					unExpectedComp,
 				},
-				ObjectMeta: obj.ObjectMeta{
-					Name: "",
-				},
+				Name: "",
 			},
 		},
 	}
@@ -64,9 +59,7 @@ func TestParseComponentStatus(t *testing.T) {
 				Conditions: []v1.ComponentCondition{
 					unHealthyComp,
 				},
-				ObjectMeta: obj.ObjectMeta{
-					Name: "ETCD",
-				},
+				Name: "ETCD",
 			},
 		},
 	}
@@ -76,9 +69,7 @@ func TestParseComponentStatus(t *testing.T) {
 				Conditions: []v1.ComponentCondition{
 					unExpectedStatus,
 				},
-				ObjectMeta: obj.ObjectMeta{
-					Name: "DCA",
-				},
+				Name: "DCA",
 			},
 		},
 	}
@@ -195,6 +186,31 @@ func TestSubmitStorageObjectsMetrics(t *testing.T) {
 			mocked.AssertExpectations(t)
 		})
 	}
+}
+
+func TestSubmitResourceSizeEstimateMetrics(t *testing.T) {
+	family := &prometheus.MetricFamily{
+		Name: resourceSizeEstimateMetricName,
+		Type: "GAUGE",
+		Samples: []prometheus.Sample{
+			{Metric: prometheus.Metric{"group": "", "resource": "pods"}, Value: 4096},
+			{Metric: prometheus.Metric{"group": "example.com", "resource": "widgets"}, Value: 512},
+			{Metric: prometheus.Metric{"group": "apps", "resource": "deployments"}, Value: -1},
+		},
+	}
+
+	tagger := taggerfxmock.SetupFakeTagger(t)
+	kubeASCheck := NewKubeASCheck(core.NewCheckBase(CheckName), &KubeASConfig{}, tagger)
+	mocked := mocksender.NewMockSender(t, kubeASCheck.ID())
+
+	mocked.On("Gauge", "kube_apiserver.resource_size_estimate_bytes", 4096.0, "", []string{"resource:pods"})
+	mocked.On("Gauge", "kube_apiserver.resource_size_estimate_bytes", 512.0, "", []string{"resource:widgets.example.com", "group:example.com"})
+
+	submitResourceSizeEstimateMetrics(mocked, family)
+
+	// The -1 sample (size unknown) must be skipped.
+	mocked.AssertNumberOfCalls(t, "Gauge", 2)
+	mocked.AssertExpectations(t)
 }
 
 func TestAPIServerClientTimeout(t *testing.T) {

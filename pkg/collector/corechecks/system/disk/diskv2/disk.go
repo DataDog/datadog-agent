@@ -204,6 +204,16 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 	if err != nil {
 		return err
 	}
+
+	// CommonConfigure only records the configured `service`. It is added as a
+	// `service:<name>` tag on metrics by FinalizeCheckServiceTag, which
+	// CheckBase.Configure calls but checks overriding Configure must call themselves.
+	s, err := c.GetSender()
+	if err != nil {
+		return err
+	}
+	s.FinalizeCheckServiceTag()
+
 	return c.configureDiskCheck(data, initConfig)
 }
 

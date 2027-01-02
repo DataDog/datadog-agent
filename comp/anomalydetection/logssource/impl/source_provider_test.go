@@ -17,6 +17,7 @@ import (
 	compConfig "github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
@@ -26,16 +27,16 @@ import (
 
 func newTestSourceProvider() (*sourceProvider, *sources.LogSources) {
 	ls := sources.NewLogSources()
-	sp := newSourceProvider(nil, ls, nil)
+	sp := newSourceProvider(nil, ls, nil, nil)
 	return sp, ls
 }
 
 func runningContainer(id, image string) *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-		Image:    workloadmeta.ContainerImage{ShortName: image},
-		Runtime:  workloadmeta.ContainerRuntimeContainerd,
-		State:    workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: id,
+		Image:   workloadmeta.ContainerImage{ShortName: image},
+		Runtime: workloadmeta.ContainerRuntimeContainerd,
+		State:   workloadmeta.ContainerState{Running: true},
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesPod,
 			ID:   "test-pod-uid",
@@ -45,10 +46,10 @@ func runningContainer(id, image string) *workloadmeta.Container {
 
 func runningDockerContainer(id, image string) *workloadmeta.Container {
 	return &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-		Image:    workloadmeta.ContainerImage{ShortName: image},
-		Runtime:  workloadmeta.ContainerRuntimeDocker,
-		State:    workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: id,
+		Image:   workloadmeta.ContainerImage{ShortName: image},
+		Runtime: workloadmeta.ContainerRuntimeDocker,
+		State:   workloadmeta.ContainerState{Running: true},
 	}
 }
 
@@ -75,23 +76,133 @@ func TestIsPauseContainer(t *testing.T) {
 }
 
 func TestIsAgentContainer(t *testing.T) {
+	sp, _ := newTestSourceProvider()
+
 	cases := []struct {
-		image string
-		want  bool
+		shortName string
+		fullName  string
+		want      bool
 	}{
-		{"datadog-agent", true},
-		{"gcr.io/datadoghq/datadog-agent", true},
-		{"dd-agent", true},
-		{"DD-AGENT", true},
-		{"nginx", false},
-		{"my-datadog-agent-sidecar", true},
+		{shortName: "datadog-agent", want: true},
+		{shortName: "gcr.io/datadoghq/datadog-agent", want: true},
+		{shortName: "agent", fullName: "gcr.io/datadoghq/agent", want: true},
+		{shortName: "agent", fullName: "datadog/agent", want: true},
+		{shortName: "dd-agent", want: true},
+		{shortName: "DD-AGENT", want: true},
+		{shortName: "cluster-agent", want: true},
+		{shortName: "agent-ddot", want: true},
+		{shortName: "ddot-collector", want: true},
+		{shortName: "registry.datadoghq.com/ddot-collector", want: true},
+		{shortName: "ddot-ebpf", want: true},
+		{shortName: "gcr.io/datadoghq/ddot-ebpf", want: true},
+		{shortName: "dogstatsd", want: true},
+		{shortName: "gcr.io/datadoghq/dogstatsd", want: true},
+		{shortName: "nginx", want: false},
+		{shortName: "vault-agent", fullName: "hashicorp/vault-agent", want: false},
+		{shortName: "consul-agent", fullName: "hashicorp/consul-agent", want: false},
+		{shortName: "travel-agent", fullName: "acme/travel-agent", want: false},
+		{shortName: "dogstatsd-exporter", fullName: "acme/dogstatsd-exporter", want: false},
+		{shortName: "system-probe-monitor", fullName: "acme/system-probe-monitor", want: false},
+		{shortName: "agent", fullName: "mycompany/agent", want: false},
 	}
 	for _, tc := range cases {
 		c := &workloadmeta.Container{
-			Image: workloadmeta.ContainerImage{ShortName: tc.image},
+			Image: workloadmeta.ContainerImage{
+				ShortName: tc.shortName,
+				Name:      tc.fullName,
+			},
 		}
-		assert.Equal(t, tc.want, isAgentContainer(c), "image=%q", tc.image)
+		assert.Equal(t, tc.want, sp.isAgentContainer(c), "shortName=%q fullName=%q", tc.shortName, tc.fullName)
 	}
+}
+
+func TestIsAgentContainer_PodSidecar(t *testing.T) {
+	store := newWMetaMock(t)
+	sp, _ := newTestSourceProvider()
+	sp.wmeta = store
+	sp.selfContainerID = func() (string, error) { return "agent-id", nil }
+
+	// Agent's own DaemonSet pod (no special pod labels required): sibling sidecar is excluded.
+	agentPod := &workloadmeta.KubernetesPod{
+		Kind: workloadmeta.KindKubernetesPod,
+		ID:   "pod-123",
+		Owners: []workloadmeta.KubernetesPodOwner{
+			{Kind: "DaemonSet", Name: "custom-dd-ds"},
+		},
+		Containers: []workloadmeta.OrchestratorContainer{
+			{
+				ID:    "agent-id",
+				Image: workloadmeta.ContainerImage{ShortName: "custom-build"},
+			},
+			{
+				ID:    "sidecar-id",
+				Image: workloadmeta.ContainerImage{ShortName: "unknown-sidecar"},
+			},
+		},
+	}
+	store.Set(agentPod)
+
+	cSelf := &workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "agent-id",
+		Image: workloadmeta.ContainerImage{ShortName: "custom-build"},
+		Owner: &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-123"},
+	}
+	cSidecar := &workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "sidecar-id",
+		Image: workloadmeta.ContainerImage{ShortName: "unknown-sidecar"},
+		Owner: &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-123"},
+	}
+	store.Set(cSelf)
+	store.Set(cSidecar)
+
+	assert.True(t, sp.isAgentContainer(cSelf), "self container should be excluded even with custom image name")
+	assert.True(t, sp.isAgentContainer(cSidecar), "sidecar in the running Agent's DaemonSet pod should be excluded")
+
+	// Non-DaemonSet pod where Agent itself runs as an injected sidecar (e.g. EKS Fargate):
+	// the app container must still be preserved.
+	fargatePod := &workloadmeta.KubernetesPod{
+		Kind: workloadmeta.KindKubernetesPod,
+		ID:   "pod-fargate",
+		Owners: []workloadmeta.KubernetesPodOwner{
+			{Kind: "ReplicaSet", Name: "checkout-abc"},
+		},
+		Containers: []workloadmeta.OrchestratorContainer{
+			{ID: "fargate-agent-id", Image: workloadmeta.ContainerImage{ShortName: "agent"}},
+			{ID: "fargate-app-id", Image: workloadmeta.ContainerImage{ShortName: "checkout"}},
+		},
+	}
+	store.Set(fargatePod)
+	cFargateApp := &workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "fargate-app-id",
+		Image: workloadmeta.ContainerImage{ShortName: "checkout"},
+		Owner: &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-fargate"},
+	}
+	store.Set(cFargateApp)
+
+	spFargate, _ := newTestSourceProvider()
+	spFargate.wmeta = store
+	spFargate.selfContainerID = func() (string, error) { return "fargate-agent-id", nil }
+	assert.False(t, spFargate.isAgentContainer(cFargateApp), "app container sharing a non-DaemonSet pod with an Agent sidecar must not be excluded")
+
+	// Unrelated DaemonSet pod on the same node: never excluded.
+	otherDSPod := &workloadmeta.KubernetesPod{
+		Kind: workloadmeta.KindKubernetesPod,
+		ID:   "pod-other-ds",
+		Owners: []workloadmeta.KubernetesPodOwner{
+			{Kind: "DaemonSet", Name: "node-helper"},
+		},
+		Containers: []workloadmeta.OrchestratorContainer{
+			{ID: "helper-id", Image: workloadmeta.ContainerImage{ShortName: "node-helper"}},
+			{ID: "vault-agent-id", Image: workloadmeta.ContainerImage{ShortName: "vault-agent"}},
+		},
+	}
+	store.Set(otherDSPod)
+	cHelper := &workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "helper-id",
+		Image: workloadmeta.ContainerImage{ShortName: "node-helper"},
+		Owner: &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-other-ds"},
+	}
+	assert.False(t, sp.isAgentContainer(cHelper), "container in another DaemonSet pod must not be excluded")
 }
 
 func TestHandleSet_AddsRunningContainer(t *testing.T) {
@@ -118,6 +229,27 @@ func TestHandleSet_SkipsAgentImage(t *testing.T) {
 	sp, ls := newTestSourceProvider()
 	sp.handleSet(runningContainer("abc", "datadog-agent"))
 	assert.Empty(t, ls.GetSources(), "agent container must be excluded to prevent self-tail feedback loop")
+}
+
+func TestHandleSet_SkipsLogsExcludeAnnotation(t *testing.T) {
+	wmeta := &podAnnotationWmeta{pod: &workloadmeta.KubernetesPod{
+		Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid",
+		Name: "gensim-orchestrator-abc",
+		Annotations: map[string]string{
+			"ad.datadoghq.com/orchestrator.logs_exclude": "true",
+		},
+	}}
+	logsFilter := &stubFilterBundle{excluded: true}
+
+	ls := sources.NewLogSources()
+	sp := newSourceProvider(wmeta, ls, nil, logsFilter)
+	container := runningContainer("orchestrator-container", "alpine/k8s")
+	container.Name = "orchestrator"
+	sp.handleSet(container)
+
+	assert.Empty(t, ls.GetSources())
+	assert.Equal(t, map[string]string{"ad.datadoghq.com/orchestrator.logs_exclude": "true"}, logsFilter.annotations)
+	assert.Equal(t, "orchestrator", logsFilter.name)
 }
 
 func TestHandleSet_DockerContainerNoPodOwner(t *testing.T) {
@@ -185,13 +317,51 @@ func (s *stubWmeta) Unsubscribe(ch chan workloadmeta.EventBundle) { close(ch) }
 func (s *stubWmeta) GetContainer(_ string) (*workloadmeta.Container, error) {
 	return nil, nil
 }
+func (s *stubWmeta) GetKubernetesPodForContainer(_ string) (*workloadmeta.KubernetesPod, error) {
+	return nil, nil
+}
+
+type podAnnotationWmeta struct {
+	stubWmeta
+	container *workloadmeta.Container
+	pod       *workloadmeta.KubernetesPod
+}
+
+func (w *podAnnotationWmeta) GetContainer(_ string) (*workloadmeta.Container, error) {
+	return w.container, nil
+}
+
+func (w *podAnnotationWmeta) GetKubernetesPodForContainer(_ string) (*workloadmeta.KubernetesPod, error) {
+	return w.pod, nil
+}
+
+type stubFilterBundle struct {
+	excluded    bool
+	name        string
+	annotations map[string]string
+}
+
+func (f *stubFilterBundle) IsExcluded(obj workloadfilter.Filterable) bool {
+	f.name = obj.GetName()
+	f.annotations = obj.GetAnnotations()
+	return f.excluded
+}
+
+func (f *stubFilterBundle) GetResult(obj workloadfilter.Filterable) workloadfilter.Result {
+	if f.IsExcluded(obj) {
+		return workloadfilter.Excluded
+	}
+	return workloadfilter.Unknown
+}
+
+func (f *stubFilterBundle) GetErrors() []error { return nil }
 
 func newWMetaMock(t *testing.T) workloadmetamock.Mock {
 	t.Helper()
 	return fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 }
@@ -199,9 +369,9 @@ func newWMetaMock(t *testing.T) workloadmetamock.Mock {
 func TestSourceProvider_GoRoutineExitsCleanly(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
 	ls := sources.NewLogSources()
-	sp := newSourceProvider(&stubWmeta{}, ls, nil)
+	sp := newSourceProvider(&stubWmeta{}, ls, nil, nil)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	sp.run(ctx)
 	cancel()
 	sp.wait()

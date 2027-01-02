@@ -92,7 +92,7 @@ func genPipelineInput() *rapid.Generator[pipelineInput] {
 		}
 		tagCount := rapid.IntRange(0, 2).Draw(t, "tagCount")
 		tags := make([]string, tagCount)
-		for i := 0; i < tagCount; i++ {
+		for i := range tagCount {
 			tags[i] = rapid.SampledFrom([]string{"env:prod", "service:web"}).Draw(t, "tag")
 		}
 		return pipelineInput{content: content, tags: tags}
@@ -159,6 +159,10 @@ func TestPathCPipeline_EndToEndDeterminism_Property(t *testing.T) {
 			t.Fatalf("EndToEndDeterminism violated: emission counts %d vs %d", len(emittedA), len(emittedB))
 		}
 		for i := range emittedA {
+			if emittedA[i].IsCheckpointOnly() != emittedB[i].IsCheckpointOnly() ||
+				emittedA[i].RawDataLenForCheckpoint() != emittedB[i].RawDataLenForCheckpoint() {
+				t.Fatalf("EndToEndDeterminism violated: different checkpoint output at index %d", i)
+			}
 			if !bytes.Equal(emittedA[i].GetContent(), emittedB[i].GetContent()) {
 				t.Fatalf("EndToEndDeterminism violated at emission %d: %q vs %q",
 					i, emittedA[i].GetContent(), emittedB[i].GetContent())
@@ -201,10 +205,12 @@ func TestPathCPipeline_EndToEndByteConservation_Property(t *testing.T) {
 		// emissions. Strip markers and separators.
 		var emittedTokens []string
 		for _, e := range emitted {
+			if e.IsCheckpointOnly() {
+				t.Fatal("generous sampler burst must not produce a checkpoint-only output")
+			}
 			s := string(e.GetContent())
 			s = strings.ReplaceAll(s, marker, "")
-			parts := strings.Split(s, separator)
-			for _, p := range parts {
+			for p := range strings.SplitSeq(s, separator) {
 				if p == "" {
 					continue
 				}
@@ -271,6 +277,11 @@ func TestPathCPipeline_EndToEndDropOrEmit_Property(t *testing.T) {
 		if len(emitted) < 1 {
 			t.Fatalf("EndToEndDropOrEmit violated: %d inputs produced 0 emissions (no sampler drops expected at this burst)",
 				len(inputs))
+		}
+		for _, e := range emitted {
+			if e.IsCheckpointOnly() {
+				t.Fatal("generous sampler burst must not drop a log")
+			}
 		}
 	})
 }

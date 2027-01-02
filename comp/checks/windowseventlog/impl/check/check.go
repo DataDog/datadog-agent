@@ -235,8 +235,8 @@ func (c *Check) validateConfig() error {
 		if !ddSecurityEventsFeatureEnabled {
 			return errors.New("instance config `dd_security_events` is set, but the feature is not yet available")
 		}
-		if !strings.EqualFold(val, "high") && !strings.EqualFold(val, "low") {
-			return errors.New("instance config `dd_security_events`, if set, must be either 'high' or 'low'")
+		if !strings.EqualFold(val, "high") && !strings.EqualFold(val, "low") && !strings.EqualFold(val, "ueba") {
+			return errors.New("instance config `dd_security_events`, if set, must be one of 'low', 'high' or 'ueba'")
 		}
 		if _, isSet := c.logsAgent.Get(); !isSet {
 			return errors.New("instance config `dd_security_events` is set, but logs-agent is not available. Set `logs_enabled: true` in datadog.yaml to enable sending Logs to Datadog")

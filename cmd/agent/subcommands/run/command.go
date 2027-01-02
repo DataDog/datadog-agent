@@ -43,10 +43,9 @@ import (
 	haagentfx "github.com/DataDog/datadog-agent/comp/haagent/fx"
 	intakeroutingfx "github.com/DataDog/datadog-agent/comp/intakerouting/fx"
 	logondurationfx "github.com/DataDog/datadog-agent/comp/logonduration/fx"
-	ndmrcconfigfx "github.com/DataDog/datadog-agent/comp/ndm/rcconfig/fx"
+	ndmrcconfig "github.com/DataDog/datadog-agent/comp/ndm/rcconfig/def"
 	networkconfigmanagement "github.com/DataDog/datadog-agent/comp/networkconfigmanagement/def"
 	networkconfigmanagementfx "github.com/DataDog/datadog-agent/comp/networkconfigmanagement/fx"
-	networkdevicesfx "github.com/DataDog/datadog-agent/comp/networkdevices/fx"
 	networkpathrcproviderfx "github.com/DataDog/datadog-agent/comp/networkpath/rcprovider/fx"
 	traceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/def"
 	remotetraceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/fx-remote"
@@ -58,6 +57,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/diagnose/connectivity"
 	"github.com/DataDog/datadog-agent/pkg/diagnose/firewallscanner"
 	"github.com/DataDog/datadog-agent/pkg/diagnose/ports"
+	"github.com/DataDog/datadog-agent/pkg/sbom"
 
 	// checks implemented as components
 
@@ -83,7 +83,6 @@ import (
 	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	adfx "github.com/DataDog/datadog-agent/comp/core/autodiscovery/fx"
 	"github.com/DataDog/datadog-agent/comp/core/config"
-	configfilesdiscoveryfx "github.com/DataDog/datadog-agent/comp/core/configfilesdiscovery/fx"
 	configstreamfx "github.com/DataDog/datadog-agent/comp/core/configstream/fx"
 	diagnose "github.com/DataDog/datadog-agent/comp/core/diagnose/def"
 	diagnosefx "github.com/DataDog/datadog-agent/comp/core/diagnose/fx"
@@ -94,7 +93,7 @@ import (
 	healthprobe "github.com/DataDog/datadog-agent/comp/core/healthprobe/def"
 	healthprobefx "github.com/DataDog/datadog-agent/comp/core/healthprobe/fx"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipcfx "github.com/DataDog/datadog-agent/comp/core/ipc/fx"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
@@ -103,6 +102,7 @@ import (
 	pidimpl "github.com/DataDog/datadog-agent/comp/core/pid/impl"
 	flareprofiler "github.com/DataDog/datadog-agent/comp/core/profiler/fx"
 	remoteagentregistryfx "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/fx"
+	schemafx "github.com/DataDog/datadog-agent/comp/core/schema/fx"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	settings "github.com/DataDog/datadog-agent/comp/core/settings/def"
 	settingsfx "github.com/DataDog/datadog-agent/comp/core/settings/fx"
@@ -184,7 +184,6 @@ import (
 	metricscompressorfx "github.com/DataDog/datadog-agent/comp/serializer/metricscompression/fx"
 	snmpscanmanager "github.com/DataDog/datadog-agent/comp/snmpscanmanager/def"
 	syntheticsTestsfx "github.com/DataDog/datadog-agent/comp/syntheticstestscheduler/fx"
-	tracetelemetryfx "github.com/DataDog/datadog-agent/comp/trace-telemetry/fx"
 	traceagentStatusImpl "github.com/DataDog/datadog-agent/comp/trace/status/fx"
 	daemoncheckerfx "github.com/DataDog/datadog-agent/comp/updater/daemonchecker/fx"
 	pkgcollector "github.com/DataDog/datadog-agent/pkg/collector"
@@ -233,6 +232,19 @@ type cliParams struct {
 
 // Commands returns a slice of subcommands for the 'agent' command.
 func Commands(globalParams *command.GlobalParams) []*cobra.Command {
+	return commands(globalParams)
+}
+
+// CommandsWith returns Commands for an Agent that also runs extraOptions. The
+// core Agent uses it for components that other binaries sharing these
+// subcommands, such as the IoT Agent, don't include.
+func CommandsWith(extraOptions ...fx.Option) command.SubcommandFactory {
+	return func(globalParams *command.GlobalParams) []*cobra.Command {
+		return commands(globalParams, extraOptions...)
+	}
+}
+
+func commands(globalParams *command.GlobalParams, extraOptions ...fx.Option) []*cobra.Command {
 	cliParams := &cliParams{
 		GlobalParams: globalParams,
 	}
@@ -257,6 +269,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 			fxinstrumentation.Module(),
 			getSharedFxOption(),
 			getPlatformModules(),
+			fx.Options(extraOptions...),
 		)
 	}
 
@@ -333,6 +346,7 @@ func run(log log.Component,
 	snmpScanManager snmpscanmanager.Component,
 	traceroute traceroute.Component,
 	ncmComp option.Option[networkconfigmanagement.Component],
+	ndmDevices option.Option[ndmrcconfig.Component],
 	gpuReadiness *gpu.Readiness,
 ) error {
 	defer func() {
@@ -402,6 +416,7 @@ func run(log log.Component,
 		traceroute,
 		healthplatformComp,
 		ncmComp,
+		ndmDevices,
 		gpuReadiness,
 	); err != nil {
 		return err
@@ -445,7 +460,7 @@ func getSharedFxOption() fx.Option {
 			defaultpaths.GetDefaultDogstatsDProtocolLogFile(),
 			defaultpaths.GetDefaultStreamlogsLogFile(),
 		)),
-		core.Bundle(core.WithSecrets()),
+		core.Bundle(core.WithSecrets(), core.WithSchema(schemafx.Module())),
 		hostnameimpl.Module(),
 		flareprofiler.Module(),
 		fx.Provide(func(cfg config.Component) flaretypes.Provider {
@@ -453,6 +468,9 @@ func getSharedFxOption() fx.Option {
 				Config: cfg,
 			}
 			return flaretypes.NewProvider(provider.ProvideFlare)
+		}),
+		fx.Provide(func() flaretypes.Provider {
+			return flaretypes.NewProvider(sbom.ProvideUsageFlare)
 		}),
 		lsof.Module(),
 		// Enable core agent specific features like persistence-to-disk
@@ -523,8 +541,6 @@ func getSharedFxOption() fx.Option {
 		adfx.Module(),
 		fx.Supply(autodiscovery.Params{PreloadConfigsOnStart: true}),
 		networkpathrcproviderfx.Module(),
-		ndmrcconfigfx.Module(),
-		configfilesdiscoveryfx.Module(),
 		// InitSharedContainerProvider must be called before the application starts so the workloadmeta collector can be initiailized correctly.
 		// Since the tagger depends on the workloadmeta collector, we can not make the tagger a dependency of workloadmeta as it would create a circular dependency.
 		// TODO: (component) - once we remove the dependency of workloadmeta component from the tagger component
@@ -563,7 +579,8 @@ func getSharedFxOption() fx.Option {
 		snmpscanfx.Module(),
 		snmpscanmanagerfx.Module(),
 		networkconfigmanagementfx.Module(),
-		networkdevicesfx.Module(),
+		ndmConnectivityCheckModule(),
+		ndmRemoteConfigModules(),
 		collectorimpl.Module(),
 		fx.Provide(func(demux demultiplexer.Component, hostname hostnameinterface.Component) (ddgostatsd.ClientInterface, error) {
 			return aggregator.NewStatsdDirect(demux, hostname)
@@ -619,7 +636,6 @@ func getSharedFxOption() fx.Option {
 		configstreamfx.Module(),
 		logondurationfx.Module(),
 		healthplatform.Bundle(healthplatform.WithRemoteIssueRestoration()),
-		tracetelemetryfx.Module(),
 		dataplanepreflightmodefx.Module(),
 	)
 }
@@ -651,6 +667,7 @@ func startAgent(
 	traceroute traceroute.Component,
 	healthplatformComp healthplatformdef.Component,
 	ncmComp option.Option[networkconfigmanagement.Component],
+	ndmDevices option.Option[ndmrcconfig.Component],
 	gpuReadiness *gpu.Readiness,
 ) error {
 	var err error
@@ -737,7 +754,7 @@ func startAgent(
 	jmxfetch.RegisterWith(ac)
 
 	// Set up check collector
-	commonchecks.RegisterChecks(wmeta, filterStore, tagger, cfg, tlm, rcclient, flare, snmpScanManager, traceroute, ncmComp, gpuReadiness)
+	commonchecks.RegisterChecks(wmeta, filterStore, tagger, cfg, tlm, rcclient, flare, snmpScanManager, traceroute, ncmComp, ndmDevices, gpuReadiness)
 	checkScheduler := pkgcollector.InitCheckScheduler(option.New(collectorComponent), demultiplexer, logReceiver, tagger, filterStore)
 	checkScheduler.SetMetricLookbackShadowSenderManager(metricLookback.NewSenderManager(ctx, hostnameDetected))
 	ac.AddScheduler("check", checkScheduler, true)

@@ -102,12 +102,18 @@ def build_experiment_config(
     testbench_url: str,
     testbench_sha256: str,
     testbench_config: dict | None = None,
+    scoped: bool = False,
+    scoped_host_and_workload: bool = True,
+    scoped_host_max_severity: str = "high",
 ) -> dict:
     """Add the local testbench artifact and optional Observer config to a DDEval config."""
     if not isinstance(base_config, dict):
         raise ValueError("experiment config must be a JSON object")
     if not _SHA256_PATTERN.fullmatch(testbench_sha256):
         raise ValueError("testbench digest must be a 64-character hexadecimal SHA-256")
+    normalized_severity = str(scoped_host_max_severity or "high").strip().lower()
+    if normalized_severity not in ("low", "medium", "high"):
+        raise ValueError("scoped_host_max_severity must be 'low', 'medium', or 'high'")
 
     config = deepcopy(base_config)
     executor_config = config.get("executor_config") or {}
@@ -120,7 +126,17 @@ def build_experiment_config(
             "filename": TESTBENCH_FILENAME,
         }
     }
+    if scoped:
+        executor_config["scoped"] = True
+        executor_config["scoped_host_and_workload"] = bool(scoped_host_and_workload)
+        executor_config["scoped_host_max_severity"] = normalized_severity
     config["executor_config"] = executor_config
+
+    notification_labels = config.get("notification_labels") or {}
+    if not isinstance(notification_labels, dict):
+        raise ValueError("experiment config notification_labels must be a JSON object")
+    notification_labels.setdefault("Scoring", _scoring_version_label(executor_config))
+    config["notification_labels"] = notification_labels
 
     if testbench_config is not None:
         if not isinstance(testbench_config, dict):
@@ -132,6 +148,19 @@ def build_experiment_config(
         config["input_parameters"] = input_parameters
 
     return config
+
+
+def _scoring_version_label(executor_config: dict) -> str:
+    is_scoped = bool(executor_config.get("scoped", False))
+    score_no_faults = bool(executor_config.get("score_no_faults", False))
+    score_tp = bool(executor_config.get("score_tp", False))
+    if is_scoped:
+        return "scoped-high-severity-nofault-v1" if score_no_faults else "scoped-high-severity-onset-recovery-v1"
+    if score_no_faults:
+        return "high-severity-nofault-v2"
+    if score_tp:
+        return "metric-tp"
+    return "high-severity-onset-recovery-v3"
 
 
 class RedactingWriter:
@@ -194,11 +223,12 @@ def workflow_run_args(
     config_path: str,
     jobs: int,
     max_attempts: int,
-    data_env: str,
     limit: int = 0,
     where_in: str = "",
+    env: str = "ddbuild",
+    workflow_test_drive: str = "",
 ) -> list[str]:
-    """Build the DDEval CLI arguments for the production DDBuild worker."""
+    """Build the DDEval CLI arguments for the selected remote worker."""
     args = [
         *command_prefix,
         "workflow",
@@ -210,9 +240,7 @@ def workflow_run_args(
         "-d",
         dataset,
         "--env",
-        "ddbuild",
-        "--data-env",
-        data_env,
+        env,
         "-f",
         config_path,
         "-j",
@@ -220,6 +248,8 @@ def workflow_run_args(
         "--max-attempts",
         str(max_attempts),
     ]
+    if workflow_test_drive:
+        args.extend(["--workflow-test-drive", workflow_test_drive])
     if dataset_version:
         args.extend(["--dataset-version", str(dataset_version)])
     if limit:

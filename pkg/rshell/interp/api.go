@@ -310,8 +310,7 @@ func (e *exitStatus) fatal(err error) {
 
 func (e *exitStatus) fromHandlerError(err error) {
 	if err != nil {
-		var es ExitStatus
-		if errors.As(err, &es) {
+		if es, ok := errors.AsType[ExitStatus](err); ok {
 			e.err = err
 			e.code = uint8(es)
 		} else {
@@ -405,39 +404,48 @@ func stdinFile(ctx context.Context, r io.Reader) (*os.File, error) {
 	case nil:
 		return nil, nil
 	default:
-		pr, pw, err := os.Pipe()
-		if err != nil {
-			return nil, err
-		}
-		go func() {
-			defer pw.Close()
-			buf := make([]byte, 32*1024)
-			for {
-				if ctx.Err() != nil {
-					return
-				}
-				// Note: r.Read may block past ctx cancellation if the underlying
-				// reader does not respect deadlines. For the StdIO path
-				// (context.Background()), the goroutine is bounded by the
-				// reader reaching EOF or pw.Write failing once the runner
-				// closes the pipe read-end. For the runner_redir.go path
-				// (execution-scoped context), a slow reader may keep this
-				// goroutine alive briefly after the script is cancelled; the
-				// ctx.Err() check at the top of the loop bounds the delay to
-				// at most one additional Read call.
-				n, err := r.Read(buf)
-				if n > 0 {
-					if _, werr := pw.Write(buf[:n]); werr != nil {
-						return
-					}
-				}
-				if err != nil {
+		pr, _, err := stdinPipe(ctx, r)
+		return pr, err
+	}
+}
+
+// stdinPipe returns the read end of a pipe fed from r by a copy goroutine,
+// and a channel closed when that goroutine exits.
+func stdinPipe(ctx context.Context, r io.Reader) (*os.File, <-chan struct{}, error) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer pw.Close()
+		buf := make([]byte, 32*1024)
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			// Note: r.Read may block past ctx cancellation if the underlying
+			// reader does not respect deadlines. For the StdIO path
+			// (context.Background()), the goroutine is bounded by the
+			// reader reaching EOF or pw.Write failing once the runner
+			// closes the pipe read-end. For the runner_redir.go path
+			// (execution-scoped context), a slow reader may keep this
+			// goroutine alive briefly after the script is cancelled; the
+			// ctx.Err() check at the top of the loop bounds the delay to
+			// at most one additional Read call.
+			n, err := r.Read(buf)
+			if n > 0 {
+				if _, werr := pw.Write(buf[:n]); werr != nil {
 					return
 				}
 			}
-		}()
-		return pr, nil
-	}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return pr, done, nil
 }
 
 // Env sets the initial environment for the interpreter. Each pair must be in
@@ -634,8 +642,8 @@ func (r *Runner) Run(ctx context.Context, node syntax.Node) (retErr error) {
 	span, ctx := startTelemetrySpan(ctx, "run")
 	span.SetTag("rshell.version", version.Version)
 	span.SetTag("rshell.run.invoked_via_cli", r.invokedViaCLI)
-	if !r.disableDetailedTelemetry {
-		span.SetTag("rshell.run.command", truncateTelemetryTag(scrubCommandText(r.commandText), maxRunCommandTagBytes))
+	if !r.disableDetailedTelemetry && span != droppedTelemetrySpan { // dropped spans record no tags
+		span.SetTag("rshell.run.command", runCommandTag(r.commandText))
 		r.setRunOptionTags(span)
 	}
 	defer func() {
@@ -701,6 +709,7 @@ func (r *Runner) Run(ctx context.Context, node syntax.Node) (retErr error) {
 	// per-command telemetry can detect pipe and redirect reassignments
 	// without tripping on the Run-level limitWriter wrap.
 	r.runStdin = r.stdin
+	defer bindStdinToContext(ctx, r.stdin)()
 	r.runStdout = r.stdout
 	r.startTime = time.Now()
 	r.globReadDirCount = &atomic.Int64{}
@@ -807,24 +816,31 @@ const MaxScriptBytes = 5 * 1024 * 1024 // 5 MiB
 
 // ParseScript parses script as a shell program and returns the resulting AST.
 // It enforces [MaxScriptBytes]: if len(script) exceeds that limit the call
-// returns an error immediately, before the parser allocates any memory.
+// returns an error immediately, before the parser allocates any memory. It
+// also bounds the parser's recursion while it runs and enforces
+// [MaxNestingDepth] on the resulting AST.
 //
 // name is an optional filename used in parse-error messages (pass "" if
 // there is no associated file).
 //
 // Library callers should use ParseScript rather than calling the underlying
-// syntax parser directly so that the size limit is consistently enforced.
+// syntax parser directly so that these limits are consistently enforced.
 func ParseScript(script, name string) (*syntax.File, error) {
 	if len(script) > MaxScriptBytes {
 		return nil, fmt.Errorf("script size %d bytes exceeds maximum of %d bytes (%d MiB); split the script into smaller pieces",
 			len(script), MaxScriptBytes, MaxScriptBytes/(1024*1024))
 	}
-	// Reject deeply nested scripts before the recursive-descent parser can
-	// overflow the goroutine stack on them. See [MaxNestingDepth].
-	if err := checkScriptNestingDepth(script); err != nil {
+	prog, err := parseDepthBounded(script, name)
+	if err != nil {
 		return nil, err
 	}
-	return syntax.NewParser().Parse(strings.NewReader(script), name)
+	// Long pipelines and lists parse iteratively but nest the AST; bound it
+	// here so callers' recursive walks of it cannot overflow.
+	if err := checkNestingDepth(prog); err != nil {
+		return nil, err
+	}
+	markDepthChecked(prog)
+	return prog, nil
 }
 
 // Close releases resources held by the Runner, such as os.Root file descriptors
@@ -946,12 +962,10 @@ func parseAllowedCommands(names []string) (map[string]bool, error) {
 		if n == "" {
 			return nil, errors.New("AllowedCommands: empty command name")
 		}
-		idx := strings.Index(n, ":")
-		if idx < 0 {
+		ns, cmd, ok := strings.Cut(n, ":")
+		if !ok {
 			return nil, fmt.Errorf("AllowedCommands: %q missing namespace prefix (expected \"rshell:<command>\")", n)
 		}
-		ns := n[:idx]
-		cmd := n[idx+1:]
 		if strings.Contains(cmd, ":") {
 			return nil, fmt.Errorf("AllowedCommands: %q contains multiple colons; expected format \"rshell:<command>\"", n)
 		}
@@ -1147,8 +1161,7 @@ func classifyRunOutcome(err error) string {
 	case errors.Is(err, context.Canceled):
 		return "canceled"
 	}
-	var status ExitStatus
-	if errors.As(err, &status) {
+	if _, ok := errors.AsType[ExitStatus](err); ok {
 		return "success"
 	}
 	return "fatal"

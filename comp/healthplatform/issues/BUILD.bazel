@@ -7,13 +7,11 @@ go_library(
         "discriminator.go",
         "module.go",
         "registry.go",
+        "remote.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/healthplatform/issues",
     visibility = ["//visibility:public"],
     deps = [
-        "//comp/core/config",
-        "//comp/core/hostname/hostnameinterface/def",
-        "//comp/core/sysprobeconfig/def",
         "//comp/healthplatform/issueregistry/utils/selfident",
         "//comp/healthplatform/runner/def",
         "//pkg/util/flavor",
@@ -27,6 +25,7 @@ dd_agent_go_test(
         "discriminator_kubeapiserver_test.go",
         "discriminator_test.go",
         "registry_test.go",
+        "remote_test.go",
     ],
     embed = [":issues"],
     gotags_sets = [[

@@ -12,15 +12,17 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/coreos/go-systemd/v22/sdjournal"
 
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	"github.com/DataDog/datadog-agent/comp/logs-library/processor"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	auditor "github.com/DataDog/datadog-agent/comp/logs/auditor/def"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/decoder"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/tag"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
@@ -62,17 +64,22 @@ type Tailer struct {
 	// tagProvider provides additional tags to be attached to each log message.  It
 	// is called once for each log message.
 	tagProvider            tag.Provider
+	tagSnapshots           *message.TagSnapshotter
 	tagger                 tagger.Component
 	registry               auditor.Registry
 	defaultApplicationName *string
 }
 
+var rawMessageWarningOnce sync.Once
+
 // NewTailer returns a new tailer.
 func NewTailer(source *sources.LogSource, outputChan chan *message.Message, journal Journal, processRawMessage bool, tagger tagger.Component, registry auditor.Registry) *Tailer {
 	if len(source.Config.ProcessingRules) > 0 && processRawMessage {
-		log.Warn("The logs processing rules currently apply to the raw journald JSON-structured log. These rules can now be applied to the message content only, and we plan to make this the default behavior in the future.")
-		log.Warn("In order to immediately switch to this new behavior, set 'process_raw_message' to 'false' in your logs integration config and adapt your processing rules accordingly.")
-		log.Warn("Please contact Datadog support for more information.")
+		rawMessageWarningOnce.Do(func() {
+			log.Warn("The logs processing rules currently apply to the raw journald JSON-structured log. These rules can now be applied to the message content only, and we plan to make this the default behavior in the future.")
+			log.Warn("In order to immediately switch to this new behavior, set 'process_raw_message' to 'false' in your logs integration config and adapt your processing rules accordingly.")
+			log.Warn("Please contact Datadog support for more information.")
+		})
 		telemetry.GetStatsTelemetryProvider().Gauge(processor.UnstructuredProcessingMetricName, 1, []string{"tailer:journald"})
 	}
 
@@ -85,6 +92,7 @@ func NewTailer(source *sources.LogSource, outputChan chan *message.Message, jour
 		done:                   make(chan struct{}, 1),
 		processRawMessage:      processRawMessage,
 		tagProvider:            tag.NewLocalProvider(source.Config.Tags),
+		tagSnapshots:           message.NewTagSnapshotter(config.QuotaEnforcementEnabled(pkgconfigsetup.Datadog())),
 		tagger:                 tagger,
 		registry:               registry,
 		defaultApplicationName: source.Config.DefaultApplicationName,
@@ -435,7 +443,9 @@ func (t *Tailer) getOrigin(entry *sdjournal.JournalEntry) *message.Origin {
 	applicationName := t.getApplicationName(entry, tags)
 	origin.SetSource(applicationName)
 	origin.SetService(applicationName)
-	origin.SetTags(append(tags, t.tagProvider.GetTags()...))
+	providerTags := t.tagProvider.GetTags()
+	all := append(tags, providerTags...)
+	origin.SetTagsWithSnapshot(all, t.tagSnapshots.Get(t.source, nil, providerTags), all[:len(tags)])
 
 	return origin
 }

@@ -8,7 +8,6 @@
 package containerd
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -32,7 +31,6 @@ import (
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
 )
 
@@ -187,40 +185,40 @@ func TestGetContainerStats_Containerd(t *testing.T) {
 			expectedContainerStats: &provider.ContainerStats{
 				Timestamp: currentTime,
 				CPU: &provider.ContainerCPUStats{
-					Total:            pointer.Ptr(10000.0),
-					System:           pointer.Ptr(6000.0),
-					User:             pointer.Ptr(4000.0),
-					ThrottledPeriods: pointer.Ptr(1.0),
-					ThrottledTime:    pointer.Ptr(1000.0),
+					Total:            new(10000.0),
+					System:           new(6000.0),
+					User:             new(4000.0),
+					ThrottledPeriods: new(1.0),
+					ThrottledTime:    new(1000.0),
 				},
 				Memory: &provider.ContainerMemStats{
-					UsageTotal:   pointer.Ptr(1000.0),
-					WorkingSet:   pointer.Ptr(990.0),
-					KernelMemory: pointer.Ptr(500.0),
-					Limit:        pointer.Ptr(2000.0),
-					RSS:          pointer.Ptr(100.0),
-					Cache:        pointer.Ptr(20.0),
-					Swap:         pointer.Ptr(10.0),
-					Pgfault:      pointer.Ptr(2.0),
-					Pgmajfault:   pointer.Ptr(1.0),
+					UsageTotal:   new(1000.0),
+					WorkingSet:   new(990.0),
+					KernelMemory: new(500.0),
+					Limit:        new(2000.0),
+					RSS:          new(100.0),
+					Cache:        new(20.0),
+					Swap:         new(10.0),
+					Pgfault:      new(2.0),
+					Pgmajfault:   new(1.0),
 				},
 				IO: &provider.ContainerIOStats{
-					ReadBytes:       pointer.Ptr(60.0),
-					WriteBytes:      pointer.Ptr(20.0),
-					ReadOperations:  pointer.Ptr(6.0),
-					WriteOperations: pointer.Ptr(3.0),
+					ReadBytes:       new(60.0),
+					WriteBytes:      new(20.0),
+					ReadOperations:  new(6.0),
+					WriteOperations: new(3.0),
 					Devices: map[string]provider.DeviceIOStats{
 						"1:1": {
-							ReadBytes:       pointer.Ptr(10.0),
-							WriteBytes:      pointer.Ptr(15.0),
-							ReadOperations:  pointer.Ptr(1.0),
-							WriteOperations: pointer.Ptr(2.0),
+							ReadBytes:       new(10.0),
+							WriteBytes:      new(15.0),
+							ReadOperations:  new(1.0),
+							WriteOperations: new(2.0),
 						},
 						"1:2": {
-							ReadBytes:       pointer.Ptr(50.0),
-							WriteBytes:      pointer.Ptr(5.0),
-							ReadOperations:  pointer.Ptr(5.0),
-							WriteOperations: pointer.Ptr(1.0),
+							ReadBytes:       new(50.0),
+							WriteBytes:      new(5.0),
+							ReadOperations:  new(5.0),
+							WriteOperations: new(1.0),
 						},
 					},
 				},
@@ -237,41 +235,41 @@ func TestGetContainerStats_Containerd(t *testing.T) {
 			expectedContainerStats: &provider.ContainerStats{
 				Timestamp: currentTime,
 				CPU: &provider.ContainerCPUStats{
-					Total:            pointer.Ptr(10000.0),
-					System:           pointer.Ptr(6000.0),
-					User:             pointer.Ptr(4000.0),
-					ThrottledPeriods: pointer.Ptr(1.0),
-					ThrottledTime:    pointer.Ptr(1000.0),
+					Total:            new(10000.0),
+					System:           new(6000.0),
+					User:             new(4000.0),
+					ThrottledPeriods: new(1.0),
+					ThrottledTime:    new(1000.0),
 				},
 				Memory: &provider.ContainerMemStats{
-					UsageTotal:   pointer.Ptr(1000.0),
-					WorkingSet:   pointer.Ptr(990.0),
-					KernelMemory: pointer.Ptr(500.0),
-					Limit:        pointer.Ptr(2000.0),
-					RSS:          pointer.Ptr(100.0),
-					Cache:        pointer.Ptr(20.0),
-					Swap:         pointer.Ptr(10.0),
-					Pgfault:      pointer.Ptr(2.0),
-					Pgmajfault:   pointer.Ptr(1.0),
-					Peak:         pointer.Ptr(1000.0),
+					UsageTotal:   new(1000.0),
+					WorkingSet:   new(990.0),
+					KernelMemory: new(500.0),
+					Limit:        new(2000.0),
+					RSS:          new(100.0),
+					Cache:        new(20.0),
+					Swap:         new(10.0),
+					Pgfault:      new(2.0),
+					Pgmajfault:   new(1.0),
+					Peak:         new(1000.0),
 				},
 				IO: &provider.ContainerIOStats{
-					ReadBytes:       pointer.Ptr(60.0),
-					WriteBytes:      pointer.Ptr(20.0),
-					ReadOperations:  pointer.Ptr(6.0),
-					WriteOperations: pointer.Ptr(3.0),
+					ReadBytes:       new(60.0),
+					WriteBytes:      new(20.0),
+					ReadOperations:  new(6.0),
+					WriteOperations: new(3.0),
 					Devices: map[string]provider.DeviceIOStats{
 						"1:1": {
-							ReadBytes:       pointer.Ptr(10.0),
-							WriteBytes:      pointer.Ptr(15.0),
-							ReadOperations:  pointer.Ptr(1.0),
-							WriteOperations: pointer.Ptr(2.0),
+							ReadBytes:       new(10.0),
+							WriteBytes:      new(15.0),
+							ReadOperations:  new(1.0),
+							WriteOperations: new(2.0),
 						},
 						"1:2": {
-							ReadBytes:       pointer.Ptr(50.0),
-							WriteBytes:      pointer.Ptr(5.0),
-							ReadOperations:  pointer.Ptr(5.0),
-							WriteOperations: pointer.Ptr(1.0),
+							ReadBytes:       new(50.0),
+							WriteBytes:      new(5.0),
+							ReadOperations:  new(5.0),
+							WriteOperations: new(1.0),
 						},
 					},
 				},
@@ -288,18 +286,14 @@ func TestGetContainerStats_Containerd(t *testing.T) {
 			workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 				fx.Provide(func() log.Component { return logmock.New(t) }),
 				fx.Provide(func() config.Component { return config.NewMock(t) }),
-				fx.Supply(context.Background()),
+				fx.Supply(t.Context()),
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 
 			workloadmetaStore.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: "test-namespace",
-				},
+				Kind:      workloadmeta.KindContainer,
+				ID:        containerID,
+				Namespace: "test-namespace",
 			})
 
 			collector := containerdCollector{
@@ -355,22 +349,22 @@ func TestGetContainerNetworkStats_Containerd(t *testing.T) {
 				},
 			},
 			expectedNetworkStats: &provider.ContainerNetworkStats{
-				BytesSent:   pointer.Ptr(220.0),
-				BytesRcvd:   pointer.Ptr(110.0),
-				PacketsSent: pointer.Ptr(22.0),
-				PacketsRcvd: pointer.Ptr(11.0),
+				BytesSent:   new(220.0),
+				BytesRcvd:   new(110.0),
+				PacketsSent: new(22.0),
+				PacketsRcvd: new(11.0),
 				Interfaces: map[string]provider.InterfaceNetStats{
 					"interface-1": {
-						BytesSent:   pointer.Ptr(20.0),
-						BytesRcvd:   pointer.Ptr(10.0),
-						PacketsSent: pointer.Ptr(2.0),
-						PacketsRcvd: pointer.Ptr(1.0),
+						BytesSent:   new(20.0),
+						BytesRcvd:   new(10.0),
+						PacketsSent: new(2.0),
+						PacketsRcvd: new(1.0),
 					},
 					"interface-2": {
-						BytesSent:   pointer.Ptr(200.0),
-						BytesRcvd:   pointer.Ptr(100.0),
-						PacketsSent: pointer.Ptr(20.0),
-						PacketsRcvd: pointer.Ptr(10.0),
+						BytesSent:   new(200.0),
+						BytesRcvd:   new(100.0),
+						PacketsSent: new(20.0),
+						PacketsRcvd: new(10.0),
 					},
 				},
 			},
@@ -386,18 +380,14 @@ func TestGetContainerNetworkStats_Containerd(t *testing.T) {
 			workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 				fx.Provide(func() log.Component { return logmock.New(t) }),
 				fx.Provide(func() config.Component { return config.NewMock(t) }),
-				fx.Supply(context.Background()),
+				fx.Supply(t.Context()),
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			))
 
 			workloadmetaStore.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Namespace: "test-namespace",
-				},
+				Kind:      workloadmeta.KindContainer,
+				ID:        containerID,
+				Namespace: "test-namespace",
 			})
 
 			collector := containerdCollector{
@@ -425,15 +415,15 @@ func Test_fillStatsFromSpec(t *testing.T) {
 				Linux: &specs.Linux{
 					Resources: &specs.LinuxResources{
 						CPU: &specs.LinuxCPU{
-							Quota:  pointer.Ptr(int64(1000)),
-							Period: pointer.Ptr(uint64(10000)),
+							Quota:  new(int64(1000)),
+							Period: new(uint64(10000)),
 						},
 					},
 				},
 			},
 			expected: &provider.ContainerStats{
 				CPU: &provider.ContainerCPUStats{
-					Limit: pointer.Ptr(10.0),
+					Limit: new(10.0),
 				},
 			},
 		},
@@ -443,14 +433,14 @@ func Test_fillStatsFromSpec(t *testing.T) {
 				Linux: &specs.Linux{
 					Resources: &specs.LinuxResources{
 						CPU: &specs.LinuxCPU{
-							Quota: pointer.Ptr(int64(10000)),
+							Quota: new(int64(10000)),
 						},
 					},
 				},
 			},
 			expected: &provider.ContainerStats{
 				CPU: &provider.ContainerCPUStats{
-					Limit: pointer.Ptr(10.0),
+					Limit: new(10.0),
 				},
 			},
 		},
@@ -467,7 +457,7 @@ func Test_fillStatsFromSpec(t *testing.T) {
 			},
 			expected: &provider.ContainerStats{
 				CPU: &provider.ContainerCPUStats{
-					Limit: pointer.Ptr(400.0),
+					Limit: new(400.0),
 				},
 			},
 		},
@@ -480,7 +470,7 @@ func Test_fillStatsFromSpec(t *testing.T) {
 			},
 			expected: &provider.ContainerStats{
 				CPU: &provider.ContainerCPUStats{
-					Limit:          pointer.Ptr(100 * float64(system.HostCPUCount())),
+					Limit:          new(100 * float64(system.HostCPUCount())),
 					DefaultedLimit: true,
 				},
 			},
@@ -496,4 +486,57 @@ func Test_fillStatsFromSpec(t *testing.T) {
 			assert.Empty(t, cmp.Diff(tt.expected, outContainerStats))
 		})
 	}
+}
+
+func Test_fillStatsFromSpecMemoryLimit(t *testing.T) {
+	specWithLimit := &oci.Spec{
+		Linux: &specs.Linux{
+			Resources: &specs.LinuxResources{
+				Memory: &specs.LinuxMemory{Limit: new(int64(4096))},
+			},
+		},
+	}
+
+	tests := []struct {
+		name     string
+		spec     *oci.Spec
+		limit    *float64
+		expected *float64
+	}{
+		{
+			name:     "limit missing from metrics is taken from the spec",
+			spec:     specWithLimit,
+			expected: new(4096.0),
+		},
+		{
+			name:     "limit from metrics is kept",
+			spec:     specWithLimit,
+			limit:    new(2000.0),
+			expected: new(2000.0),
+		},
+		{
+			name: "no limit in metrics or spec",
+			spec: &oci.Spec{Linux: &specs.Linux{Resources: &specs.LinuxResources{}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			outContainerStats := &provider.ContainerStats{
+				Memory: &provider.ContainerMemStats{Limit: tt.limit},
+			}
+
+			fillStatsFromSpec(outContainerStats, tt.spec)
+			assert.Equal(t, tt.expected, outContainerStats.Memory.Limit)
+		})
+	}
+}
+
+func TestGetMemoryStatsCgroupV1UnsetLimit(t *testing.T) {
+	// gVisor's runsc shim only fills usage and leaves the limit to 0
+	stats := getMemoryStatsCgroupV1(&v1.MemoryStat{
+		Usage: &v1.MemoryEntry{Usage: 1000},
+	})
+
+	assert.Equal(t, new(1000.0), stats.UsageTotal)
+	assert.Nil(t, stats.Limit)
 }

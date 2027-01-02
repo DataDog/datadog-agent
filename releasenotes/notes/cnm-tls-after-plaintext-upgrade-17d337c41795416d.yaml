@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Network monitoring now classifies TLS, and collects its TLS tags, on connections that
+    start in plaintext: HTTPS tunneled through an HTTP proxy with ``CONNECT``, and MySQL
+    connections that upgrade to TLS after the server greeting. These connections were
+    reported as plain HTTP or plain MySQL. A tunneled connection is now reported as HTTP
+    over TLS, and a MySQL connection as MySQL over TLS.

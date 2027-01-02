@@ -468,7 +468,7 @@ func (s *baseAgentMSISuite) hasInstallOnlyOption(installOptions ...windowsAgent.
 	for _, opt := range installOptions {
 		_ = opt(params)
 	}
-	return params.InstallOnly == "true"
+	return params.InstallOnly == "1" || strings.EqualFold(params.InstallOnly, "true")
 }
 
 // waitForServiceRunning waits for a service to reach Running status
@@ -723,7 +723,7 @@ func Run[Env any](t *testing.T, s e2e.Suite[Env]) {
 	}
 	t.Logf("Using Agent: %#v", agentPackage)
 
-	majorVersion := strings.Split(agentPackage.Version, ".")[0]
+	majorVersion, _, _ := strings.Cut(agentPackage.Version, ".")
 
 	// E2E auto includes the job ID in the stack name in CI tests. We only run one test per CI job
 	// so in the CI this is sufficient for unique stack names.

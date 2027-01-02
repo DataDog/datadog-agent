@@ -1,0 +1,28 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+JEMALLOC_VERSION = "5.3.1"
+
+JEMALLOC_URL = "https://github.com/jemalloc/jemalloc/releases/download/{0}/jemalloc-{0}.tar.bz2".format(JEMALLOC_VERSION)
+
+# Read by overlay.BUILD.bazel for the package_metadata purl.
+constants_repo(
+    name = "jemalloc_constants",
+    items = {
+        "URL": JEMALLOC_URL,
+        "VERSION": JEMALLOC_VERSION,
+    },
+)
+
+http_archive(
+    name = "jemalloc",
+    files = {
+        "BUILD.bazel": "//deps/jemalloc:overlay.BUILD.bazel",
+    },
+    sha256 = "3826bc80232f22ed5c4662f3034f799ca316e819103bdc7bb99018a421706f92",
+    strip_prefix = "jemalloc-{}".format(JEMALLOC_VERSION),
+    urls = [
+        JEMALLOC_URL,
+    ],
+)

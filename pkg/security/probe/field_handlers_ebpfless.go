@@ -125,6 +125,14 @@ func (fh *EBPFLessFieldHandlers) ResolveProcessEnvp(_ *model.Event, process *mod
 	return envp
 }
 
+// ResolveProcessEnv resolves the environment variables of the process, by name
+func (fh *EBPFLessFieldHandlers) ResolveProcessEnv(_ *model.Event, process *model.Process) map[string]string {
+	if process.EnvsEntry == nil {
+		return process.Env
+	}
+	return process.EnvsEntry.KeyValues()
+}
+
 // ResolveProcessArgsTruncated returns whether the args are truncated
 func (fh *EBPFLessFieldHandlers) ResolveProcessArgsTruncated(_ *model.Event, process *model.Process) bool {
 	_, truncated := sprocess.GetProcessArgv(process)
@@ -454,8 +462,10 @@ func (fh *EBPFLessFieldHandlers) ResolveSyscallCtxArgs(_ *model.Event, e *model.
 	e.Resolved = false
 }
 
-// ResolveSpanContext resolves the span context of the event.
+// ResolveSpanContext resolves the span context of the event
 func (fh *EBPFLessFieldHandlers) ResolveSpanContext(ev *model.Event) *model.SpanContext {
+	propagateSpanContext(ev)
+
 	return &ev.SpanContext
 }
 

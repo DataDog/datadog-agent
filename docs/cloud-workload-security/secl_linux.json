@@ -188,6 +188,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "process.ancestors.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "process.ancestors.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -211,6 +216,26 @@
           "name": "process.ancestors.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "process.ancestors.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "process.ancestors.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "process.ancestors.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "process.ancestors.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "process.ancestors.file.change_time",
@@ -788,6 +813,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "process.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "process.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -811,6 +841,26 @@
           "name": "process.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "process.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "process.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "process.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "process.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "process.file.change_time",
@@ -1273,6 +1323,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "process.parent.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "process.parent.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -1296,6 +1351,26 @@
           "name": "process.parent.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "process.parent.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "process.parent.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "process.parent.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "process.parent.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "process.parent.file.change_time",
@@ -3001,6 +3076,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "exec.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "exec.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -3024,6 +3104,26 @@
           "name": "exec.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "exec.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "exec.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "exec.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "exec.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "exec.file.change_time",
@@ -3660,6 +3760,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "exit.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "exit.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -3683,6 +3788,26 @@
           "name": "exit.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "exit.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "exit.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "exit.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "exit.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "exit.file.change_time",
@@ -5703,6 +5828,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "ptrace.tracee.ancestors.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "ptrace.tracee.ancestors.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -5726,6 +5856,26 @@
           "name": "ptrace.tracee.ancestors.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "ptrace.tracee.ancestors.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "ptrace.tracee.ancestors.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "ptrace.tracee.ancestors.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "ptrace.tracee.ancestors.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "ptrace.tracee.ancestors.file.change_time",
@@ -6303,6 +6453,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "ptrace.tracee.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "ptrace.tracee.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -6326,6 +6481,26 @@
           "name": "ptrace.tracee.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "ptrace.tracee.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "ptrace.tracee.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "ptrace.tracee.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "ptrace.tracee.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "ptrace.tracee.file.change_time",
@@ -6788,6 +6963,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "ptrace.tracee.parent.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "ptrace.tracee.parent.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -6811,6 +6991,26 @@
           "name": "ptrace.tracee.parent.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "ptrace.tracee.parent.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "ptrace.tracee.parent.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "ptrace.tracee.parent.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "ptrace.tracee.parent.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "ptrace.tracee.parent.file.change_time",
@@ -8276,6 +8476,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "setrlimit.target.ancestors.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "setrlimit.target.ancestors.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -8299,6 +8504,26 @@
           "name": "setrlimit.target.ancestors.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "setrlimit.target.ancestors.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "setrlimit.target.ancestors.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "setrlimit.target.ancestors.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "setrlimit.target.ancestors.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "setrlimit.target.ancestors.file.change_time",
@@ -8876,6 +9101,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "setrlimit.target.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "setrlimit.target.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -8899,6 +9129,26 @@
           "name": "setrlimit.target.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "setrlimit.target.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "setrlimit.target.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "setrlimit.target.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "setrlimit.target.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "setrlimit.target.file.change_time",
@@ -9361,6 +9611,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "setrlimit.target.parent.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "setrlimit.target.parent.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -9384,6 +9639,26 @@
           "name": "setrlimit.target.parent.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "setrlimit.target.parent.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "setrlimit.target.parent.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "setrlimit.target.parent.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "setrlimit.target.parent.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "setrlimit.target.parent.file.change_time",
@@ -10317,6 +10592,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "signal.target.ancestors.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "signal.target.ancestors.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -10340,6 +10620,26 @@
           "name": "signal.target.ancestors.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "signal.target.ancestors.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "signal.target.ancestors.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "signal.target.ancestors.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "signal.target.ancestors.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "signal.target.ancestors.file.change_time",
@@ -10917,6 +11217,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "signal.target.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "signal.target.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -10940,6 +11245,26 @@
           "name": "signal.target.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "signal.target.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "signal.target.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "signal.target.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "signal.target.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "signal.target.file.change_time",
@@ -11402,6 +11727,11 @@
           "property_doc_link": "common-credentials-egroup-doc"
         },
         {
+          "name": "signal.target.parent.env",
+          "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+          "property_doc_link": "common-process-env-doc"
+        },
+        {
           "name": "signal.target.parent.envp",
           "definition": "Environment variables of the process",
           "property_doc_link": "common-process-envp-doc"
@@ -11425,6 +11755,26 @@
           "name": "signal.target.parent.euser",
           "definition": "Effective user of the process",
           "property_doc_link": "common-credentials-euser-doc"
+        },
+        {
+          "name": "signal.target.parent.file.capabilities.available",
+          "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+          "property_doc_link": "common-filecapabilities-available-doc"
+        },
+        {
+          "name": "signal.target.parent.file.capabilities.effective",
+          "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+          "property_doc_link": "common-filecapabilities-effective-doc"
+        },
+        {
+          "name": "signal.target.parent.file.capabilities.inheritable",
+          "definition": "Inheritable capabilities attached to the executable file",
+          "property_doc_link": "common-filecapabilities-inheritable-doc"
+        },
+        {
+          "name": "signal.target.parent.file.capabilities.permitted",
+          "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+          "property_doc_link": "common-filecapabilities-permitted-doc"
         },
         {
           "name": "signal.target.parent.file.change_time",
@@ -12766,6 +13116,31 @@
       "examples": []
     },
     {
+      "name": "*.available",
+      "link": "common-filecapabilities-available-doc",
+      "type": "bool",
+      "definition": "Whether valid file capability data was collected during exec or read from the current executable during procfs snapshot/fallback; false also covers absent attributes and unavailable collection",
+      "prefixes": [
+        "exec.file.capabilities",
+        "exit.file.capabilities",
+        "process.ancestors.file.capabilities",
+        "process.file.capabilities",
+        "process.parent.file.capabilities",
+        "ptrace.tracee.ancestors.file.capabilities",
+        "ptrace.tracee.file.capabilities",
+        "ptrace.tracee.parent.file.capabilities",
+        "setrlimit.target.ancestors.file.capabilities",
+        "setrlimit.target.file.capabilities",
+        "setrlimit.target.parent.file.capabilities",
+        "signal.target.ancestors.file.capabilities",
+        "signal.target.file.capabilities",
+        "signal.target.parent.file.capabilities"
+      ],
+      "constants": "",
+      "constants_link": "",
+      "examples": []
+    },
+    {
       "name": "*.cap_effective",
       "link": "common-credentials-cap_effective-doc",
       "type": "int",
@@ -13124,6 +13499,31 @@
       "examples": []
     },
     {
+      "name": "*.effective",
+      "link": "common-filecapabilities-effective-doc",
+      "type": "bool",
+      "definition": "File effective capability bit, which requests that capabilities granted during exec also become effective",
+      "prefixes": [
+        "exec.file.capabilities",
+        "exit.file.capabilities",
+        "process.ancestors.file.capabilities",
+        "process.file.capabilities",
+        "process.parent.file.capabilities",
+        "ptrace.tracee.ancestors.file.capabilities",
+        "ptrace.tracee.file.capabilities",
+        "ptrace.tracee.parent.file.capabilities",
+        "setrlimit.target.ancestors.file.capabilities",
+        "setrlimit.target.file.capabilities",
+        "setrlimit.target.parent.file.capabilities",
+        "signal.target.ancestors.file.capabilities",
+        "signal.target.file.capabilities",
+        "signal.target.parent.file.capabilities"
+      ],
+      "constants": "",
+      "constants_link": "",
+      "examples": []
+    },
+    {
       "name": "*.egid",
       "link": "common-credentials-egid-doc",
       "type": "int",
@@ -13172,6 +13572,36 @@
       "constants": "",
       "constants_link": "",
       "examples": []
+    },
+    {
+      "name": "*.env",
+      "link": "common-process-env-doc",
+      "type": "string",
+      "definition": "Environment variables of the process, read by name: the first value of a variable set more than once, as getenv",
+      "prefixes": [
+        "exec",
+        "exit",
+        "process",
+        "process.ancestors",
+        "process.parent",
+        "ptrace.tracee",
+        "ptrace.tracee.ancestors",
+        "ptrace.tracee.parent",
+        "setrlimit.target",
+        "setrlimit.target.ancestors",
+        "setrlimit.target.parent",
+        "signal.target",
+        "signal.target.ancestors",
+        "signal.target.parent"
+      ],
+      "constants": "",
+      "constants_link": "",
+      "examples": [
+        {
+          "expression": "exec.env[\"LD_PRELOAD\"] != \"\"",
+          "description": "Matches the execution of a process with the LD_PRELOAD environment variable set to a value."
+        }
+      ]
     },
     {
       "name": "*.envp",
@@ -13928,6 +14358,31 @@
       ],
       "constants": "",
       "constants_link": "",
+      "examples": []
+    },
+    {
+      "name": "*.inheritable",
+      "link": "common-filecapabilities-inheritable-doc",
+      "type": "int",
+      "definition": "Inheritable capabilities attached to the executable file",
+      "prefixes": [
+        "exec.file.capabilities",
+        "exit.file.capabilities",
+        "process.ancestors.file.capabilities",
+        "process.file.capabilities",
+        "process.parent.file.capabilities",
+        "ptrace.tracee.ancestors.file.capabilities",
+        "ptrace.tracee.file.capabilities",
+        "ptrace.tracee.parent.file.capabilities",
+        "setrlimit.target.ancestors.file.capabilities",
+        "setrlimit.target.file.capabilities",
+        "setrlimit.target.parent.file.capabilities",
+        "signal.target.ancestors.file.capabilities",
+        "signal.target.file.capabilities",
+        "signal.target.parent.file.capabilities"
+      ],
+      "constants": "Kernel Capability constants",
+      "constants_link": "kernel-capability-constants",
       "examples": []
     },
     {
@@ -15313,6 +15768,31 @@
           "description": "Matches any process opening the /etc/passwd file."
         }
       ]
+    },
+    {
+      "name": "*.permitted",
+      "link": "common-filecapabilities-permitted-doc",
+      "type": "int",
+      "definition": "Permitted capabilities attached to the executable file, before any process bounding-set filtering",
+      "prefixes": [
+        "exec.file.capabilities",
+        "exit.file.capabilities",
+        "process.ancestors.file.capabilities",
+        "process.file.capabilities",
+        "process.parent.file.capabilities",
+        "ptrace.tracee.ancestors.file.capabilities",
+        "ptrace.tracee.file.capabilities",
+        "ptrace.tracee.parent.file.capabilities",
+        "setrlimit.target.ancestors.file.capabilities",
+        "setrlimit.target.file.capabilities",
+        "setrlimit.target.parent.file.capabilities",
+        "signal.target.ancestors.file.capabilities",
+        "signal.target.file.capabilities",
+        "signal.target.parent.file.capabilities"
+      ],
+      "constants": "Kernel Capability constants",
+      "constants_link": "kernel-capability-constants",
+      "examples": []
     },
     {
       "name": "*.pid",

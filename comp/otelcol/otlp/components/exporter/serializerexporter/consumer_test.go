@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
@@ -353,6 +354,102 @@ func TestAddRunningMetric_AzureContainerApps_MissingReplicaFallsBackToHost(t *te
 	assert.Equal(t, "agent-hostname", c.series[0].Host)
 }
 
+// containerTagSet is a tag set as the mapping library passes it for a container
+// resource: its identity tags, then the host it's attributed to.
+func containerTagSet(containerID, host string) []string {
+	return []string{"container_id:" + containerID, "host:" + host}
+}
+
+func TestAddRunningMetric_Containers(t *testing.T) {
+	c := newTestSerializerConsumer(ddot, true)
+	c.buildInfo = component.BuildInfo{Command: "otel-agent", Version: "v0.165.0"}
+	c.ConsumeHost("otel-host")
+	c.ConsumeTagSet(containerMetricSuffix, containerTagSet("abc", "otel-host"))
+	c.ConsumeTagSet(containerMetricSuffix, []string{"host:otel-host", "container_id:abc"}) // same set, other order
+	c.ConsumeTagSet(containerMetricSuffix, []string{"pod_uid:123", "kube_container_name:app", "host:otel-host"})
+	c.sawMetric = true
+
+	c.addRunningMetric("agent-hostname", workloadIdentity{})
+
+	var containerTags [][]string
+	var hostSeries int
+	for _, serie := range c.series {
+		switch serie.Name {
+		case "otel.ddot_collector.metrics.running.container":
+			assert.Empty(t, serie.Host)
+			containerTags = append(containerTags, serie.Tags.UnsafeToReadOnlySliceString())
+		case "otel.ddot_collector.metrics.running":
+			hostSeries++
+			assert.Equal(t, "agent-hostname", serie.Host)
+		default:
+			t.Errorf("unexpected series %s", serie.Name)
+		}
+	}
+	assert.Equal(t, 1, hostSeries)
+	assert.ElementsMatch(t, [][]string{
+		{"version:v0.165.0", "command:otel-agent", "container_id:abc", "host:otel-host"},
+		{"version:v0.165.0", "command:otel-agent", "host:otel-host", "kube_container_name:app", "pod_uid:123"},
+	}, containerTags)
+}
+
+// Container tag sets come from the payload, while wi comes from where
+// otel-agent runs, so a gateway on Fargate still reports the containers it
+// received telemetry from.
+func TestAddRunningMetric_ContainersWithWorkloadIdentity(t *testing.T) {
+	c := newTestSerializerConsumer(ddot, true)
+	c.ConsumeTagSet(containerMetricSuffix, containerTagSet("abc", "node-1"))
+	c.sawMetric = true
+
+	c.addRunningMetric("agent-hostname", workloadIdentity{fargateTaskARN: "arn:aws:ecs:us-east-1:123:task/cluster/abc"})
+
+	var names []string
+	for _, serie := range c.series {
+		names = append(names, serie.Name)
+	}
+	assert.ElementsMatch(t, []string{
+		"otel.ddot_collector.metrics.running.container",
+		"otel.ddot_collector.metrics.running.fargate",
+	}, names)
+}
+
+// Connected-mode DDOT and Agent OTLP ingest run next to an Agent that already
+// reports containers, so they neither send nor keep container tag sets.
+func TestAddRunningMetric_ContainersOnlyInStandaloneDDOT(t *testing.T) {
+	tests := []struct {
+		name       string
+		ipath      ingestionPath
+		standalone bool
+	}{
+		{name: "connected ddot", ipath: ddot, standalone: false},
+		{name: "agent otlp ingest", ipath: agentOTLPIngest, standalone: false},
+		{name: "agent otlp ingest, standalone set", ipath: agentOTLPIngest, standalone: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newTestSerializerConsumer(tt.ipath, tt.standalone)
+			c.ConsumeHost("otel-host")
+			c.ConsumeTagSet(containerMetricSuffix, containerTagSet("abc", "otel-host"))
+			c.sawMetric = true
+
+			c.addRunningMetric("agent-hostname", workloadIdentity{})
+
+			assert.Empty(t, c.containerTagSets)
+			assert.Empty(t, c.series)
+		})
+	}
+}
+
+// An APM-stats-only flush sends nothing, container tag sets included.
+func TestAddRunningMetric_ContainersNoRealMetricSeen(t *testing.T) {
+	c := newTestSerializerConsumer(ddot, true)
+	c.ConsumeHost("otel-host")
+	c.ConsumeTagSet(containerMetricSuffix, containerTagSet("abc", "otel-host"))
+
+	c.addRunningMetric("agent-hostname", workloadIdentity{})
+
+	assert.Empty(t, c.series)
+}
+
 // histogramPointsWriter records what a distribution writes.
 type histogramPointsWriter struct {
 	explicit    []metrics.OtelExplicitHistogramPoints
@@ -409,7 +506,7 @@ func TestConsumeExplicitBoundHistogram(t *testing.T) {
 	p.BucketCounts().FromRaw([]uint64{1, 2, 3})
 
 	c := &serializerConsumer{extraTags: []string{"extra:tag"}}
-	c.ConsumeExplicitBoundHistogram(context.Background(), &otlpmetrics.Dimensions{}, pts)
+	c.ConsumeExplicitBoundHistogram(t.Context(), &otlpmetrics.Dimensions{}, pts)
 	require.Len(t, c.distributions, 2)
 	assert.True(t, c.sawMetric)
 	assert.Empty(t, c.sketches)
@@ -470,7 +567,7 @@ func TestConsumeExponentialHistogram(t *testing.T) {
 	p.SetZeroThreshold(math.NaN())
 
 	c := &serializerConsumer{}
-	c.ConsumeExponentialHistogram(context.Background(), &otlpmetrics.Dimensions{}, pts)
+	c.ConsumeExponentialHistogram(t.Context(), &otlpmetrics.Dimensions{}, pts)
 	require.Len(t, c.distributions, 1)
 	assert.True(t, c.sawMetric)
 
@@ -499,8 +596,8 @@ func TestConsumeExponentialHistogram(t *testing.T) {
 
 func TestConsumeOtelHistogramsEmptyBatch(t *testing.T) {
 	c := &serializerConsumer{}
-	c.ConsumeExplicitBoundHistogram(context.Background(), &otlpmetrics.Dimensions{}, pmetric.NewHistogramDataPointSlice())
-	c.ConsumeExponentialHistogram(context.Background(), &otlpmetrics.Dimensions{}, pmetric.NewExponentialHistogramDataPointSlice())
+	c.ConsumeExplicitBoundHistogram(t.Context(), &otlpmetrics.Dimensions{}, pmetric.NewHistogramDataPointSlice())
+	c.ConsumeExponentialHistogram(t.Context(), &otlpmetrics.Dimensions{}, pmetric.NewExponentialHistogramDataPointSlice())
 	assert.Empty(t, c.distributions)
 	assert.False(t, c.sawMetric)
 }
@@ -529,6 +626,9 @@ func TestInvalidExplicitHistogram(t *testing.T) {
 		{name: "NaN", bounds: []float64{math.NaN()}, counts: []uint64{1, 2}, invalid: true},
 		{name: "+Inf", bounds: []float64{1, math.Inf(1)}, counts: []uint64{1, 2, 3}, invalid: true},
 		{name: "-Inf", bounds: []float64{math.Inf(-1), 1}, counts: []uint64{1, 2, 3}, invalid: true},
+		{name: "bucket count at limit", bounds: []float64{1}, counts: []uint64{1, math.MaxInt32}},
+		{name: "bucket count above limit", bounds: []float64{1}, counts: []uint64{1, math.MaxInt32 + 1}, invalid: true},
+		{name: "single bucket above limit", bounds: nil, counts: []uint64{math.MaxUint64}, invalid: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -574,6 +674,20 @@ func TestInvalidExponentialHistogram(t *testing.T) {
 		}, invalid: true},
 		{name: "+Inf zero threshold", set: func(p pmetric.ExponentialHistogramDataPoint) {
 			p.SetZeroThreshold(math.Inf(1))
+		}, invalid: true},
+		{name: "counts at limit", set: func(p pmetric.ExponentialHistogramDataPoint) {
+			p.SetZeroCount(math.MaxInt32)
+			p.Positive().BucketCounts().FromRaw([]uint64{math.MaxInt32})
+			p.Negative().BucketCounts().FromRaw([]uint64{math.MaxInt32})
+		}},
+		{name: "zero count above limit", set: func(p pmetric.ExponentialHistogramDataPoint) {
+			p.SetZeroCount(math.MaxInt32 + 1)
+		}, invalid: true},
+		{name: "positive count above limit", set: func(p pmetric.ExponentialHistogramDataPoint) {
+			p.Positive().BucketCounts().FromRaw([]uint64{1, math.MaxInt32 + 1})
+		}, invalid: true},
+		{name: "negative count above limit", set: func(p pmetric.ExponentialHistogramDataPoint) {
+			p.Negative().BucketCounts().FromRaw([]uint64{math.MaxInt32 + 1})
 		}, invalid: true},
 	}
 	for _, tt := range tests {

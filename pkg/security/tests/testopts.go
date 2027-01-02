@@ -24,7 +24,10 @@ type testOpts struct {
 	enableSecurityProfile                   bool
 	securityProfileNodeEvictionTimeout      time.Duration
 	securityProfileSampleRefreshPeriod      time.Duration
+	securityProfileMaxImageTags             int
 	enableAnomalyDetection                  bool
+	anomalyDetectionEventCooldown           time.Duration
+	anomalyDetectionPerImageTag             bool
 	workloadProfileStorageDir               string
 	workloadProfilePersistencePeriod        time.Duration
 	workloadProfileEventTypes               []string
@@ -32,6 +35,14 @@ type testOpts struct {
 	profilingStartupDelay                   time.Duration
 	profileReportingWaitPersistence         bool
 	eventSamplingOpenRateUnlimited          bool
+	eventSamplingOpenEnabled                *bool
+	eventSamplingConnectEnabled             *bool
+	eventSamplingBindEnabled                *bool
+	eventSamplingBindRate                   *int
+	eventSamplingBindThreshold              *int
+	eventSamplingDynamicEnabled             *bool
+	eventStreamBufferSize                   int
+	disableEventSampling                    bool
 	disableDiscarders                       bool
 	disableERPCDentryResolution             bool
 	disableMapDentryResolution              bool
@@ -39,12 +50,14 @@ type testOpts struct {
 	disableRuntimeSecurity                  bool
 	enableSBOM                              bool
 	enableHostSBOM                          bool
+	enableSBOMUsage                         bool
 	preStartCallback                        func(test *testModule)
 	tagger                                  tags.Tagger
 	ruleMatchHandler                        func(*testModule, *model.Event, *rules.Rule)
 	enableFIM                               bool // only valid on windows
 	networkIngressEnabled                   bool
 	networkRawPacketEnabled                 bool
+	networkTCXEnabled                       bool
 	disableOnDemandRateLimiter              bool
 	ebpfLessEnabled                         bool
 	dontWaitEBPFLessClient                  bool

@@ -9,6 +9,7 @@ package sbom
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
@@ -16,13 +17,17 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/sbomutil"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // TestImageSBOMListsCurrentRepoNames checks that an image SBOM goes out with
 // the repo tags and digests the image has, though the SBOM of the store, the
 // copy its runtime usage merged into, lists those of an earlier time.
 func TestImageSBOMListsCurrentRepoNames(t *testing.T) {
+	ensureBubbleGlobals(t)
+	synctest.Test(t, testImageSBOMListsCurrentRepoNames)
+}
+
+func testImageSBOMListsCurrentRepoNames(t *testing.T) {
 	const (
 		repoTagProperty    = "aquasecurity:trivy:RepoTag"
 		repoDigestProperty = "aquasecurity:trivy:RepoDigest"
@@ -32,8 +37,8 @@ func TestImageSBOMListsCurrentRepoNames(t *testing.T) {
 	img := graceImage(t, workloadmeta.Success)
 	scan := &cyclonedx_v1_4.Bom{
 		Metadata: &cyclonedx_v1_4.Metadata{Component: &cyclonedx_v1_4.Component{Properties: []*cyclonedx_v1_4.Property{
-			{Name: repoTagProperty, Value: pointer.Ptr(img.RepoTags[0])},
-			{Name: repoDigestProperty, Value: pointer.Ptr(img.RepoDigests[0])},
+			{Name: repoTagProperty, Value: new(img.RepoTags[0])},
+			{Name: repoDigestProperty, Value: new(img.RepoDigests[0])},
 		}}},
 		Components: shellPackages(),
 	}

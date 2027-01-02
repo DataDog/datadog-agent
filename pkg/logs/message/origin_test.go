@@ -37,6 +37,12 @@ func TestTagsWithConfigTagsOnly(t *testing.T) {
 	assert.Equal(t, "sourcecategory:b,c:d,e", origin.TagsToString())
 }
 
+func TestOwnTags(t *testing.T) {
+	origin := NewOrigin(sources.NewLogSource("", &config.LogsConfig{SourceCategory: "b", Tags: []string{"c:d"}}))
+	origin.SetTags([]string{"foo:bar"})
+	assert.Equal(t, []string{"foo:bar"}, origin.OwnTags())
+}
+
 func TestSetTagsWithNoConfigTags(t *testing.T) {
 	cfg := &config.LogsConfig{
 		Source:         "a",

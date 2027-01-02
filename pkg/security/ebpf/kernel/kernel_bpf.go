@@ -9,7 +9,9 @@
 package kernel
 
 import (
+	"errors"
 	"runtime"
+	"sync"
 	"unsafe"
 
 	"github.com/cilium/ebpf"
@@ -19,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	ddbtf "github.com/DataDog/datadog-agent/pkg/ebpf/btf"
+	ddfeatures "github.com/DataDog/datadog-agent/pkg/ebpf/features"
 )
 
 // HaveMmapableMaps returns whether the kernel supports mmapable maps.
@@ -144,47 +147,14 @@ func (k *Version) HasBPFForEachMapElemHelper() bool {
 	return k.Code != 0 && k.Code >= Kernel5_13
 }
 
-func (k *Version) commonFentryCheck(funcName string) bool {
-	if features.HaveProgramType(ebpf.Tracing) != nil {
-		return false
-	}
-
-	spec := &ebpf.ProgramSpec{
-		Type:       ebpf.Tracing,
-		AttachType: ebpf.AttachTraceFEntry,
-		AttachTo:   funcName,
-		Instructions: asm.Instructions{
-			asm.LoadImm(asm.R0, 0, asm.DWord),
-			asm.Return(),
-		},
-	}
-	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		LogDisabled: true,
-	})
-	if err != nil {
-		return false
-	}
-	defer prog.Close()
-
-	link, err := link.AttachTracing(link.TracingOptions{
-		Program: prog,
-	})
-	if err != nil {
-		return false
-	}
-	defer link.Close()
-
-	return true
-}
-
 // HaveFentrySupport returns whether the kernel supports fentry probes
 func (k *Version) HaveFentrySupport() bool {
-	return k.commonFentryCheck("vfs_open")
+	return ddfeatures.SupportsFentry("vfs_open") == nil
 }
 
 // HaveFentrySupportWithStructArgs returns whether the kernel supports fentry probes with struct arguments
 func (k *Version) HaveFentrySupportWithStructArgs() bool {
-	return k.commonFentryCheck("audit_set_loginuid")
+	return ddfeatures.SupportsFentry("audit_set_loginuid") == nil
 }
 
 // HaveFentryNoDuplicatedWeakSymbols returns whether the kernel supports fentry probes with struct arguments
@@ -197,7 +167,7 @@ func (k *Version) HaveFentryNoDuplicatedWeakSymbols() bool {
 		return true
 	}
 
-	return k.commonFentryCheck(symbol)
+	return ddfeatures.SupportsFentry(symbol) == nil
 }
 
 // SupportCORE returns is CORE is supported
@@ -210,6 +180,38 @@ func (k *Version) SupportCORE() bool {
 // https://github.com/torvalds/linux/commit/eb166e522c77699fc19bfa705652327a1e51a117
 func (k *Version) HasBpfGetCurrentPidTgidForSchedCLS() bool {
 	return features.HaveProgramHelper(ebpf.SchedCLS, asm.FnGetCurrentPidTgid) == nil
+}
+
+var haveTCX = sync.OnceValue(func() bool {
+	prog, err := ebpf.NewProgramWithOptions(&ebpf.ProgramSpec{
+		Type: ebpf.SchedCLS,
+		Instructions: asm.Instructions{
+			asm.Mov.Imm(asm.R0, 0),
+			asm.Return(),
+		},
+	}, ebpf.ProgramOptions{
+		LogDisabled: true,
+	})
+	if err != nil {
+		return false
+	}
+	defer prog.Close()
+
+	// the kernel only looks the interface up once it accepts the TCX attach type, and no interface has this index
+	l, err := link.AttachTCX(link.TCXOptions{
+		Interface: int(^uint32(0)),
+		Program:   prog,
+		Attach:    ebpf.AttachTCXIngress,
+	})
+	if err == nil {
+		_ = l.Close()
+	}
+	return errors.Is(err, unix.ENODEV)
+})
+
+// HasTCX returns true if the kernel can attach Sched CLS programs with TCX links
+func (k *Version) HasTCX() bool {
+	return haveTCX()
 }
 
 // HasBpfGetCurrentCgroupIDForSchedCLS returns if the kernel supports bpf_get_current_cgroup_id for Sched CLS program type

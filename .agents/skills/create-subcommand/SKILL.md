@@ -17,7 +17,7 @@ Add a new CLI subcommand to a Datadog Agent binary. Each agent binary uses Cobra
 | Process Agent | `cmd/process-agent/subcommands/` | `cmd/process-agent/subcommands/subcommands.go` |
 | Security Agent | `cmd/security-agent/subcommands/` | `cmd/security-agent/subcommands/subcommands.go` |
 | System Probe | `cmd/system-probe/subcommands/` | `cmd/system-probe/subcommands/subcommands.go` |
-| DogStatsD | `cmd/dogstatsd/subcommands/` | `cmd/dogstatsd/subcommands/subcommands.go` |
+| DogStatsD | `cmd/dogstatsd/subcommands/` | `cmd/dogstatsd/command/command.go` |
 
 ## Instructions
 

@@ -18,6 +18,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core"
 	delegatedauthmock "github.com/DataDog/datadog-agent/comp/core/delegatedauth/mock"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
+	schemanoopimpl "github.com/DataDog/datadog-agent/comp/core/schema/noop-impl"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
@@ -71,7 +72,7 @@ func TestWaitForPendingSamplesDrainsRealDemux(t *testing.T) {
 // broken drain reliably show up as a sketchCount short of iterations.
 func TestWaitForPendingSamplesDrainsThroughWrappedDemux(t *testing.T) {
 	mockConfig := configmock.New(t)
-	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t))
+	pkgconfigsetup.LoadDatadog(mockConfig, secretsmock.New(t), delegatedauthmock.New(t), &schemanoopimpl.SchemaNoop{}, false)
 
 	cf := newCountingForwarder()
 
@@ -88,7 +89,7 @@ func TestWaitForPendingSamplesDrainsThroughWrappedDemux(t *testing.T) {
 
 	const iterations = 100
 	future := float64(time.Now().Add(time.Hour).UnixNano()) / float64(time.Second)
-	for i := 0; i < iterations; i++ {
+	for range iterations {
 		opts := aggregator.DefaultAgentDemultiplexerOptions()
 		opts.FlushInterval = time.Hour
 		opts.DontStartForwarders = true

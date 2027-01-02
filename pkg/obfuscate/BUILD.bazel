@@ -47,6 +47,7 @@ dd_agent_go_test(
     ],
     data = glob(["testdata/**"]),
     embed = [":obfuscate"],
+    embedsrcs = ["testdata/redis_obfuscation.jsonl"],
     deps = [
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

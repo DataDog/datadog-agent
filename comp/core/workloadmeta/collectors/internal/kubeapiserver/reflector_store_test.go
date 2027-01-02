@@ -11,7 +11,6 @@ import (
 	"context"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -30,9 +29,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
-var timeout = 10 * time.Second
-var interval = 50 * time.Millisecond
-
 func Test_AddDelete_Deployment(t *testing.T) {
 	t.Parallel()
 	workloadmetaComponent := mockedWorkloadmeta(t)
@@ -40,67 +36,54 @@ func Test_AddDelete_Deployment(t *testing.T) {
 	deploymentStore := newDeploymentReflectorStore(workloadmetaComponent, workloadmetaComponent.GetConfig())
 
 	deployment := appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-deployment",
-			Namespace: "test-namespace",
-			Labels: map[string]string{
-				"test-label": "test-value",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
+		Name:      "test-deployment",
+		Namespace: "test-namespace",
+		Labels: map[string]string{
+			"test-label": "test-value",
+		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
 		},
 	}
 
 	err := deploymentStore.Add(&deployment)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, err = workloadmetaComponent.GetKubernetesDeployment("test-namespace/test-deployment")
-		return err == nil
-	}, timeout, interval)
+	_, err = workloadmetaComponent.GetKubernetesDeployment("test-namespace/test-deployment")
+	require.NoError(t, err)
 
 	err = deploymentStore.Delete(&deployment)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, err = workloadmetaComponent.GetKubernetesDeployment("test-namespace/test-deployment")
-		return err != nil
-	}, timeout, interval)
+	_, err = workloadmetaComponent.GetKubernetesDeployment("test-namespace/test-deployment")
+	require.Error(t, err)
 }
 
 func Test_AddDelete_Pod(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		workloadmetaComponent := mockedWorkloadmeta(t)
+	t.Parallel()
+	workloadmetaComponent := mockedWorkloadmeta(t)
 
-		podStore := newPodReflectorStoreWithFullPodParser(workloadmetaComponent, workloadmetaComponent.GetConfig())
+	podStore := newPodReflectorStoreWithFullPodParser(workloadmetaComponent, workloadmetaComponent.GetConfig())
 
-		pod := corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-pod",
-				Namespace: "test-namespace",
-				UID:       "pod-uid",
-				Labels: map[string]string{
-					"test-label": "test-value",
-				},
-				Annotations: map[string]string{
-					"test-annotation": "test-value",
-				},
-			},
-		}
+	pod := corev1.Pod{
+		Name:      "test-pod",
+		Namespace: "test-namespace",
+		UID:       "pod-uid",
+		Labels: map[string]string{
+			"test-label": "test-value",
+		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
+		},
+	}
 
-		err := podStore.Add(&pod)
-		require.NoError(t, err)
-		require.Eventually(t, func() bool {
-			_, err = workloadmetaComponent.GetKubernetesPod(string(pod.UID))
-			return err == nil
-		}, timeout, interval)
+	err := podStore.Add(&pod)
+	require.NoError(t, err)
+	_, err = workloadmetaComponent.GetKubernetesPod(string(pod.UID))
+	require.NoError(t, err)
 
-		err = podStore.Delete(&pod)
-		require.NoError(t, err)
-		require.Eventually(t, func() bool {
-			_, err = workloadmetaComponent.GetKubernetesDeployment(string(pod.UID))
-			return err != nil
-		}, timeout, interval)
-	})
+	err = podStore.Delete(&pod)
+	require.NoError(t, err)
+	_, err = workloadmetaComponent.GetKubernetesPod(string(pod.UID))
+	require.Error(t, err)
 }
 
 func Test_AddDelete_MinimalPod(t *testing.T) {
@@ -110,32 +93,26 @@ func Test_AddDelete_MinimalPod(t *testing.T) {
 	podStore := newPodReflectorStoreWithMinimalPodParser(workloadmetaComponent, workloadmetaComponent.GetConfig())
 
 	pod := MinimalPod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-pod",
-			Namespace: "test-namespace",
-			UID:       "pod-uid",
-			Labels: map[string]string{
-				"test-label": "test-value",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
+		Name:      "test-pod",
+		Namespace: "test-namespace",
+		UID:       "pod-uid",
+		Labels: map[string]string{
+			"test-label": "test-value",
+		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
 		},
 	}
 
 	err := podStore.Add(&pod)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, err = workloadmetaComponent.GetKubernetesPod(string(pod.UID))
-		return err == nil
-	}, timeout, interval)
+	_, err = workloadmetaComponent.GetKubernetesPod(string(pod.UID))
+	require.NoError(t, err)
 
 	err = podStore.Delete(&pod)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, err = workloadmetaComponent.GetKubernetesDeployment(string(pod.UID))
-		return err != nil
-	}, timeout, interval)
+	_, err = workloadmetaComponent.GetKubernetesPod(string(pod.UID))
+	require.Error(t, err)
 }
 
 func Test_AddDelete_PartialObjectMetadata(t *testing.T) {
@@ -157,14 +134,12 @@ func Test_AddDelete_PartialObjectMetadata(t *testing.T) {
 	}
 
 	partialObjMetadata := metav1.PartialObjectMetadata{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "test-object",
-			Labels: map[string]string{
-				"test-label": "test-value",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
+		Name: "test-object",
+		Labels: map[string]string{
+			"test-label": "test-value",
+		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
 		},
 	}
 
@@ -172,17 +147,13 @@ func Test_AddDelete_PartialObjectMetadata(t *testing.T) {
 
 	err = metadataStore.Add(&partialObjMetadata)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, err = workloadmetaComponent.GetKubernetesMetadata(kubeMetadataEntityID)
-		return err == nil
-	}, timeout, interval)
+	_, err = workloadmetaComponent.GetKubernetesMetadata(kubeMetadataEntityID)
+	require.NoError(t, err)
 
 	err = metadataStore.Delete(&partialObjMetadata)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, err = workloadmetaComponent.GetKubernetesMetadata(kubeMetadataEntityID)
-		return err != nil
-	}, timeout, interval)
+	_, err = workloadmetaComponent.GetKubernetesMetadata(kubeMetadataEntityID)
+	require.Error(t, err)
 }
 
 // This is a regression test. Unset events notified from Replace() had the
@@ -193,29 +164,23 @@ func TestReplace(t *testing.T) {
 	t.Parallel()
 
 	testNodeEntity := workloadmeta.KubernetesNode{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesNode,
-			ID:   "test-node",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "test-node",
-		},
+		Kind: workloadmeta.KindKubernetesNode,
+		ID:   "test-node",
+		Name: "test-node",
 	}
 
 	workloadmetaComponent := mockedWorkloadmeta(t)
 
-	ctx, cancel := context.WithDeadline(context.TODO(), time.Now().Add(10*time.Second))
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(10*time.Second))
 	defer cancel()
 
 	receivedInitialBundle := make(chan struct{})
 
 	var wg sync.WaitGroup
-	wg.Add(1)
 	// Create a goroutine that subscribes to workloadmeta and that has a filter
 	// that will panic if the event sent to workloadmeta by Replace() is not of
 	// the expected type.
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		filter := workloadmeta.NewFilterBuilder().AddKind(workloadmeta.KindKubernetesNode).Build()
 
 		wmetaEventsCh := workloadmetaComponent.Subscribe("test-subscriber", workloadmeta.NormalPriority, filter)
@@ -253,18 +218,16 @@ func TestReplace(t *testing.T) {
 		}
 
 		require.ElementsMatch(t, expectedEvents, events)
-	}()
+	})
 
 	nodeStore := &reflectorStore{
 		wlmetaStore: workloadmetaComponent,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewNodeParser(),
+		parser:      kubernetesresourceparsers.NewNodeParser(false),
 	}
 
 	testNode := corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "test-node",
-		},
+		Name: "test-node",
 	}
 
 	// Wait until the goroutine has received the initial event that includes the
@@ -289,12 +252,12 @@ func TestAdd_FilteredOutAfterEmitted(t *testing.T) {
 	store := &reflectorStore{
 		wlmetaStore: wlm,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewNodeParser(),
+		parser:      kubernetesresourceparsers.NewNodeParser(false),
 		filter:      &testNodeFilter{},
 	}
 
 	node := corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "node-uid"},
+		Name: "test-node", UID: "node-uid",
 	}
 
 	require.NoError(t, store.Add(&node))
@@ -314,16 +277,14 @@ func TestAdd_FilteredOutFromStart(t *testing.T) {
 	store := &reflectorStore{
 		wlmetaStore: wlm,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewNodeParser(),
+		parser:      kubernetesresourceparsers.NewNodeParser(false),
 		filter:      &testNodeFilter{},
 	}
 
 	node := corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   "test-node",
-			UID:    "node-uid",
-			Labels: map[string]string{"filtered": "true"},
-		},
+		Name:   "test-node",
+		UID:    "node-uid",
+		Labels: map[string]string{"filtered": "true"},
 	}
 
 	require.NoError(t, store.Add(&node))

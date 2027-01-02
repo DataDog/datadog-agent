@@ -9,6 +9,7 @@ package customresources
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -26,11 +27,9 @@ func TestStoreReplicaSet(t *testing.T) {
 	rsName := "test-rs-abc123"
 
 	rs := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              rsName,
-			Namespace:         namespace,
-			CreationTimestamp: metav1.Time{Time: time.Now().Add(-5 * time.Minute)},
-		},
+		Name:              rsName,
+		Namespace:         namespace,
+		CreationTimestamp: metav1.Time{Time: time.Now().Add(-5 * time.Minute)},
 	}
 
 	tracker := NewRolloutTracker()
@@ -51,11 +50,9 @@ func TestStoreReplicaSet(t *testing.T) {
 
 func TestStoreDeployment(t *testing.T) {
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-deployment",
-			Namespace: "default",
-			UID:       types.UID("dep-123"),
-		},
+		Name:      "test-deployment",
+		Namespace: "default",
+		UID:       types.UID("dep-123"),
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &[]int32{3}[0],
 		},
@@ -87,10 +84,8 @@ func TestGetDeploymentRolloutDurationFromMaps(t *testing.T) {
 	// Add deployment with rollout start time
 	rolloutStartTime := time.Now().Add(-2 * time.Minute)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      deploymentName,
-			Namespace: namespace,
-		},
+		Name:      deploymentName,
+		Namespace: namespace,
 	}
 
 	tracker.deploymentMutex.Lock()
@@ -125,10 +120,8 @@ func TestGetDeploymentRolloutDurationFromMaps_DifferentDeployments(t *testing.T)
 	// Add deployment-1 with rollout start time
 	rolloutStartTime := time.Now().Add(-5 * time.Minute)
 	deployment1 := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      deploymentName1,
-			Namespace: namespace,
-		},
+		Name:      deploymentName1,
+		Namespace: namespace,
 	}
 
 	tracker.deploymentMutex.Lock()
@@ -152,10 +145,8 @@ func TestCleanupCompletedDeployment(t *testing.T) {
 	deploymentName := "test-deployment"
 
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      deploymentName,
-			Namespace: namespace,
-		},
+		Name:      deploymentName,
+		Namespace: namespace,
 	}
 
 	// Add deployment and ReplicaSets
@@ -217,7 +208,7 @@ func TestCleanupDeletedDeployment(t *testing.T) {
 	// Add deployment and ReplicaSets
 	tracker.deploymentMutex.Lock()
 	tracker.deploymentMap[namespace+"/"+deploymentName] = &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: deploymentName, Namespace: namespace},
+		Name: deploymentName, Namespace: namespace,
 	}
 
 	tracker.replicaSetMap[namespace+"/rs1"] = &ReplicaSetInfo{
@@ -271,74 +262,70 @@ func TestCleanupDeletedDeployment_NonExistent(t *testing.T) {
 }
 
 func TestStoreDeployment_RevisionBasedRolloutDetection(t *testing.T) {
-	tracker := NewRolloutTracker()
+	synctest.Test(t, func(t *testing.T) {
+		tracker := NewRolloutTracker()
 
-	namespace := "default"
-	deploymentName := "test-deployment"
-	key := namespace + "/" + deploymentName
+		namespace := "default"
+		deploymentName := "test-deployment"
+		key := namespace + "/" + deploymentName
 
-	// Store first deployment (revision "1")
-	deployment1 := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
+		// Store first deployment (revision "1")
+		deployment1 := &appsv1.Deployment{
 			Name:       deploymentName,
 			Namespace:  namespace,
 			Generation: 1,
 			Annotations: map[string]string{
 				RevisionAnnotationKey: "1",
 			},
-		},
-	}
+		}
 
-	tracker.StoreDeployment(deployment1)
+		tracker.StoreDeployment(deployment1)
 
-	tracker.deploymentMutex.RLock()
-	firstStartTime := tracker.deploymentStartTime[key]
-	tracker.deploymentMutex.RUnlock()
+		tracker.deploymentMutex.RLock()
+		firstStartTime := tracker.deploymentStartTime[key]
+		tracker.deploymentMutex.RUnlock()
 
-	// Wait a bit to ensure time difference
-	time.Sleep(10 * time.Millisecond)
+		// Wait a bit to ensure time difference
+		time.Sleep(10 * time.Millisecond)
 
-	// Store same deployment with new revision (new rollout)
-	deployment2 := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
+		// Store same deployment with new revision (new rollout)
+		deployment2 := &appsv1.Deployment{
 			Name:       deploymentName,
 			Namespace:  namespace,
 			Generation: 2,
 			Annotations: map[string]string{
 				RevisionAnnotationKey: "2", // New revision
 			},
-		},
-	}
+		}
 
-	tracker.StoreDeployment(deployment2)
+		tracker.StoreDeployment(deployment2)
 
-	tracker.deploymentMutex.RLock()
-	secondStartTime := tracker.deploymentStartTime[key]
-	tracker.deploymentMutex.RUnlock()
+		tracker.deploymentMutex.RLock()
+		secondStartTime := tracker.deploymentStartTime[key]
+		tracker.deploymentMutex.RUnlock()
 
-	// Second rollout should have a newer start time (revision changed)
-	assert.True(t, secondStartTime.After(firstStartTime), "New rollout should have updated start time")
+		// Second rollout should have a newer start time (revision changed)
+		assert.True(t, secondStartTime.After(firstStartTime), "New rollout should have updated start time")
 
-	// Store same deployment again with same revision (no rollout change)
-	deployment2Again := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
+		// Store same deployment again with same revision (no rollout change)
+		deployment2Again := &appsv1.Deployment{
 			Name:       deploymentName,
 			Namespace:  namespace,
 			Generation: 3, // Generation changes (e.g., scaling)
 			Annotations: map[string]string{
 				RevisionAnnotationKey: "2", // Same revision
 			},
-		},
-	}
+		}
 
-	tracker.StoreDeployment(deployment2Again)
+		tracker.StoreDeployment(deployment2Again)
 
-	tracker.deploymentMutex.RLock()
-	thirdStartTime := tracker.deploymentStartTime[key]
-	tracker.deploymentMutex.RUnlock()
+		tracker.deploymentMutex.RLock()
+		thirdStartTime := tracker.deploymentStartTime[key]
+		tracker.deploymentMutex.RUnlock()
 
-	// Same revision should NOT update start time (even if generation changed)
-	assert.Equal(t, secondStartTime, thirdStartTime, "Same revision should not update start time")
+		// Same revision should NOT update start time (even if generation changed)
+		assert.Equal(t, secondStartTime, thirdStartTime, "Same revision should not update start time")
+	})
 }
 
 func TestStoreControllerRevision(t *testing.T) {
@@ -351,12 +338,10 @@ func TestStoreControllerRevision(t *testing.T) {
 	crName := "test-sts-revision-1"
 
 	cr := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              crName,
-			Namespace:         namespace,
-			CreationTimestamp: metav1.Time{Time: time.Now().Add(-5 * time.Minute)},
-		},
-		Revision: 1,
+		Name:              crName,
+		Namespace:         namespace,
+		CreationTimestamp: metav1.Time{Time: time.Now().Add(-5 * time.Minute)},
+		Revision:          1,
 	}
 
 	tracker.StoreControllerRevision(cr, statefulSetName, statefulSetUID)
@@ -379,11 +364,9 @@ func TestStoreStatefulSet(t *testing.T) {
 	tracker := NewRolloutTracker()
 
 	statefulSet := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-statefulset",
-			Namespace: "default",
-			UID:       types.UID("sts-123"),
-		},
+		Name:      "test-statefulset",
+		Namespace: "default",
+		UID:       types.UID("sts-123"),
 		Spec: appsv1.StatefulSetSpec{
 			Replicas: &[]int32{3}[0],
 		},
@@ -414,10 +397,8 @@ func TestGetStatefulSetRolloutDurationFromMaps(t *testing.T) {
 	// Add StatefulSet with rollout start time
 	rolloutStartTime := time.Now().Add(-2 * time.Minute)
 	statefulSet := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      statefulSetName,
-			Namespace: namespace,
-		},
+		Name:      statefulSetName,
+		Namespace: namespace,
 	}
 
 	tracker.statefulSetMutex.Lock()
@@ -451,10 +432,8 @@ func TestGetStatefulSetRolloutDurationFromMaps_UsesStoredStartTime(t *testing.T)
 	// Add StatefulSet with rollout start time
 	rolloutStartTime := time.Now().Add(-5 * time.Minute)
 	statefulSet := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      statefulSetName,
-			Namespace: namespace,
-		},
+		Name:      statefulSetName,
+		Namespace: namespace,
 	}
 
 	// Add ControllerRevision - should NOT be used for duration (rollback fix)
@@ -489,10 +468,8 @@ func TestCleanupStatefulSet(t *testing.T) {
 	statefulSetName := "test-statefulset"
 
 	statefulSet := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      statefulSetName,
-			Namespace: namespace,
-		},
+		Name:      statefulSetName,
+		Namespace: namespace,
 	}
 
 	// Add StatefulSet and ControllerRevisions
@@ -593,74 +570,72 @@ func TestCleanupControllerRevision(t *testing.T) {
 }
 
 func TestStoreStatefulSet_RevisionBasedRolloutDetection(t *testing.T) {
-	tracker := NewRolloutTracker()
+	synctest.Test(t, func(t *testing.T) {
+		tracker := NewRolloutTracker()
 
-	namespace := "default"
-	statefulSetName := "test-statefulset"
-	key := namespace + "/" + statefulSetName
+		namespace := "default"
+		statefulSetName := "test-statefulset"
+		key := namespace + "/" + statefulSetName
 
-	// Store first StatefulSet (updateRevision "sts-rev1")
-	statefulSet1 := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
+		// Store first StatefulSet (updateRevision "sts-rev1")
+		statefulSet1 := &appsv1.StatefulSet{
 			Name:       statefulSetName,
 			Namespace:  namespace,
 			Generation: 1,
-		},
-		Status: appsv1.StatefulSetStatus{
-			UpdateRevision: "sts-rev1",
-		},
-	}
+			Status: appsv1.StatefulSetStatus{
+				UpdateRevision: "sts-rev1",
+			},
+		}
 
-	tracker.StoreStatefulSet(statefulSet1)
+		tracker.StoreStatefulSet(statefulSet1)
 
-	tracker.statefulSetMutex.RLock()
-	firstStartTime := tracker.statefulSetStartTime[key]
-	tracker.statefulSetMutex.RUnlock()
+		tracker.statefulSetMutex.RLock()
+		firstStartTime := tracker.statefulSetStartTime[key]
+		tracker.statefulSetMutex.RUnlock()
 
-	// Wait a bit to ensure time difference
-	time.Sleep(10 * time.Millisecond)
+		// Wait a bit to ensure time difference
+		time.Sleep(10 * time.Millisecond)
 
-	// Store same StatefulSet with new updateRevision (new rollout)
-	statefulSet2 := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
+		// Store same StatefulSet with new updateRevision (new rollout)
+		statefulSet2 := &appsv1.StatefulSet{
 			Name:       statefulSetName,
 			Namespace:  namespace,
 			Generation: 2,
-		},
-		Status: appsv1.StatefulSetStatus{
-			UpdateRevision: "sts-rev2", // New revision
-		},
-	}
+			Status: appsv1.StatefulSetStatus{
+				UpdateRevision: "sts-rev2", // New revision
+			},
+		}
 
-	tracker.StoreStatefulSet(statefulSet2)
+		tracker.StoreStatefulSet(statefulSet2)
 
-	tracker.statefulSetMutex.RLock()
-	secondStartTime := tracker.statefulSetStartTime[key]
-	tracker.statefulSetMutex.RUnlock()
+		tracker.statefulSetMutex.RLock()
+		secondStartTime := tracker.statefulSetStartTime[key]
+		tracker.statefulSetMutex.RUnlock()
 
-	// Second rollout should have a newer start time (updateRevision changed)
-	assert.True(t, secondStartTime.After(firstStartTime), "New rollout should have updated start time")
+		// Second rollout should have a newer start time (updateRevision changed)
+		assert.True(t, secondStartTime.After(firstStartTime), "New rollout should have updated start time")
 
-	// Store same StatefulSet again with same updateRevision (no rollout change - e.g., scaling)
-	statefulSet2Again := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       statefulSetName,
-			Namespace:  namespace,
-			Generation: 3, // Generation changes (e.g., scaling)
-		},
-		Status: appsv1.StatefulSetStatus{
-			UpdateRevision: "sts-rev2", // Same revision
-		},
-	}
+		// Store same StatefulSet again with same updateRevision (no rollout change - e.g., scaling)
+		statefulSet2Again := &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:       statefulSetName,
+				Namespace:  namespace,
+				Generation: 3, // Generation changes (e.g., scaling)
+			},
+			Status: appsv1.StatefulSetStatus{
+				UpdateRevision: "sts-rev2", // Same revision
+			},
+		}
 
-	tracker.StoreStatefulSet(statefulSet2Again)
+		tracker.StoreStatefulSet(statefulSet2Again)
 
-	tracker.statefulSetMutex.RLock()
-	thirdStartTime := tracker.statefulSetStartTime[key]
-	tracker.statefulSetMutex.RUnlock()
+		tracker.statefulSetMutex.RLock()
+		thirdStartTime := tracker.statefulSetStartTime[key]
+		tracker.statefulSetMutex.RUnlock()
 
-	// Same updateRevision should NOT update start time (even if generation changed)
-	assert.Equal(t, secondStartTime, thirdStartTime, "Same updateRevision should not update start time")
+		// Same updateRevision should NOT update start time (even if generation changed)
+		assert.Equal(t, secondStartTime, thirdStartTime, "Same updateRevision should not update start time")
+	})
 }
 
 func TestHasStatefulSetRolloutCondition(t *testing.T) {
@@ -750,12 +725,10 @@ func TestStoreDaemonSetControllerRevision(t *testing.T) {
 	crName := "test-ds-revision-1"
 
 	cr := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              crName,
-			Namespace:         namespace,
-			CreationTimestamp: metav1.Time{Time: time.Now().Add(-5 * time.Minute)},
-		},
-		Revision: 1,
+		Name:              crName,
+		Namespace:         namespace,
+		CreationTimestamp: metav1.Time{Time: time.Now().Add(-5 * time.Minute)},
+		Revision:          1,
 	}
 
 	tracker.StoreDaemonSetControllerRevision(cr, daemonSetName, daemonSetUID)
@@ -778,12 +751,10 @@ func TestStoreDaemonSet(t *testing.T) {
 	tracker := NewRolloutTracker()
 
 	daemonSet := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-daemonset",
-			Namespace: "default",
-			UID:       types.UID("ds-123"),
-		},
-		Spec: appsv1.DaemonSetSpec{},
+		Name:      "test-daemonset",
+		Namespace: "default",
+		UID:       types.UID("ds-123"),
+		Spec:      appsv1.DaemonSetSpec{},
 	}
 
 	tracker.StoreDaemonSet(daemonSet)
@@ -811,10 +782,8 @@ func TestGetDaemonSetRolloutDurationFromMaps(t *testing.T) {
 	// Add StatefulSet with rollout start time
 	rolloutStartTime := time.Now().Add(-2 * time.Minute)
 	daemonSet := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      daemonSetName,
-			Namespace: namespace,
-		},
+		Name:      daemonSetName,
+		Namespace: namespace,
 	}
 
 	tracker.daemonSetMutex.Lock()
@@ -848,10 +817,8 @@ func TestGetDaemonSetRolloutDurationFromMaps_UsesStoredStartTime(t *testing.T) {
 	// Add DaemonSet with rollout start time
 	rolloutStartTime := time.Now().Add(-5 * time.Minute)
 	daemonSet := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      daemonSetName,
-			Namespace: namespace,
-		},
+		Name:      daemonSetName,
+		Namespace: namespace,
 	}
 
 	// Add ControllerRevision - should NOT be used for duration (rollback fix)
@@ -886,10 +853,8 @@ func TestCleanupDaemonSet(t *testing.T) {
 	daemonSetName := "test-daemonset"
 
 	daemonSet := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      daemonSetName,
-			Namespace: namespace,
-		},
+		Name:      daemonSetName,
+		Namespace: namespace,
 	}
 
 	// Add StatefulSet and ControllerRevisions
@@ -943,65 +908,65 @@ func TestCleanupDaemonSet(t *testing.T) {
 }
 
 func TestStoreDaemonSet_GenerationBasedRolloutDetection(t *testing.T) {
-	tracker := NewRolloutTracker()
+	synctest.Test(t, func(t *testing.T) {
+		tracker := NewRolloutTracker()
 
-	namespace := "default"
-	daemonSetName := "test-daemonset"
-	key := namespace + "/" + daemonSetName
+		namespace := "default"
+		daemonSetName := "test-daemonset"
+		key := namespace + "/" + daemonSetName
 
-	// Store first DaemonSet (generation 1)
-	daemonSet1 := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
+		// Store first DaemonSet (generation 1)
+		daemonSet1 := &appsv1.DaemonSet{
 			Name:       daemonSetName,
 			Namespace:  namespace,
 			Generation: 1,
-		},
-	}
+		}
 
-	tracker.StoreDaemonSet(daemonSet1)
+		tracker.StoreDaemonSet(daemonSet1)
 
-	tracker.daemonSetMutex.RLock()
-	firstStartTime := tracker.daemonSetStartTime[key]
-	tracker.daemonSetMutex.RUnlock()
+		tracker.daemonSetMutex.RLock()
+		firstStartTime := tracker.daemonSetStartTime[key]
+		tracker.daemonSetMutex.RUnlock()
 
-	// Wait a bit to ensure time difference
-	time.Sleep(10 * time.Millisecond)
+		// Wait a bit to ensure time difference
+		time.Sleep(10 * time.Millisecond)
 
-	// Store same DaemonSet with higher generation (new rollout)
-	daemonSet2 := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       daemonSetName,
-			Namespace:  namespace,
-			Generation: 2, // New generation
-		},
-	}
+		// Store same DaemonSet with higher generation (new rollout)
+		daemonSet2 := &appsv1.DaemonSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:       daemonSetName,
+				Namespace:  namespace,
+				Generation: 2, // New generation
+			},
+		}
 
-	tracker.StoreDaemonSet(daemonSet2)
+		tracker.StoreDaemonSet(daemonSet2)
 
-	tracker.daemonSetMutex.RLock()
-	secondStartTime := tracker.daemonSetStartTime[key]
-	tracker.daemonSetMutex.RUnlock()
+		tracker.daemonSetMutex.RLock()
+		secondStartTime := tracker.daemonSetStartTime[key]
+		tracker.daemonSetMutex.RUnlock()
 
-	// Second rollout should have a newer start time
-	assert.True(t, secondStartTime.After(firstStartTime), "New rollout should have updated start time")
+		// Second rollout should have a newer start time
+		assert.True(t, secondStartTime.After(firstStartTime), "New rollout should have updated start time")
 
-	// Store same DaemonSet again with same generation (no rollout change)
-	daemonSet2Again := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       daemonSetName,
-			Namespace:  namespace,
-			Generation: 2, // Same generation
-		},
-	}
+		// Store same DaemonSet again with same generation (no rollout change)
+		daemonSet2Again := &appsv1.DaemonSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:       daemonSetName,
+				Namespace:  namespace,
+				Generation: 2, // Same generation
+			},
+		}
 
-	tracker.StoreDaemonSet(daemonSet2Again)
+		tracker.StoreDaemonSet(daemonSet2Again)
 
-	tracker.daemonSetMutex.RLock()
-	thirdStartTime := tracker.daemonSetStartTime[key]
-	tracker.daemonSetMutex.RUnlock()
+		tracker.daemonSetMutex.RLock()
+		thirdStartTime := tracker.daemonSetStartTime[key]
+		tracker.daemonSetMutex.RUnlock()
 
-	// Same generation should NOT update start time
-	assert.Equal(t, secondStartTime, thirdStartTime, "Same generation should not update start time")
+		// Same generation should NOT update start time
+		assert.Equal(t, secondStartTime, thirdStartTime, "Same generation should not update start time")
+	})
 }
 
 func TestHasDaemonSetRolloutCondition(t *testing.T) {
@@ -1247,100 +1212,96 @@ func TestDeploymentNodeMigrationScenario(t *testing.T) {
 
 // TestDeploymentRollbackScenario tests that rollbacks are correctly detected and tracked
 func TestDeploymentRollbackScenario(t *testing.T) {
-	tracker := NewRolloutTracker()
+	synctest.Test(t, func(t *testing.T) {
+		tracker := NewRolloutTracker()
 
-	namespace := "default"
-	deploymentName := "test-deployment"
-	key := namespace + "/" + deploymentName
+		namespace := "default"
+		deploymentName := "test-deployment"
+		key := namespace + "/" + deploymentName
 
-	// Step 1: Deploy v1 (revision "1")
-	deploymentV1 := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
+		// Step 1: Deploy v1 (revision "1")
+		deploymentV1 := &appsv1.Deployment{
 			Name:       deploymentName,
 			Namespace:  namespace,
 			Generation: 1,
 			Annotations: map[string]string{
 				RevisionAnnotationKey: "1",
 			},
-		},
-		Status: appsv1.DeploymentStatus{
-			ObservedGeneration: 1,
-		},
-	}
+			Status: appsv1.DeploymentStatus{
+				ObservedGeneration: 1,
+			},
+		}
 
-	// First rollout - should be tracked
-	assert.True(t, tracker.HasRevisionChanged(namespace, deploymentName, "1"), "First deployment should be detected as new")
-	tracker.StoreDeployment(deploymentV1)
-	tracker.UpdateLastSeenRevision(namespace, deploymentName, "1")
+		// First rollout - should be tracked
+		assert.True(t, tracker.HasRevisionChanged(namespace, deploymentName, "1"), "First deployment should be detected as new")
+		tracker.StoreDeployment(deploymentV1)
+		tracker.UpdateLastSeenRevision(namespace, deploymentName, "1")
 
-	v1StartTime := tracker.deploymentStartTime[key]
-	assert.False(t, v1StartTime.IsZero(), "v1 start time should be set")
+		v1StartTime := tracker.deploymentStartTime[key]
+		assert.False(t, v1StartTime.IsZero(), "v1 start time should be set")
 
-	// Simulate rollout completion
-	tracker.CleanupDeployment(namespace, deploymentName)
+		// Simulate rollout completion
+		tracker.CleanupDeployment(namespace, deploymentName)
 
-	// Verify lastSeenRevision is preserved after cleanup
-	tracker.deploymentMutex.RLock()
-	lastRev := tracker.lastSeenRevision[key]
-	tracker.deploymentMutex.RUnlock()
-	assert.Equal(t, "1", lastRev, "lastSeenRevision should be preserved after cleanup")
+		// Verify lastSeenRevision is preserved after cleanup
+		tracker.deploymentMutex.RLock()
+		lastRev := tracker.lastSeenRevision[key]
+		tracker.deploymentMutex.RUnlock()
+		assert.Equal(t, "1", lastRev, "lastSeenRevision should be preserved after cleanup")
 
-	// Step 2: Deploy v2 (revision "2")
-	time.Sleep(10 * time.Millisecond) // Ensure time difference
+		// Step 2: Deploy v2 (revision "2")
+		time.Sleep(10 * time.Millisecond) // Ensure time difference
 
-	deploymentV2 := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
+		deploymentV2 := &appsv1.Deployment{
 			Name:       deploymentName,
 			Namespace:  namespace,
 			Generation: 2,
 			Annotations: map[string]string{
 				RevisionAnnotationKey: "2",
 			},
-		},
-		Status: appsv1.DeploymentStatus{
-			ObservedGeneration: 1, // Not yet caught up
-		},
-	}
+			Status: appsv1.DeploymentStatus{
+				ObservedGeneration: 1, // Not yet caught up
+			},
+		}
 
-	assert.True(t, tracker.HasRevisionChanged(namespace, deploymentName, "2"), "v2 should be detected as revision change")
-	tracker.StoreDeployment(deploymentV2)
-	tracker.UpdateLastSeenRevision(namespace, deploymentName, "2")
+		assert.True(t, tracker.HasRevisionChanged(namespace, deploymentName, "2"), "v2 should be detected as revision change")
+		tracker.StoreDeployment(deploymentV2)
+		tracker.UpdateLastSeenRevision(namespace, deploymentName, "2")
 
-	v2StartTime := tracker.deploymentStartTime[key]
-	assert.True(t, v2StartTime.After(v1StartTime), "v2 start time should be after v1")
+		v2StartTime := tracker.deploymentStartTime[key]
+		assert.True(t, v2StartTime.After(v1StartTime), "v2 start time should be after v1")
 
-	// Complete v2 rollout
-	tracker.CleanupDeployment(namespace, deploymentName)
+		// Complete v2 rollout
+		tracker.CleanupDeployment(namespace, deploymentName)
 
-	// Step 3: Rollback to v1 (revision increments to "3", but uses old RS)
-	time.Sleep(10 * time.Millisecond)
+		// Step 3: Rollback to v1 (revision increments to "3", but uses old RS)
+		time.Sleep(10 * time.Millisecond)
 
-	deploymentRollback := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
+		deploymentRollback := &appsv1.Deployment{
 			Name:       deploymentName,
 			Namespace:  namespace,
 			Generation: 3, // Generation increases
 			Annotations: map[string]string{
 				RevisionAnnotationKey: "3", // Revision increments on rollback
 			},
-		},
-		Status: appsv1.DeploymentStatus{
-			ObservedGeneration: 2, // Not yet caught up
-		},
-	}
+			Status: appsv1.DeploymentStatus{
+				ObservedGeneration: 2, // Not yet caught up
+			},
+		}
 
-	// This is the key test: rollback should be detected as a new rollout
-	assert.True(t, tracker.HasRevisionChanged(namespace, deploymentName, "3"), "Rollback should be detected as revision change")
-	tracker.StoreDeployment(deploymentRollback)
-	tracker.UpdateLastSeenRevision(namespace, deploymentName, "3")
+		// This is the key test: rollback should be detected as a new rollout
+		assert.True(t, tracker.HasRevisionChanged(namespace, deploymentName, "3"), "Rollback should be detected as revision change")
+		tracker.StoreDeployment(deploymentRollback)
+		tracker.UpdateLastSeenRevision(namespace, deploymentName, "3")
 
-	rollbackStartTime := tracker.deploymentStartTime[key]
-	assert.True(t, rollbackStartTime.After(v2StartTime), "Rollback start time should be after v2")
+		rollbackStartTime := tracker.deploymentStartTime[key]
+		assert.True(t, rollbackStartTime.After(v2StartTime), "Rollback start time should be after v2")
 
-	// Duration should be calculated from rollback start, not from old RS creation time
-	duration := tracker.GetRolloutDuration(namespace, deploymentName)
-	assert.GreaterOrEqual(t, duration, 0.0, "Duration should be non-negative")
-	assert.Less(t, duration, 1.0, "Duration should be small (just started)")
+		// Duration should be calculated from rollback start, not from old RS creation time
+		duration := tracker.GetRolloutDuration(namespace, deploymentName)
+		assert.GreaterOrEqual(t, duration, 0.0, "Duration should be non-negative")
+		assert.Less(t, duration, 1.0, "Duration should be small (just started)")
+	})
 }
 
 // TestScalingAfterRollbackDoesNotTriggerRollout tests that scaling after a completed rollback
@@ -1373,13 +1334,11 @@ func TestPauseResumeDoesNotTriggerRollout(t *testing.T) {
 
 	// Pause operation
 	deploymentPaused := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       deploymentName,
-			Namespace:  namespace,
-			Generation: 3, // Generation changed due to pause
-			Annotations: map[string]string{
-				RevisionAnnotationKey: "2", // Revision unchanged
-			},
+		Name:       deploymentName,
+		Namespace:  namespace,
+		Generation: 3, // Generation changed due to pause
+		Annotations: map[string]string{
+			RevisionAnnotationKey: "2", // Revision unchanged
 		},
 		Spec: appsv1.DeploymentSpec{
 			Paused: true,
@@ -1394,13 +1353,11 @@ func TestPauseResumeDoesNotTriggerRollout(t *testing.T) {
 
 	// Resume operation
 	deploymentResumed := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       deploymentName,
-			Namespace:  namespace,
-			Generation: 4, // Generation changed again
-			Annotations: map[string]string{
-				RevisionAnnotationKey: "2", // Revision still unchanged
-			},
+		Name:       deploymentName,
+		Namespace:  namespace,
+		Generation: 4, // Generation changed again
+		Annotations: map[string]string{
+			RevisionAnnotationKey: "2", // Revision still unchanged
 		},
 		Spec: appsv1.DeploymentSpec{
 			Paused: false,
@@ -1428,13 +1385,11 @@ func TestLastSeenRevisionPreservedAfterCleanup(t *testing.T) {
 
 	// Store a deployment
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       deploymentName,
-			Namespace:  namespace,
-			Generation: 1,
-			Annotations: map[string]string{
-				RevisionAnnotationKey: "5",
-			},
+		Name:       deploymentName,
+		Namespace:  namespace,
+		Generation: 1,
+		Annotations: map[string]string{
+			RevisionAnnotationKey: "5",
 		},
 	}
 
@@ -1469,74 +1424,70 @@ func TestLastSeenRevisionPreservedAfterCleanup(t *testing.T) {
 
 // TestStatefulSetRollbackScenario tests that StatefulSet rollbacks are correctly detected
 func TestStatefulSetRollbackScenario(t *testing.T) {
-	tracker := NewRolloutTracker()
+	synctest.Test(t, func(t *testing.T) {
+		tracker := NewRolloutTracker()
 
-	namespace := "default"
-	stsName := "test-statefulset"
-	key := namespace + "/" + stsName
+		namespace := "default"
+		stsName := "test-statefulset"
+		key := namespace + "/" + stsName
 
-	// Deploy v1
-	stsV1 := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
+		// Deploy v1
+		stsV1 := &appsv1.StatefulSet{
 			Name:       stsName,
 			Namespace:  namespace,
 			Generation: 1,
-		},
-		Status: appsv1.StatefulSetStatus{
-			ObservedGeneration: 1,
-			UpdateRevision:     "sts-rev-1",
-			CurrentRevision:    "sts-rev-1",
-		},
-	}
+			Status: appsv1.StatefulSetStatus{
+				ObservedGeneration: 1,
+				UpdateRevision:     "sts-rev-1",
+				CurrentRevision:    "sts-rev-1",
+			},
+		}
 
-	assert.True(t, tracker.HasStatefulSetRevisionChanged(namespace, stsName, "sts-rev-1"))
-	tracker.StoreStatefulSet(stsV1)
-	tracker.UpdateLastSeenStatefulSetRevision(namespace, stsName, "sts-rev-1")
-	tracker.CleanupStatefulSet(namespace, stsName)
+		assert.True(t, tracker.HasStatefulSetRevisionChanged(namespace, stsName, "sts-rev-1"))
+		tracker.StoreStatefulSet(stsV1)
+		tracker.UpdateLastSeenStatefulSetRevision(namespace, stsName, "sts-rev-1")
+		tracker.CleanupStatefulSet(namespace, stsName)
 
-	// Deploy v2
-	time.Sleep(10 * time.Millisecond)
-	assert.True(t, tracker.HasStatefulSetRevisionChanged(namespace, stsName, "sts-rev-2"))
-	stsV2 := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
+		// Deploy v2
+		time.Sleep(10 * time.Millisecond)
+		assert.True(t, tracker.HasStatefulSetRevisionChanged(namespace, stsName, "sts-rev-2"))
+		stsV2 := &appsv1.StatefulSet{
 			Name:       stsName,
 			Namespace:  namespace,
 			Generation: 2,
-		},
-		Status: appsv1.StatefulSetStatus{
-			ObservedGeneration: 1,
-			UpdateRevision:     "sts-rev-2",
-			CurrentRevision:    "sts-rev-1",
-		},
-	}
-	tracker.StoreStatefulSet(stsV2)
-	tracker.UpdateLastSeenStatefulSetRevision(namespace, stsName, "sts-rev-2")
-	v2StartTime := tracker.statefulSetStartTime[key]
-	tracker.CleanupStatefulSet(namespace, stsName)
+			Status: appsv1.StatefulSetStatus{
+				ObservedGeneration: 1,
+				UpdateRevision:     "sts-rev-2",
+				CurrentRevision:    "sts-rev-1",
+			},
+		}
+		tracker.StoreStatefulSet(stsV2)
+		tracker.UpdateLastSeenStatefulSetRevision(namespace, stsName, "sts-rev-2")
+		v2StartTime := tracker.statefulSetStartTime[key]
+		tracker.CleanupStatefulSet(namespace, stsName)
 
-	// Rollback to v1 - updateRevision changes back
-	time.Sleep(10 * time.Millisecond)
-	assert.True(t, tracker.HasStatefulSetRevisionChanged(namespace, stsName, "sts-rev-1"),
-		"Rollback to v1 should be detected as revision change")
+		// Rollback to v1 - updateRevision changes back
+		time.Sleep(10 * time.Millisecond)
+		assert.True(t, tracker.HasStatefulSetRevisionChanged(namespace, stsName, "sts-rev-1"),
+			"Rollback to v1 should be detected as revision change")
 
-	stsRollback := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
+		stsRollback := &appsv1.StatefulSet{
 			Name:       stsName,
 			Namespace:  namespace,
 			Generation: 3,
-		},
-		Status: appsv1.StatefulSetStatus{
-			ObservedGeneration: 2,
-			UpdateRevision:     "sts-rev-1", // Rolling back to rev-1
-			CurrentRevision:    "sts-rev-2",
-		},
-	}
+			Status: appsv1.StatefulSetStatus{
+				ObservedGeneration: 2,
+				UpdateRevision:     "sts-rev-1", // Rolling back to rev-1
+				CurrentRevision:    "sts-rev-2",
+			},
+		}
 
-	tracker.StoreStatefulSet(stsRollback)
-	tracker.UpdateLastSeenStatefulSetRevision(namespace, stsName, "sts-rev-1")
+		tracker.StoreStatefulSet(stsRollback)
+		tracker.UpdateLastSeenStatefulSetRevision(namespace, stsName, "sts-rev-1")
 
-	rollbackStartTime := tracker.statefulSetStartTime[key]
-	assert.True(t, rollbackStartTime.After(v2StartTime), "Rollback should have new start time")
+		rollbackStartTime := tracker.statefulSetStartTime[key]
+		assert.True(t, rollbackStartTime.After(v2StartTime), "Rollback should have new start time")
+	})
 }
 
 // TestStatefulSetScalingAfterRollback tests that scaling doesn't trigger rollout detection
@@ -1557,138 +1508,136 @@ func TestStatefulSetScalingAfterRollback(t *testing.T) {
 // TestStatefulSetPartitionChangeDoesNotResetDuration tests that partition changes
 // don't reset rollout duration
 func TestStatefulSetPartitionChangeDoesNotResetDuration(t *testing.T) {
-	tracker := NewRolloutTracker()
+	synctest.Test(t, func(t *testing.T) {
+		tracker := NewRolloutTracker()
 
-	namespace := "default"
-	stsName := "test-statefulset"
-	key := namespace + "/" + stsName
+		namespace := "default"
+		stsName := "test-statefulset"
+		key := namespace + "/" + stsName
 
-	// Initial rollout with partition=2
-	partition := int32(2)
-	sts := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
+		// Initial rollout with partition=2
+		partition := int32(2)
+		sts := &appsv1.StatefulSet{
 			Name:       stsName,
 			Namespace:  namespace,
 			Generation: 1,
-		},
-		Spec: appsv1.StatefulSetSpec{
-			UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
-				RollingUpdate: &appsv1.RollingUpdateStatefulSetStrategy{
-					Partition: &partition,
+			Spec: appsv1.StatefulSetSpec{
+				UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
+					RollingUpdate: &appsv1.RollingUpdateStatefulSetStrategy{
+						Partition: &partition,
+					},
 				},
 			},
-		},
-		Status: appsv1.StatefulSetStatus{
-			ObservedGeneration: 1,
-			UpdateRevision:     "sts-rev-2",
-			CurrentRevision:    "sts-rev-1",
-		},
-	}
+			Status: appsv1.StatefulSetStatus{
+				ObservedGeneration: 1,
+				UpdateRevision:     "sts-rev-2",
+				CurrentRevision:    "sts-rev-1",
+			},
+		}
 
-	tracker.StoreStatefulSet(sts)
-	tracker.UpdateLastSeenStatefulSetRevision(namespace, stsName, "sts-rev-2")
-	initialStartTime := tracker.statefulSetStartTime[key]
+		tracker.StoreStatefulSet(sts)
+		tracker.UpdateLastSeenStatefulSetRevision(namespace, stsName, "sts-rev-2")
+		initialStartTime := tracker.statefulSetStartTime[key]
 
-	time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 
-	// Change partition to 1 - same updateRevision
-	partition = int32(1)
-	stsPartition1 := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       stsName,
-			Namespace:  namespace,
-			Generation: 2, // Generation changes
-		},
-		Spec: appsv1.StatefulSetSpec{
-			UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
-				RollingUpdate: &appsv1.RollingUpdateStatefulSetStrategy{
-					Partition: &partition,
+		// Change partition to 1 - same updateRevision
+		partition = int32(1)
+		stsPartition1 := &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:       stsName,
+				Namespace:  namespace,
+				Generation: 2, // Generation changes
+			},
+			Spec: appsv1.StatefulSetSpec{
+				UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
+					RollingUpdate: &appsv1.RollingUpdateStatefulSetStrategy{
+						Partition: &partition,
+					},
 				},
 			},
-		},
-		Status: appsv1.StatefulSetStatus{
-			ObservedGeneration: 1,
-			UpdateRevision:     "sts-rev-2", // Same revision
-			CurrentRevision:    "sts-rev-1",
-		},
-	}
+			Status: appsv1.StatefulSetStatus{
+				ObservedGeneration: 1,
+				UpdateRevision:     "sts-rev-2", // Same revision
+				CurrentRevision:    "sts-rev-1",
+			},
+		}
 
-	// Partition change should NOT be detected as revision change
-	assert.False(t, tracker.HasStatefulSetRevisionChanged(namespace, stsName, "sts-rev-2"),
-		"Partition change should NOT be detected as revision change")
+		// Partition change should NOT be detected as revision change
+		assert.False(t, tracker.HasStatefulSetRevisionChanged(namespace, stsName, "sts-rev-2"),
+			"Partition change should NOT be detected as revision change")
 
-	tracker.StoreStatefulSet(stsPartition1)
+		tracker.StoreStatefulSet(stsPartition1)
 
-	// Start time should NOT change
-	assert.Equal(t, initialStartTime, tracker.statefulSetStartTime[key],
-		"Start time should NOT change on partition change")
+		// Start time should NOT change
+		assert.Equal(t, initialStartTime, tracker.statefulSetStartTime[key],
+			"Start time should NOT change on partition change")
+	})
 }
 
 // TestDaemonSetRollbackScenario tests that DaemonSet rollbacks are correctly detected
 // Note: DaemonSets don't expose UpdateRevision in their status, so we use generation-based tracking
 func TestDaemonSetRollbackScenario(t *testing.T) {
-	tracker := NewRolloutTracker()
+	synctest.Test(t, func(t *testing.T) {
+		tracker := NewRolloutTracker()
 
-	namespace := "default"
-	dsName := "test-daemonset"
-	key := namespace + "/" + dsName
+		namespace := "default"
+		dsName := "test-daemonset"
+		key := namespace + "/" + dsName
 
-	// Deploy v1
-	dsV1 := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
+		// Deploy v1
+		dsV1 := &appsv1.DaemonSet{
 			Name:       dsName,
 			Namespace:  namespace,
 			Generation: 1,
-		},
-		Status: appsv1.DaemonSetStatus{
-			ObservedGeneration: 1,
-		},
-	}
+			Status: appsv1.DaemonSetStatus{
+				ObservedGeneration: 1,
+			},
+		}
 
-	tracker.StoreDaemonSet(dsV1)
-	v1StartTime := tracker.daemonSetStartTime[key]
-	assert.False(t, v1StartTime.IsZero(), "v1 start time should be set")
-	tracker.CleanupDaemonSet(namespace, dsName)
+		tracker.StoreDaemonSet(dsV1)
+		v1StartTime := tracker.daemonSetStartTime[key]
+		assert.False(t, v1StartTime.IsZero(), "v1 start time should be set")
+		tracker.CleanupDaemonSet(namespace, dsName)
 
-	// Deploy v2
-	time.Sleep(10 * time.Millisecond)
-	dsV2 := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
+		// Deploy v2
+		time.Sleep(10 * time.Millisecond)
+		dsV2 := &appsv1.DaemonSet{
 			Name:       dsName,
 			Namespace:  namespace,
 			Generation: 2,
-		},
-		Status: appsv1.DaemonSetStatus{
-			ObservedGeneration: 1,
-		},
-	}
+			Status: appsv1.DaemonSetStatus{
+				ObservedGeneration: 1,
+			},
+		}
 
-	tracker.StoreDaemonSet(dsV2)
-	v2StartTime := tracker.daemonSetStartTime[key]
-	assert.True(t, v2StartTime.After(v1StartTime), "v2 start time should be after v1")
-	tracker.CleanupDaemonSet(namespace, dsName)
+		tracker.StoreDaemonSet(dsV2)
+		v2StartTime := tracker.daemonSetStartTime[key]
+		assert.True(t, v2StartTime.After(v1StartTime), "v2 start time should be after v1")
+		tracker.CleanupDaemonSet(namespace, dsName)
 
-	// Rollback (generation changes again)
-	time.Sleep(10 * time.Millisecond)
-	dsRollback := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       dsName,
-			Namespace:  namespace,
-			Generation: 3, // Generation increases on rollback
-		},
-		Status: appsv1.DaemonSetStatus{
-			ObservedGeneration: 2,
-		},
-	}
+		// Rollback (generation changes again)
+		time.Sleep(10 * time.Millisecond)
+		dsRollback := &appsv1.DaemonSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:       dsName,
+				Namespace:  namespace,
+				Generation: 3, // Generation increases on rollback
+			},
+			Status: appsv1.DaemonSetStatus{
+				ObservedGeneration: 2,
+			},
+		}
 
-	tracker.StoreDaemonSet(dsRollback)
-	rollbackStartTime := tracker.daemonSetStartTime[key]
-	assert.True(t, rollbackStartTime.After(v2StartTime), "Rollback should have new start time")
+		tracker.StoreDaemonSet(dsRollback)
+		rollbackStartTime := tracker.daemonSetStartTime[key]
+		assert.True(t, rollbackStartTime.After(v2StartTime), "Rollback should have new start time")
 
-	// Duration should use stored start time
-	duration := tracker.GetDaemonSetRolloutDuration(namespace, dsName)
-	assert.GreaterOrEqual(t, duration, 0.0, "Duration should be non-negative")
-	assert.Less(t, duration, 1.0, "Duration should be small (just started)")
+		// Duration should use stored start time
+		duration := tracker.GetDaemonSetRolloutDuration(namespace, dsName)
+		assert.GreaterOrEqual(t, duration, 0.0, "Duration should be non-negative")
+		assert.Less(t, duration, 1.0, "Duration should be small (just started)")
+	})
 }
 
 // TestGetRolloutDurationUsesStoredStartTime verifies that duration calculation
@@ -1754,13 +1703,11 @@ func TestFastReconciliationDeployment(t *testing.T) {
 
 	// The deployment with fast reconciliation
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       deploymentName,
-			Namespace:  namespace,
-			Generation: 2,
-			Annotations: map[string]string{
-				RevisionAnnotationKey: "2",
-			},
+		Name:       deploymentName,
+		Namespace:  namespace,
+		Generation: 2,
+		Annotations: map[string]string{
+			RevisionAnnotationKey: "2",
 		},
 		Status: appsv1.DeploymentStatus{
 			ObservedGeneration: 2, // Already caught up!
@@ -1819,11 +1766,9 @@ func TestFastReconciliationStatefulSet(t *testing.T) {
 	// StatefulSet with fast reconciliation
 	replicas := int32(3)
 	sts := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       stsName,
-			Namespace:  namespace,
-			Generation: 2,
-		},
+		Name:       stsName,
+		Namespace:  namespace,
+		Generation: 2,
 		Spec: appsv1.StatefulSetSpec{
 			Replicas: &replicas,
 		},
@@ -1880,13 +1825,11 @@ func TestVeryFastRolloutCompletesBeforeCheck(t *testing.T) {
 	// - BUT rollout condition is FALSE (already complete)
 
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       deploymentName,
-			Namespace:  namespace,
-			Generation: 2,
-			Annotations: map[string]string{
-				RevisionAnnotationKey: "2",
-			},
+		Name:       deploymentName,
+		Namespace:  namespace,
+		Generation: 2,
+		Annotations: map[string]string{
+			RevisionAnnotationKey: "2",
 		},
 		Status: appsv1.DeploymentStatus{
 			ObservedGeneration: 2,
@@ -1934,13 +1877,11 @@ func TestAgentRestartDuringRollout(t *testing.T) {
 	// - Rollout condition is active
 
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       deploymentName,
-			Namespace:  namespace,
-			Generation: 5,
-			Annotations: map[string]string{
-				RevisionAnnotationKey: "5",
-			},
+		Name:       deploymentName,
+		Namespace:  namespace,
+		Generation: 5,
+		Annotations: map[string]string{
+			RevisionAnnotationKey: "5",
 		},
 		Status: appsv1.DeploymentStatus{
 			ObservedGeneration: 5, // Already caught up
@@ -2003,10 +1944,8 @@ func TestDetermineDeploymentStartTime_RecentRS(t *testing.T) {
 	tracker.deploymentMutex.Unlock()
 
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      deploymentName,
-			Namespace: namespace,
-		},
+		Name:      deploymentName,
+		Namespace: namespace,
 	}
 
 	// Call determineDeploymentStartTime
@@ -2040,10 +1979,8 @@ func TestDetermineDeploymentStartTime_OldRS(t *testing.T) {
 	tracker.deploymentMutex.Unlock()
 
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      deploymentName,
-			Namespace: namespace,
-		},
+		Name:      deploymentName,
+		Namespace: namespace,
 	}
 
 	beforeCall := time.Now()
@@ -2085,10 +2022,8 @@ func TestDetermineDeploymentStartTime_WithProgressingCondition(t *testing.T) {
 	// Deployment with Progressing condition
 	progressingTime := time.Now().Add(-3 * time.Minute)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      deploymentName,
-			Namespace: namespace,
-		},
+		Name:      deploymentName,
+		Namespace: namespace,
 		Status: appsv1.DeploymentStatus{
 			Conditions: []appsv1.DeploymentCondition{
 				{
@@ -2132,10 +2067,8 @@ func TestDetermineStatefulSetStartTime_RecentCR(t *testing.T) {
 	tracker.statefulSetMutex.Unlock()
 
 	sts := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      stsName,
-			Namespace: namespace,
-		},
+		Name:      stsName,
+		Namespace: namespace,
 	}
 
 	tracker.statefulSetMutex.Lock()
@@ -2169,10 +2102,8 @@ func TestDetermineStatefulSetStartTime_OldCR(t *testing.T) {
 	tracker.statefulSetMutex.Unlock()
 
 	sts := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      stsName,
-			Namespace: namespace,
-		},
+		Name:      stsName,
+		Namespace: namespace,
 	}
 
 	beforeCall := time.Now()
@@ -2214,10 +2145,8 @@ func TestDetermineDaemonSetStartTime_RecentCR(t *testing.T) {
 	tracker.daemonSetMutex.Unlock()
 
 	ds := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      dsName,
-			Namespace: namespace,
-		},
+		Name:      dsName,
+		Namespace: namespace,
 	}
 
 	tracker.daemonSetMutex.Lock()
@@ -2251,10 +2180,8 @@ func TestDetermineDaemonSetStartTime_OldCR(t *testing.T) {
 	tracker.daemonSetMutex.Unlock()
 
 	ds := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      dsName,
-			Namespace: namespace,
-		},
+		Name:      dsName,
+		Namespace: namespace,
 	}
 
 	beforeCall := time.Now()
@@ -2286,21 +2213,17 @@ func TestStoreDeployment_UsesRecentRSOnFirstSee(t *testing.T) {
 	// Pre-populate a recent ReplicaSet (simulating RS being stored before Deployment)
 	recentRSCreationTime := time.Now().Add(-2 * time.Minute)
 	tracker.StoreReplicaSet(&appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "test-rs",
-			Namespace:         namespace,
-			CreationTimestamp: metav1.Time{Time: recentRSCreationTime},
-		},
+		Name:              "test-rs",
+		Namespace:         namespace,
+		CreationTimestamp: metav1.Time{Time: recentRSCreationTime},
 	}, deploymentName, "dep-123")
 
 	// Now store the deployment for the first time
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      deploymentName,
-			Namespace: namespace,
-			Annotations: map[string]string{
-				RevisionAnnotationKey: "1",
-			},
+		Name:      deploymentName,
+		Namespace: namespace,
+		Annotations: map[string]string{
+			RevisionAnnotationKey: "1",
 		},
 	}
 
@@ -2327,23 +2250,19 @@ func TestStoreDeployment_UsesNowWhenRSIsOld(t *testing.T) {
 	// Pre-populate an old ReplicaSet (simulating rollback - reusing old RS)
 	oldRSCreationTime := time.Now().Add(-10 * time.Minute)
 	tracker.StoreReplicaSet(&appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "test-rs",
-			Namespace:         namespace,
-			CreationTimestamp: metav1.Time{Time: oldRSCreationTime},
-		},
+		Name:              "test-rs",
+		Namespace:         namespace,
+		CreationTimestamp: metav1.Time{Time: oldRSCreationTime},
 	}, deploymentName, "dep-123")
 
 	beforeStore := time.Now()
 
 	// Now store the deployment for the first time
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      deploymentName,
-			Namespace: namespace,
-			Annotations: map[string]string{
-				RevisionAnnotationKey: "1",
-			},
+		Name:      deploymentName,
+		Namespace: namespace,
+		Annotations: map[string]string{
+			RevisionAnnotationKey: "1",
 		},
 	}
 
@@ -2431,7 +2350,7 @@ func TestDetermineDeploymentStartTime_StaleProgressingCondition(t *testing.T) {
 	// (as happens when the condition has stayed True across many successful rollouts).
 	staleTime := time.Now().Add(-300 * 24 * time.Hour)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: deploymentName, Namespace: namespace},
+		Name: deploymentName, Namespace: namespace,
 		Status: appsv1.DeploymentStatus{
 			Conditions: []appsv1.DeploymentCondition{
 				{
@@ -2483,7 +2402,7 @@ func TestDetermineDeploymentStartTime_LongRunningRolloutPreserved(t *testing.T) 
 	tracker.deploymentMutex.Unlock()
 
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: deploymentName, Namespace: namespace},
+		Name: deploymentName, Namespace: namespace,
 		Status: appsv1.DeploymentStatus{
 			Conditions: []appsv1.DeploymentCondition{
 				{
@@ -2515,7 +2434,7 @@ func TestDetermineDeploymentStartTime_NoReplicaSetFallsBackToBackstop(t *testing
 	// No ReplicaSet stored for this deployment - forces the notBefore==zero backstop path.
 	staleTime := time.Now().Add(-300 * 24 * time.Hour)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "no-rs-deploy", Namespace: "default"},
+		Name: "no-rs-deploy", Namespace: "default",
 		Status: appsv1.DeploymentStatus{
 			Conditions: []appsv1.DeploymentCondition{
 				{

@@ -9,12 +9,14 @@ package run
 import (
 	"context"
 	"errors"
+	"expvar"
 	"fmt"
 	"net/http"
 	_ "net/http/pprof" // activate pprof profiling
 	"os"
 	"os/signal"
 	"os/user"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -48,6 +50,7 @@ import (
 	pidfx "github.com/DataDog/datadog-agent/comp/core/pid/fx"
 	pidimpl "github.com/DataDog/datadog-agent/comp/core/pid/impl"
 	remoteagentfx "github.com/DataDog/datadog-agent/comp/core/remoteagent/fx-systemprobe"
+	schemanoopfx "github.com/DataDog/datadog-agent/comp/core/schema/fx-noop"
 	secretsnoopfx "github.com/DataDog/datadog-agent/comp/core/secrets/fx-noop"
 	settings "github.com/DataDog/datadog-agent/comp/core/settings/def"
 	settingsfx "github.com/DataDog/datadog-agent/comp/core/settings/fx"
@@ -117,7 +120,13 @@ type cliParams struct {
 	pidfilePath string
 }
 
-const configSyncTimeout = 10 * time.Second
+const (
+	// configSyncTimeout is the timeout of each config sync request to the core agent
+	configSyncTimeout = 3 * time.Second
+	// configSyncOnInitTimeout is how long config sync retries at startup before failing,
+	// leaving time for the core agent to start its IPC server
+	configSyncOnInitTimeout = 30 * time.Second
+)
 
 // Commands returns a slice of subcommands for the 'system-probe' command.
 func Commands(globalParams *command.GlobalParams) []*cobra.Command {
@@ -193,6 +202,7 @@ func getSharedFxOption(coreAgentIPC bool) fx.Option {
 		coreAgentFxOptions(coreAgentIPC),
 		fx.Supply(log.ForDaemon(command.LoggerName, "log_file", common.DefaultLogFile())),
 		config.Module(),
+		schemanoopfx.Module(),
 		delegatedauthnoopfx.Module(),
 		sysprobeconfigfx.Module(),
 		systemprobeloggerfx.Module(),
@@ -224,13 +234,12 @@ func getSharedFxOption(coreAgentIPC bool) fx.Option {
 
 			return settings.Params{
 				Settings: map[string]settings.RuntimeSetting{
-					"log_level":                       commonsettings.NewLogLevelRuntimeSetting(),
-					"runtime_mutex_profile_fraction":  &commonsettings.RuntimeMutexProfileFraction{ConfigPrefix: configPrefix},
-					"runtime_block_profile_rate":      &commonsettings.RuntimeBlockProfileRate{ConfigPrefix: configPrefix},
-					"internal_profiling_goroutines":   profilingGoRoutines,
-					"internal_profiling_period":       profilingPeriod,
-					commonsettings.MaxDumpSizeConfKey: &commonsettings.ActivityDumpRuntimeSetting{ConfigKey: commonsettings.MaxDumpSizeConfKey},
-					"internal_profiling":              &commonsettings.ProfilingRuntimeSetting{SettingName: "internal_profiling", Service: "system-probe", ConfigPrefix: configPrefix},
+					"log_level":                      commonsettings.NewLogLevelRuntimeSetting(),
+					"runtime_mutex_profile_fraction": &commonsettings.RuntimeMutexProfileFraction{ConfigPrefix: configPrefix},
+					"runtime_block_profile_rate":     &commonsettings.RuntimeBlockProfileRate{ConfigPrefix: configPrefix},
+					"internal_profiling_goroutines":  profilingGoRoutines,
+					"internal_profiling_period":      profilingPeriod,
+					"internal_profiling":             &commonsettings.ProfilingRuntimeSetting{SettingName: "internal_profiling", Service: "system-probe", ConfigPrefix: configPrefix},
 				},
 				Config: sysprobeconfig,
 			}
@@ -275,7 +284,7 @@ func coreAgentFxOptions(coreAgentIPC bool) fx.Option {
 			remotehostnameimpl.WithMaxAttempts(10),
 			remotehostnameimpl.WithMaxRetryDelay(15*time.Second),
 		),
-		configsyncfx.Module(configsync.NewParams(configSyncTimeout, true, configSyncTimeout)),
+		configsyncfx.Module(configsync.NewParams(configSyncTimeout, true, configSyncOnInitTimeout)),
 		remoteagentfx.Module(),
 	)
 }
@@ -364,6 +373,10 @@ func startSystemProbe(rcclient rcclient.Component, settings settings.Component, 
 		deps.Log.Warnf("cannot setup core dumps: %s, core dumps might not be available after a crash", err)
 	}
 
+	if runtime.GOOS == "linux" && deps.SysprobeConfig.IsConfigured(oomScoreAdjKey) {
+		setOOMScoreAdj(deps.SysprobeConfig.GetInt(oomScoreAdjKey), deps.Log)
+	}
+
 	if deps.SysprobeConfig.GetBool("system_probe_config.memory_controller.enabled") {
 		memoryPressureLevels := deps.SysprobeConfig.GetStringMapString("system_probe_config.memory_controller.pressure_levels")
 		memoryThresholds := deps.SysprobeConfig.GetStringMapString("system_probe_config.memory_controller.thresholds")
@@ -379,8 +392,9 @@ func startSystemProbe(rcclient rcclient.Component, settings settings.Component, 
 	setupInternalProfiling(settings, deps.SysprobeConfig, configPrefix, deps.Log)
 
 	if isValidPort(cfg.DebugPort) {
+		var telemetryHandler http.Handler
 		if cfg.TelemetryEnabled {
-			http.Handle("/telemetry", deps.Telemetry.Handler())
+			telemetryHandler = deps.Telemetry.Handler()
 			deps.Telemetry.RegisterCollector(ebpftelemetry.NewDebugFsStatCollector())
 			if pc := ebpftelemetry.NewPerfUsageCollector(); pc != nil {
 				deps.Telemetry.RegisterCollector(pc)
@@ -393,10 +407,7 @@ func startSystemProbe(rcclient rcclient.Component, settings settings.Component, 
 			}
 		}
 		go func() {
-			common.ExpvarServer = &http.Server{
-				Addr:    fmt.Sprintf("127.0.0.1:%d", cfg.DebugPort),
-				Handler: http.DefaultServeMux,
-			}
+			common.ExpvarServer = newDebugPortServer(cfg.DebugPort, telemetryHandler)
 			if err := common.ExpvarServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				deps.Log.Errorf("error creating expvar server on %v: %v", common.ExpvarServer.Addr, err)
 			}
@@ -447,8 +458,42 @@ func setupInternalProfiling(settings settings.Component, cfg model.Reader, confi
 	}
 }
 
+// newDebugPortServer keeps profiling endpoints off the loopback debug port; they stay on the
+// permission-restricted system-probe socket.
+func newDebugPortServer(port int, telemetryHandler http.Handler) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("GET /debug/vars", expvar.Handler())
+	if telemetryHandler != nil {
+		mux.Handle("/telemetry", telemetryHandler)
+	}
+	return &http.Server{
+		Addr:    fmt.Sprintf("127.0.0.1:%d", port),
+		Handler: mux,
+	}
+}
+
 func isValidPort(port int) bool {
 	return port > 0 && port < 65536
+}
+
+const oomScoreAdjKey = "system_probe_config.oom_score_adj"
+
+func setOOMScoreAdj(target int, log log.Component) {
+	current, err := utils.GetOOMScoreAdj()
+	if err != nil {
+		log.Warnf("cannot read OOM score adjustment: %s", err)
+		return
+	}
+
+	if current == target {
+		return
+	}
+
+	if err := utils.SetOOMScoreAdj(target); err != nil {
+		log.Warnf("cannot set OOM score adjustment from %d to %d: %s", current, target, err)
+		return
+	}
+	log.Infof("changed OOM score adjustment from %d to %d", current, target)
 }
 
 func logUserAndGroupID(log log.Component) {

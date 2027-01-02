@@ -1,0 +1,60 @@
+diff --git a/runtimes/glibc/BUILD.bazel b/runtimes/glibc/BUILD.bazel
+--- a/runtimes/glibc/BUILD.bazel
++++ b/runtimes/glibc/BUILD.bazel
+@@ -152,6 +152,19 @@
+     visibility = ["//visibility:public"],
+ )
+ 
++# Additional -L directory, searched after the stubs. -static links skip the
++# stubs' shared objects and linker scripts and resolve archives from here.
++label_flag(
++    name = "glibc_additional_library_search_directory",
++    build_setting_default = ":empty_additional_library_search_directory",
++    visibility = ["//visibility:public"],
++)
++
++copy_to_directory(
++    name = "empty_additional_library_search_directory",
++    srcs = [],
++)
++
+ alias(
+     name = "glibc_headers_include_search_directory",
+     actual = "@glibc//:glibc_headers_directory",
+diff --git a/toolchain/args/linux/BUILD.bazel b/toolchain/args/linux/BUILD.bazel
+--- a/toolchain/args/linux/BUILD.bazel
++++ b/toolchain/args/linux/BUILD.bazel
+@@ -158,10 +158,32 @@
+ # Clang selects libc. LLD resolves dependency requests from extracted
+ # runtime objects in the same directory as explicit -l options.
+ cc_args(
+-    name = "default_libs",
++    name = "libc_library_search_path",
+     actions = ["@rules_cc//cc/toolchains/actions:link_actions"],
+     args = ["-L{libc_library_search_path}"],
+     data = [":libc_library_search_directory"],
+     format = {"libc_library_search_path": ":libc_library_search_directory"},
+     target_compatible_with = ["@platforms//os:linux"],
+ )
++
++# Searched after the stubs, so only -static links, which skip the
++# stubs' shared objects and linker scripts, resolve archives from it.
++cc_args(
++    name = "glibc_additional_library_search_path",
++    actions = ["@rules_cc//cc/toolchains/actions:link_actions"],
++    args = ["-L{libc_additional_library_search_path}"],
++    data = ["//runtimes/glibc:glibc_additional_library_search_directory"],
++    format = {
++        "libc_additional_library_search_path": "//runtimes/glibc:glibc_additional_library_search_directory",
++    },
++    target_compatible_with = ["@platforms//os:linux"],
++)
++
++cc_args_list(
++    name = "default_libs",
++    args = [":libc_library_search_path"] + select({
++        "//platforms/config:gnu": [":glibc_additional_library_search_path"],
++        "//conditions:default": [],
++    }),
++    target_compatible_with = ["@platforms//os:linux"],
++)

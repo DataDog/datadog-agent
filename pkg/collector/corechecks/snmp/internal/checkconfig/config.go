@@ -28,11 +28,11 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	coreutilsort "github.com/DataDog/datadog-agent/pkg/util/sort"
 
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/namespace"
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/pinger"
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/profile/profiledefinition"
 	netutils "github.com/DataDog/datadog-agent/pkg/networkdevice/utils"
 	"github.com/DataDog/datadog-agent/pkg/snmp/snmpintegration"
-	"github.com/DataDog/datadog-agent/pkg/snmp/utils"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/snmp/internal/profile"
 )
@@ -94,6 +94,9 @@ type InitConfig struct {
 	CollectTopology       Boolean                           `yaml:"collect_topology"`
 	CollectVPN            Boolean                           `yaml:"collect_vpn"`
 	UseDeviceIDAsHostname Boolean                           `yaml:"use_device_id_as_hostname"`
+	// KeepDeviceMetadataWhenUnreachable resends the last known device identity (name, vendor,
+	// model, serial number...) while the device is unreachable, instead of blank fields.
+	KeepDeviceMetadataWhenUnreachable Boolean `yaml:"keep_device_metadata_when_unreachable"`
 	// DeviceTagsSource controls where the device tags on metrics come from: the backend
 	// enrichment (`resource`, default), the Agent (`agent`), or both.
 	DeviceTagsSource      string                           `yaml:"device_tags_source"`
@@ -126,6 +129,8 @@ type InstanceConfig struct {
 	CollectTopology       *Boolean                            `yaml:"collect_topology"`
 	CollectVPN            *Boolean                            `yaml:"collect_vpn"`
 	UseDeviceIDAsHostname *Boolean                            `yaml:"use_device_id_as_hostname"`
+	// KeepDeviceMetadataWhenUnreachable overrides the init config value for this instance.
+	KeepDeviceMetadataWhenUnreachable *Boolean `yaml:"keep_device_metadata_when_unreachable"`
 	// DeviceTagsSource overrides the init config value for this instance.
 	DeviceTagsSource string                           `yaml:"device_tags_source"`
 	PingConfig       snmpintegration.PackedPingConfig `yaml:"ping"`
@@ -164,12 +169,17 @@ type InstanceConfig struct {
 	// `interface_configs` option is not supported by SNMP corecheck autodiscovery (`network_address`)
 	// it's only supported for single device instance (`ip_address`)
 	InterfaceConfigs InterfaceConfigs `yaml:"interface_configs"`
+
+	// InventoryID is the device's id in the NDM inventory, set when the device is
+	// configured from Remote Configuration and reported back in its metadata.
+	InventoryID string `yaml:"inventory_id"`
 }
 
 // CheckConfig holds config needed for an integration instance to run
 type CheckConfig struct {
 	Name            string
 	IPAddress       string
+	InventoryID     string
 	Port            uint16
 	CommunityString string
 	SnmpVersion     string
@@ -195,6 +205,9 @@ type CheckConfig struct {
 	CollectTopology       bool
 	CollectVPN            bool
 	UseDeviceIDAsHostname bool
+	// KeepDeviceMetadataWhenUnreachable resends the last known device identity while the
+	// device is unreachable.
+	KeepDeviceMetadataWhenUnreachable bool
 	// DeviceTagsSource reports where the device tags on metrics come from. Forced to
 	// `both` when CollectDeviceMetadata is false, since there is no metadata payload to
 	// enrich from and the legacy device tags must be kept on metrics.
@@ -294,6 +307,7 @@ func NewCheckConfig(rawInstance integration.Data, rawInitConfig integration.Data
 	instance.UseGlobalMetrics = true
 	initConfig.CollectDeviceMetadata = true
 	initConfig.CollectTopology = true
+	initConfig.KeepDeviceMetadataWhenUnreachable = true
 
 	err := yaml.Unmarshal(rawInitConfig, &initConfig)
 	if err != nil {
@@ -310,6 +324,7 @@ func NewCheckConfig(rawInstance integration.Data, rawInitConfig integration.Data
 	c.Name = instance.Name
 	c.SnmpVersion = instance.SnmpVersion
 	c.IPAddress = instance.IPAddress
+	c.InventoryID = instance.InventoryID
 	c.Port = uint16(instance.Port)
 	c.Network = instance.Network
 
@@ -349,6 +364,12 @@ func NewCheckConfig(rawInstance integration.Data, rawInitConfig integration.Data
 		c.UseDeviceIDAsHostname = bool(*instance.UseDeviceIDAsHostname)
 	} else {
 		c.UseDeviceIDAsHostname = bool(initConfig.UseDeviceIDAsHostname)
+	}
+
+	if instance.KeepDeviceMetadataWhenUnreachable != nil {
+		c.KeepDeviceMetadataWhenUnreachable = bool(*instance.KeepDeviceMetadataWhenUnreachable)
+	} else {
+		c.KeepDeviceMetadataWhenUnreachable = bool(initConfig.KeepDeviceMetadataWhenUnreachable)
 	}
 
 	rawDeviceTagsSource := instance.DeviceTagsSource
@@ -466,7 +487,7 @@ func NewCheckConfig(rawInstance integration.Data, rawInitConfig integration.Data
 		c.Namespace = pkgconfigsetup.Datadog().GetString("network_devices.namespace")
 	}
 
-	c.Namespace, err = utils.NormalizeNamespace(c.Namespace)
+	c.Namespace, err = namespace.Normalize(c.Namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -641,6 +662,7 @@ func (c *CheckConfig) IsIPIgnored(ip net.IP) bool {
 func (c *CheckConfig) Copy() *CheckConfig {
 	newConfig := CheckConfig{}
 	newConfig.IPAddress = c.IPAddress
+	newConfig.InventoryID = c.InventoryID
 	newConfig.Network = c.Network
 	newConfig.Port = c.Port
 	newConfig.CommunityString = c.CommunityString
@@ -669,6 +691,7 @@ func (c *CheckConfig) Copy() *CheckConfig {
 	newConfig.CollectTopology = c.CollectTopology
 	newConfig.CollectVPN = c.CollectVPN
 	newConfig.UseDeviceIDAsHostname = c.UseDeviceIDAsHostname
+	newConfig.KeepDeviceMetadataWhenUnreachable = c.KeepDeviceMetadataWhenUnreachable
 	newConfig.DeviceTagsSource = c.DeviceTagsSource
 	newConfig.DeviceID = c.DeviceID
 

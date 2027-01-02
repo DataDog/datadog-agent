@@ -42,7 +42,7 @@ type apiSuite struct {
 
 func TestApiSuite(t *testing.T) {
 	t.Parallel()
-	e2e.Run(t, &apiSuite{}, e2e.WithProvisioner(awshost.ProvisionerNoFakeIntake(awshost.WithRunOptions(ec2.WithoutFakeIntake(), ec2.WithEC2InstanceOptions(ec2.WithInternetAccess())))))
+	e2e.Run(t, &apiSuite{}, e2e.WithProvisioner(awshost.ProvisionerNoFakeIntake(awshost.WithRunOptions(ec2.WithEC2InstanceOptions(ec2.WithInternetAccess())))))
 }
 
 type agentEndpointInfo struct {
@@ -81,14 +81,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 		assert       func(*assert.CollectT, agentEndpointInfo, *http.Response)
 	}{
 		{
-			name: "version",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/version",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "version",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/version",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				type Version struct {
@@ -106,14 +104,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "hostname",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/hostname",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "hostname",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/hostname",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				want := v.Env().Agent.Client.Hostname()
@@ -125,14 +121,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "health",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/status/health",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "health",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/status/health",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				type HealthCheck struct {
@@ -149,14 +143,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "config",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/config",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "config",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/config",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				// this returns text output
@@ -169,14 +161,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "config list-runtime",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/config/list-runtime",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "config list-runtime",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/config/list-runtime",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				type Config struct {
@@ -193,14 +183,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "jmx configs",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/jmx/configs",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "jmx configs",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/jmx/configs",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			// TODO: can we set up a jmx environment
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
@@ -218,14 +206,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "config check",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/config-check",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "config check",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/config-check",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				type Config struct {
@@ -242,14 +228,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "flare",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/flare",
-				method:   "POST",
-				data:     "{}",
-			},
+			name:         "flare",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/flare",
+			method:       "POST",
+			data:         "{}",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				want := `/tmp/datadog-agent-`
@@ -261,14 +245,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "secrets",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/secrets",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "secrets",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/secrets",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				want := `secrets feature is not enabled`
@@ -280,14 +262,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "tagger",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/tagger-list",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "tagger",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/tagger-list",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			// TODO: there isn't a configuration to enable this, it needs a dedicated environment setup
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
@@ -305,14 +285,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "workloadmeta",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/workload-list",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "workloadmeta",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/workload-list",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				type Workload struct {
@@ -331,14 +309,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "metadata gohai",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/metadata/gohai",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "metadata gohai",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/metadata/gohai",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				type Metadata struct {
@@ -355,14 +331,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "metadata v5",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/metadata/v5",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "metadata v5",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/metadata/v5",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				type Metadata struct {
@@ -379,14 +353,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "metadata inventory-check",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/metadata/inventory-checks",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "metadata inventory-check",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/metadata/inventory-checks",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				type Metadata struct {
@@ -403,14 +375,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "metadata inventory-agent",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/metadata/inventory-agent",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "metadata inventory-agent",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/metadata/inventory-agent",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				type Metadata struct {
@@ -427,14 +397,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 			},
 		},
 		{
-			name: "metadata inventory-host",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/metadata/inventory-host",
-				method:   "GET",
-				data:     "",
-			},
+			name:         "metadata inventory-host",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/metadata/inventory-host",
+			method:       "GET",
+			data:         "",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				type Metadata struct {
@@ -463,14 +431,12 @@ func (v *apiSuite) TestDefaultAgentAPIEndpoints() {
 		// 	assert: `dogstatsd_contexts.json.zstd`,
 		// },
 		{
-			name: "diagnose",
-			agentEndpointInfo: agentEndpointInfo{
-				scheme:   "https",
-				port:     agentCmdPort,
-				endpoint: "/agent/diagnose",
-				method:   "POST",
-				data:     "{}",
-			},
+			name:         "diagnose",
+			scheme:       "https",
+			port:         agentCmdPort,
+			endpoint:     "/agent/diagnose",
+			method:       "POST",
+			data:         "{}",
 			expectedCode: 200,
 			assert: func(ct *assert.CollectT, e agentEndpointInfo, resp *http.Response) {
 				type Diagnoses struct {
@@ -546,7 +512,7 @@ hostname: ENC[hostname]`
 	secretClient := secretsutils.NewClient(v.T(), v.Env().RemoteHost, rootDir)
 	secretClient.SetSecret("hostname", "e2e.test")
 
-	v.UpdateEnv(awshost.Provisioner(
+	v.UpdateEnv(awshost.ProvisionerNoFakeIntake(
 		awshost.WithRunOptions(ec2.WithAgentOptions(
 			secretsutils.WithUnixSetupScript(secretResolverPath, true),
 			agentparams.WithAgentConfig(config),
@@ -594,7 +560,7 @@ language_detection:
 
 log_level: debug
 `
-	v.UpdateEnv(awshost.Provisioner(
+	v.UpdateEnv(awshost.ProvisionerNoFakeIntake(
 		awshost.WithRunOptions(ec2.WithAgentOptions(
 			agentparams.WithAgentConfig(config),
 		),

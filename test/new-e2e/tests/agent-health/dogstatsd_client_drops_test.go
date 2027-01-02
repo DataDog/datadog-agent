@@ -44,6 +44,9 @@ dogstatsd_client_drop_detection:
   enabled: true
   unhealthy_confirmation_window: 1s
   recovery_confirmation_window: 1s
+# The detector reads client telemetry from the core Agent's DogStatsD, which ADP replaces by default.
+data_plane:
+  enabled: false
 `
 )
 

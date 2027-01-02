@@ -34,11 +34,11 @@ func TestRecorderParquetV1LoadsInBothTestbenchModes(t *testing.T) {
 		Tags: []string{"host:test"}, Dropped: true, MetricType: "MonotonicCount", SampleRate: 0,
 	}))
 	require.True(t, logWriter.WriteLog(recorderdef.LogData{
-		Source: "logs", TimestampMs: 1000500, Content: []byte("first"),
+		Source: "logs", Service: "checkout", TimestampMs: 1000500, Content: []byte("first"),
 		Status: "info", Hostname: "test-host", Tags: []string{"service:api"},
 	}))
 	require.True(t, logWriter.WriteLog(recorderdef.LogData{
-		Source: "logs", TimestampMs: 1001500, Content: []byte("second"),
+		Source: "logs", Service: "payments", TimestampMs: 1001500, Content: []byte("second"),
 		Status: "error", Hostname: "test-host", Tags: []string{"service:api"},
 	}))
 	require.NoError(t, metricWriter.Close())
@@ -74,9 +74,11 @@ func TestRecorderParquetV1LoadsInBothTestbenchModes(t *testing.T) {
 	logs, err := readAllLogs(dir)
 	require.NoError(t, err)
 	require.Equal(t, []recorderdef.LogData{
-		{Source: "logs", TimestampMs: 1000500, Content: []byte("first"), Status: "info", Hostname: "test-host", Tags: []string{"service:api"}},
-		{Source: "logs", TimestampMs: 1001500, Content: []byte("second"), Status: "error", Hostname: "test-host", Tags: []string{"service:api"}},
+		{Source: "logs", Service: "checkout", TimestampMs: 1000500, Content: []byte("first"), Status: "info", Hostname: "test-host", Tags: []string{"service:api"}},
+		{Source: "logs", Service: "payments", TimestampMs: 1001500, Content: []byte("second"), Status: "error", Hostname: "test-host", Tags: []string{"service:api"}},
 	}, logs)
+	require.Equal(t, "checkout", (&logDataView{data: &logs[0]}).GetService())
+	require.Equal(t, "payments", (&logDataView{data: &logs[1]}).GetService())
 
 	var streamedMetrics []recorderdef.MetricData
 	var streamedLogs []recorderdef.LogData

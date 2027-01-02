@@ -18,6 +18,7 @@ CACHE_VERSION = 2
 ENV_PASSHTROUGH = {
     'BAZELISK_HOME': "Runner-dependent cache path used by `bazelisk` to manage `bazel` installations",
     'BUILDBARN_ID_TOKEN': "OIDC token used by the Bazel credential helper to authenticate against the Buildbarn remote cache",
+    'CI_COMMIT_SHA': 'Stamps pkg/version.{Commit,FullCommit} in Bazel-built binaries such as system-probe',
     'CI': "dda and `bazel` rely on this to be able to tell whether they're running on CI and adapt behavior",
     'GITLAB_CI': "dda relies on this to be able to tell whether it's running on GitLab CI specifically and adapt behavior",
     'DD_CC': 'Points at c compiler',
@@ -29,6 +30,7 @@ ENV_PASSHTROUGH = {
     'DDA_NO_DYNAMIC_DEPS': 'Variable affecting dda behavior',
     'E2E_COVERAGE_PIPELINE': 'Used to do a special build of the agent to generate coverage data',
     'DEPLOY_AGENT': 'Used to apply higher compression level for deployed artifacts',
+    'DDR_WORKFLOW_ID': 'Present on DDR release workflows; enables --config=release Bazel stamping in Omnibus',
     'FORCED_PACKAGE_COMPRESSION_LEVEL': 'Used as an override for the compression level of artifacts',
     'GEM_HOME': 'rvm / Ruby stuff to make sure Omnibus itself runs correctly',
     'GEM_PATH': 'rvm / Ruby stuff to make sure Omnibus itself runs correctly',
@@ -122,9 +124,11 @@ def _get_environment_for_cache(env: dict[str, str]) -> dict:
         'AWS_SHARED_CREDENTIALS_FILE',
         'BUILDBARN_ID_TOKEN',
         'BAZELISK_HOME',
+        'CI_COMMIT_SHA',
         'CI_JOB_ID',
         'CI_JOB_NAME_SLUG',
         'CI_PROJECT_NAME',
+        'DDR_WORKFLOW_ID',
         'DEB_GPG_KEY',
         'DEB_GPG_KEY_NAME',
         'DEB_SIGNING_PASSPHRASE',
@@ -201,9 +205,9 @@ def _hash_paths(hasher, paths: list[str]):
 
 def get_dd_api_key(ctx):
     if sys.platform == 'win32':
-        cmd = f'C:\\devtools\\ci-identities-gitlab-job-client.exe secrets read {os.environ["AGENT_API_KEY_ORG2"]} token'
+        cmd = f'powershell.exe -NoLogo -NoProfile -NonInteractive -File tools\\ci\\read_ci_secret.ps1 {os.environ["AGENT_API_KEY_ORG2"]} token'
     elif sys.platform == 'darwin':
-        cmd = f'ci-identities-gitlab-job-client secrets read {os.environ["AGENT_API_KEY_ORG2"]} token'
+        cmd = f'tools/ci/read_ci_secret.sh {os.environ["AGENT_API_KEY_ORG2"]} token'
     else:
         cmd = f'vault kv get -field=token kv/k8s/{os.environ["POD_NAMESPACE"]}/datadog-agent/{os.environ["AGENT_API_KEY_ORG2"]}'
     return ctx.run(cmd, hide=True).stdout.strip()
@@ -218,7 +222,6 @@ def omnibus_compute_cache_key(ctx, env: dict[str, str]) -> str:
             'omnibus/config',
             'omnibus/lib',
             'omnibus/package-scripts',
-            'omnibus/python-scripts',
             'omnibus/resources',
             'omnibus/omnibus.rb',
             'tasks/agent.py',
@@ -377,7 +380,7 @@ def send_cache_miss_event(ctx, pipeline_id, job_name, job_id):
 
 
 def install_dir_for_project(project, *, for_platform: str | None = None):
-    if project in {"agent", "agent-binaries", "ddot", "iot-agent"}:
+    if project in {"agent", "agent-binaries", "ddot"}:
         folder = 'datadog-agent'
     elif project == 'dogstatsd':
         folder = 'datadog-dogstatsd'

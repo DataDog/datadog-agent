@@ -25,8 +25,10 @@ import (
 	recorderdef "github.com/DataDog/datadog-agent/comp/anomalydetection/recorder/def"
 	reporterimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/impl"
 	testbenchimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/impl-testbench"
+	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
 	config "github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	"github.com/DataDog/datadog-agent/internal/anomalydetection/scorer/scoring"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
@@ -40,6 +42,7 @@ type logDataView struct {
 var _ observerdef.LogView = (*logDataView)(nil)
 
 func (v *logDataView) GetSource() string            { return "" }
+func (v *logDataView) GetService() string           { return v.data.Service }
 func (v *logDataView) GetContent() string           { return string(v.data.Content) }
 func (v *logDataView) GetStatus() string            { return v.data.Status }
 func (v *logDataView) GetHostname() string          { return v.data.Hostname }
@@ -59,8 +62,20 @@ type EpisodeScenario struct {
 	LongDescription string `json:"long_description"`
 }
 
+// UnmarshalJSON also accepts the scenario name used by recording metadata.
+func (scenario *EpisodeScenario) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		return json.Unmarshal(data, &scenario.AppName)
+	}
+	type plain EpisodeScenario
+	return json.Unmarshal(data, (*plain)(scenario))
+}
+
 // EpisodeInfo holds the parsed episode.json metadata for a scenario run.
 type EpisodeInfo struct {
+	scoring.HealthyEpisode
+	Name        string          `json:"name,omitempty"`
+	Status      string          `json:"status,omitempty"`
 	Episode     string          `json:"episode,omitempty"`
 	Cycle       int             `json:"cycle,omitempty"`
 	Scenario    EpisodeScenario `json:"scenario,omitempty"`
@@ -75,6 +90,16 @@ type EpisodeInfo struct {
 	Cooldown    *EpisodePhase   `json:"cooldown,omitempty"`
 }
 
+// UnmarshalJSON preserves the raw disruption for healthy-label validation, alongside
+// the typed phase used to display fault scenarios.
+func (info *EpisodeInfo) UnmarshalJSON(data []byte) error {
+	type plain EpisodeInfo
+	if err := json.Unmarshal(data, (*plain)(info)); err != nil {
+		return err
+	}
+	return json.Unmarshal(data, &info.HealthyEpisode)
+}
+
 // Config configures the Bench.
 type Config struct {
 	ScenariosDir string
@@ -84,6 +109,10 @@ type Config struct {
 
 	// ComponentSettings provides per-component configuration and enabled state.
 	ComponentSettings observerimpl.ComponentSettings
+
+	// StorageOverride applies optional per-field storage JSON overrides from
+	// --config on top of the active replay mode's default storage policy.
+	StorageOverride json.RawMessage
 
 	// SkipDroppedMetrics filters out metrics marked as dropped during parquet load.
 	SkipDroppedMetrics bool
@@ -100,6 +129,15 @@ type Config struct {
 	// IncludeDetectorAnomalies retains every detector return value before downstream
 	// filtering so headless output can compare detector behavior directly.
 	IncludeDetectorAnomalies bool
+
+	// TrackScorerHistory retains the original-run scorer timeline for the
+	// interactive UI. Leave it off for headless and production runs.
+	TrackScorerHistory bool
+
+	// ScopedScorer enables the replay scoped anomaly scorer and scoped_output capture.
+	ScopedScorer          bool
+	ScopedHostAndWorkload bool
+	ScopedHostMaxSeverity string
 }
 
 // ScenarioInfo describes an available scenario.
@@ -147,24 +185,27 @@ type BaselineInfo struct {
 
 // StatusResponse is the response for /api/status.
 type StatusResponse struct {
-	Ready                 bool          `json:"ready"`
-	Scenario              string        `json:"scenario,omitempty"`
-	SeriesCount           int           `json:"seriesCount"`
-	AnomalyCount          int           `json:"anomalyCount"`
-	LogAnomalyCount       int           `json:"logAnomalyCount"`
-	ComponentCount        int           `json:"componentCount"`
-	CorrelatorsProcessing bool          `json:"correlatorsProcessing"`
-	ScenarioStart         *int64        `json:"scenarioStart,omitempty"`
-	ScenarioEnd           *int64        `json:"scenarioEnd,omitempty"`
-	EpisodeInfo           *EpisodeInfo  `json:"episodeInfo,omitempty"`
-	ServerConfig          ServerConfig  `json:"serverConfig"`
-	Baseline              *BaselineInfo `json:"baseline,omitempty"`
+	NoFaultEvaluation     *scoring.NoFaultResult `json:"noFaultEvaluation,omitempty"`
+	EvaluationError       string                 `json:"evaluationError,omitempty"`
+	Ready                 bool                   `json:"ready"`
+	Scenario              string                 `json:"scenario,omitempty"`
+	SeriesCount           int                    `json:"seriesCount"`
+	AnomalyCount          int                    `json:"anomalyCount"`
+	LogAnomalyCount       int                    `json:"logAnomalyCount"`
+	ComponentCount        int                    `json:"componentCount"`
+	CorrelatorsProcessing bool                   `json:"correlatorsProcessing"`
+	ScenarioStart         *int64                 `json:"scenarioStart,omitempty"`
+	ScenarioEnd           *int64                 `json:"scenarioEnd,omitempty"`
+	EpisodeInfo           *EpisodeInfo           `json:"episodeInfo,omitempty"`
+	ServerConfig          ServerConfig           `json:"serverConfig"`
+	Baseline              *BaselineInfo          `json:"baseline,omitempty"`
 }
 
 // ServerConfig exposes server-side configuration to the UI.
 type ServerConfig struct {
-	Components map[string]bool `json:"components"`
-	LogsOnly   bool            `json:"logsOnly"`
+	UseMetricPipeline bool            `json:"useMetricPipeline"`
+	Components        map[string]bool `json:"components"`
+	LogsOnly          bool            `json:"logsOnly"`
 }
 
 // Bench is the main controller for the observer test bench.
@@ -206,12 +247,21 @@ type Bench struct {
 	replayStats        *ReplayStats
 	replayKeyGenerator *observerimpl.SliceKeyGenerator
 
+	// Immutable run-scoped effective config snapshot captured immediately when
+	// the engine is reset for a replay or component toggle rerun.
+	runEffectiveConfig *EffectiveConfig
+
 	streamInputMetricsCount int64
 	streamInputMetricSeries map[uint64]struct{}
 	streamInputLogsCount    int
 	streamScenarioStartSec  int64
 	streamScenarioEndSec    int64
 	hasStreamScenarioBounds bool
+	scenarioServices        map[string]struct{}
+
+	scopedMu     sync.Mutex
+	scopedSub    *severityeventsdef.ScopedSeverityEventsSubscription
+	scopedEvents []severityeventsdef.ScopedSeverityEvent
 
 	// baselineMu protects baseline fields. Separate from tb.mu because the
 	// callback fires from the engine run goroutine while tb.mu may already be
@@ -228,6 +278,13 @@ func New(obs observerdef.Component, debug observerimpl.DebugView, sseAccess test
 	if _, err := os.Stat(cfg.ScenariosDir); os.IsNotExist(err) {
 		if err := os.MkdirAll(cfg.ScenariosDir, 0755); err != nil {
 			return nil, fmt.Errorf("failed to create scenarios directory: %w", err)
+		}
+	}
+
+	if cfg.ScopedScorer && cfg.ComponentSettings.ScopedScorer == nil {
+		cfg.ComponentSettings.ScopedScorer = &observerimpl.ScopedAnomalyScorerConfig{
+			HostScoringEnabled:     cfg.ScopedHostAndWorkload,
+			WorkloadScoringEnabled: cfg.ScopedHostAndWorkload,
 		}
 	}
 
@@ -288,6 +345,7 @@ func (tb *Bench) Start() error {
 
 // Stop stops the test bench HTTP server and background goroutines.
 func (tb *Bench) Stop() error {
+	tb.unsubscribeScopedEvents()
 	close(tb.sseStop)
 	return tb.api.Stop()
 }
@@ -382,6 +440,7 @@ func (tb *Bench) LoadScenario(name string) error {
 	tb.streamScenarioStartSec = 0
 	tb.streamScenarioEndSec = 0
 	tb.hasStreamScenarioBounds = false
+	tb.scenarioServices = make(map[string]struct{})
 	tb.ready = false
 	tb.loadedScenario = name
 	tb.debug.SetReplayPhase("loading")
@@ -390,11 +449,17 @@ func (tb *Bench) LoadScenario(name string) error {
 	if data, err := os.ReadFile(filepath.Join(scenarioPath, "episode.json")); err == nil {
 		var info EpisodeInfo
 		if jsonErr := json.Unmarshal(data, &info); jsonErr == nil {
+			if info.Mode == "healthy-control" && info.Warmup == nil && info.StartTime != "" && info.EvaluationWindow != nil {
+				info.Warmup = &EpisodePhase{Start: info.StartTime, End: info.EvaluationWindow.Start}
+			}
 			tb.episodeInfo = &info
 		}
 	}
 
-	tb.resetAllState()
+	if err := tb.resetAllState(); err != nil {
+		tb.mu.Unlock()
+		return err
+	}
 
 	tb.mu.Unlock()
 	tb.broadcastStatus()
@@ -417,6 +482,7 @@ func (tb *Bench) LoadScenario(name string) error {
 	loadFailed := func(err error) error {
 		tb.debug.SetReplayPhase("")
 		tb.loadedScenario = ""
+		tb.runEffectiveConfig = nil
 		close(progressDone)
 		tb.mu.Unlock()
 		tb.broadcastStatus()
@@ -447,7 +513,9 @@ func (tb *Bench) LoadScenario(name string) error {
 		// timestamp without resetting or walking retained storage.
 		tb.finishStreamLocked()
 	} else {
-		tb.rerunDetectorsLocked()
+		if err := tb.rerunDetectorsLocked(); err != nil {
+			return loadFailed(err)
+		}
 	}
 	fmt.Printf("  Detector phase took %s\n", time.Since(analysisStart))
 	fmt.Printf("  Total scenario load took %s\n", time.Since(scenarioStart))
@@ -501,6 +569,7 @@ func (tb *Bench) loadParquetDir(dir string) error {
 				continue
 			}
 			view := newParquetMetricView(m.Name, m.Value, m.Tags, m.Timestamp, m.MetricType, m.SampleRate)
+			tb.recordServiceTagsLocked(view.tags)
 			tb.rawMetrics = append(tb.rawMetrics, &view)
 		}
 		if droppedCount > 0 {
@@ -524,6 +593,7 @@ func (tb *Bench) loadParquetDir(dir string) error {
 
 	for _, logEntry := range parquetLogs {
 		logCopy := logEntry
+		tb.recordLogServicesLocked(&logCopy)
 		tb.rawLogs = append(tb.rawLogs, &logDataView{data: &logCopy})
 	}
 
@@ -549,6 +619,7 @@ func (tb *Bench) streamParquetObservations(dir string, format ParquetFormat) err
 			sort.Strings(view.tags)
 			tb.streamInputMetricSeries[metricSeriesHash(view.name, view.host, view.tags)] = struct{}{}
 			tb.streamInputMetricsCount++
+			tb.recordServiceTagsLocked(view.tags)
 			tb.extendStreamBounds(metric.Timestamp, metric.Timestamp)
 
 			tb.debug.IngestMetricSync("parquet", &view, tb.parquetMetricContextKey(&view))
@@ -556,6 +627,7 @@ func (tb *Bench) streamParquetObservations(dir string, format ParquetFormat) err
 		}
 
 		tb.streamInputLogsCount++
+		tb.recordLogServicesLocked(observation.log)
 		tb.extendStreamBounds(observation.log.TimestampMs/1000, observation.log.TimestampMs/1000)
 		view := logDataView{data: observation.log}
 		tb.debug.IngestLogAndAdvance("parquet", &view)
@@ -608,7 +680,7 @@ func (tb *Bench) addRawMetricTelemetry() {
 	}
 	sort.Slice(countOrdered, func(i, j int) bool { return countOrdered[i].Timestamp < countOrdered[j].Timestamp })
 	for _, e := range countOrdered {
-		tb.debug.AddTelemetry(telemetryTbInputMetricsCount, float64(e.Count), e.Timestamp, nil)
+		tb.debug.AddTelemetry(telemetryTbInputMetricsCount, float64(e.Count), e.Timestamp, nil, metrics.CountType)
 	}
 	cardOrdered := make([]byTimestampEntry, 0, len(byTimestampCardinality))
 	for ts, set := range byTimestampCardinality {
@@ -616,7 +688,7 @@ func (tb *Bench) addRawMetricTelemetry() {
 	}
 	sort.Slice(cardOrdered, func(i, j int) bool { return cardOrdered[i].Timestamp < cardOrdered[j].Timestamp })
 	for _, e := range cardOrdered {
-		tb.debug.AddTelemetry(telemetryTbInputMetricsCardinality, float64(e.Count), e.Timestamp, nil)
+		tb.debug.AddTelemetry(telemetryTbInputMetricsCardinality, float64(e.Count), e.Timestamp, nil, metrics.GaugeType)
 	}
 }
 
@@ -649,8 +721,8 @@ func parseMetricType(name string) metrics.MetricType {
 func resolveParquetMetricHostAndTags(tags []string) (string, []string) {
 	var host string
 	for _, tag := range tags {
-		if strings.HasPrefix(tag, "host:") {
-			host = strings.TrimPrefix(tag, "host:")
+		if hostname, ok := strings.CutPrefix(tag, "host:"); ok {
+			host = hostname
 			break
 		}
 	}
@@ -707,7 +779,7 @@ func (m parquetMetricView) GetMetricType() metrics.MetricType { return m.metricT
 // no point-retention or inactivity-eviction window (pre-loaded data stays in memory) and full
 // anomaly and correlation history accumulation enabled (disabled in live mode
 // because production reporters consume advance-local events directly).
-func unboundedStorageCfg(includeDetectorAnomalies bool) observerimpl.StorageConfig {
+func unboundedStorageCfg(includeDetectorAnomalies, trackScorerHistory bool) observerimpl.StorageConfig {
 	cfg := observerimpl.DefaultStorageConfig()
 	cfg.PointRetentionSecs = 0
 	cfg.InactiveSeriesTTLSeconds = 0
@@ -716,38 +788,200 @@ func unboundedStorageCfg(includeDetectorAnomalies bool) observerimpl.StorageConf
 	cfg.TrackCorrelationHistory = true // accumulate history for replay UI / output
 	cfg.TrackAnomalyHistory = true     // retain raw detector output for replay UI / output
 	cfg.TrackDetectorOutputHistory = includeDetectorAnomalies
+	cfg.TrackScorerHistory = trackScorerHistory
 	return cfg
 }
 
 // streamingStorageCfg preserves production storage policies for the configured
 // detectors. Only output-history capture is enabled for finite replay evaluation.
-func streamingStorageCfg(settings observerimpl.ComponentSettings, includeDetectorAnomalies bool) observerimpl.StorageConfig {
-	cfg := observerimpl.StorageConfigForComponents(settings)
+func streamingStorageCfg(settings observerimpl.ComponentSettings, includeDetectorAnomalies bool) (observerimpl.StorageConfig, error) {
+	cfg, err := observerimpl.StorageConfigForComponents(settings)
+	if err != nil {
+		return observerimpl.StorageConfig{}, err
+	}
 	cfg.MaxCorrelations = -1
 	cfg.TrackCorrelationHistory = true
 	cfg.TrackAnomalyHistory = true
 	cfg.TrackDetectorOutputHistory = includeDetectorAnomalies
-	return cfg
+	return cfg, nil
+}
+
+// storageConfigForReset computes the StorageConfig for the active replay mode,
+// applying any explicit StorageOverride fields from --config.
+func (tb *Bench) storageConfigForReset() (observerimpl.StorageConfig, error) {
+	storageCfg := unboundedStorageCfg(tb.config.IncludeDetectorAnomalies, tb.config.TrackScorerHistory)
+	if tb.config.StreamParquet {
+		cfg, err := streamingStorageCfg(tb.settings, tb.config.IncludeDetectorAnomalies)
+		if err != nil {
+			return observerimpl.StorageConfig{}, err
+		}
+		storageCfg = cfg
+	}
+	if err := ApplyStorageOverride(tb.config.StorageOverride, &storageCfg); err != nil {
+		return observerimpl.StorageConfig{}, fmt.Errorf("applying storage override: %w", err)
+	}
+	return storageCfg, nil
+}
+
+// captureEffectiveConfigLocked snapshots the active post-reset observer and
+// replay configuration. Caller must hold tb.mu.
+func (tb *Bench) captureEffectiveConfigLocked() error {
+	obsCfg, err := tb.debug.GetEffectiveConfig()
+	if err != nil {
+		return fmt.Errorf("get effective observer config: %w", err)
+	}
+	if obsCfg.Components == nil {
+		obsCfg.Components = map[string]map[string]any{}
+	}
+	obsCfg.Components[observerimpl.TestbenchPassthroughComponentName] = map[string]any{
+		"enabled": tb.isComponentEnabled(observerimpl.TestbenchPassthroughComponentName),
+	}
+
+	eff := EffectiveConfig{
+		UseMetricPipeline: obsCfg.UseMetricPipeline,
+		AnomalyCutoff:     obsCfg.MetricPipelineAnomalyCutoff,
+		Stable:            obsCfg.StablePipeline,
+		Linear:            obsCfg.LinearPipeline,
+		KindMatcher:       obsCfg.KindMatcher,
+		Components:        obsCfg.Components,
+		LogTimeBuckets:    obsCfg.LogCountBuckets,
+		Baseline:          obsCfg.Baseline,
+		Storage:           obsCfg.Storage,
+		Replay: EffectiveReplayConfig{
+			LogsOnly:           tb.config.LogsOnly,
+			SkipDroppedMetrics: tb.config.SkipDroppedMetrics,
+			AllowedTypes:       obsCfg.AllowedMetricTypes,
+			ParquetFormat:      tb.config.ParquetFormat,
+			RetainParquet:      !tb.config.StreamParquet,
+		},
+	}
+	tb.runEffectiveConfig = &eff
+	return nil
 }
 
 // resetAllState resets engine state via DebugView.Reset.
-func (tb *Bench) resetAllState() {
+func (tb *Bench) resetAllState() error {
+	tb.runEffectiveConfig = nil
 	tb.baselineMu.Lock()
 	tb.baselineFrozen = false
 	tb.baselineWindowEndSec = 0
 	tb.baselineMutedSeries = nil
 	tb.baselineMu.Unlock()
-	storageCfg := unboundedStorageCfg(tb.config.IncludeDetectorAnomalies)
-	if tb.config.StreamParquet {
-		storageCfg = streamingStorageCfg(tb.settings, tb.config.IncludeDetectorAnomalies)
+	storageCfg, err := tb.storageConfigForReset()
+	if err != nil {
+		return err
 	}
-	tb.debug.Reset(tb.settings, storageCfg)
+	return tb.resetEngine(storageCfg)
+}
+
+func (tb *Bench) unsubscribeScopedEvents() {
+	tb.scopedMu.Lock()
+	sub := tb.scopedSub
+	tb.scopedSub = nil
+	tb.scopedEvents = nil
+	tb.scopedMu.Unlock()
+	if sub != nil {
+		sub.Unsubscribe()
+	}
+}
+
+func (tb *Bench) resetEngine(storageCfg observerimpl.StorageConfig) error {
+	tb.unsubscribeScopedEvents()
+	if err := tb.debug.Reset(tb.settings, storageCfg); err != nil {
+		return err
+	}
+	if err := tb.captureEffectiveConfigLocked(); err != nil {
+		return err
+	}
+	if tb.settings.ScopedScorer != nil && tb.obs != nil {
+		sub, err := tb.obs.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{
+			CooldownSecs: observerimpl.AnomalyScorerCooldownSecs(tb.settings),
+		}, &scopedEventRecorder{tb: tb})
+		if err != nil {
+			return fmt.Errorf("subscribe scoped severity events: %w", err)
+		}
+		tb.scopedMu.Lock()
+		tb.scopedSub = &sub
+		tb.scopedMu.Unlock()
+	}
+	return nil
+}
+
+type scopedEventRecorder struct {
+	tb *Bench
+}
+
+func (r *scopedEventRecorder) OnScopedSeverityTransition(evt severityeventsdef.ScopedSeverityEvent) {
+	r.tb.scopedMu.Lock()
+	r.tb.scopedEvents = append(r.tb.scopedEvents, evt)
+	r.tb.scopedMu.Unlock()
+}
+
+func (tb *Bench) recordServiceTagsLocked(tags []string) {
+	if tb.scenarioServices == nil {
+		tb.scenarioServices = make(map[string]struct{})
+	}
+	for _, tag := range tags {
+		if value, ok := strings.CutPrefix(tag, "service:"); ok {
+			svc := strings.TrimSpace(value)
+			if svc != "" {
+				tb.scenarioServices[svc] = struct{}{}
+			}
+		}
+	}
+}
+
+func (tb *Bench) recordLogServicesLocked(log *recorderdef.LogData) {
+	if log == nil {
+		return
+	}
+	if tb.scenarioServices == nil {
+		tb.scenarioServices = make(map[string]struct{})
+	}
+	if svc := strings.TrimSpace(log.Service); svc != "" {
+		tb.scenarioServices[svc] = struct{}{}
+	}
+	tb.recordServiceTagsLocked(log.Tags)
+}
+
+func (tb *Bench) collectScenarioServicesLocked(sv observerimpl.StateView) []string {
+	set := make(map[string]struct{}, len(tb.scenarioServices))
+	for svc := range tb.scenarioServices {
+		set[svc] = struct{}{}
+	}
+	if len(set) == 0 && sv != nil {
+		for _, ref := range sv.ListSeries(observerdef.SeriesFilter{}) {
+			if ref.Namespace == observerdef.TelemetryNamespace || strings.HasPrefix(ref.Name, "datadog.") {
+				continue
+			}
+			ref.Tags.ForEach(func(tag string) {
+				if value, ok := strings.CutPrefix(tag, "service:"); ok {
+					if svc := strings.TrimSpace(value); svc != "" {
+						set[svc] = struct{}{}
+					}
+				}
+			})
+		}
+	}
+	services := make([]string, 0, len(set))
+	for svc := range set {
+		services = append(services, svc)
+	}
+	sort.Strings(services)
+	return services
 }
 
 // catalogEntries includes testbench-only adapters in addition to production
 // observer components.
 func (tb *Bench) catalogEntries() []observerimpl.CatalogEntry {
-	return observerimpl.TestbenchCatalogEntries()
+	entries := observerimpl.TestbenchCatalogEntries()
+	filtered := make([]observerimpl.CatalogEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Kind != "detector" || entry.Name == observerimpl.LogFailureDetectorName {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
 }
 
 // correlationsLocked returns production correlations plus testbench-only
@@ -824,14 +1058,39 @@ func (tb *Bench) GetStatus() StatusResponse {
 			AnalyzedThroughSec: status.AnalyzedThroughSec,
 			AllComplete:        status.AllComplete,
 			MutedCount:         status.MutedCount,
-			Active:             status.Started && !status.AllComplete && !frozen,
+			Active:             baselineWindowActive(status, frozen),
 			WindowEndSec:       windowEndSec,
 			MutedSeries:        mutedSeries,
 			Detectors:          status.Detectors,
 		}
 	}
 
+	var noFaultEvaluation *scoring.NoFaultResult
+	var evaluationError string
+	if tb.ready && tb.episodeInfo != nil && (tb.episodeInfo.Mode == "healthy-control" || tb.episodeInfo.Expectation == "healthy") {
+		if tb.replayStats == nil || tb.replayStats.InputLogsCount+int(tb.replayStats.InputMetricsCount) == 0 {
+			evaluationError = "Replay consumed no input"
+		} else if !tb.isComponentEnabled("anomaly_scorer") {
+			evaluationError = "No-fault evaluation requires the anomaly scorer to be enabled"
+		} else {
+			periods := []scoring.Period{}
+			for _, corr := range tb.correlationsLocked(sv) {
+				start := corr.HistoricalFirstSeen
+				if start == 0 {
+					start = corr.FirstSeen
+				}
+				periods = append(periods, scoring.Period{Pattern: corr.Pattern, Start: float64(start), End: float64(corr.LastUpdated)})
+			}
+			var err error
+			noFaultEvaluation, err = scoring.ScoreNoFaults(periods, tb.episodeInfo.HealthyEpisode, "historical")
+			if err != nil {
+				evaluationError = err.Error()
+			}
+		}
+	}
 	return StatusResponse{
+		NoFaultEvaluation:     noFaultEvaluation,
+		EvaluationError:       evaluationError,
 		Ready:                 tb.ready,
 		Scenario:              tb.loadedScenario,
 		SeriesCount:           sv.TotalSeriesCount(),
@@ -843,11 +1102,35 @@ func (tb *Bench) GetStatus() StatusResponse {
 		ScenarioEnd:           scenarioEndPtr,
 		EpisodeInfo:           tb.episodeInfo,
 		ServerConfig: ServerConfig{
-			Components: compMap,
-			LogsOnly:   tb.config.LogsOnly,
+			Components:        compMap,
+			UseMetricPipeline: tb.settings.UseMetricPipeline,
+			LogsOnly:          tb.config.LogsOnly,
 		},
 		Baseline: baselineInfo,
 	}
+}
+
+// baselineWindowActive reports whether a qualification window is currently
+// running. Dormant detectors that have not become ready do not hold the status
+// open once another route has completed, but any detector that later becomes
+// ready reactivates the window until its own qualification finishes.
+func baselineWindowActive(status observerimpl.BaselineDebugStatus, frozen bool) bool {
+	if !status.Started {
+		return false
+	}
+	if len(status.Detectors) == 0 {
+		return !status.AllComplete && !frozen
+	}
+	anyCompleted := false
+	for _, detector := range status.Detectors {
+		if detector.Ready && !detector.Completed {
+			return true
+		}
+		if detector.Completed {
+			anyCompleted = true
+		}
+	}
+	return !anyCompleted && !frozen
 }
 
 // isComponentEnabled returns whether the named component is currently enabled.
@@ -867,13 +1150,21 @@ func (tb *Bench) isComponentEnabled(name string) bool {
 
 // rerunDetectorsLocked re-runs all detectors and correlators on current data.
 // Caller must hold lock.
-func (tb *Bench) rerunDetectorsLocked() {
+func (tb *Bench) rerunDetectorsLocked() error {
+	tb.runEffectiveConfig = nil
 	// Reset engine with current settings (clears all storage).
-	tb.debug.Reset(tb.settings, unboundedStorageCfg(tb.config.IncludeDetectorAnomalies))
+	storageCfg, err := tb.storageConfigForReset()
+	if err != nil {
+		return err
+	}
+	if err := tb.resetEngine(storageCfg); err != nil {
+		return err
+	}
 
 	tb.feedRawObservations()
 	tb.addRawMetricTelemetry()
 	tb.finishStreamLocked()
+	return nil
 }
 
 func (tb *Bench) feedRawObservations() {
@@ -895,7 +1186,7 @@ func (tb *Bench) feedRawObservations() {
 		} else {
 			entry := tb.rawLogs[logIndex]
 			tb.debug.IngestLogAndAdvance("parquet", entry)
-			tb.debug.AddTelemetry(telemetryTbInputLogsCount, 1, entry.GetTimestampUnixMilli()/1000, nil)
+			tb.debug.AddTelemetry(telemetryTbInputLogsCount, 1, entry.GetTimestampUnixMilli()/1000, nil, metrics.CountType)
 			logIndex++
 		}
 	}
@@ -1140,7 +1431,10 @@ func (tb *Bench) GetCompressedCorrelations(threshold float64) []observerimpl.Com
 		memberSources := make([]string, 0, len(corr.Anomalies))
 		seen := make(map[string]bool)
 		for _, a := range corr.Anomalies {
-			src := a.SourceRef.CompactID()
+			src := a.Source.Key()
+			if a.SourceRef != nil {
+				src = strconv.FormatUint(uint64(*a.SourceRef), 10)
+			}
 			if !seen[src] {
 				seen[src] = true
 				memberSources = append(memberSources, src)
@@ -1349,7 +1643,10 @@ func (tb *Bench) ToggleComponent(name string) error {
 	tb.settings.Enabled[name] = !current
 
 	if tb.ready {
-		tb.rerunDetectorsLocked()
+		if err := tb.rerunDetectorsLocked(); err != nil {
+			tb.mu.Unlock()
+			return err
+		}
 	}
 
 	tb.mu.Unlock()
@@ -1366,10 +1663,14 @@ func (tb *Bench) loadDemoScenario() error {
 	tb.rawMetrics = nil
 	tb.logAnomalies = []observerdef.Anomaly{}
 	tb.logAnomaliesByDetector = make(map[string][]observerdef.Anomaly)
+	tb.scenarioServices = make(map[string]struct{})
 	tb.ready = false
 	tb.loadedScenario = "demo"
 
-	tb.resetAllState()
+	if err := tb.resetAllState(); err != nil {
+		tb.mu.Unlock()
+		return err
+	}
 
 	fmt.Println("Generating demo scenario data...")
 
@@ -1377,7 +1678,7 @@ func (tb *Bench) loadDemoScenario() error {
 	const totalSeconds = 70
 
 	if !tb.config.LogsOnly {
-		for t := 0; t < totalSeconds; t++ {
+		for t := range totalSeconds {
 			elapsed := float64(t)
 			timestamp := baseTimestamp + int64(t)
 
@@ -1412,7 +1713,7 @@ func (tb *Bench) loadDemoScenario() error {
 
 	// Generate demo log entries.
 	logMsgIdx := 0
-	for t := 0; t < totalSeconds; t++ {
+	for t := range totalSeconds {
 		elapsed := float64(t)
 		timestamp := baseTimestamp + int64(t)
 
@@ -1449,7 +1750,10 @@ func (tb *Bench) loadDemoScenario() error {
 	}
 	fmt.Printf("  Generated %d demo log entries\n", len(tb.rawLogs))
 
-	tb.rerunDetectorsLocked()
+	if err := tb.rerunDetectorsLocked(); err != nil {
+		tb.mu.Unlock()
+		return err
+	}
 	sv := tb.debug.StateView()
 	rs := tb.replayStats
 	fmt.Printf("Demo scenario loaded: %d metric samples (%d unique series), %d metric anomalies, %d log entries, %d log anomalies\n",
@@ -1501,7 +1805,7 @@ func (tb *Bench) GetLogPatterns() []LogPatternInfo {
 			}
 			patterns[hash] = info
 		}
-		info.SeriesIDs = append(info.SeriesIDs, strconv.Itoa(int(m.Ref))+":count")
+		info.SeriesIDs = append(info.SeriesIDs, strconv.FormatUint(uint64(m.Ref), 10))
 	}
 
 	result := make([]LogPatternInfo, 0, len(patterns))

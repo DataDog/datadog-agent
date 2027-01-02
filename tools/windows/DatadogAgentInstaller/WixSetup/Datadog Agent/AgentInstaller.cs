@@ -74,11 +74,33 @@ namespace WixSetup.Datadog_Agent
                 {
                     AttributesDefinition = "Hidden=yes;Secure=yes"
                 },
+                // Preserve the source of APIKEY across the UI and execute sequences.
+                new Property("APIKEY_FROM_CONFIG")
+                {
+                    AttributesDefinition = "Secure=yes"
+                },
                 new Property("DD_APP_KEY")
                 {
                     AttributesDefinition = "Hidden=yes;Secure=yes"
                 },
+                new Property("PROXY_PASSWORD")
+                {
+                    AttributesDefinition = "Hidden=yes;Secure=yes"
+                },
+                new Property("DD_INSTALLER_REGISTRY_PASSWORD")
+                {
+                    AttributesDefinition = "Hidden=yes;Secure=yes"
+                },
+                new Property("DD_INSTALLER_REGISTRY_AUTH")
+                {
+                    AttributesDefinition = "Hidden=yes;Secure=yes"
+                },
                 new Property("DDAGENTUSER_NAME")
+                {
+                    AttributesDefinition = "Secure=yes"
+                },
+                // Set by ReadInstallState, which may run in the UI sequence
+                new Property("DDAGENTUSER_NAME_FROM_REGISTRY")
                 {
                     AttributesDefinition = "Secure=yes"
                 },
@@ -126,6 +148,10 @@ namespace WixSetup.Datadog_Agent
                     AttributesDefinition = "Secure=yes"
                 },
                 new Property("FLEET_INSTALL", "0")
+                {
+                    AttributesDefinition = "Secure=yes"
+                },
+                new Property("FLEET_PURGE", "0")
                 {
                     AttributesDefinition = "Secure=yes"
                 },
@@ -188,12 +214,13 @@ namespace WixSetup.Datadog_Agent
                 {
                     AttributesDefinition = "Secure=yes"
                 },
-                // Add a checkbox at the end of the setup to launch the Datadog Agent Manager
+                // Add a checkbox at the end of the setup to launch the Datadog Agent Manager.
+                // --launch-gui-source must be one of the sources in cmd/agent/subcommands/launchgui/guisource/guisource.go.
                 new LaunchCustomApplicationFromExitDialog(
                     _agentBinaries.TrayId,
                     "!(loc.LaunchAgentManager)",
                     "AGENT",
-                    "\"[AGENT]ddtray.exe\" \"--launch-gui\""),
+                    "\"[AGENT]ddtray.exe\" \"--launch-gui\" \"--launch-gui-source=installer\""),
                 new CloseApplication(new Id("CloseTrayApp"),
                     Path.GetFileName(_agentBinaries.Tray),
                     closeMessage: true,
@@ -293,7 +320,8 @@ namespace WixSetup.Datadog_Agent
                     {
                         Name = "Datadog Agent Manager",
                         Target = "[AGENT]ddtray.exe",
-                        Arguments = "\"--launch-gui\"",
+                        // --launch-gui-source must be one of the sources in cmd/agent/subcommands/launchgui/guisource/guisource.go.
+                        Arguments = "\"--launch-gui\" \"--launch-gui-source=app-drawer\"",
                         WorkingDirectory = "AGENT",
                     }
                 )
@@ -436,7 +464,7 @@ namespace WixSetup.Datadog_Agent
                 document
                     .Select("Wix/Package/InstallExecuteSequence")
                     .AddElement("DeleteServices",
-                        "Condition=(Installed AND (REMOVE=\"ALL\") AND NOT (WIX_UPGRADE_DETECTED OR UPGRADINGPRODUCTCODE))");
+                        "Condition=(Installed AND (REMOVE=\"ALL\") AND NOT (WIX_UPGRADE_DETECTED OR UPGRADINGPRODUCTCODE) AND (FLEET_INSTALL<>\"1\" OR FLEET_PURGE=\"1\"))");
 
                 // We don't use the Wix "Merge" MSM feature because it seems to be a no-op...
                 document
@@ -546,8 +574,8 @@ namespace WixSetup.Datadog_Agent
                 StartOn = null,
                 // Tell MSI not to stop the services. We handle service stop manually in StopDDServices custom action.
                 StopOn = null,
-                Start = SvcStartType.auto,
-                DelayedAutoStart = true,
+                // StartDDServices sets automatic delayed start after configuration is safe.
+                Start = SvcStartType.disabled,
                 RemoveOn = SvcEvent.Uninstall_Wait,
                 ServiceSid = ServiceSid.none,
                 FirstFailureActionType = FailureActionType.restart,
@@ -581,7 +609,8 @@ namespace WixSetup.Datadog_Agent
                 StartOn = null,
                 // Tell MSI not to stop the services. We handle service stop manually in StopDDServices custom action.
                 StopOn = null,
-                Start = SvcStartType.demand,
+                // Enable only after configuration, like the core Agent service.
+                Start = SvcStartType.disabled,
                 RemoveOn = SvcEvent.Uninstall_Wait,
                 ServiceSid = ServiceSid.none,
                 FirstFailureActionType = FailureActionType.restart,
@@ -746,7 +775,7 @@ namespace WixSetup.Datadog_Agent
                         // Tell MSI not to stop the services. We handle service stop manually in StopDDServices custom action.
                         StopOn = null,
                         RemoveOn = SvcEvent.Uninstall_Wait,
-                        Start = SvcStartType.demand,
+                        Start = SvcStartType.disabled,
                         ServiceSid = ServiceSid.none,
                         FirstFailureActionType = FailureActionType.restart,
                         SecondFailureActionType = FailureActionType.restart,

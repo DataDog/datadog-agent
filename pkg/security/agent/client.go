@@ -17,14 +17,15 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
-	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/mdlayher/vsock"
 	empty "google.golang.org/protobuf/types/known/emptypb"
 
+	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
+	grpcutils "github.com/DataDog/datadog-agent/pkg/security/utils/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/system/socket"
 )
@@ -45,10 +46,6 @@ type RuntimeSecurityEventClient struct {
 type SecurityModuleCmdClientWrapper interface {
 	DumpDiscarders() (string, error)
 	DumpProcessCache(withArgs bool, format string) (string, error)
-	GenerateActivityDump(request *api.ActivityDumpParams) (*api.ActivityDumpMessage, error)
-	ListActivityDumps() (*api.ActivityDumpListMessage, error)
-	StopActivityDump(name, container, cgroup string) (*api.ActivityDumpStopMessage, error)
-	GenerateEncoding(request *api.TranscodingRequestParams) (*api.TranscodingRequestMessage, error)
 	DumpNetworkNamespace(snapshotInterfaces bool) (*api.DumpNetworkNamespaceMessage, error)
 	GetConfig() (*api.SecurityConfigMessage, error)
 	GetStatus() (*api.Status, error)
@@ -56,7 +53,7 @@ type SecurityModuleCmdClientWrapper interface {
 	ReloadPolicies() (*api.ReloadPoliciesResultMessage, error)
 	GetRuleSetReport() (*api.GetRuleSetReportMessage, error)
 	GetLoadedPolicies(includeBundled bool) (*api.GetLoadedPoliciesMessage, error)
-	ListSecurityProfiles(includeCache bool) (*api.SecurityProfileListMessage, error)
+	ListSecurityProfiles() (*api.SecurityProfileListMessage, error)
 	SaveSecurityProfile(name string, tag string) (*api.SecurityProfileSaveMessage, error)
 	Close()
 }
@@ -79,30 +76,6 @@ func (c *RuntimeSecurityCmdClient) DumpProcessCache(withArgs bool, format string
 	}
 
 	return response.Filename, nil
-}
-
-// ListActivityDumps lists the active activity dumps
-func (c *RuntimeSecurityCmdClient) ListActivityDumps() (*api.ActivityDumpListMessage, error) {
-	return c.apiClient.ListActivityDumps(context.Background(), &api.ActivityDumpListParams{})
-}
-
-// GenerateActivityDump send a dump activity request
-func (c *RuntimeSecurityCmdClient) GenerateActivityDump(request *api.ActivityDumpParams) (*api.ActivityDumpMessage, error) {
-	return c.apiClient.DumpActivity(context.Background(), request)
-}
-
-// StopActivityDump stops an active dump if it exists
-func (c *RuntimeSecurityCmdClient) StopActivityDump(name, container, cgroup string) (*api.ActivityDumpStopMessage, error) {
-	return c.apiClient.StopActivityDump(context.Background(), &api.ActivityDumpStopParams{
-		Name:        name,
-		ContainerID: container,
-		CGroupID:    cgroup,
-	})
-}
-
-// GenerateEncoding sends a transcoding request
-func (c *RuntimeSecurityCmdClient) GenerateEncoding(request *api.TranscodingRequestParams) (*api.TranscodingRequestMessage, error) {
-	return c.apiClient.TranscodingRequest(context.Background(), request)
 }
 
 // DumpNetworkNamespace sends a network namespace cache dump request
@@ -162,10 +135,8 @@ func (c *RuntimeSecurityCmdClient) GetLoadedPolicies(includeBundled bool) (*api.
 }
 
 // ListSecurityProfiles lists the profiles held in memory by the Security Profile manager
-func (c *RuntimeSecurityCmdClient) ListSecurityProfiles(includeCache bool) (*api.SecurityProfileListMessage, error) {
-	return c.apiClient.ListSecurityProfiles(context.Background(), &api.SecurityProfileListParams{
-		IncludeCache: includeCache,
-	})
+func (c *RuntimeSecurityCmdClient) ListSecurityProfiles() (*api.SecurityProfileListMessage, error) {
+	return c.apiClient.ListSecurityProfiles(context.Background(), &api.SecurityProfileListParams{})
 }
 
 // SaveSecurityProfile saves the requested security profile to disk
@@ -201,8 +172,9 @@ func (c *RuntimeSecurityEventClient) GetActivityDumpStream() (api.SecurityModule
 	return stream, nil
 }
 
-// NewRuntimeSecurityCmdClient instantiates a new RuntimeSecurityCmdClient
-func NewRuntimeSecurityCmdClient() (*RuntimeSecurityCmdClient, error) {
+// NewRuntimeSecurityCmdClient instantiates a new RuntimeSecurityCmdClient. ipcComp is required when the
+// command socket is a TCP address, to authenticate against system-probe.
+func NewRuntimeSecurityCmdClient(ipcComp ipc.Component) (*RuntimeSecurityCmdClient, error) {
 	socketPath := pkgconfigsetup.Datadog().GetString("runtime_security_config.socket")
 	cmdSocketPath := pkgconfigsetup.Datadog().GetString("runtime_security_config.cmd_socket")
 
@@ -220,9 +192,12 @@ func NewRuntimeSecurityCmdClient() (*RuntimeSecurityCmdClient, error) {
 		cmdSocketPath = "unix://" + cmdSocketPath
 	}
 
-	conn, err := grpc.NewClient(
-		cmdSocketPath,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	opts, err := grpcutils.ClientOptions(family, ipcComp)
+	if err != nil {
+		return nil, err
+	}
+
+	opts = append(opts,
 		grpc.WithDefaultCallOptions(grpc.CallContentSubtype(api.VTProtoCodecName)),
 		grpc.WithConnectParams(grpc.ConnectParams{
 			Backoff: backoff.Config{
@@ -230,6 +205,8 @@ func NewRuntimeSecurityCmdClient() (*RuntimeSecurityCmdClient, error) {
 				MaxDelay:  time.Second,
 			},
 		}))
+
+	conn, err := grpc.NewClient(cmdSocketPath, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -245,8 +222,9 @@ func (c *RuntimeSecurityEventClient) Close() {
 	c.conn.Close()
 }
 
-// NewRuntimeSecurityEventClient instantiates a new RuntimeSecurityEventClient
-func NewRuntimeSecurityEventClient() (*RuntimeSecurityEventClient, error) {
+// NewRuntimeSecurityEventClient instantiates a new RuntimeSecurityEventClient. ipcComp is required when
+// the event socket is a TCP address, to authenticate against system-probe.
+func NewRuntimeSecurityEventClient(ipcComp ipc.Component) (*RuntimeSecurityEventClient, error) {
 	socketPath := pkgconfigsetup.Datadog().GetString("runtime_security_config.socket")
 
 	family, addr := socket.GetSocketAddress(socketPath)
@@ -258,8 +236,12 @@ func NewRuntimeSecurityEventClient() (*RuntimeSecurityEventClient, error) {
 		socketPath = "unix://" + addr
 	}
 
-	opts := []grpc.DialOption{
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	opts, err := grpcutils.ClientOptions(family, ipcComp)
+	if err != nil {
+		return nil, err
+	}
+
+	opts = append(opts,
 		grpc.WithDefaultCallOptions(grpc.CallContentSubtype(api.VTProtoCodecName)),
 		grpc.WithConnectParams(grpc.ConnectParams{
 			Backoff: backoff.Config{
@@ -267,7 +249,7 @@ func NewRuntimeSecurityEventClient() (*RuntimeSecurityEventClient, error) {
 				MaxDelay:  time.Second,
 			},
 		}),
-	}
+	)
 
 	if family == "vsock" {
 		_, sPort, err := net.SplitHostPort(socketPath)

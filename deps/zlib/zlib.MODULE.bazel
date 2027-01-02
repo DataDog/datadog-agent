@@ -1,0 +1,26 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+ZLIB_VERSION = "1.3.2"
+
+ZLIB_URL = "https://github.com/madler/zlib/releases/download/v{0}/zlib-{0}.tar.gz".format(ZLIB_VERSION)
+
+# Read by zlib.BUILD.bazel (package_metadata purl, packaged library version).
+constants_repo(
+    name = "zlib_constants",
+    items = {
+        "URL": ZLIB_URL,
+        "VERSION": ZLIB_VERSION,
+    },
+)
+
+http_archive(
+    name = "zlib",
+    build_file = "//deps/zlib:zlib.BUILD.bazel",
+    sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16",
+    strip_prefix = "zlib-{}".format(ZLIB_VERSION),
+    urls = [
+        ZLIB_URL,
+    ],
+)

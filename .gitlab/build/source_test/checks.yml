@@ -10,6 +10,8 @@ invoke_unit_tests:
     - !reference [.on_invoke_tasks_changes]
   script:
     - dda self dep sync -f legacy-tasks -f legacy-kernel-matrix-testing
+    # needed by the spec-sync tests (tasks/unit_tests/spec_sync_tests.py)
+    - pip install 'datadog-checks-dev==40.0.1'
     - dda inv -- -e invoke-unit-tests.run
 
 # Check that each team in CODEOWNERS has its slack notification channel filled in the GITHUB_SLACK_MAP

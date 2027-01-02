@@ -31,7 +31,7 @@ import (
 	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
-	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kueue"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -380,13 +380,11 @@ func (p *streamingProvider) podAffectedByKueueUpdate(pod *workloadmeta.Kubernete
 }
 
 // podKueueWorkloadID returns the workloadmeta entity ID of the Kueue Workload a
-// pod joins to, or "" if the pod is not managed by Kueue. This mirrors the join
-// logic used by the tagger to attach Kueue Workload tags to pods.
+// pod references explicitly, or "" if it doesn't reference any. Pods joined to
+// their Workload only by its job-uid label are resolved by workloadmeta;
+// the tagger retags those pods on Workload events.
 func podKueueWorkloadID(pod *workloadmeta.KubernetesPod) string {
-	workloadName := pod.Annotations[kubernetes.KueueWorkloadAnnotationKey]
-	if workloadName == "" {
-		workloadName = pod.Labels[kubernetes.KueuePodGroupNameLabelKey]
-	}
+	workloadName := kueue.WorkloadName(pod)
 	if workloadName == "" {
 		return ""
 	}
@@ -421,10 +419,8 @@ func (p *streamingProvider) buildKueueQueueEvents(updatedQueueIDs map[string]str
 			Source: workloadmeta.SourceClusterOrchestrator,
 			Type:   workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.KubernetesKueueQueue{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueQueue,
-					ID:   queueID,
-				},
+				Kind: workloadmeta.KindKubernetesKueueQueue,
+				ID:   queueID,
 			},
 		})
 	}
@@ -448,10 +444,8 @@ func (p *streamingProvider) buildKueueResourceFlavorEvents(updatedFlavorIDs map[
 			Source: workloadmeta.SourceClusterOrchestrator,
 			Type:   workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.KubernetesKueueResourceFlavor{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
-					ID:   flavorID,
-				},
+				Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
+				ID:   flavorID,
 			},
 		})
 	}
@@ -475,10 +469,8 @@ func (p *streamingProvider) buildKueueWorkloadEvents(updatedWorkloadIDs map[stri
 			Source: workloadmeta.SourceClusterOrchestrator,
 			Type:   workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.KubernetesKueueWorkload{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKueueWorkload,
-					ID:   workloadID,
-				},
+				Kind: workloadmeta.KindKubernetesKueueWorkload,
+				ID:   workloadID,
 			},
 		})
 	}
@@ -502,10 +494,8 @@ func (p *streamingProvider) buildKAIPodGroupEvents(updatedPodGroupIDs map[string
 			Source: workloadmeta.SourceClusterOrchestrator,
 			Type:   workloadmeta.EventTypeUnset,
 			Entity: &workloadmeta.KubernetesKAIPodGroup{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindKubernetesKAIPodGroup,
-					ID:   podGroupID,
-				},
+				Kind: workloadmeta.KindKubernetesKAIPodGroup,
+				ID:   podGroupID,
 			},
 		})
 	}
@@ -1066,17 +1056,13 @@ func newKueueQueue(queueMetadata *pb.KueueQueue) *workloadmeta.KubernetesKueueQu
 
 	queueType := workloadmetaKueueQueueType(queueMetadata.QueueType)
 	return &workloadmeta.KubernetesKueueQueue{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueQueue,
-			ID:   kueueQueueID(queueMetadata),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        queueMetadata.Name,
-			Namespace:   queueMetadata.Namespace,
-			Labels:      queueMetadata.Labels,
-			Annotations: queueMetadata.Annotations,
-			UID:         queueMetadata.Uid,
-		},
+		Kind:             workloadmeta.KindKubernetesKueueQueue,
+		ID:               kueueQueueID(queueMetadata),
+		Name:             queueMetadata.Name,
+		Namespace:        queueMetadata.Namespace,
+		Labels:           queueMetadata.Labels,
+		Annotations:      queueMetadata.Annotations,
+		UID:              queueMetadata.Uid,
 		QueueType:        queueType,
 		ClusterQueueName: queueMetadata.ClusterQueue,
 	}
@@ -1088,16 +1074,12 @@ func newKueueResourceFlavor(flavorMetadata *pb.KueueResourceFlavor) *workloadmet
 	}
 
 	return &workloadmeta.KubernetesKueueResourceFlavor{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
-			ID:   kueueResourceFlavorID(flavorMetadata),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        flavorMetadata.Name,
-			Labels:      flavorMetadata.Labels,
-			Annotations: flavorMetadata.Annotations,
-			UID:         flavorMetadata.Uid,
-		},
+		Kind:               workloadmeta.KindKubernetesKueueResourceFlavor,
+		ID:                 kueueResourceFlavorID(flavorMetadata),
+		Name:               flavorMetadata.Name,
+		Labels:             flavorMetadata.Labels,
+		Annotations:        flavorMetadata.Annotations,
+		UID:                flavorMetadata.Uid,
 		NodeAffinityLabels: flavorMetadata.NodeAffinityLabels,
 	}
 }
@@ -1108,17 +1090,13 @@ func newKueueWorkload(workloadMetadata *pb.KueueWorkload) *workloadmeta.Kubernet
 	}
 
 	return &workloadmeta.KubernetesKueueWorkload{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKueueWorkload,
-			ID:   kueueWorkloadID(workloadMetadata),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        workloadMetadata.Name,
-			Namespace:   workloadMetadata.Namespace,
-			Labels:      workloadMetadata.Labels,
-			Annotations: workloadMetadata.Annotations,
-			UID:         workloadMetadata.Uid,
-		},
+		Kind:                   workloadmeta.KindKubernetesKueueWorkload,
+		ID:                     kueueWorkloadID(workloadMetadata),
+		Name:                   workloadMetadata.Name,
+		Namespace:              workloadMetadata.Namespace,
+		Labels:                 workloadMetadata.Labels,
+		Annotations:            workloadMetadata.Annotations,
+		UID:                    workloadMetadata.Uid,
 		QueueName:              workloadMetadata.Queue,
 		ClusterQueueName:       workloadMetadata.ClusterQueue,
 		PodSetAssignments:      workloadmetaKueuePodSetAssignments(workloadMetadata.PodSetAssignments),
@@ -1183,18 +1161,14 @@ func newKAIPodGroup(podGroupMetadata *pb.KAIPodGroup) *workloadmeta.KubernetesKA
 	}
 
 	return &workloadmeta.KubernetesKAIPodGroup{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesKAIPodGroup,
-			ID:   kaiPodGroupID(podGroupMetadata),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        podGroupMetadata.Name,
-			Namespace:   podGroupMetadata.Namespace,
-			Labels:      podGroupMetadata.Labels,
-			Annotations: podGroupMetadata.Annotations,
-			UID:         podGroupMetadata.Uid,
-		},
-		QueueName: podGroupMetadata.Queue,
+		Kind:        workloadmeta.KindKubernetesKAIPodGroup,
+		ID:          kaiPodGroupID(podGroupMetadata),
+		Name:        podGroupMetadata.Name,
+		Namespace:   podGroupMetadata.Namespace,
+		Labels:      podGroupMetadata.Labels,
+		Annotations: podGroupMetadata.Annotations,
+		UID:         podGroupMetadata.Uid,
+		QueueName:   podGroupMetadata.Queue,
 	}
 }
 

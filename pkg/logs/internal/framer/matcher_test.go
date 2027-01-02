@@ -15,7 +15,7 @@ import (
 // for all values of `seen` up to `rawDataLen-1`.
 func testFindFrame(t *testing.T, m FrameMatcher, data []byte, contentLen, rawDataLen int) {
 	expContent := data[:contentLen]
-	for seen := 0; seen < rawDataLen; seen++ {
+	for seen := range rawDataLen {
 		gotContent, gotRawDataLen, wasTruncated := m.FindFrame(data, seen)
 		assert.Equal(t, expContent, gotContent, "for seen=%d", seen)
 		assert.Equal(t, rawDataLen, gotRawDataLen, "for seen=%d", seen)

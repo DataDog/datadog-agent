@@ -6,6 +6,7 @@
 package testutil
 
 import (
+	"encoding/binary"
 	"math/rand"
 	"time"
 
@@ -42,7 +43,7 @@ func GeneratePayload(n int, tc *TraceConfig, sc *SpanConfig) pb.Traces {
 		return pb.Traces{}
 	}
 	out := make(pb.Traces, 0, n)
-	for i := 0; i < n; i++ {
+	for range n {
 		out = append(out, GenerateTrace(tc, sc))
 	}
 	return out
@@ -130,7 +131,7 @@ func GenerateSpan(c *SpanConfig) *pb.Span {
 		nmetrics = len(spanMetrics)
 	}
 	nmeta := min(ntags-nmetrics, len(metas))
-	for i := 0; i < nmeta; i++ {
+	for range nmeta {
 		for k := range metas {
 			if _, ok := s.Meta[k]; ok {
 				continue
@@ -168,7 +169,7 @@ func GeneratePayloadV1(n int, tc *TraceConfig, sc *SpanConfig) *idx.InternalTrac
 	}
 	strings := idx.NewStringTable()
 	out := make([]*idx.InternalTraceChunk, 0, n)
-	for i := 0; i < n; i++ {
+	for range n {
 		out = append(out, GenerateTraceV1(strings, tc, sc))
 	}
 	payload := &idx.InternalTracerPayload{
@@ -227,6 +228,12 @@ func GenerateTraceV1(strings *idx.StringTable, tc *TraceConfig, sc *SpanConfig) 
 		}
 		chunk.Spans = append(chunk.Spans, s)
 	}
+	// As in GenerateTrace, the low-order 64 bits of the trace ID are the root span ID. The
+	// high-order bits are random and non-zero, so the 128-bit trace ID is never zero.
+	traceID := make([]byte, 16)
+	binary.BigEndian.PutUint64(traceID[:8], rand.Uint64()|1)
+	binary.BigEndian.PutUint64(traceID[8:], root.SpanID())
+	chunk.TraceID = traceID
 	for _, span := range chunk.Spans {
 		if span == root {
 			continue
@@ -285,7 +292,7 @@ func GenerateSpanV1(strings *idx.StringTable, c *SpanConfig) *idx.InternalSpan {
 		nmetrics = len(spanMetrics)
 	}
 	nmeta := min(ntags-nmetrics, len(metas))
-	for i := 0; i < nmeta; i++ {
+	for range nmeta {
 		for k := range metas {
 			if _, ok := s.GetAttributeAsString(k); ok {
 				continue

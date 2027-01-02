@@ -47,7 +47,10 @@ const (
 // request segment at "t0" with response segment "t3". This is why we buffer data here for 30 seconds
 // and then sort all events by their timestamps before joining them.
 type incompleteBuffer struct {
-	data       map[types.ConnectionKey]*txParts
+	data map[types.ConnectionKey]*txParts
+	// size counts transactions across all keys: maxEntries bounds this total
+	// because a single key can accumulate any number of transactions.
+	size       int
 	maxEntries int
 	telemetry  *Telemetry
 	minAgeNano int64
@@ -65,6 +68,14 @@ func newTXParts(requestCapacity, responseCapacity int) *txParts {
 	}
 }
 
+// hasUnpaired reports whether buffered requests (or responses) outnumber the other side.
+func (p *txParts) hasUnpaired(requests bool) bool {
+	if requests {
+		return len(p.requests) > len(p.responses)
+	}
+	return len(p.responses) > len(p.requests)
+}
+
 // NewIncompleteBuffer returns a new incompleteBuffer instance
 func NewIncompleteBuffer(c *config.Config, telemetry *Telemetry) IncompleteBuffer {
 	return &incompleteBuffer{
@@ -76,24 +87,6 @@ func NewIncompleteBuffer(c *config.Config, telemetry *Telemetry) IncompleteBuffe
 }
 
 func (b *incompleteBuffer) Add(tx Transaction) {
-	connTuple := tx.ConnTuple()
-	key := types.ConnectionKey{
-		SrcIPHigh: connTuple.SrcIPHigh,
-		SrcIPLow:  connTuple.SrcIPLow,
-		SrcPort:   connTuple.SrcPort,
-	}
-
-	parts, ok := b.data[key]
-	if !ok {
-		if len(b.data) >= b.maxEntries {
-			b.telemetry.dropped.Add(1)
-			return
-		}
-
-		parts = newTXParts(defaultArraySize, defaultArraySize)
-		b.data[key] = parts
-	}
-
 	// copy underlying httpTX value. this is now needed because these objects are
 	// now coming directly from pooled perf records
 	ebpfTX, ok := tx.(*EbpfEvent)
@@ -102,17 +95,38 @@ func (b *incompleteBuffer) Add(tx Transaction) {
 		return
 	}
 
+	connTuple := tx.ConnTuple()
+	key := types.ConnectionKey{
+		SrcIPHigh: connTuple.SrcIPHigh,
+		SrcIPLow:  connTuple.SrcIPLow,
+		SrcPort:   connTuple.SrcPort,
+	}
+
+	parts, ok := b.data[key]
+	isRequest := tx.StatusCode() == 0
+	// At capacity, still accept a transaction that can pair with a buffered counterpart
+	// so Flush can drain the buffer; this bounds the total at 2*maxEntries.
+	if b.size >= b.maxEntries && (!ok || !parts.hasUnpaired(!isRequest)) {
+		b.telemetry.dropped.Add(1)
+		return
+	}
+	if !ok {
+		parts = newTXParts(defaultArraySize, defaultArraySize)
+		b.data[key] = parts
+	}
+
 	ebpfTxCopy := new(EbpfEvent)
 	*ebpfTxCopy = *ebpfTX
 	tx = ebpfTxCopy
 
-	if tx.StatusCode() == 0 {
+	if isRequest {
 		b.telemetry.joiner.requests.Add(1)
 		parts.requests = append(parts.requests, tx)
 	} else {
 		b.telemetry.joiner.responses.Add(1)
 		parts.responses = append(parts.responses, tx)
 	}
+	b.size++
 }
 
 func (b *incompleteBuffer) Flush() []Transaction {
@@ -127,6 +141,7 @@ func (b *incompleteBuffer) Flush() []Transaction {
 	}
 
 	b.data = make(map[types.ConnectionKey]*txParts)
+	b.size = 0
 	for key, parts := range previous {
 		// TODO: in this loop we're sorting all transactions at once, but we could also
 		// consider sorting data during insertion time (using a tree-like structure, for example)
@@ -161,6 +176,7 @@ func (b *incompleteBuffer) Flush() []Transaction {
 				// We're dropping the responses as either they are too old, or already matched to a request by the loop
 				// above.
 				if i == 0 {
+					clear(parts.responses)
 					b.data[key] = parts
 					b.data[key].responses = parts.responses[:0]
 				} else {
@@ -169,6 +185,7 @@ func (b *incompleteBuffer) Flush() []Transaction {
 					parts.requests = append(parts.requests, keep...)
 					b.data[key] = parts
 				}
+				b.size += len(parts.requests) - i
 				break
 			}
 			b.telemetry.joiner.agedRequest.Add(1)

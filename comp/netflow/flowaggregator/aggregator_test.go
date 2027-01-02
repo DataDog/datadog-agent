@@ -57,10 +57,9 @@ type capturingNPCollector struct {
 	netflowConns        []npmodel.NetworkPathConnection
 }
 
-func (c *capturingNPCollector) ScheduleNetworkPathTests(conns iter.Seq[npmodel.NetworkPathConnection]) {
-	for conn := range conns {
-		c.networkTrafficConns = append(c.networkTrafficConns, conn)
-	}
+func (c *capturingNPCollector) NetworkPathFor(_ string, conn npmodel.NetworkPathConnection) (model.NetworkPath, bool) {
+	c.networkTrafficConns = append(c.networkTrafficConns, conn)
+	return model.NetworkPath{}, true
 }
 
 func (c *capturingNPCollector) ScheduleNetflowPathTests(conns iter.Seq[npmodel.NetworkPathConnection]) {
@@ -544,7 +543,7 @@ func TestAggregator_withMockPayload(t *testing.T) {
 	listenerErr := atomic.NewString("")
 	listenerFlowCount := atomic.NewInt64(0)
 
-	flowState, err := goflowlib.StartFlowRoutine(common.TypeNetFlow5, "127.0.0.1", port, 1, "default", nil, false, nil, aggregator.GetFlowInChan(), logger, listenerErr, listenerFlowCount)
+	flowState, err := goflowlib.StartFlowRoutine(common.TypeNetFlow5, "127.0.0.1", port, 1, "default", nil, false, 10, nil, aggregator.GetFlowInChan(), logger, listenerErr, listenerFlowCount)
 	assert.NoError(t, err)
 
 	time.Sleep(100 * time.Millisecond) // wait to make sure goflow listener is started before sending
@@ -666,40 +665,40 @@ func TestFlowAggregator_submitCollectorMetrics(t *testing.T) {
 	aggregator.goflowPrometheusGatherer = prometheus.GathererFunc(func() ([]*promClient.MetricFamily, error) {
 		return []*promClient.MetricFamily{
 			{
-				Name: proto.String("flow_decoder_count"),
+				Name: new("flow_decoder_count"),
 				Type: promClient.MetricType_COUNTER.Enum(),
 				Metric: []*promClient.Metric{
 					{
 						Counter: &promClient.Counter{Value: proto.Float64(10)},
 						Label: []*promClient.LabelPair{
-							{Name: proto.String("name"), Value: proto.String("NetFlowV5")},
-							{Name: proto.String("worker"), Value: proto.String("1")},
+							{Name: new("name"), Value: new("NetFlowV5")},
+							{Name: new("worker"), Value: new("1")},
 						},
 					},
 				},
 			},
 			{
-				Name: proto.String("flow_decoder_error_count"),
+				Name: new("flow_decoder_error_count"),
 				Type: promClient.MetricType_GAUGE.Enum(),
 				Metric: []*promClient.Metric{
 					{
 						Gauge: &promClient.Gauge{Value: proto.Float64(20)},
 						Label: []*promClient.LabelPair{
-							{Name: proto.String("name"), Value: proto.String("NetFlowV5")},
-							{Name: proto.String("worker"), Value: proto.String("2")},
+							{Name: new("name"), Value: new("NetFlowV5")},
+							{Name: new("worker"), Value: new("2")},
 						},
 					},
 				},
 			},
 			{
-				Name: proto.String("flow_decoder_error_count"),
+				Name: new("flow_decoder_error_count"),
 				Type: promClient.MetricType_UNTYPED.Enum(), // unsupported type is ignored
 				Metric: []*promClient.Metric{
 					{
 						Gauge: &promClient.Gauge{Value: proto.Float64(20)},
 						Label: []*promClient.LabelPair{
-							{Name: proto.String("name"), Value: proto.String("NetFlowV5")},
-							{Name: proto.String("worker"), Value: proto.String("2")},
+							{Name: new("name"), Value: new("NetFlowV5")},
+							{Name: new("worker"), Value: new("2")},
 						},
 					},
 				},
@@ -1617,7 +1616,7 @@ func TestAggregatorFlushing(t *testing.T) {
 		var actualFlushTime time.Time
 		flushInterval := 10 * time.Second // FlushTickFrequency
 
-		for i := 0; i < 4; i++ { // Tick 4 times (0s, 10s, 20s, 30s)
+		for i := range 4 { // Tick 4 times (0s, 10s, 20s, 30s)
 			currentTime := startTime.Add(time.Duration(i) * flushInterval)
 			setMockTimeNow(currentTime)
 
@@ -1686,4 +1685,59 @@ func TestAggregatorFlushing(t *testing.T) {
 		sender.AssertCalled(t, "Histogram", "datadog.netflow.flow_truncation.runtime_ms", mock.Anything, mock.Anything, mock.Anything)
 		sender.AssertCalled(t, "Gauge", "datadog.netflow.flow_truncation.threshold_value", float64(100), mock.Anything, mock.Anything)
 	})
+}
+
+func TestFlowAggregator_Entropy(t *testing.T) {
+	sender := mocksender.NewMockSender(t, "")
+	sender.SetupAcceptAll()
+	logger := logmock.New(t)
+	rdnsQuerier := fxutil.Test[rdnsquerier.Component](t, rdnsquerierfxmock.MockModule())
+	// unbuffered flowIn: once the send returns, run() has received the flow and handles it before stopping
+	conf := &config.NetflowConfig{
+		AggregatorFlushInterval:       300,
+		AggregatorPortRollupThreshold: 10,
+	}
+	assert.Nil(t, NewFlowAggregator(sender, nil, conf, "test-host", logger, rdnsQuerier, false, nil).entropy, "off when disabled")
+
+	// created just before windowStart, so that window isn't partial
+	windowStart := int64(1_800_000_000)
+	setMockTimeNow(time.Unix(windowStart-1, 0))
+	t.Cleanup(func() { timeNow = time.Now })
+
+	conf.Entropy = config.EntropyConfig{
+		Enabled:                  true,
+		Interval:                 60,
+		MinRecords:               1,
+		MaxExporters:             10,
+		MaxInterfacesPerExporter: 10,
+		MaxPeersPerInterface:     10,
+		MaxTotalEntries:          0,
+	}
+	assert.Nil(t, NewFlowAggregator(sender, nil, conf, "test-host", logger, rdnsQuerier, false, nil).entropy, "off when a limit isn't positive")
+
+	conf.Entropy.MaxTotalEntries = 100
+	epForwarder := eventplatformimpl.NewMockEventPlatformForwarder(gomock.NewController(t))
+	epForwarder.EXPECT().SendEventPlatformEventBlocking(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	agg := NewFlowAggregator(sender, epForwarder, conf, "test-host", logger, rdnsQuerier, false, nil)
+	require.NotNil(t, agg.entropy)
+
+	// received in that window; the exporter's end time isn't used
+	setMockTimeNow(time.Unix(windowStart+10, 0))
+	go agg.run()
+	agg.flowIn <- &common.Flow{
+		Namespace:       "ns",
+		ExporterAddr:    []byte{127, 0, 0, 1},
+		SrcAddr:         []byte{10, 0, 0, 1},
+		DstAddr:         []byte{10, 0, 0, 2},
+		InputInterface:  1,
+		OutputInterface: 2,
+		Bytes:           100,
+	}
+	close(agg.stopChan)
+	<-agg.runDone
+
+	// the flush after the 60s window ends closes it, though the flush interval is 300s:
+	// one window for the ingress side and one for the egress side
+	agg.flush(common.FlushContext{FlushTime: time.Unix(windowStart+60, 0)})
+	sender.AssertMetric(t, "Count", "datadog.netflow.entropy.windows", 2, "", []string{"quality_status:valid"})
 }

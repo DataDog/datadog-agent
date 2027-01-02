@@ -9,6 +9,7 @@ package nvidia
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
@@ -22,16 +23,21 @@ import (
 )
 
 type fakePRMCache struct {
-	responses map[int]map[string]uint64
-	errors    map[int]error
-	requests  []model.PRMRequest
+	responses         map[int]map[string]uint64
+	recoveryResponses map[int]map[string]uint64
+	recoveryErrors    map[int]error
+	errors            map[int]error
+	requests          []model.PRMRequest
 }
 
 func (f *fakePRMCache) RegisterRequest(request model.PRMRequest) {
 	f.requests = append(f.requests, request)
 }
 
-func (f *fakePRMCache) GetCounters(_ string, port int) (map[string]uint64, error) {
+func (f *fakePRMCache) GetCounters(_ string, port, group int) (map[string]uint64, error) {
+	if group == prm.PPCNTGroupRecovery {
+		return f.recoveryResponses[port], f.recoveryErrors[port]
+	}
 	if err := f.errors[port]; err != nil {
 		return nil, err
 	}
@@ -199,10 +205,5 @@ func makeCounters(seed uint64) map[string]uint64 {
 }
 
 func hasTag(tags []string, expected string) bool {
-	for _, tag := range tags {
-		if tag == expected {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tags, expected)
 }

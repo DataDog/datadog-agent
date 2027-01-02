@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build !e2eunit
-
 package installer
 
 // Package ddottests implements E2E tests for the DDOT agent extension on Windows.
@@ -20,6 +18,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
 )
@@ -37,7 +36,8 @@ func TestDDOTExtensionViaSubcommand(t *testing.T) {
 		))
 }
 
-func (s *testDDOTExtensionSubcommand) AfterTest(_suiteName, _testName string) {
+func (s *testDDOTExtensionSubcommand) AfterTest(suiteName, testName string) {
+	s.BaseSuite.AfterTest(suiteName, testName)
 	s.Installer().Purge()
 }
 
@@ -55,7 +55,7 @@ func (s *testDDOTExtensionSubcommand) TestInstallDDOTSubcommand() {
 	installPath, err := windowsagent.GetInstallPathFromRegistry(s.Env().RemoteHost)
 	s.Require().NoError(err)
 	agentExe := installPath + `\bin\agent.exe`
-	agentPackageURL := "oci://" + consts.PipelineOCIRegistry + "/agent-package:pipeline-" + s.Env().Environment.PipelineID()
+	agentPackageURL := packages.PipelinePackage(packages.AgentImage, s.Env().Environment.PipelineID()).URL()
 	cmd := fmt.Sprintf(`& "%s" otel install --url %s`, agentExe, agentPackageURL)
 	output, err = s.Env().RemoteHost.Execute(cmd)
 	s.Require().NoErrorf(err, "failed to install ddot extension via subcommand: %s", output)
@@ -94,7 +94,8 @@ func TestDDOTExtensionViaSubcommandProcessManagerDisabled(t *testing.T) {
 		))
 }
 
-func (s *testDDOTExtensionProcmgrDisabledEnv) AfterTest(_suiteName, _testName string) {
+func (s *testDDOTExtensionProcmgrDisabledEnv) AfterTest(suiteName, testName string) {
+	s.BaseSuite.AfterTest(suiteName, testName)
 	s.Installer().Purge()
 }
 
@@ -109,7 +110,7 @@ func (s *testDDOTExtensionProcmgrDisabledEnv) TestInstallSkipsFleetProcmgrConfig
 	installPath, err := windowsagent.GetInstallPathFromRegistry(s.Env().RemoteHost)
 	s.Require().NoError(err)
 	agentExe := installPath + `\bin\agent.exe`
-	agentPackageURL := "oci://" + consts.PipelineOCIRegistry + "/agent-package:pipeline-" + s.Env().Environment.PipelineID()
+	agentPackageURL := packages.PipelinePackage(packages.AgentImage, s.Env().Environment.PipelineID()).URL()
 	// Hooks read DD_PROCESS_MANAGER_ENABLED from the installer process environment (pkg/fleet/installer/env).
 	// Use cmd.exe + set: the e2e host wraps commands in PowerShell, and "$env:DD_..." inside a nested
 	// powershell -Command "..." is expanded by the *outer* shell, so the variable never reached agent.exe.
@@ -152,7 +153,8 @@ func TestDDOTExtensionViaInstallScript(t *testing.T) {
 		))
 }
 
-func (s *testDDOTExtensionInstallScript) AfterTest(_suiteName, _testName string) {
+func (s *testDDOTExtensionInstallScript) AfterTest(suiteName, testName string) {
+	s.BaseSuite.AfterTest(suiteName, testName)
 	s.Installer().Purge()
 }
 

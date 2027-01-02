@@ -15,7 +15,6 @@ go_library(
         "//pkg/config/model",
         "//pkg/privateactionrunner/adapters/config",
         "//pkg/privateactionrunner/adapters/logging",
-        "//pkg/privateactionrunner/opms",
         "//pkg/privateactionrunner/runners",
         "//pkg/privateactionrunner/types",
         "//pkg/privateactionrunner/util",
@@ -53,7 +52,6 @@ dd_agent_go_test(
     deps = [
         "//comp/core/config",
         "//pkg/privateactionrunner/adapters/config",
-        "//pkg/privateactionrunner/opms",
         "//pkg/privateactionrunner/runners",
         "//pkg/privateactionrunner/types",
         "//pkg/privateactionrunner/util",

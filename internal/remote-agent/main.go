@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -19,7 +20,6 @@ import (
 	"os"
 	"time"
 
-	grpc_auth "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
@@ -258,7 +258,7 @@ func main() {
 	}
 
 	// Build and spawn our gRPC server.
-	err = buildAndSpawnGrpcServer(listenAddr, newRemoteAgentServer(), agentAuthToken, &tlsCert, &sessionID)
+	err = buildAndSpawnGrpcServer(listenAddr, newRemoteAgentServer(), &tlsCert, &sessionID)
 	if err != nil {
 		log.Fatalf("failed to build/spawn gRPC server: %v", err)
 	}
@@ -325,25 +325,30 @@ func getAgentCert(path string) (tls.Certificate, error) {
 	return tlsCert, nil
 }
 
-func buildAndSpawnGrpcServer(listenAddr string, server *remoteAgentServer, authToken string, cert *tls.Certificate, sessionID *string) error {
+func buildAndSpawnGrpcServer(listenAddr string, server *remoteAgentServer, cert *tls.Certificate, sessionID *string) error {
 	// Make sure we can listen on the intended address.
 	listener, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		log.Fatalf("failed to listen: %v", err)
 	}
 
-	chainedInterceptor := func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		// first apply auth interceptor
-		authHandler := grpc_auth.UnaryServerInterceptor(grpcutil.StaticAuthInterceptor(authToken))
-		return authHandler(ctx, req, info, func(ctx context.Context, req any) (any, error) {
-			// then apply session ID interceptor
-			return sessionIDInterceptor(sessionID)(ctx, req, info, handler)
-		})
+	// Mirror the remote agent helper: only clients presenting the IPC certificate
+	// can complete the TLS handshake. The IPC certificate is self-signed and acts
+	// as its own CA, so the client pool trusts exactly that certificate.
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		log.Fatalf("failed to parse IPC certificate: %v", err)
 	}
+	clientCAs := x509.NewCertPool()
+	clientCAs.AddCert(leaf)
 
 	serverOpts := []grpc.ServerOption{
-		grpc.Creds(credentials.NewServerTLSFromCert(cert)),
-		grpc.UnaryInterceptor(chainedInterceptor),
+		grpc.Creds(credentials.NewTLS(&tls.Config{
+			Certificates: []tls.Certificate{*cert},
+			ClientAuth:   tls.RequireAndVerifyClientCert,
+			ClientCAs:    clientCAs,
+		})),
+		grpc.UnaryInterceptor(sessionIDInterceptor(sessionID)),
 	}
 
 	grpcServer := grpc.NewServer(serverOpts...)

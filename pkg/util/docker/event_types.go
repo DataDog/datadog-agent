@@ -33,6 +33,7 @@ var imageEventActions = []events.Action{
 	events.ActionDelete,
 	events.ActionTag,
 	events.ActionUnTag,
+	events.ActionLoad,
 	// TODO: consider adding more image events such as events.ActionImport
 }
 

@@ -97,7 +97,7 @@ class GoModule:
     """A Go module abstraction.
 
     See:
-        Documentation can be found at https://datadoghq.dev/datadog-agent/how-to/go/modules/.
+        Documentation can be found at https://datadoghq.dev/datadog-agent/impl/platform/go-module/add/.
 
     Args:
         test_targets: Directories to unit test.
@@ -306,6 +306,10 @@ class GoModule:
     def workspace_dir(self):
         """Return the posix path of the directory go.work and in-repo replace directives point to."""
         return self.workspace_path or self.path
+
+    def full_workspace_dir(self):
+        """Return the absolute path of workspace_dir(), whose go.mod `tidy` maintains, instead of a released snapshot."""
+        return os.path.abspath(self.workspace_dir())
 
     def go_mod_path(self):
         """Return the absolute path of the Go module go.mod file."""

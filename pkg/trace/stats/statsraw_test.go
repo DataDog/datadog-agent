@@ -7,6 +7,7 @@ package stats
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"testing"
 	"time"
@@ -325,7 +326,7 @@ func TestRawBucketAdditionalMetricTagsCardinalityLimitIgnoresResourceCardinality
 	// 100 spans, each with a distinct resource but the SAME tag value.
 	// Distinct tag combinations = 1, well under the limit of 2.
 	const resourceCount = 100
-	for i := 0; i < resourceCount; i++ {
+	for i := range resourceCount {
 		span := &StatSpan{
 			service:                      "checkout-service",
 			name:                         "checkout.process",
@@ -532,7 +533,7 @@ func TestRawBucketCardinalityLimitsDefaultNoop(t *testing.T) {
 	aggKey := PayloadAggregationKey{Env: "prod", Hostname: "host"}
 	sb := NewRawBucket(0, 1e9, BucketCardinalityLimits{})
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		s := &StatSpan{
 			service:          "svc",
 			name:             "op",
@@ -800,5 +801,27 @@ func TestNSTimestampToFloat(t *testing.T) {
 
 	for _, n := range ns {
 		assert.Equal(t, oldNSTimestampToFloat(n), nsTimestampToFloat(n), "uint64 10 bits mantissa truncation failed "+fmt.Sprintf("%d 0x%x", n, n))
+	}
+}
+
+func TestRoundClampsToUint64Range(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   float64
+		want uint64
+	}{
+		{"zero", 0, 0},
+		{"integer", 3, 3},
+		{"largest float below 2^64", math.Nextafter(1<<64, 0), 1<<64 - 2048},
+		{"negative", -1, 0},
+		{"NaN", math.NaN(), 0},
+		{"2^64", 1 << 64, math.MaxUint64},
+		{"huge", 1e300, math.MaxUint64},
+		{"positive infinity", math.Inf(1), math.MaxUint64},
+		{"negative infinity", math.Inf(-1), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, round(tc.in))
+		})
 	}
 }

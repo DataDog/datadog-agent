@@ -25,7 +25,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/metricsstore"
 	le "github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection/metrics"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestBaseAutoscalerTags(t *testing.T) {
@@ -289,8 +288,8 @@ func metricsByName(metrics metricsstore.StructuredMetrics, name string) metricss
 func tagValue(tags []string, key string) string {
 	prefix := key + ":"
 	for _, tag := range tags {
-		if strings.HasPrefix(tag, prefix) {
-			return strings.TrimPrefix(tag, prefix)
+		if after, ok := strings.CutPrefix(tag, prefix); ok {
+			return after
 		}
 	}
 	return ""
@@ -300,8 +299,8 @@ func tagValues(tags []string, key string) []string {
 	prefix := key + ":"
 	var values []string
 	for _, tag := range tags {
-		if strings.HasPrefix(tag, prefix) {
-			values = append(values, strings.TrimPrefix(tag, prefix))
+		if after, ok := strings.CutPrefix(tag, prefix); ok {
+			values = append(values, after)
 		}
 	}
 	return values
@@ -433,15 +432,13 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 			name: "extra tags from annotations and UST labels propagated to all metrics",
 			setupFunc: func() *model.PodAutoscalerInternal {
 				crd := &datadoghq.DatadogPodAutoscaler{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-dpa",
-						Namespace: "test-ns",
-						Annotations: map[string]string{
-							"ad.datadoghq.com/tags": `{"team":"autoscaling"}`,
-						},
-						Labels: map[string]string{
-							"tags.datadoghq.com/env": "prod",
-						},
+					Name:      "test-dpa",
+					Namespace: "test-ns",
+					Annotations: map[string]string{
+						"ad.datadoghq.com/tags": `{"team":"autoscaling"}`,
+					},
+					Labels: map[string]string{
+						"tags.datadoghq.com/env": "prod",
 					},
 				}
 				internal := model.FakePodAutoscalerInternal{
@@ -468,10 +465,8 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 			name: "autoscaler conditions",
 			setupFunc: func() *model.PodAutoscalerInternal {
 				crd := &datadoghq.DatadogPodAutoscaler{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-dpa",
-						Namespace: "test-ns",
-					},
+					Name:      "test-dpa",
+					Namespace: "test-ns",
 					Status: datadoghqcommon.DatadogPodAutoscalerStatus{
 						Conditions: []datadoghqcommon.DatadogPodAutoscalerCondition{
 							{
@@ -942,10 +937,10 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 						},
 						ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 							ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-								Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
+								Strategy: new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
 							},
 							ScaleDown: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-								Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
+								Strategy: new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
 							},
 						},
 					},
@@ -973,10 +968,10 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 						},
 						ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 							ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-								Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
+								Strategy: new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
 							},
 							ScaleDown: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-								Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
+								Strategy: new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
 							},
 							Update: &datadoghqcommon.DatadogPodAutoscalerUpdatePolicy{
 								Strategy: datadoghqcommon.DatadogPodAutoscalerDisabledUpdateStrategy,
@@ -1002,8 +997,8 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 							Name: "test-deployment",
 						},
 						Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-							MinReplicas: pointer.Ptr(int32(2)),
-							MaxReplicas: pointer.Ptr(int32(10)),
+							MinReplicas: new(int32(2)),
+							MaxReplicas: new(int32(10)),
 						},
 					},
 				}.Build()
@@ -1042,7 +1037,7 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 							Name: "test-deployment",
 						},
 						Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-							MaxReplicas: pointer.Ptr(int32(20)),
+							MaxReplicas: new(int32(20)),
 						},
 					},
 				}.Build()
@@ -1144,7 +1139,7 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 								},
 								{
 									Name:                "disabled",
-									Enabled:             pointer.Ptr(false),
+									Enabled:             new(false),
 									ControlledResources: []corev1.ResourceName{corev1.ResourceMemory},
 								},
 							},
@@ -1264,10 +1259,8 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 			name: "horizontal desired replicas from status",
 			setupFunc: func() *model.PodAutoscalerInternal {
 				crd := &datadoghq.DatadogPodAutoscaler{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-dpa",
-						Namespace: "test-ns",
-					},
+					Name:      "test-dpa",
+					Namespace: "test-ns",
 					Spec: datadoghq.DatadogPodAutoscalerSpec{
 						TargetRef: v2.CrossVersionObjectReference{
 							Name: "test-deployment",
@@ -1308,10 +1301,8 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 			name: "vertical desired resources from status",
 			setupFunc: func() *model.PodAutoscalerInternal {
 				crd := &datadoghq.DatadogPodAutoscaler{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-dpa",
-						Namespace: "test-ns",
-					},
+					Name:      "test-dpa",
+					Namespace: "test-ns",
 					Spec: datadoghq.DatadogPodAutoscalerSpec{
 						TargetRef: v2.CrossVersionObjectReference{
 							Name: "test-deployment",
@@ -1521,8 +1512,8 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 							Name: "test-deployment",
 						},
 					},
-					ScaledReplicas:  pointer.Ptr(int32(6)),
-					EvictedReplicas: pointer.Ptr(int32(2)),
+					ScaledReplicas:  new(int32(6)),
+					EvictedReplicas: new(int32(2)),
 				}.Build()
 				return &internal
 			},
@@ -1566,7 +1557,7 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 									Name: corev1.ResourceCPU,
 									Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 										Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-										Utilization: pointer.Ptr(int32(70)),
+										Utilization: new(int32(70)),
 									},
 								},
 							},
@@ -1614,7 +1605,7 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 									Container: "webserver",
 									Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 										Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-										Utilization: pointer.Ptr(int32(63)),
+										Utilization: new(int32(63)),
 									},
 								},
 							},
@@ -1794,7 +1785,7 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 									Name: corev1.ResourceCPU,
 									Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 										Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-										Utilization: pointer.Ptr(int32(80)),
+										Utilization: new(int32(80)),
 									},
 								},
 							},
@@ -1805,7 +1796,7 @@ func TestGeneratePodAutoscalerMetrics(t *testing.T) {
 									Container: "sidecar",
 									Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 										Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-										Utilization: pointer.Ptr(int32(55)),
+										Utilization: new(int32(55)),
 									},
 								},
 							},

@@ -29,8 +29,13 @@ func (sv *stateView) ListSeries(filter observerdef.SeriesFilter) []observerdef.S
 }
 
 // GetSeriesRange returns points within a time range for a series.
-func (sv *stateView) GetSeriesRange(ref observerdef.SeriesRef, start, end int64, agg observerdef.Aggregate) *observerdef.Series {
-	return sv.engine.storage.GetSeriesRange(ref, start, end, agg)
+func (sv *stateView) GetSeriesRange(ref observerdef.SeriesRef, start, end int64) *observerdef.Series {
+	return sv.engine.storage.GetSeriesRange(ref, start, end)
+}
+
+// PointCountUpTo returns the retained logical point count through endTime.
+func (sv *stateView) PointCountUpTo(ref observerdef.SeriesRef, endTime int64) int {
+	return sv.engine.storage.PointCountUpTo(ref, endTime)
 }
 
 // ScenarioBounds returns the time bounds of stored data.
@@ -63,6 +68,17 @@ func (sv *stateView) ScoreState() observerdef.AnomalyScoreState {
 	return sv.engine.scorer.ScoreState()
 }
 
+// ScorerHistory returns the original replay's scorer timeline.
+func (sv *stateView) ScorerHistory() ScorerHistory {
+	sv.engine.mu.RLock()
+	scorer := sv.engine.scorer
+	sv.engine.mu.RUnlock()
+	if scorer == nil {
+		return ScorerHistory{}
+	}
+	return scorer.historyState()
+}
+
 // TotalAnomalyCount returns the total number of anomalies ever detected.
 func (sv *stateView) TotalAnomalyCount() int {
 	return sv.engine.TotalAnomalyCount()
@@ -83,7 +99,7 @@ func (sv *stateView) ListDetectors() []ComponentStateInfo {
 	result := make([]ComponentStateInfo, len(sv.engine.detectors))
 	for i, d := range sv.engine.detectors {
 		result[i] = ComponentStateInfo{
-			Name:    d.Name(),
+			Name:    d.detector.Name(),
 			Enabled: true, // detectors in the engine are always enabled
 		}
 	}
@@ -216,8 +232,7 @@ func (sv *stateView) MaxTimestamp() int64 {
 	return sv.engine.storage.MaxTimestamp()
 }
 
-// GetSeriesAll returns all points for a series from the beginning.
-// Equivalent to GetSeriesRange(ref, 0, MaxTimestamp, agg) but without needing the max.
-func (sv *stateView) GetSeriesAll(ref observerdef.SeriesRef, agg observerdef.Aggregate) *observerdef.Series {
-	return sv.engine.storage.GetSeriesRange(ref, 0, sv.engine.storage.MaxTimestamp(), agg)
+// GetSeriesMeta returns metadata for the given SeriesRef in O(1).
+func (sv *stateView) GetSeriesMeta(ref observerdef.SeriesRef) *observerdef.SeriesMeta {
+	return sv.engine.storage.GetSeriesMeta(ref)
 }

@@ -52,11 +52,11 @@ func sendReportedEventViaAPI(cfg config.Component, logger log.Component, _ obser
 			Type: datadogV2.EVENTCREATEREQUESTTYPE_EVENT,
 			Attributes: datadogV2.EventPayload{
 				Title:          event.Title,
-				Message:        datadog.PtrString(event.Message),
+				Message:        new(event.Message),
 				Category:       datadogV2.EVENTCATEGORY_CHANGE,
 				Tags:           allTags,
-				Timestamp:      datadog.PtrString(ts),
-				AggregationKey: datadog.PtrString(aggKey),
+				Timestamp:      new(ts),
+				AggregationKey: new(aggKey),
 			},
 		},
 	}

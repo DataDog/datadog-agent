@@ -128,6 +128,10 @@ var _ = declare(TestRawPacket, testOpts{networkRawPacketEnabled: true})
 func TestRawPacket(t *testing.T) {
 	SkipIfNotAvailable(t)
 
+	testRawPacket(t)
+}
+
+func testRawPacket(t *testing.T) {
 	checkKernelCompatibility(t, "network feature", isRawPacketNotSupported)
 
 	if testEnvironment != DockerEnvironment && !env.IsContainerized() {
@@ -206,7 +210,7 @@ func TestRawPacket(t *testing.T) {
 			t.Skip("Skip test where docker is unavailable")
 		}
 
-		wrapper, err := newDockerCmdWrapper(test.Root(), test.Root(), "busybox", "")
+		wrapper, err := newDockerCmdWrapper(t, test.Root(), test.Root(), "busybox", "")
 		if err != nil {
 			t.Fatalf("failed to start docker wrapper: %v", err)
 		}
@@ -238,6 +242,109 @@ func TestRawPacket(t *testing.T) {
 			})
 		})
 	})
+}
+
+var _ = declare(TestRawPacketRateLimitPerRule, testOpts{networkRawPacketEnabled: true})
+
+// TestRawPacketRateLimitPerRule checks that a rule whose packets all match a broader rule, evaluated before it in
+// kernel, still gets them once the broader rule has spent its rate limit
+func TestRawPacketRateLimitPerRule(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	checkKernelCompatibility(t, "network feature", isRawPacketNotSupported)
+
+	testDestIP := "192.168.172.171"
+	broadPort, narrowPort := 12346, 12347
+
+	dummy, err := testutils.CreateDummyInterface(testutils.CSMDummyInterface, testDestIP+"/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err = testutils.RemoveDummyInterface(dummy); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	ruleDefs := []*rules.RuleDefinition{
+		{
+			ID:         "test_rule_raw_packet_broad",
+			Expression: fmt.Sprintf(`packet.filter == "ip dst %s and udp"`, testDestIP),
+		},
+		{
+			ID:         "test_rule_raw_packet_narrow",
+			Expression: fmt.Sprintf(`packet.filter == "ip dst %s and udp dst port %d"`, testDestIP, narrowPort),
+		},
+	}
+
+	test, err := newTestModule(t, nil, ruleDefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	// without a listener, ICMP port unreachable errors would fail the writes of the connected socket below
+	sink, err := net.ListenPacket("udp4", net.JoinHostPort(testDestIP, strconv.Itoa(broadPort)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+
+	test.WaitSignalFromRule(t, func() error {
+		broad, err := net.Dial("udp4", net.JoinHostPort(testDestIP, strconv.Itoa(broadPort)))
+		if err != nil {
+			return err
+		}
+		defer broad.Close()
+
+		// several times the rate limit of the broad rule, within its one-second window
+		for range 50 {
+			if _, err := broad.Write([]byte("hello")); err != nil {
+				return err
+			}
+		}
+
+		narrow, err := net.Dial("udp4", net.JoinHostPort(testDestIP, strconv.Itoa(narrowPort)))
+		if err != nil {
+			return err
+		}
+		defer narrow.Close()
+
+		_, err = narrow.Write([]byte("hello"))
+		return err
+	}, func(event *model.Event, rule *rules.Rule) {
+		assertTriggeredRule(t, rule, "test_rule_raw_packet_narrow")
+		assertFieldEqual(t, event, "packet.destination.port", narrowPort)
+	}, "test_rule_raw_packet_narrow")
+
+	p, ok := test.probe.PlatformProbe.(*probe.EBPFProbe)
+	if !ok {
+		t.Fatal("expected *probe.EBPFProbe")
+	}
+	limiters, found, err := p.Manager.Get().GetMap("raw_packet_filter_rate_limiters")
+	if err != nil || !found {
+		t.Fatalf("raw_packet_filter_rate_limiters not found: %v", err)
+	}
+	usedSlots := func() int {
+		used := 0
+		for slot := range limiters.MaxEntries() {
+			var data uint64
+			if err := limiters.Lookup(slot, &data); err != nil {
+				t.Fatal(err)
+			}
+			if data != 0 {
+				used++
+			}
+		}
+		return used
+	}
+	assert.NotZero(t, usedSlots(), "no rate limiter slot used")
+
+	// a reload can give a rule the slot of another rule
+	if err := test.reloadPolicies(); err != nil {
+		t.Fatal(err)
+	}
+	assert.Zero(t, usedSlots(), "rate limiter slots kept across a reload")
 }
 
 var _ = declare(TestRawPacketRouterSelFlipOnRulesetReload, testOpts{networkRawPacketEnabled: true})
@@ -314,11 +421,15 @@ func TestRawPacketRouterSelFlipOnRulesetReload(t *testing.T) {
 var _ = declare(TestRawPacketAction, testOpts{networkRawPacketEnabled: true})
 
 func TestRawPacketAction(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	testRawPacketAction(t)
+}
+
+func testRawPacketAction(t *testing.T) {
 	if testEnvironment == DockerEnvironment {
 		t.Skip("skipping cgroup ID test in docker")
 	}
-
-	SkipIfNotAvailable(t)
 
 	checkKernelCompatibility(t, "network feature", isRawPacketNotSupported)
 
@@ -627,7 +738,7 @@ func TestRawPacketDropMetricAccuracyWithReload(t *testing.T) {
 	containerAID := captureContainerID(cmdWrapperA)
 
 	// 2bis) Create second container for later
-	cmdWrapperB, err := newDockerCmdWrapper(test.Root(), test.Root(), "alpine", "")
+	cmdWrapperB, err := newDockerCmdWrapper(t, test.Root(), test.Root(), "alpine", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -937,7 +1048,7 @@ func TestRawPacketActionProcessScopeWithSignature(t *testing.T) {
 	}
 
 	// Start udploop in background and capture the signature
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	var udploopCmd *exec.Cmd
@@ -1174,6 +1285,10 @@ var _ = declare(TestNetworkFlowSendUDP4,
 func TestNetworkFlowSendUDP4(t *testing.T) {
 	SkipIfNotAvailable(t)
 
+	testNetworkFlowSendUDP4(t)
+}
+
+func testNetworkFlowSendUDP4(t *testing.T) {
 	checkKernelCompatibility(t, "RHEL, SLES, SUSE and Oracle kernels", func(kv *kernel.Version) bool {
 		// TODO: Oracle because we are missing offsets
 		// OpenSUSE distributions are missing the dummy kernel module
@@ -1207,7 +1322,7 @@ func TestNetworkFlowSendUDP4(t *testing.T) {
 
 	t.Run("test_network_flow_send_udp4", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, syscallTester, "network_flow_send_udp4", testDestIP, strconv.Itoa(testUDPDestPort))
+			return runSyscallTesterFunc(t.Context(), t, syscallTester, "network_flow_send_udp4", testDestIP, strconv.Itoa(testUDPDestPort))
 		}, func(event *model.Event, _ *rules.Rule) {
 			assert.Equal(t, "network_flow_monitor", event.GetType(), "wrong event type")
 			assert.Equal(t, uint64(1), event.NetworkFlowMonitor.FlowsCount, "wrong FlowsCount")

@@ -19,6 +19,9 @@ internal_kubernetes_deploy_experimental:
     - job: docker_build_agent7_windows
       artifacts: false
       optional: true
+    - job: docker_sign_agent7_windows
+      artifacts: false
+      optional: true
     - job: k8s-e2e-main # Currently only require container Argo workflow
       artifacts: false
       optional: true
@@ -34,6 +37,8 @@ internal_kubernetes_deploy_experimental:
       --variable BAZEL_TARGET
       --variable DDR
       --variable DDR_WORKFLOW_ID
+      --variable CONDUCTOR_RUN_GUID
+      --variable CONDUCTOR_ENV
       --variable DYNAMIC_BUILD_RENDER_TARGET_FORWARD_PARAMETERS
       --variable BUNDLE_VERSION_OVERRIDE
       --variable AGENT_NIGHTLY_IMAGE_TAG"

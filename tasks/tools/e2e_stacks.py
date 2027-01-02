@@ -7,29 +7,32 @@ from tasks.agent_ci_api import run
 from tasks.e2e_framework import tool
 
 
-def destroy_remote_stack_local(stack: str, ctx: Context | None = None):
-    # Runs in a multiprocessing pool, which only hands over the stack name, so the
-    # context is built here rather than passed in.
-    ctx = ctx or Context()
-
+def destroy_remote_stack_local(stack: str):
     res = tool.run_pulumi(
-        ctx,
-        f"destroy --remove --yes --stack {stack}",
+        "destroy",
+        "--remove",
+        "--yes",
+        "--stack",
+        stack,
         project_dir=False,
-        warn=True,
-        hide=True,
+        capture_output=True,
+        capture_stderr=True,
+        ignore_errors=True,
     )
-    if res is None:
-        return 1, "", "pulumi destroy produced no result", stack
-    return res.exited, res.stdout, res.stderr, stack
+    return res.returncode, res.stdout, res.stderr, stack
 
 
-def destroy_remote_stack_api(stack: str, ctx: Context | None = None, cancel_first: bool = False):
+def destroy_remote_stack_api(
+    stack: str, ctx: Context | None = None, cancel_first: bool = False, pipeline_id: str | None = None
+):
     """Requests stackcleaner to destroy the stack. With cancel_first, the stack's ongoing operation is canceled
-    first, which releases the lock left behind by an interrupted Pulumi process."""
+    first, which releases the lock left behind by an interrupted Pulumi process.
+    pipeline_id selects the resource's pipeline while CI_JOB_ID identifies the executing job.
+    """
 
     ctx = ctx or Context()
-    attrs = f"stack_name={stack},job_name={os.environ['CI_JOB_NAME']},job_id={os.environ['CI_JOB_ID']},pipeline_id={os.environ['CI_PIPELINE_ID']},ref={os.environ['CI_COMMIT_REF_NAME']},ignore_lock=bool:true,ignore_not_found=bool:true"
+    pipeline_id = pipeline_id if pipeline_id is not None else os.environ['CI_PIPELINE_ID']
+    attrs = f"stack_name={stack},job_name={os.environ['CI_JOB_NAME']},job_id={os.environ['CI_JOB_ID']},pipeline_id={pipeline_id},ref={os.environ['CI_COMMIT_REF_NAME']},ignore_lock=bool:true,ignore_not_found=bool:true"
     if cancel_first:
         attrs += ",cancel_first=bool:true"
 

@@ -8,13 +8,12 @@ package opms
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"os"
 	"runtime"
 	"slices"
 	"strconv"
@@ -36,9 +35,11 @@ import (
 	aperrorpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
+	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
 const (
+	requestTimeout  = 30 * time.Second
 	dequeuePath     = "/api/v2/on-prem-management-service/workflow-tasks/dequeue"
 	taskUpdatePath  = "/api/v2/on-prem-management-service/workflow-tasks/publish-task-update"
 	heartbeat       = "/api/v2/on-prem-management-service/workflow-tasks/heartbeat"
@@ -78,6 +79,16 @@ type PublishTaskUpdateJSONRequestPayload struct {
 	ErrorCode    aperrorpb.ActionPlatformErrorCode `json:"error_code,omitempty"`
 	ErrorDetails string                            `json:"error_details,omitempty"`
 	APIError     string                            `json:"api_error,omitempty"`
+	// SystemsOutput is sent on success and on failure, so a rotated refresh token is never lost.
+	SystemsOutput *types.SystemsOutput `json:"systems_output,omitempty"`
+}
+
+// nonEmpty keeps an empty SystemsOutput out of the payload.
+func nonEmpty(o *types.SystemsOutput) *types.SystemsOutput {
+	if len(o.GetSealedOAuth2Tokens()) == 0 {
+		return nil
+	}
+	return o
 }
 
 type PublishTaskUpdateJSONRequestAttributes struct {
@@ -137,6 +148,7 @@ type Client interface {
 		actionFQN string,
 		output interface{},
 		branch string,
+		systemsOutput *types.SystemsOutput,
 	) error
 	PublishFailure(
 		ctx context.Context,
@@ -147,44 +159,43 @@ type Client interface {
 		errorCode aperrorpb.ActionPlatformErrorCode,
 		errorDetails string,
 		apiError string,
+		systemsOutput *types.SystemsOutput,
 	) error
 	HealthCheck(ctx context.Context) (*HealthCheckData, error)
 	Heartbeat(ctx context.Context, client actionsclientpb.Client, taskID, actionFQN, jobID string) error
 }
 
 type client struct {
-	config     *config.Config
+	config     config.Config
+	orgID      int64
+	runnerID   string
+	privateKey *ecdsa.PrivateKey
 	httpClient *http.Client
 
 	runnerStartedAt    time.Time
 	lastTaskReceivedAt atomic.Pointer[time.Time]
 }
 
-func NewClient(coreCfg model.Reader, cfg *config.Config) Client {
+func NewClient(coreCfg model.Reader, cfg config.Config, orgID int64, runnerID string, privateKey *ecdsa.PrivateKey) Client {
 	return &client{
 		httpClient: &http.Client{
-			Timeout:   time.Duration(cfg.OpmsRequestTimeout) * time.Millisecond,
+			Timeout:   requestTimeout,
 			Transport: httputils.CreateHTTPTransport(coreCfg),
 		},
 		config:          cfg,
+		orgID:           orgID,
+		runnerID:        runnerID,
+		privateKey:      privateKey,
 		runnerStartedAt: time.Now().UTC(),
 	}
 }
 
-func (c *client) endpointURL(path string) string {
-	return EndpointURL(c.config, path)
-}
-
-func EndpointURL(cfg *config.Config, path string) string {
-	scheme, host := "https", cfg.DDApiHost
-	if os.Getenv(app.InternalUseDDURLForOPMSEnvVar) == "true" {
-		host = cfg.DDHost
-		if strings.HasPrefix(host, "http://") {
-			scheme = "http"
-		}
-		host = strings.TrimPrefix(strings.TrimPrefix(host, "http://"), "https://")
+func (c *client) endpointURL(path string) (string, error) {
+	endpoint, err := c.config.APIBaseURL()
+	if err != nil {
+		return "", err
 	}
-	return (&url.URL{Scheme: scheme, Host: host, Path: path}).String()
+	return strings.TrimSuffix(endpoint, "/") + path, nil
 }
 
 func (c *client) DequeueTask(ctx context.Context) (*types.Task, time.Duration, error) {
@@ -193,7 +204,11 @@ func (c *client) DequeueTask(ctx context.Context) (*types.Task, time.Duration, e
 		return nil, 0, fmt.Errorf("error building dequeue request body: %w", err)
 	}
 
-	body, headers, err := c.makeRequest(ctx, http.MethodPost, c.endpointURL(dequeuePath), bytes.NewReader(reqBody), nil, http.StatusOK)
+	endpoint, err := c.endpointURL(dequeuePath)
+	if err != nil {
+		return nil, 0, err
+	}
+	body, headers, err := c.makeRequest(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody), nil, http.StatusOK)
 	retryAfter := parseRetryAfterMs(headers)
 	if err != nil {
 		return nil, retryAfter, fmt.Errorf("error making request to dequeue task: %w", err)
@@ -234,6 +249,7 @@ func (c *client) PublishSuccess(
 	actionFQN string,
 	output interface{},
 	branch string,
+	systemsOutput *types.SystemsOutput,
 ) error {
 	outputJson, err := json.Marshal(output)
 	if err != nil {
@@ -257,14 +273,19 @@ func (c *client) PublishSuccess(
 			Client:    client,
 			ActionFQN: actionFQN,
 			Payload: &PublishTaskUpdateJSONRequestPayload{
-				Branch:  branch,
-				Outputs: asMap,
+				Branch:        branch,
+				Outputs:       asMap,
+				SystemsOutput: nonEmpty(systemsOutput),
 			},
 			JobId: jobID,
 		},
 	}
 
-	if _, err = c.makeTaskUpdateRequest(ctx, http.MethodPost, c.endpointURL(taskUpdatePath), request); err != nil {
+	endpoint, err := c.endpointURL(taskUpdatePath)
+	if err != nil {
+		return err
+	}
+	if _, err = c.makeTaskUpdateRequest(ctx, http.MethodPost, endpoint, request); err != nil {
 		return fmt.Errorf("error updating success task status: %w", err)
 	}
 
@@ -280,6 +301,7 @@ func (c *client) PublishFailure(
 	errorCode aperrorpb.ActionPlatformErrorCode,
 	errorDetails string,
 	apiError string,
+	systemsOutput *types.SystemsOutput,
 ) error {
 	request := &PublishTaskUpdateJSONData{
 		Type: "taskUpdate",
@@ -289,14 +311,19 @@ func (c *client) PublishFailure(
 			Client:    client,
 			ActionFQN: actionFQN,
 			Payload: &PublishTaskUpdateJSONRequestPayload{
-				ErrorCode:    errorCode,
-				ErrorDetails: errorDetails,
+				ErrorCode:     errorCode,
+				ErrorDetails:  errorDetails,
+				SystemsOutput: nonEmpty(systemsOutput),
 			},
 			JobId: jobID,
 		},
 	}
 
-	if _, err := c.makeTaskUpdateRequest(ctx, http.MethodPost, c.endpointURL(taskUpdatePath), request); err != nil {
+	endpoint, err := c.endpointURL(taskUpdatePath)
+	if err != nil {
+		return err
+	}
+	if _, err := c.makeTaskUpdateRequest(ctx, http.MethodPost, endpoint, request); err != nil {
 		return fmt.Errorf("error updating success task status: %w", err)
 	}
 
@@ -362,9 +389,12 @@ func createHealthCheckData(headers http.Header) *HealthCheckData {
 }
 
 func (c *client) HealthCheck(ctx context.Context) (*HealthCheckData, error) {
-	u, _ := url.Parse(c.endpointURL(healthCheckPath))
+	endpoint, err := c.endpointURL(healthCheckPath)
+	if err != nil {
+		return nil, err
+	}
 
-	_, resHeaders, err := c.makeRequest(ctx, http.MethodGet, u.String(), nil, nil, http.StatusOK)
+	_, resHeaders, err := c.makeRequest(ctx, http.MethodGet, endpoint, nil, nil, http.StatusOK)
 	if err != nil {
 		response := createHealthCheckData(resHeaders)
 		return response, fmt.Errorf("error making request to health check endpoint: %w", err)
@@ -386,7 +416,11 @@ func (c *client) Heartbeat(ctx context.Context, client actionsclientpb.Client, t
 		},
 	}
 
-	if _, err := c.makeHeartbeatRequest(ctx, http.MethodPost, c.endpointURL(heartbeat), request); err != nil {
+	endpoint, err := c.endpointURL(heartbeat)
+	if err != nil {
+		return err
+	}
+	if _, err := c.makeHeartbeatRequest(ctx, http.MethodPost, endpoint, request); err != nil {
 		var httpErr *HTTPError
 		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
 			return fmt.Errorf("%w: %v", ErrJobNotFound, err)
@@ -438,19 +472,19 @@ func (c *client) makeRequest(
 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
-	signedJWT, err := util.GeneratePARJWT(c.config.OrgId, c.config.RunnerId, c.config.PrivateKey, extraJwtClaims)
+	signedJWT, err := util.GeneratePARJWT(c.orgID, c.runnerID, c.privateKey, extraJwtClaims)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error signing JWT for request: %w", err)
 	}
 	req.Header.Set(app.JwtHeaderName, signedJWT)
-	req.Header.Set(app.VersionHeaderName, c.config.Version)
-	modesStr := modes.ToStrings(c.config.Modes)
+	req.Header.Set(app.VersionHeaderName, version.AgentVersion)
+	modesStr := modes.ToStrings([]modes.Mode{modes.ModePull})
 	req.Header.Set(app.ModeHeaderName, strings.Join(modesStr, ","))
 	req.Header.Set(app.PlatformHeaderName, runtime.GOOS)
 	req.Header.Set(app.ArchitectureHeaderName, runtime.GOARCH)
 	req.Header.Set(app.FlavorHeaderName, flavor.GetFlavor())
 	req.Header.Set(app.ContainerizedHeaderName, strconv.FormatBool(env.IsContainerized()))
-	for k, v := range c.config.OpmsExtraHeaders {
+	for k, v := range c.config.OPMSExtraHeaders() {
 		req.Header.Set(k, v)
 	}
 	res, err := c.httpClient.Do(req)

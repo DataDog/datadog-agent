@@ -41,13 +41,13 @@ func (c *ConnectionErrorExtractor) Name() string {
 }
 
 // ProcessLog checks if a log contains connection error patterns and returns a metric if so.
-// Anomaly detection is handled by metrics detection on the count aggregation of the emitted metric.
+// Anomaly detection is handled by metrics detection on the emitted CountType metric.
 func (c *ConnectionErrorExtractor) ProcessLog(log observer.LogView) observer.LogMetricsExtractorOutput {
 	content := strings.ToLower(log.GetContent())
-	tags := log.Tags()
 
 	for _, pattern := range connectionErrorPatterns {
 		if strings.Contains(content, pattern) {
+			tags := log.Tags()
 			return observer.LogMetricsExtractorOutput{
 				Metrics: []observer.MetricOutput{{
 					Name:       "connection.errors",
@@ -59,6 +59,7 @@ func (c *ConnectionErrorExtractor) ProcessLog(log observer.LogView) observer.Log
 						Pattern: pattern,
 						Example: truncate(log.GetContent(), 160),
 						Source:  "connection_error_extractor",
+						Service: resolveLogService(log, tags),
 					},
 				}},
 			}

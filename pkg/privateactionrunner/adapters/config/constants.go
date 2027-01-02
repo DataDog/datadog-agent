@@ -8,23 +8,7 @@ package config
 import "time"
 
 const (
-	maxBackoff                   = 3 * time.Minute
-	minBackoff                   = 1 * time.Second
-	maxAttempts                  = 20
-	waitBeforeRetry              = 5 * time.Minute
-	loopInterval                 = 1 * time.Second
-	opmsRequestTimeout           = 30_000
-	defaultHealthCheckEndpoint   = "/healthz"
-	healthCheckInterval          = 30_000
-	defaultHTTPServerReadTimeout = 10_000
-	// defaultHTTPServerWriteTimeout defines how long a request is allowed to run for after the HTTP connection is established. If actions are timing out often, `httpServerWriteTimeout` can be adjusted in config.yaml to override this value. See the Golang docs under `WriteTimeout` for more information about how the server uses this value - https://pkg.go.dev/net/http#Server
-	defaultHTTPServerWriteTimeout = 60_000
-	runnerAccessTokenHeader       = "X-Datadog-Apps-On-Prem-Runner-Access-Token"
-	runnerAccessTokenIDHeader     = "X-Datadog-Apps-On-Prem-Runner-Access-Token-ID"
-	defaultPort                   = 9016
-	defaultJwtRefreshInterval     = 15 * time.Second
-	heartbeatInterval             = 20 * time.Second
-	defaultHTTPClientTimeout      = 30 * time.Second
+	defaultHTTPClientTimeout = 30 * time.Second
 	// rshell commands belong to a namespace, currently only "rshell:" is supported.
 	RshellCommandNamespacePrefix = "rshell:"
 )
@@ -34,6 +18,13 @@ const (
 type BundleInheritedAllowedAction struct {
 	ActionFQN      string
 	ExpectedPrefix string
+}
+
+// ActionInheritedAllowedAction represents an action that is automatically allowed
+// when a specific other action is allowed
+type ActionInheritedAllowedAction struct {
+	ActionFQN   string
+	RequiredFQN string
 }
 
 // defaultCommonActionFQNs is a list of action FQNs that are enabled by default
@@ -46,9 +37,9 @@ var defaultCommonActionFQNs = []string{
 }
 
 // KubeActionsActionFQNs is the full set of actions in the kubeactions bundle.
-// They are auto-added to the allowlist when the kubeactions subsystem is enabled
-// (kubeactions.enabled / DD_KUBEACTIONS_ENABLED) so operators do not have to set
-// private_action_runner.actions_allowlist manually.
+// They are auto-added to the allowlist when both kubeactions.enabled and
+// kubeactions.private_action_runner.enabled are true so operators do not have
+// to set private_action_runner.actions_allowlist manually.
 var KubeActionsActionFQNs = []string{
 	"com.datadoghq.kubernetes.kubeactions.deletePod",
 	"com.datadoghq.kubernetes.kubeactions.restartDeployment",
@@ -57,6 +48,20 @@ var KubeActionsActionFQNs = []string{
 	"com.datadoghq.kubernetes.kubeactions.patchStatefulset",
 	"com.datadoghq.kubernetes.kubeactions.rollbackDeployment",
 	"com.datadoghq.kubernetes.kubeactions.getResource",
+}
+
+var KubernetesRemediationActionFQNs = []string{
+	"com.datadoghq.kubernetes.apps.scaleDeployment",
+	"com.datadoghq.kubernetes.apps.scaleDeploymentVertically",
+	"com.datadoghq.kubernetes.apps.rollbackDeployment",
+	"com.datadoghq.kubernetes.apps.restartDeployment",
+	"com.datadoghq.kubernetes.apps.scaleStatefulSetHorizontally",
+	"com.datadoghq.kubernetes.apps.scaleStatefulSetVertically",
+	"com.datadoghq.kubernetes.autoscaling.updateAutoscalerLimits",
+	"com.datadoghq.kubernetes.batch.deleteJob",
+	"com.datadoghq.kubernetes.batch.updateCronJobSchedule",
+	"com.datadoghq.kubernetes.core.deletePod",
+	"com.datadoghq.kubernetes.watermarkpodautoscaler.updateWatermarkAutoscalerLimits",
 }
 
 // DefaultClusterAgentActionFQNs is a list of action FQNs that are enabled by default
@@ -72,6 +77,9 @@ var DefaultClusterAgentActionFQNs = append([]string{
 	// k8s apps — StatefulSets
 	"com.datadoghq.kubernetes.apps.getStatefulSet",
 	"com.datadoghq.kubernetes.apps.listStatefulSet",
+	// k8s autoscaling — HorizontalPodAutoscalers
+	"com.datadoghq.kubernetes.autoscaling.getHorizontalPodAutoscaler",
+	"com.datadoghq.kubernetes.autoscaling.listHorizontalPodAutoscaler",
 	// k8s core — Pods
 	"com.datadoghq.kubernetes.core.getPod",
 	"com.datadoghq.kubernetes.core.getPodLogs",
@@ -94,6 +102,18 @@ var DefaultClusterAgentActionFQNs = append([]string{
 	"com.datadoghq.kubernetes.batch.listJob",
 	"com.datadoghq.kubernetes.batch.getCronJob",
 	"com.datadoghq.kubernetes.batch.listCronJob",
+	// k8s RBAC — ClusterRoles
+	"com.datadoghq.kubernetes.rbac.getClusterRole",
+	"com.datadoghq.kubernetes.rbac.listClusterRole",
+	// k8s RBAC — ClusterRoleBindings
+	"com.datadoghq.kubernetes.rbac.getClusterRoleBinding",
+	"com.datadoghq.kubernetes.rbac.listClusterRoleBinding",
+	// k8s RBAC — Roles
+	"com.datadoghq.kubernetes.rbac.getRole",
+	"com.datadoghq.kubernetes.rbac.listRole",
+	// k8s RBAC — RoleBindings
+	"com.datadoghq.kubernetes.rbac.getRoleBinding",
+	"com.datadoghq.kubernetes.rbac.listRoleBinding",
 }, defaultCommonActionFQNs...)
 
 // DefaultActionFQNs is a list of action FQNs that are enabled by default
@@ -118,4 +138,11 @@ var BundleInheritedAllowedActions = []BundleInheritedAllowedAction{
 	{ActionFQN: "com.datadoghq.http.testConnection", ExpectedPrefix: "com.datadoghq.http"},
 	{ActionFQN: "com.datadoghq.remoteaction.testConnection", ExpectedPrefix: "com.datadoghq.remoteaction"},
 	{ActionFQN: "com.datadoghq.remoteaction.internal.prepareEncryption", ExpectedPrefix: "com.datadoghq.remoteaction"},
+}
+
+// ActionInheritedAllowedActions is a list of actions that are automatically allowed
+// if their required action is allowed
+var ActionInheritedAllowedActions = []ActionInheritedAllowedAction{
+	// rawRequest is the request variant that sends the body as-is; both reach the same hosts
+	{ActionFQN: "com.datadoghq.http.rawRequest", RequiredFQN: "com.datadoghq.http.request"},
 }

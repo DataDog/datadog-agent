@@ -26,6 +26,7 @@ import (
 
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	logconfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/log/errortracking"
 )
@@ -132,7 +133,7 @@ func TestSendPayloadBody_StatusCodes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cl := &captureClient{statusCode: tc.status}
 			s := newTestSender(t, cl)
-			status, err := s.sendPayloadBody(context.Background(),
+			status, err := s.sendPayloadBody(t.Context(),
 				[]byte(`{"k":"v"}`), "logs", "test-key",
 				"https://example.invalid/api/v2/apmtelemetry", false)
 			require.NoError(t, err)
@@ -151,7 +152,7 @@ func TestSendPayloadBody_StatusCodes(t *testing.T) {
 func TestSendPayloadBody_NetworkError(t *testing.T) {
 	cl := &captureClient{err: errors.New("simulated network down")}
 	s := newTestSender(t, cl)
-	status, err := s.sendPayloadBody(context.Background(),
+	status, err := s.sendPayloadBody(t.Context(),
 		[]byte("{}"), "logs", "key", "https://example.invalid/path", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "simulated network down")
@@ -292,15 +293,15 @@ func newTestAtelMinimal(t *testing.T, sndr sender, bufSize int) *atel {
 	t.Helper()
 	a := &atel{
 		enabled:              true,
-		errortrackingEnabled: true,
 		logComp:              logmock.New(t),
 		sender:               sndr,
-		errLogsCh:            make(chan errortracking.ErrorLog, bufSize),
+		errLogsBufferSize:    bufSize,
 		errLogsDropped:       atomic.NewUint64(0),
 		errLogsFlushInterval: 60 * time.Second,
 		shutdownDrainTimeout: 5 * time.Second,
 	}
-	a.cancelCtx, a.cancel = context.WithCancel(context.Background())
+	a.allocErrortrackingQueueLocked()
+	a.cancelCtx, a.cancel = context.WithCancel(t.Context())
 	return a
 }
 
@@ -328,7 +329,7 @@ func TestSubmitErrorLog_AcceptsRecord_PCZero(t *testing.T) {
 
 	a.SubmitErrorLog(errorLog("from-external"))
 
-	a.flushErrortracking(context.Background())
+	a.flushErrortracking(t.Context())
 
 	assert.Len(t, sm.capturedLogs(), 1,
 		"PC=0 record must be enqueued and flushed to the sender")
@@ -342,16 +343,15 @@ func TestSubmitErrorLog_AcceptsRecord_PCZero(t *testing.T) {
 // in pay zero overhead (no buffer, no idle flush goroutine).
 func TestSubmitErrorLog_FeatureDisabled_NoChannel(t *testing.T) {
 	// Simulate the "createAtel saw errortracking gate=false" shape:
-	// enabled (agenttelemetry) is true, errortrackingEnabled is false,
+	// enabled (agenttelemetry) is true, errLogsCh is nil,
 	// errLogsCh is left as the zero value (nil).
 	a := &atel{
-		enabled:              true,
-		errortrackingEnabled: false,
-		logComp:              logmock.New(t),
-		errLogsDropped:       atomic.NewUint64(0),
+		enabled:        true,
+		logComp:        logmock.New(t),
+		errLogsDropped: atomic.NewUint64(0),
 	}
 
-	assert.Nil(t, a.errLogsCh, "feature-disabled atel must not allocate the channel")
+	assert.Nil(t, testQueue(a), "feature-disabled atel must not allocate the channel")
 
 	// Calling SubmitErrorLog must be a no-op: the errLogsCh==nil
 	// guard short-circuits before the select, so no panic and no drop
@@ -377,7 +377,7 @@ func TestSubmitErrorLog_NonBlocking_DropsOnOverflow(t *testing.T) {
 	a.SubmitErrorLog(errorLog("drop-1"))
 	a.SubmitErrorLog(errorLog("drop-2"))
 
-	assert.Equal(t, 2, len(a.errLogsCh), "buffer should still hold exactly cap records")
+	assert.Equal(t, 2, len(testQueue(a)), "buffer should still hold exactly cap records")
 	assert.Equal(t, uint64(2), a.errLogsDropped.Load(),
 		"both overflow submits MUST be counted as drops")
 }
@@ -394,11 +394,11 @@ func TestFlushErrortracking_DrainsWholeBufferInOneCall(t *testing.T) {
 	a := newTestAtelMinimal(t, sm, total)
 	defer a.cancel()
 
-	for i := 0; i < total; i++ {
+	for i := range total {
 		a.SubmitErrorLog(errorLog(fmt.Sprintf("r-%d", i)))
 	}
 
-	a.flushErrortracking(context.Background())
+	a.flushErrortracking(t.Context())
 
 	got := sm.capturedLogs()
 	require.Len(t, got, total, "every enqueued record must be dispatched in one drain pass")
@@ -445,7 +445,7 @@ func TestFlushErrortracking_DrainIsBoundedToSnapshot(t *testing.T) {
 		require.False(t, time.Now().After(deadline),
 			"producer never landed a refill while a flush was draining, across repeated attempts")
 
-		for len(a.errLogsCh) < bufSize {
+		for len(testQueue(a)) < bufSize {
 			runtime.Gosched()
 		}
 
@@ -455,7 +455,7 @@ func TestFlushErrortracking_DrainIsBoundedToSnapshot(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			a.flushErrortracking(context.Background())
+			a.flushErrortracking(t.Context())
 		}()
 
 		select {
@@ -489,13 +489,13 @@ func TestFlushErrortracking_LateArrivalsWaitForNextTick(t *testing.T) {
 	for i := range preFilled {
 		a.SubmitErrorLog(errorLog(fmt.Sprintf("pre-%d", i)))
 	}
-	a.flushErrortracking(context.Background())
+	a.flushErrortracking(t.Context())
 
 	const late = 3
 	for i := range late {
 		a.SubmitErrorLog(errorLog(fmt.Sprintf("late-%d", i)))
 	}
-	a.flushErrortracking(context.Background())
+	a.flushErrortracking(t.Context())
 
 	assert.Len(t, sm.capturedLogs(), preFilled+late,
 		"items enqueued after the first flush must be picked up by the next one")
@@ -522,7 +522,7 @@ func TestFlushErrortracking_FinalDrain(t *testing.T) {
 	a.SubmitErrorLog(errorLog("pending-2"))
 	a.SubmitErrorLog(errorLog("pending-3"))
 
-	shutdownCtx, cancelDrain := context.WithTimeout(context.Background(), a.shutdownDrainTimeout)
+	shutdownCtx, cancelDrain := context.WithTimeout(t.Context(), a.shutdownDrainTimeout)
 	defer cancelDrain()
 	a.flushErrortracking(shutdownCtx)
 
@@ -580,7 +580,7 @@ func TestFlushErrortracking_ShutdownCtxIsLive(t *testing.T) {
 	// from background, NOT from a.cancelCtx.
 	a.cancel()
 
-	shutdownCtx, cancelDrain := context.WithTimeout(context.Background(), a.shutdownDrainTimeout)
+	shutdownCtx, cancelDrain := context.WithTimeout(t.Context(), a.shutdownDrainTimeout)
 	defer cancelDrain()
 	a.flushErrortracking(shutdownCtx)
 
@@ -618,4 +618,52 @@ func BenchmarkSymbolizeStack(b *testing.B) {
 	// Defeat dead-store elimination so the compiler cannot prove sink is
 	// unused and elide the call.
 	runtime.KeepAlive(sink)
+}
+
+func TestTelemetryDelegatedAdditionalEndpointUpdates(t *testing.T) {
+	for _, initialKey := range []string{"DELA[org-uuid-1, aws]", "resolved-before-startup"} {
+		t.Run(initialKey, func(t *testing.T) {
+			cfg := configmock.New(t)
+			cfg.SetInTest("api_key", "main-key")
+			setKey := func(key string) {
+				cfg.SetInTest("agent_telemetry.additional_endpoints", []map[string]any{
+					{"host": "secondary.datadoghq.eu", "api_key": key},
+				})
+			}
+			setKey(initialKey)
+			endpoints, err := getEndpoints(cfg)
+			require.NoError(t, err)
+			cl := &captureClient{}
+			s := newTestSender(t, cl)
+			s.endpoints = endpoints
+			send := func() {
+				require.NoError(t, s.sendPayloadBytes(t.Context(), []byte(`{}`), "logs"))
+			}
+			send()
+			reqs, _ := cl.snapshot()
+			if initialKey == "DELA[org-uuid-1, aws]" {
+				require.Len(t, reqs, 1)
+			} else {
+				require.Len(t, reqs, 2)
+				assert.Equal(t, initialKey, reqs[1].Header.Get("DD-API-KEY"))
+			}
+			assert.Equal(t, "main-key", reqs[0].Header.Get("DD-API-KEY"))
+			for _, key := range []string{"resolved-key", "rotated-key"} {
+				setKey(key)
+				send()
+				reqs, _ = cl.snapshot()
+				assert.Equal(t, "main-key", reqs[len(reqs)-2].Header.Get("DD-API-KEY"))
+				assert.Equal(t, key, reqs[len(reqs)-1].Header.Get("DD-API-KEY"))
+				assert.Equal(t, "secondary.datadoghq.eu", reqs[len(reqs)-1].URL.Host)
+			}
+		})
+	}
+}
+
+// testQueue returns the errortracking queue of a, or nil when it is off.
+func testQueue(a *atel) chan errortracking.ErrorLog {
+	if ch := a.errLogsCh.Load(); ch != nil {
+		return *ch
+	}
+	return nil
 }

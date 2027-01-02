@@ -21,6 +21,8 @@ import (
 	hostnamemock "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/enrollment"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 )
 
@@ -51,8 +53,8 @@ func TestExecutorTelemetryLifecycle(t *testing.T) {
 			require.NoError(t, err)
 			ipc := ipcmock.New(t)
 			cfg := coreconfig.NewMockWithOverrides(t, map[string]interface{}{
-				// GovCloud suppresses HTTP sends; these tests exercise ownership, not delivery.
-				"site":                                       "ddog-gov.com",
+				// Reserved .invalid site never resolves; these tests exercise ownership, not delivery.
+				"site":                                       "par-test.invalid",
 				"private_action_runner.enabled":              tt.enabled,
 				"private_action_runner.split_enabled":        true,
 				"private_action_runner.self_enroll":          false,
@@ -67,13 +69,14 @@ func TestExecutorTelemetryLifecycle(t *testing.T) {
 			idle := make(chan struct{}, 1)
 			runner := &PrivateActionRunner{
 				coreConfig: cfg, hostnameGetter: hostname, logger: logmock.New(t), ipc: ipc,
-				rcClient: telemetryTestRCClient{}, keysManager: telemetryTestKeysManager{},
+				identityStorage: enrollment.NewIdentityStorage(cfg, nil),
+				rcClient:        rcmock.New(), keysManager: telemetryTestKeysManager{},
 				startChan:  make(chan struct{}),
 				shutdowner: shutdownFunc(func() error { idle <- struct{}{}; return nil }),
 			}
-			err = runner.StartExecutor(context.Background())
+			err = runner.StartExecutor(t.Context())
 			t.Cleanup(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) //nolint:usetesting
 				defer cancel()
 				require.NoError(t, runner.StopExecutor(ctx))
 			})

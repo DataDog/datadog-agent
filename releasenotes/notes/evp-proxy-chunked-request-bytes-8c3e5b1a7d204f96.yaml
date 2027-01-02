@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    APM: Fix the ``datadog.trace_agent.evp_proxy.request_bytes`` metric, which
+    went down by one for every EVP proxy request sent without a
+    ``Content-Length`` header, such as a chunked upload.

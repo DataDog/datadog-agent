@@ -137,14 +137,11 @@ package :xz do
 end
 
 # package scripts
-if !do_package
-  extra_package_file "#{Omnibus::Config.project_root}/package-scripts/dogstatsd-deb"
-  extra_package_file "#{Omnibus::Config.project_root}/package-scripts/dogstatsd-rpm"
-else
+if do_package
   if debian_target?
-    package_scripts_path "#{Omnibus::Config.project_root}/package-scripts/dogstatsd-deb"
+    package_scripts_path "#{Omnibus::Config.base_dir}/package-scripts/dogstatsd/deb"
   else
-    package_scripts_path "#{Omnibus::Config.project_root}/package-scripts/dogstatsd-rpm"
+    package_scripts_path "#{Omnibus::Config.base_dir}/package-scripts/dogstatsd/rpm"
   end
 end
 
@@ -152,6 +149,9 @@ extra_package_file '/etc/init/datadog-dogstatsd.conf'
 extra_package_file '/lib/systemd/system/datadog-dogstatsd.service'
 extra_package_file '/etc/datadog-dogstatsd/'
 extra_package_file '/var/log/datadog/'
+if linux_target?
+  extra_package_file "#{install_dir}/.install_root"
+end
 
 exclude '\.git*'
 exclude 'bundler\/git'

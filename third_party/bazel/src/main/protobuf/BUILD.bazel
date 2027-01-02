@@ -1,0 +1,53 @@
+load("@protobuf//bazel:proto_library.bzl", "proto_library")
+load("@protobuf//bazel:py_proto_library.bzl", "py_proto_library")
+
+# Copied from bazelbuild/bazel. See //third_party/bazel:DATADOG.md.
+# The files are in several proto packages, which gazelle cannot handle.
+# gazelle:proto disable
+
+package(
+    default_package_metadata = ["//third_party/bazel:package_metadata"],
+    default_visibility = ["//visibility:public"],
+)
+
+proto_library(
+    name = "analysis_v2_proto",
+    srcs = ["analysis_v2.proto"],
+    strip_import_prefix = "/third_party/bazel",
+    deps = [":build_proto"],
+)
+
+proto_library(
+    name = "build_proto",
+    srcs = ["build.proto"],
+    strip_import_prefix = "/third_party/bazel",
+    deps = [":stardoc_output_proto"],
+)
+
+proto_library(
+    name = "stardoc_output_proto",
+    srcs = ["stardoc_output.proto"],
+    strip_import_prefix = "/third_party/bazel",
+)
+
+py_proto_library(
+    name = "analysis_v2_py_pb2",
+    # Building protoc from source fails with the Windows MinGW toolchain, and the
+    # tools that read these protos run on Linux and macOS.
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [":analysis_v2_proto"],
+)
+
+py_proto_library(
+    name = "build_py_pb2",
+    # Building protoc from source fails with the Windows MinGW toolchain, and the
+    # tools that read these protos run on Linux and macOS.
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [":build_proto"],
+)

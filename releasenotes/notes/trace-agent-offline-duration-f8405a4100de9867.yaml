@@ -1,0 +1,6 @@
+---
+features:
+  - |
+    The trace agent can now report ``datadog.trace_agent.offline_duration_seconds``,
+    how long it could not receive traces across a restart. Enable it with
+    ``telemetry.offlinereporter.enabled: true`` (disabled by default).

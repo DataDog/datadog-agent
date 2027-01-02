@@ -53,10 +53,6 @@ type MockGpmSample struct {
 func NewMockNVML(options ...NvmlMockOption) *MockNVML {
 	opts := newNvmlMockOptions(options...)
 	deviceCount := len(opts.physicalDeviceUUIDs)
-	if deviceCount > len(GPUCores) {
-		panic("NVML mock has more device UUIDs than GPU core counts")
-	}
-
 	for deviceIdx := range opts.deviceOptionsByIndex {
 		if deviceIdx < 0 || deviceIdx >= deviceCount {
 			panic("WithDeviceOptions device index is out of range")
@@ -69,7 +65,7 @@ func NewMockNVML(options ...NvmlMockOption) *MockNVML {
 		gpmState:   opts.gpmState,
 	}
 
-	for deviceIdx := 0; deviceIdx < deviceCount; deviceIdx++ {
+	for deviceIdx := range deviceCount {
 		deviceOpts := newDeviceOptions(
 			opts.defaultDeviceOptions,
 			opts.physicalDeviceUUIDs[deviceIdx],

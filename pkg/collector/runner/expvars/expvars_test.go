@@ -166,13 +166,13 @@ func TestExpvarsReset(t *testing.T) {
 	numCheckRuns := 7
 
 	// Add some data to the check stats
-	for checkNameIdx := 0; checkNameIdx < numCheckNames; checkNameIdx++ {
-		for checkIDIdx := 0; checkIDIdx < numCheckInstances; checkIDIdx++ {
+	for checkNameIdx := range numCheckNames {
+		for checkIDIdx := range numCheckInstances {
 			checkName := fmt.Sprintf("testcheck%d", checkNameIdx)
 			checkID := fmt.Sprintf("%s:%d", checkName, checkIDIdx)
 			testCheck := newTestCheck(checkID)
 
-			for runIdx := 0; runIdx < numCheckRuns; runIdx++ {
+			for range numCheckRuns {
 				AddCheckStats(testCheck, 12345, nil, []error{}, stats.SenderStats{}, haagentmock.NewMockHaAgent())
 			}
 		}
@@ -203,6 +203,65 @@ func TestExpvarsReset(t *testing.T) {
 	assert.NotNil(t, GetWorkers())
 }
 
+// A run that finishes after its check was unscheduled and its stats removed must not recreate them
+func TestAddCheckStatsIfScheduledAfterRemove(t *testing.T) {
+	setUp()
+
+	testCheck := newTestCheck("testcheck:late")
+	scheduled := true
+	isScheduled := func(checkid.ID) bool { return scheduled }
+
+	AddCheckStatsIfScheduled(isScheduled, testCheck, 12345, nil, []error{}, stats.SenderStats{}, haagentmock.NewMockHaAgent())
+	_, found := CheckStats(testCheck.ID())
+	require.True(t, found)
+
+	// unscheduling cancels the schedule, then removes the stats
+	scheduled = false
+	RemoveCheckStats(testCheck.ID())
+
+	AddCheckStatsIfScheduled(isScheduled, testCheck, 12345, nil, []error{}, stats.SenderStats{}, haagentmock.NewMockHaAgent())
+	_, found = CheckStats(testCheck.ID())
+	assert.False(t, found)
+}
+
+// If the check is unscheduled while a run is publishing its stats, the removal must wait for the
+// publication and then clean it up, rather than run in between the scheduling check and the
+// publication.
+func TestAddCheckStatsIfScheduledIsAtomicWithRemove(t *testing.T) {
+	setUp()
+
+	testCheck := newTestCheck("testcheck:racing")
+	var scheduled sync.Map // checkid.ID -> struct{}
+	scheduled.Store(testCheck.ID(), struct{}{})
+
+	removed := make(chan struct{})
+	isScheduled := func(id checkid.ID) bool {
+		_, ok := scheduled.Load(id)
+		if ok {
+			// Unschedule the check right after it was seen as scheduled, and give the removal a
+			// chance to run before the stats are published. It must block on the stats lock
+			// held by AddCheckStatsIfScheduled; if the lock weren't held here, the removal would
+			// complete first and the publication below would recreate the stats.
+			go func() {
+				scheduled.Delete(id)
+				RemoveCheckStats(id)
+				close(removed)
+			}()
+			select {
+			case <-removed:
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		return ok
+	}
+
+	AddCheckStatsIfScheduled(isScheduled, testCheck, 12345, nil, []error{}, stats.SenderStats{}, haagentmock.NewMockHaAgent())
+	<-removed
+
+	_, found := CheckStats(testCheck.ID())
+	assert.False(t, found)
+}
+
 // TestExpvarsCheckStats includes tests of `AddCheckStats()`, `RemoveCheckStats()`, and
 // `CheckStats()`
 func TestExpvarsCheckStats(t *testing.T) {
@@ -214,9 +273,9 @@ func TestExpvarsCheckStats(t *testing.T) {
 	start := make(chan struct{})
 
 	// Each loop here is a unique check type/name
-	for checkNameIdx := 0; checkNameIdx < numCheckNames; checkNameIdx++ {
+	for checkNameIdx := range numCheckNames {
 		// Each loop here is a unique check instance
-		for checkIDIdx := 0; checkIDIdx < numCheckInstances; checkIDIdx++ {
+		for checkIDIdx := range numCheckInstances {
 			checkName := fmt.Sprintf("testcheck%d", checkNameIdx)
 			checkID := fmt.Sprintf("%s:%d", checkName, checkIDIdx)
 			testCheck := newTestCheck(checkID)
@@ -226,15 +285,11 @@ func TestExpvarsCheckStats(t *testing.T) {
 			assert.False(t, found)
 
 			// Each loop here is a single run of a check instance
-			for rIdx := 0; rIdx < numCheckRuns; rIdx++ {
+			for rIdx := range numCheckRuns {
 				// Copy the index value since loop reuses pointers
 				runIdx := rIdx
 
-				wg.Add(1)
-
-				go func() {
-					defer wg.Done()
-
+				wg.Go(func() {
 					duration := time.Duration(runIdx+1) * time.Second
 					err := fmt.Errorf("error %d", runIdx)
 					warnings := []error{
@@ -252,7 +307,7 @@ func TestExpvarsCheckStats(t *testing.T) {
 
 					assert.Equal(t, checkName, actualStats.CheckName)
 					assert.Equal(t, checkID, string(actualStats.CheckID))
-				}()
+				})
 			}
 		}
 	}
@@ -270,13 +325,13 @@ func TestExpvarsCheckStats(t *testing.T) {
 	assert.Equal(t, numCheckNames, len(GetCheckStats()))
 	assert.Equal(t, numCheckNames, len(getCheckStatsExpvarMap(t)))
 
-	for checkNameIdx := 0; checkNameIdx < numCheckNames; checkNameIdx++ {
+	for checkNameIdx := range numCheckNames {
 		checkName := fmt.Sprintf("testcheck%d", checkNameIdx)
 
 		assert.Equal(t, numCheckInstances, len(GetCheckStats()[checkName]))
 		assert.Equal(t, numCheckInstances, len(getCheckStatsExpvarMap(t)[checkName]))
 
-		for checkIDIdx := 0; checkIDIdx < numCheckInstances; checkIDIdx++ {
+		for checkIDIdx := range numCheckInstances {
 			checkID := checkid.ID(fmt.Sprintf("%s:%d", checkName, checkIDIdx))
 			actualStats, _ := CheckStats(checkID)
 			expvarStats := getCheckStatsExpvarMap(t)[checkName][checkID]
@@ -304,10 +359,10 @@ func TestExpvarsCheckStats(t *testing.T) {
 
 	// Test removal of stats
 
-	for checkNameIdx := 0; checkNameIdx < numCheckNames; checkNameIdx++ {
+	for checkNameIdx := range numCheckNames {
 		checkName := fmt.Sprintf("testcheck%d", checkNameIdx)
 
-		for checkIDIdx := 0; checkIDIdx < numCheckInstances; checkIDIdx++ {
+		for checkIDIdx := range numCheckInstances {
 			assert.Equal(t, numCheckInstances-checkIDIdx, len(GetCheckStats()[checkName]))
 			assert.Equal(t, numCheckInstances-checkIDIdx, len(getCheckStatsExpvarMap(t)[checkName]))
 
@@ -326,13 +381,13 @@ func TestExpvarsGetChecksStatsClone(t *testing.T) {
 	numCheckRuns := 7
 
 	// Add some data to the check stats
-	for checkNameIdx := 0; checkNameIdx < numCheckNames; checkNameIdx++ {
-		for checkIDIdx := 0; checkIDIdx < numCheckInstances; checkIDIdx++ {
+	for checkNameIdx := range numCheckNames {
+		for checkIDIdx := range numCheckInstances {
 			checkName := fmt.Sprintf("testcheck%d", checkNameIdx)
 			checkID := fmt.Sprintf("%s:%d", checkName, checkIDIdx)
 			testCheck := newTestCheck(checkID)
 
-			for runIdx := 0; runIdx < numCheckRuns; runIdx++ {
+			for range numCheckRuns {
 				AddCheckStats(testCheck, 12345, nil, []error{}, stats.SenderStats{}, haagentmock.NewMockHaAgent())
 			}
 		}
@@ -359,7 +414,7 @@ func TestExpvarsRunningStats(t *testing.T) {
 	runningChecksMap := getRunningChecksExpvarMap(t)
 	assert.Equal(t, 0, len(getExpvarMapKeys(runningChecksMap)))
 
-	for idx := 0; idx < 10; idx++ {
+	for idx := range 10 {
 		checkName := fmt.Sprintf("mycheck %d", idx)
 		expectedTimestamp := time.Unix(int64(1234567890+idx), 0).In(loc)
 
@@ -374,7 +429,7 @@ func TestExpvarsRunningStats(t *testing.T) {
 		assert.Equal(t, idx+1, len(getExpvarMapKeys(runningChecksMap)))
 	}
 
-	for idx := 0; idx < 10; idx++ {
+	for idx := range 10 {
 		checkName := fmt.Sprintf("mycheck %d", idx)
 
 		DeleteRunningStats(checkid.ID(checkName))
@@ -425,27 +480,24 @@ func TestGetCheckStatsRace(t *testing.T) {
 
 	var wg sync.WaitGroup
 
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-
-			for checkNameIdx := 0; checkNameIdx < numCheckNames; checkNameIdx++ {
-				for checkIDIdx := 0; checkIDIdx < numCheckInstances; checkIDIdx++ {
+	for range 10 {
+		wg.Go(func() {
+			for checkNameIdx := range numCheckNames {
+				for checkIDIdx := range numCheckInstances {
 					checkName := fmt.Sprintf("testcheck%d", checkNameIdx)
 					checkID := fmt.Sprintf("%s:%d", checkName, checkIDIdx)
 					testCheck := newTestCheck(checkID)
 
 					warnings := []error{errors.New("error1"), errors.New("error2"), errors.New("error3")}
-					for runIdx := 0; runIdx < numCheckRuns; runIdx++ {
+					for range numCheckRuns {
 						AddCheckStats(testCheck, 12345, nil, warnings, stats.SenderStats{}, haagentmock.NewMockHaAgent())
 					}
 				}
 			}
-		}()
+		})
 	}
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		stats := GetCheckStats()
 		_, _ = json.Marshal(stats)
 	}

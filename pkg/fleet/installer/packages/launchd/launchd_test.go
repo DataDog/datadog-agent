@@ -47,6 +47,45 @@ const runningPrintOutput = `system/com.datadoghq.agent = {
 }
 `
 
+// exitedPrintOutput is a job launchd has run and recorded an exit code for.
+const exitedPrintOutput = `system/com.datadoghq.agent-exp = {
+	active count = 0
+	path = /Library/LaunchDaemons/com.datadoghq.agent-exp.plist
+	type = LaunchDaemon
+	state = not running
+
+	program = /opt/datadog-agent/bin/agent/agent
+	domain = system
+	runs = 1
+	last exit code = 2
+}
+`
+
+// configErrorPrintOutput is real `launchctl print` output (macOS 26) for a job that exited with a
+// sysexits code: launchd appends the code's name.
+const configErrorPrintOutput = `system/com.datadoghq.agent-exp = {
+	path = /Library/LaunchDaemons/com.datadoghq.agent-exp.plist
+	state = not running
+	exit timeout = 5
+	last exit code = 78: EX_CONFIG
+}
+`
+
+// killedPrintOutput is real `launchctl print` output for a job that was killed by a signal: launchd
+// prints the signal and no exit code.
+const killedPrintOutput = `system/com.datadoghq.agent-exp = {
+	active count = 0
+	path = /Library/LaunchDaemons/com.datadoghq.agent-exp.plist
+	type = LaunchDaemon
+	state = not running
+
+	program = /opt/datadog-agent/bin/agent/agent
+	domain = system
+	runs = 1
+	last terminating signal = Killed: 9
+}
+`
+
 // notLoadedOutput is real launchctl output for a label that is not in the domain. launchctl exits
 // 113 for it, which the client must read as "not loaded" rather than as a failure.
 const notLoadedOutput = `Bad request.
@@ -92,20 +131,85 @@ func newClient(rec *recorder) *Client {
 	return c
 }
 
+func TestParsePrint(t *testing.T) {
+	tests := []struct {
+		name string
+		out  string
+		want JobStatus
+	}{
+		{
+			name: "running job",
+			out:  runningPrintOutput,
+			want: JobStatus{Label: "com.datadoghq.agent", PID: 395, LastExitStatus: 0, Loaded: true},
+		},
+		{
+			name: "job that exited with a named sysexits code",
+			out:  configErrorPrintOutput,
+			want: JobStatus{Label: "com.datadoghq.agent", PID: 0, LastExitStatus: 78, HasExited: true, Loaded: true},
+		},
+		{
+			name: "job that exited non-zero",
+			out:  exitedPrintOutput,
+			want: JobStatus{Label: "com.datadoghq.agent", PID: 0, LastExitStatus: 2, HasExited: true, Loaded: true},
+		},
+		{
+			// launchd prints the signal instead of an exit code, so a job killed by one would
+			// otherwise look as if it had never run.
+			name: "job killed by a signal",
+			out:  killedPrintOutput,
+			want: JobStatus{Label: "com.datadoghq.agent", LastExitStatus: 137, HasExited: true, Loaded: true},
+		},
+		{
+			name: "job that crashed",
+			out:  "system/com.datadoghq.agent = {\n\tstate = not running\n\tlast terminating signal = Segmentation fault: 11\n}\n",
+			want: JobStatus{Label: "com.datadoghq.agent", LastExitStatus: 139, HasExited: true, Loaded: true},
+		},
+		{
+			name: "loaded job launchd reports nothing else about",
+			out:  "system/com.datadoghq.agent = {\n\tstate = not running\n}\n",
+			want: JobStatus{Label: "com.datadoghq.agent", Loaded: true},
+		},
+		{
+			// Only a whole "pid = N" line is the job's pid, not a key that merely contains it.
+			name: "pid-like keys are not mistaken for the pid",
+			out:  "system/com.datadoghq.agent = {\n\tinherited pid = 1\n\tpid = 42\n}\n",
+			want: JobStatus{Label: "com.datadoghq.agent", PID: 42, Loaded: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, parsePrint("com.datadoghq.agent", tt.out))
+		})
+	}
+}
+
+func TestPrintNotLoadedIsNotAnError(t *testing.T) {
+	rec := &recorder{outputs: [][]byte{[]byte(notLoadedOutput)}, errs: []error{exitError(113)}}
+	status, err := newClient(rec).Print(t.Context(), "com.datadoghq.agent")
+	require.NoError(t, err)
+	assert.Equal(t, JobStatus{Label: "com.datadoghq.agent"}, status)
+}
+
+func TestPrintRealFailureIsAnError(t *testing.T) {
+	rec := &recorder{outputs: [][]byte{[]byte("Bad request.\nCould not talk to launchd\n")}, errs: []error{exitError(1)}}
+	_, err := newClient(rec).Print(t.Context(), "com.datadoghq.agent")
+	assert.Error(t, err)
+}
+
 func TestLoadedRealFailureIsAnError(t *testing.T) {
 	rec := &recorder{outputs: [][]byte{[]byte("Bad request.\nCould not talk to launchd\n")}, errs: []error{exitError(1)}}
-	_, err := newClient(rec).Loaded(context.Background(), "com.datadoghq.agent")
+	_, err := newClient(rec).Loaded(t.Context(), "com.datadoghq.agent")
 	assert.Error(t, err)
 }
 
 func TestLoaded(t *testing.T) {
 	rec := &recorder{outputs: [][]byte{[]byte(runningPrintOutput)}}
-	loaded, err := newClient(rec).Loaded(context.Background(), "com.datadoghq.agent")
+	loaded, err := newClient(rec).Loaded(t.Context(), "com.datadoghq.agent")
 	require.NoError(t, err)
 	assert.True(t, loaded)
 
 	rec = &recorder{outputs: [][]byte{[]byte(notLoadedOutput)}, errs: []error{exitError(113)}}
-	loaded, err = newClient(rec).Loaded(context.Background(), "com.datadoghq.agent")
+	loaded, err = newClient(rec).Loaded(t.Context(), "com.datadoghq.agent")
 	require.NoError(t, err)
 	assert.False(t, loaded)
 }
@@ -124,7 +228,7 @@ func TestOperationsAreIdempotentWhenJobIsAbsent(t *testing.T) {
 				outputs: [][]byte{[]byte(out), []byte(notLoadedOutput)},
 				errs:    []error{exitError(3), exitError(113)},
 			}
-			assert.NoError(t, newClient(rec).Bootout(context.Background(), "com.datadoghq.agent"))
+			assert.NoError(t, newClient(rec).Bootout(t.Context(), "com.datadoghq.agent"))
 		}
 	})
 
@@ -136,10 +240,15 @@ func TestOperationsAreIdempotentWhenJobIsAbsent(t *testing.T) {
 		} {
 			rec := &recorder{outputs: [][]byte{[]byte(out)}, errs: []error{exitError(5)}}
 			job := Job{Label: "com.datadoghq.agent"}
-			assert.NoError(t, newClient(rec).Bootstrap(context.Background(), job))
+			assert.NoError(t, newClient(rec).Bootstrap(t.Context(), job))
 		}
 	})
 
+	t.Run("removing a definition that is not there", func(t *testing.T) {
+		job := Job{Label: "com.datadoghq.agent", Dir: t.TempDir()}
+		assert.NoError(t, job.Remove())
+		assert.NoError(t, job.Remove())
+	})
 }
 
 // TestBootstrapFailureIsAnErrorWhenTheJobIsNotLoaded guards the idempotency above from
@@ -150,20 +259,20 @@ func TestBootstrapFailureIsAnErrorWhenTheJobIsNotLoaded(t *testing.T) {
 		errs:    []error{exitError(5), exitError(exitServiceNotFound)},
 	}
 	job := Job{Label: "com.datadoghq.agent"}
-	assert.Error(t, newClient(rec).Bootstrap(context.Background(), job))
+	assert.Error(t, newClient(rec).Bootstrap(t.Context(), job))
 }
 
 // TestNotLoadedIsReadFromTheExitStatus pins that the client never depends on launchctl's wording,
 // which is free text: a missing service is recognised by its exit status alone.
 func TestNotLoadedIsReadFromTheExitStatus(t *testing.T) {
 	rec := &recorder{outputs: [][]byte{[]byte("anything at all\n")}, errs: []error{exitError(exitServiceNotFound)}}
-	loaded, err := newClient(rec).Loaded(context.Background(), "com.datadoghq.agent")
+	loaded, err := newClient(rec).Loaded(t.Context(), "com.datadoghq.agent")
 	require.NoError(t, err)
 	assert.False(t, loaded)
 
 	// The same text with another status is a real failure.
 	rec = &recorder{outputs: [][]byte{[]byte(notLoadedOutput)}, errs: []error{exitError(1)}}
-	_, err = newClient(rec).Loaded(context.Background(), "com.datadoghq.agent")
+	_, err = newClient(rec).Loaded(t.Context(), "com.datadoghq.agent")
 	assert.Error(t, err)
 }
 
@@ -171,14 +280,14 @@ func TestNotLoadedIsReadFromTheExitStatus(t *testing.T) {
 // a bootout refused for any reason other than the job being absent must surface.
 func TestBootoutRealFailureIsAnError(t *testing.T) {
 	rec := &recorder{outputs: [][]byte{[]byte("Boot-out failed: 1: Operation not permitted\n")}, errs: []error{exitError(1)}}
-	assert.Error(t, newClient(rec).Bootout(context.Background(), "com.datadoghq.agent"))
+	assert.Error(t, newClient(rec).Bootout(t.Context(), "com.datadoghq.agent"))
 }
 
 // TestBootoutNamesTheServiceTarget pins the launchctl invocation bootout makes, independent of the
 // settle loop that follows it.
 func TestBootoutNamesTheServiceTarget(t *testing.T) {
 	rec := &recorder{outputs: [][]byte{nil, []byte(notLoadedOutput)}, errs: []error{nil, exitError(113)}}
-	require.NoError(t, newClient(rec).Bootout(context.Background(), "com.datadoghq.agent"))
+	require.NoError(t, newClient(rec).Bootout(t.Context(), "com.datadoghq.agent"))
 	require.NotEmpty(t, rec.calls)
 	assert.Equal(t, []string{"bootout", "system/com.datadoghq.agent"}, rec.calls[0].args)
 }
@@ -199,7 +308,7 @@ func TestBootoutWaitsForTheJobToLeaveTheDomain(t *testing.T) {
 			errs: []error{nil, nil, nil, exitError(113)},
 		}
 		c := newClient(rec)
-		require.NoError(t, c.Bootout(context.Background(), "com.datadoghq.agent"))
+		require.NoError(t, c.Bootout(t.Context(), "com.datadoghq.agent"))
 
 		var prints int
 		for _, call := range rec.calls {
@@ -220,7 +329,7 @@ func TestBootoutTimesOutIfTheJobNeverLeaves(t *testing.T) {
 		c.Runner = func(_ context.Context, _ string, _ ...string) ([]byte, error) {
 			return []byte(runningPrintOutput), nil
 		}
-		assert.Error(t, c.Bootout(context.Background(), "com.datadoghq.agent"))
+		assert.Error(t, c.Bootout(t.Context(), "com.datadoghq.agent"))
 	})
 }
 
@@ -237,7 +346,7 @@ func TestBootoutTimesOutWhilePrintIsStillRunning(t *testing.T) {
 			<-ctx.Done()
 			return nil, errors.New("signal: killed")
 		}
-		err := c.Bootout(context.Background(), "com.datadoghq.agent")
+		err := c.Bootout(t.Context(), "com.datadoghq.agent")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "did not leave the domain within "+defaultBootoutSettleTimeout.String())
 		assert.NotContains(t, err.Error(), "killed")
@@ -248,7 +357,7 @@ func TestBootoutTimesOutWhilePrintIsStillRunning(t *testing.T) {
 // than as the settle timeout.
 func TestBootoutReportsCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		c := NewClient(System)
 		c.Runner = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 			if args[0] != "print" {
@@ -264,7 +373,7 @@ func TestBootoutReportsCancellation(t *testing.T) {
 }
 
 func TestCommandConstruction(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	job := Job{Label: "com.datadoghq.agent"}
 
 	tests := []struct {

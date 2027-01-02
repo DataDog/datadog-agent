@@ -165,6 +165,30 @@ func SetRuntimePermissions(ctx context.Context, paths ...string) error {
 	return errors.Join(errs...)
 }
 
+// RestoreContexts resets the SELinux labels under path to the host policy defaults.
+// It does nothing on hosts without restorecon, without a tool to detect SELinux, or with
+// SELinux disabled.
+func RestoreContexts(ctx context.Context, path string) (err error) {
+	span, ctx := telemetry.StartSpanFromContext(ctx, "selinux_restore_contexts")
+	defer func() { span.Finish(err) }()
+	if !isInstalled("restorecon") {
+		return nil
+	}
+	if !isInstalled("getenforce") && !isInstalled("selinuxenabled") {
+		return nil
+	}
+	enabled, err := runtimeSELinuxEnabled(ctx)
+	if err != nil || !enabled {
+		return err
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", path, err)
+	}
+	_, err = runtimeCommand(ctx, "restorecon", "-R", resolved)
+	return err
+}
+
 func runtimeSELinuxEnabled(ctx context.Context) (bool, error) {
 	if isInstalled("getenforce") {
 		output, err := runtimeCommand(ctx, "getenforce")
@@ -208,8 +232,8 @@ func runtimeCommand(ctx context.Context, name string, args ...string) (string, e
 
 func runtimeContextRule(path string) string {
 	const fleetRoot = "/opt/datadog-packages/datadog-agent/"
-	if strings.HasPrefix(path, fleetRoot) {
-		parts := strings.Split(strings.TrimPrefix(path, fleetRoot), "/")
+	if relativePath, ok := strings.CutPrefix(path, fleetRoot); ok {
+		parts := strings.Split(relativePath, "/")
 		if len(parts) == 2 && parts[1] == "run" {
 			return fleetRoot + "[^/]+/run(/.*)?"
 		}
@@ -218,7 +242,7 @@ func runtimeContextRule(path string) string {
 }
 
 func runtimeContextType(definitions, rule string) string {
-	for _, line := range strings.Split(definitions, "\n") {
+	for line := range strings.SplitSeq(definitions, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 2 || fields[0] != rule {
 			continue

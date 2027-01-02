@@ -29,6 +29,27 @@ func ProtoDecodeActivityTree(dest *ActivityTree, nodes []*adproto.ProcessActivit
 	}
 }
 
+// ProtoDecodeUnattributedActivity decodes the unattributed activity of an ActivityTree
+func ProtoDecodeUnattributedActivity(dest *ActivityTree, ua *adproto.UnattributedActivity) {
+	if ua == nil {
+		return
+	}
+	getIDFromTag := func(imageTag string) uint64 {
+		return dest.GetOrInsertImageTag(imageTag)
+	}
+	dest.UnattributedActivity = protoDecodeProcessActivityNode(nil, &adproto.ProcessActivityNode{
+		GenerationType:  adproto.GenerationType_RUNTIME,
+		NodeBase:        ua.NodeBase,
+		Files:           ua.Files,
+		DnsNames:        ua.DnsNames,
+		Sockets:         ua.Sockets,
+		ImdsEvents:      ua.ImdsEvents,
+		SyscallNodes:    ua.SyscallNodes,
+		NetworkDevices:  ua.NetworkDevices,
+		CapabilityNodes: ua.CapabilityNodes,
+	}, getIDFromTag)
+}
+
 // ProtoDecodeMounts decodes the workload's deduplicated mount table from its protobuf representation
 func ProtoDecodeMounts(dest *ActivityTree, nodes []*adproto.MountNode) {
 	getIDFromTag := func(imageTag string) uint64 {
@@ -43,13 +64,7 @@ func ProtoDecodeMounts(dest *ActivityTree, nodes []*adproto.MountNode) {
 		if m.BaseNamespace {
 			mn.addBaseNamespaceID(0)
 		}
-		if m.NodeBase != nil {
-			for tag, imageTagTimes := range m.NodeBase.Seen {
-				firstSeen := ProtoDecodeTimestamp(imageTagTimes.FirstSeen)
-				lastSeen := ProtoDecodeTimestamp(imageTagTimes.LastSeen)
-				mn.RecordWithTimestamps(getIDFromTag(tag), firstSeen, lastSeen)
-			}
-		}
+		protoDecodeNodeBase(&mn.NodeBase, m.NodeBase, getIDFromTag)
 		dest.indexMount(mountNodeKey{mountPoint: m.MountPoint, filesystem: m.Filesystem, mountFlags: m.MountFlags, inBaseNamespace: m.BaseNamespace}, mn)
 		dest.Stats.SizeBytes += mn.size()
 	}
@@ -76,13 +91,7 @@ func protoDecodeProcessActivityNode(parent ProcessNodeParent, pan *adproto.Proce
 		Capabilities:   make([]*CapabilityNode, 0, len(pan.CapabilityNodes)),
 	}
 
-	if pan.NodeBase != nil {
-		for tag, imageTagTimes := range pan.NodeBase.Seen {
-			firstSeen := ProtoDecodeTimestamp(imageTagTimes.FirstSeen)
-			lastSeen := ProtoDecodeTimestamp(imageTagTimes.LastSeen)
-			ppan.RecordWithTimestamps(getIDFromImageTag(tag), firstSeen, lastSeen)
-		}
-	}
+	protoDecodeNodeBase(&ppan.NodeBase, pan.NodeBase, getIDFromImageTag)
 
 	for _, rule := range pan.MatchedRules {
 		ppan.MatchedRules = append(ppan.MatchedRules, protoDecodeProtoMatchedRule(rule))
@@ -145,13 +154,7 @@ func protoDecodeSyscallNode(sysc *adproto.SyscallNode, getIDFromImageTag func(im
 		Syscall:        int(sysc.Syscall),
 	}
 
-	if sysc.NodeBase != nil {
-		for tag, imageTagTimes := range sysc.NodeBase.Seen {
-			firstSeen := ProtoDecodeTimestamp(imageTagTimes.FirstSeen)
-			lastSeen := ProtoDecodeTimestamp(imageTagTimes.LastSeen)
-			syscallNode.RecordWithTimestamps(getIDFromImageTag(tag), firstSeen, lastSeen)
-		}
-	}
+	protoDecodeNodeBase(&syscallNode.NodeBase, sysc.NodeBase, getIDFromImageTag)
 
 	return syscallNode
 }
@@ -220,20 +223,16 @@ func protoDecodeFileEvent(fi *adproto.FileInfo) *model.FileEvent {
 	}
 
 	fe := &model.FileEvent{
-		FileFields: model.FileFields{
-			UID:   fi.Uid,
-			User:  fi.User,
-			GID:   fi.Gid,
-			Group: fi.Group,
-			Mode:  uint16(fi.Mode),
-			CTime: fi.Ctime,
-			MTime: fi.Mtime,
-			PathKey: model.PathKey{
-				MountID: fi.MountId,
-				Inode:   fi.Inode,
-			},
-			InUpperLayer: fi.InUpperLayer,
-		},
+		UID:           fi.Uid,
+		User:          fi.User,
+		GID:           fi.Gid,
+		Group:         fi.Group,
+		Mode:          uint16(fi.Mode),
+		CTime:         fi.Ctime,
+		MTime:         fi.Mtime,
+		MountID:       fi.MountId,
+		Inode:         fi.Inode,
+		InUpperLayer:  fi.InUpperLayer,
 		PathnameStr:   fi.Path,
 		BasenameStr:   fi.Basename,
 		Filesystem:    fi.Filesystem,
@@ -275,13 +274,7 @@ func protoDecodeFileActivityNode(fan *adproto.FileActivityNode, getIDFromImageTa
 		NodeBase:       NewNodeBase(),
 	}
 
-	if fan.NodeBase != nil {
-		for tag, imageTagTimes := range fan.NodeBase.Seen {
-			firstSeen := ProtoDecodeTimestamp(imageTagTimes.FirstSeen)
-			lastSeen := ProtoDecodeTimestamp(imageTagTimes.LastSeen)
-			pfan.RecordWithTimestamps(getIDFromImageTag(tag), firstSeen, lastSeen)
-		}
-	}
+	protoDecodeNodeBase(&pfan.NodeBase, fan.NodeBase, getIDFromImageTag)
 
 	for _, rule := range fan.MatchedRules {
 		pfan.MatchedRules = append(pfan.MatchedRules, protoDecodeProtoMatchedRule(rule))
@@ -304,11 +297,9 @@ func protoDecodeOpenNode(openNode *adproto.OpenNode) *OpenNode {
 	}
 
 	pon := &OpenNode{
-		SyscallEvent: model.SyscallEvent{
-			Retval: openNode.Retval,
-		},
-		Flags: openNode.Flags,
-		Mode:  openNode.Mode,
+		Retval: openNode.Retval,
+		Flags:  openNode.Flags,
+		Mode:   openNode.Mode,
 	}
 
 	return pon
@@ -321,16 +312,7 @@ func protoDecodeDNSNode(dn *adproto.DNSNode, getIDFromImageTag func(string) uint
 
 	pdn := &DNSNode{
 		MatchedRules: make([]*model.MatchedRule, 0, len(dn.MatchedRules)),
-		Requests:     make([]DNSRequestNode, 0, len(dn.Requests)),
-		NodeBase:     NewNodeBase(),
-	}
-
-	if dn.NodeBase != nil {
-		for tag, imageTagTimes := range dn.NodeBase.Seen {
-			firstSeen := ProtoDecodeTimestamp(imageTagTimes.FirstSeen)
-			lastSeen := ProtoDecodeTimestamp(imageTagTimes.LastSeen)
-			pdn.RecordWithTimestamps(getIDFromImageTag(tag), firstSeen, lastSeen)
-		}
+		Requests:     make([]*DNSRequestNode, 0, len(dn.Requests)),
 	}
 
 	for _, rule := range dn.MatchedRules {
@@ -338,7 +320,9 @@ func protoDecodeDNSNode(dn *adproto.DNSNode, getIDFromImageTag func(string) uint
 	}
 
 	for _, req := range dn.Requests {
-		pdn.Requests = append(pdn.Requests, protoDecodeDNSInfo(req))
+		request := protoDecodeDNSInfo(req)
+		protoDecodeNodeBase(&request.NodeBase, req.NodeBase, getIDFromImageTag)
+		pdn.Requests = append(pdn.Requests, request)
 	}
 
 	return pdn
@@ -371,13 +355,7 @@ func protoDecodeNetworkDevice(device *adproto.NetworkDeviceNode, getIDFromImageT
 				GenerationType: Runtime,
 				Flow:           *f,
 			}
-			if flow.NodeBase != nil {
-				for tag, imageTagTimes := range flow.NodeBase.Seen {
-					firstSeen := ProtoDecodeTimestamp(imageTagTimes.FirstSeen)
-					lastSeen := ProtoDecodeTimestamp(imageTagTimes.LastSeen)
-					fn.RecordWithTimestamps(getIDFromImageTag(tag), firstSeen, lastSeen)
-				}
-			}
+			protoDecodeNodeBase(&fn.NodeBase, flow.NodeBase, getIDFromImageTag)
 			ndn.FlowNodes[f.GetFiveTuple()] = fn
 		}
 	}
@@ -423,13 +401,7 @@ func protoDecodeIMDSNode(in *adproto.IMDSNode, getIDFromImageTag func(string) ui
 		Event:        protoDecodeIMDSEvent(in.Event),
 	}
 
-	if in.NodeBase != nil {
-		for tag, imageTagTimes := range in.NodeBase.Seen {
-			firstSeen := ProtoDecodeTimestamp(imageTagTimes.FirstSeen)
-			lastSeen := ProtoDecodeTimestamp(imageTagTimes.LastSeen)
-			node.RecordWithTimestamps(getIDFromImageTag(tag), firstSeen, lastSeen)
-		}
-	}
+	protoDecodeNodeBase(&node.NodeBase, in.NodeBase, getIDFromImageTag)
 
 	for _, rule := range in.MatchedRules {
 		node.MatchedRules = append(node.MatchedRules, protoDecodeProtoMatchedRule(rule))
@@ -438,12 +410,13 @@ func protoDecodeIMDSNode(in *adproto.IMDSNode, getIDFromImageTag func(string) ui
 	return node
 }
 
-func protoDecodeDNSInfo(ev *adproto.DNSInfo) DNSRequestNode {
+func protoDecodeDNSInfo(ev *adproto.DNSInfo) *DNSRequestNode {
 	if ev == nil {
-		return DNSRequestNode{}
+		return &DNSRequestNode{NodeBase: NewNodeBase()}
 	}
 
-	return DNSRequestNode{
+	return &DNSRequestNode{
+		NodeBase: NewNodeBase(),
 		Question: model.DNSQuestion{
 			Name:  ev.Name,
 			Type:  uint16(ev.Type),
@@ -529,7 +502,6 @@ func protoDecodeProtoSocket(sn *adproto.SocketNode, getIDFromImageTag func(strin
 	socketNode := &SocketNode{
 		Family: sn.Family,
 	}
-	socketNode.NodeBase = NewNodeBase()
 
 	for _, bindNode := range sn.GetBind() {
 		psn := &BindNode{
@@ -540,13 +512,7 @@ func protoDecodeProtoSocket(sn *adproto.SocketNode, getIDFromImageTag func(strin
 			NodeBase:     NewNodeBase(),
 		}
 
-		if bindNode.NodeBase != nil {
-			for tag, imageTagTimes := range bindNode.NodeBase.Seen {
-				firstSeen := ProtoDecodeTimestamp(imageTagTimes.FirstSeen)
-				lastSeen := ProtoDecodeTimestamp(imageTagTimes.LastSeen)
-				psn.RecordWithTimestamps(getIDFromImageTag(tag), firstSeen, lastSeen)
-			}
-		}
+		protoDecodeNodeBase(&psn.NodeBase, bindNode.NodeBase, getIDFromImageTag)
 
 		for _, rule := range bindNode.MatchedRules {
 			psn.MatchedRules = append(psn.MatchedRules, protoDecodeProtoMatchedRule(rule))
@@ -564,13 +530,7 @@ func protoDecodeProtoSocket(sn *adproto.SocketNode, getIDFromImageTag func(strin
 			NodeBase:     NewNodeBase(),
 		}
 
-		if connectNode.NodeBase != nil {
-			for tag, imageTagTimes := range connectNode.NodeBase.Seen {
-				firstSeen := ProtoDecodeTimestamp(imageTagTimes.FirstSeen)
-				lastSeen := ProtoDecodeTimestamp(imageTagTimes.LastSeen)
-				cn.RecordWithTimestamps(getIDFromImageTag(tag), firstSeen, lastSeen)
-			}
-		}
+		protoDecodeNodeBase(&cn.NodeBase, connectNode.NodeBase, getIDFromImageTag)
 
 		for _, rule := range connectNode.MatchedRules {
 			cn.MatchedRules = append(cn.MatchedRules, protoDecodeProtoMatchedRule(rule))
@@ -603,6 +563,20 @@ func ProtoDecodeTimestamp(nanos uint64) time.Time {
 	return time.Unix(0, int64(nanos))
 }
 
+// protoDecodeNodeBase restores the per image tag timestamps of a node and the last anomaly sent of each image tag.
+func protoDecodeNodeBase(nb *NodeBase, pnb *adproto.NodeBase, getIDFromImageTag func(string) uint64) {
+	if pnb == nil {
+		return
+	}
+	for tag, imageTagTimes := range pnb.Seen {
+		id := getIDFromImageTag(tag)
+		nb.RecordWithTimestamps(id, ProtoDecodeTimestamp(imageTagTimes.FirstSeen), ProtoDecodeTimestamp(imageTagTimes.LastSeen))
+		if imageTagTimes.LastAnomalySent != 0 {
+			nb.RecordAnomalySentForImageTag(id, ProtoDecodeTimestamp(imageTagTimes.LastAnomalySent))
+		}
+	}
+}
+
 func decodeProtoCapabilityNode(pan *adproto.CapabilityNode, getIDFromImageTag func(string) uint64) *CapabilityNode {
 	if pan == nil {
 		return nil
@@ -617,13 +591,7 @@ func decodeProtoCapabilityNode(pan *adproto.CapabilityNode, getIDFromImageTag fu
 		CapableHostUserNS:   pan.IsCapableHostUserns,
 	}
 
-	if pan.NodeBase != nil {
-		for tag, imageTagTimes := range pan.NodeBase.Seen {
-			firstSeen := ProtoDecodeTimestamp(imageTagTimes.FirstSeen)
-			lastSeen := ProtoDecodeTimestamp(imageTagTimes.LastSeen)
-			capNode.RecordWithTimestamps(getIDFromImageTag(tag), firstSeen, lastSeen)
-		}
-	}
+	protoDecodeNodeBase(&capNode.NodeBase, pan.NodeBase, getIDFromImageTag)
 
 	return capNode
 }

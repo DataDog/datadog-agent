@@ -272,17 +272,15 @@ func (p *Probe) reportHealthIssue() {
 }
 
 func (p *Probe) clearHealthIssue() {
-	p.healthPlatform.ResolveIssue(healthIssueID)
+	_ = p.healthPlatform.ResolveIssue(healthIssueID)
 }
 
 func (p *Probe) execute(ctx context.Context) error {
 	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: "datadog-admission-probe-",
-			Namespace:    p.namespace,
-			Labels: map[string]string{
-				admcommon.ProbeLabelKey: "true",
-			},
+		GenerateName: "datadog-admission-probe-",
+		Namespace:    p.namespace,
+		Labels: map[string]string{
+			admcommon.ProbeLabelKey: "true",
 		},
 	}
 

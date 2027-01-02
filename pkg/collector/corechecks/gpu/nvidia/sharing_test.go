@@ -30,7 +30,7 @@ func workloadMetaMockWithGPUShares(t *testing.T, devices []ddnvml.Device) worklo
 		shares[device.GetDeviceInfo().UUID] = workloadmeta.GPUShare{Fraction: 0.5}
 	}
 	wmeta.Set(&workloadmeta.Container{
-		EntityID:  workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "fractional"},
+		Kind: workloadmeta.KindContainer, ID: "fractional",
 		GPUShares: shares,
 	})
 	return wmeta
@@ -43,7 +43,7 @@ func TestSharingCollector(t *testing.T) {
 
 	container := func(id string, shares map[string]workloadmeta.GPUShare) *workloadmeta.Container {
 		return &workloadmeta.Container{
-			EntityID:  workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
+			Kind: workloadmeta.KindContainer, ID: id,
 			GPUShares: shares,
 		}
 	}
@@ -156,7 +156,10 @@ func TestSharingCollector(t *testing.T) {
 	}
 }
 
-func TestSharingCollectorDisabledWithoutKAIScheduler(t *testing.T) {
-	assert.True(t, collectorDisabled(sharing, gpuconfig.Config{}))
+func TestSharingCollectorAlwaysEnabled(t *testing.T) {
+	// The sharing collector reports KAI Scheduler fractions and shared-device
+	// replicas (time-slicing, MPS) alike, and walks only the containers
+	// holding one, so it needs no gate of its own.
+	assert.False(t, collectorDisabled(sharing, gpuconfig.Config{}))
 	assert.False(t, collectorDisabled(sharing, gpuconfig.Config{KAISchedulerEnabled: true}))
 }

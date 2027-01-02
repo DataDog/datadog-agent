@@ -12,6 +12,7 @@ go_library(
     deps = [
         "//pkg/config/helper",
         "//pkg/config/setup",
+        "//pkg/util/cache",
         "//pkg/util/cloudproviders/alibaba",
         "//pkg/util/cloudproviders/azure",
         "//pkg/util/cloudproviders/cloudfoundry",
@@ -20,7 +21,6 @@ go_library(
         "//pkg/util/cloudproviders/kubernetes",
         "//pkg/util/cloudproviders/oracle",
         "//pkg/util/cloudproviders/tencent",
-        "//pkg/util/ddot",
         "//pkg/util/dmi",
         "//pkg/util/ec2",
         "//pkg/util/hostname/validate",
@@ -36,11 +36,11 @@ dd_agent_go_test(
     embed = [":cloudproviders"],
     deps = [
         "//pkg/config/mock",
+        "//pkg/util/cache",
         "//pkg/util/cloudproviders/azure",
         "//pkg/util/cloudproviders/gce",
         "//pkg/util/dmi",
         "//pkg/util/ec2",
-        "//pkg/util/flavor",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

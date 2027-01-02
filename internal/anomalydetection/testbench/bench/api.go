@@ -10,10 +10,12 @@ import (
 	"encoding/json"
 	"fmt"
 	stdlog "log"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/pprof"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +25,7 @@ import (
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
 	testbenchimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/impl-testbench"
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
@@ -65,6 +68,7 @@ func (api *BenchAPI) Start(addr string) error {
 	mux.HandleFunc("/api/scores", api.cors(api.handleScores))
 	mux.HandleFunc("/api/scores/config", api.cors(api.handleScoresConfig))
 	mux.HandleFunc("/api/scores/replay", api.cors(api.handleScoresReplay))
+	mux.HandleFunc("/api/scores/scoped", api.cors(api.handleScoresScoped))
 
 	mux.HandleFunc("/debug/pprof/", pprof.Index)
 	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
@@ -172,7 +176,7 @@ func parseLogTagFilter(input string) parsedLogTagFilter {
 		include: make(map[string]map[string]struct{}),
 		exclude: make(map[string]struct{}),
 	}
-	for _, token := range strings.Fields(strings.TrimSpace(input)) {
+	for token := range strings.FieldsSeq(strings.TrimSpace(input)) {
 		if strings.HasPrefix(token, "-") && len(token) > 1 {
 			filter.exclude[token[1:]] = struct{}{}
 			continue
@@ -197,26 +201,14 @@ func effectiveLogTags(logView observerdef.LogView) []string {
 	}
 
 	statusTag := "status:" + strings.ToLower(logView.GetStatus())
-	hasStatus := false
-	for _, tag := range tags {
-		if tag == statusTag {
-			hasStatus = true
-			break
-		}
-	}
+	hasStatus := slices.Contains(tags, statusTag)
 	if !hasStatus {
 		tags = append(tags, statusTag)
 	}
 
 	if host := logView.GetHostname(); host != "" {
 		hostTag := "host:" + host
-		hasHost := false
-		for _, tag := range tags {
-			if tag == hostTag {
-				hasHost = true
-				break
-			}
-		}
+		hasHost := slices.Contains(tags, hostTag)
 		if !hasHost {
 			tags = append(tags, hostTag)
 		}
@@ -270,13 +262,7 @@ func matchesLogsQuery(logView observerdef.LogView, query logsQuery) bool {
 	if query.level != "" && logView.GetStatus() != query.level {
 		return false
 	}
-	isTelemetry := false
-	for _, tag := range logView.Tags() {
-		if tag == "telemetry:true" {
-			isTelemetry = true
-			break
-		}
-	}
+	isTelemetry := slices.Contains(logView.Tags(), "telemetry:true")
 	switch query.kind {
 	case "raw":
 		if isTelemetry {
@@ -303,9 +289,7 @@ func cloneCompressedGroups(groups []observerimpl.CompressedGroup) []observerimpl
 		cloned[i] = group
 		if group.CommonTags != nil {
 			cloned[i].CommonTags = make(map[string]string, len(group.CommonTags))
-			for key, value := range group.CommonTags {
-				cloned[i].CommonTags[key] = value
-			}
+			maps.Copy(cloned[i].CommonTags, group.CommonTags)
 		}
 		cloned[i].Patterns = append([]observerimpl.MetricPattern(nil), group.Patterns...)
 		cloned[i].MemberSources = append([]string(nil), group.MemberSources...)
@@ -414,8 +398,6 @@ func (api *BenchAPI) handleSeriesList(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 
-	storage := &stateViewStorage{sv: sv}
-
 	type seriesInfo struct {
 		ID          string   `json:"id"`
 		Namespace   string   `json:"namespace"`
@@ -430,50 +412,37 @@ func (api *BenchAPI) handleSeriesList(w http.ResponseWriter, _ *http.Request) {
 
 	var allSeries []seriesInfo
 	extractorNs := api.tb.extractorNamespaces()
+	// MaxTimestamp scans storage, so compute it once for the entire catalog.
+	maxTimestamp := sv.MaxTimestamp()
 
-	for _, ns := range storage.listNamespaces() {
-		metas := storage.listSeriesForNamespace(ns)
-		for _, m := range metas {
-			var aggs []observerdef.Aggregate
-			if m.Namespace == "telemetry" {
-				aggs = []observerdef.Aggregate{observerdef.AggregateSum}
-			} else {
-				aggs = []observerdef.Aggregate{observerdef.AggregateAverage, observerdef.AggregateCount}
-			}
-			metricTypeName := m.MetricType.String()
-			if metricTypeName == "" {
-				metricTypeName = "Unknown"
-			}
-			var metricKind string
-			if m.Namespace == "telemetry" {
+	for _, m := range sv.ListSeries(observerdef.SeriesFilter{}) {
+		pointCount := sv.PointCountUpTo(m.Ref, maxTimestamp)
+		metricTypeName := m.MetricType.String()
+		if metricTypeName == "" {
+			metricTypeName = "Unknown"
+		}
+		var metricKind string
+		if m.Namespace == "telemetry" {
+			switch m.MetricType {
+			case metrics.CountType, metrics.CounterType, metrics.MonotonicCountType:
+				metricKind = "counter"
+			default:
 				metricKind = "gauge"
 			}
-			for _, agg := range aggs {
-				aggStr := aggSuffix(agg)
-				nameWithAgg := m.Name + ":" + aggStr
-				compactID := strconv.Itoa(int(m.Ref)) + ":" + aggStr
-				_, virtual := extractorNs[m.Namespace]
-
-				// Estimate point count from series data.
-				s := sv.GetSeriesRange(m.Ref, 0, sv.MaxTimestamp(), agg)
-				pointCount := 0
-				if s != nil {
-					pointCount = len(s.Points)
-				}
-
-				allSeries = append(allSeries, seriesInfo{
-					ID:          compactID,
-					Namespace:   m.Namespace,
-					Name:        nameWithAgg,
-					Host:        m.Host,
-					Tags:        m.Tags.UnsafeToReadOnlySliceString(),
-					PointCount:  pointCount,
-					Virtual:     virtual,
-					MetricKind:  metricKind,
-					MetricTypes: []string{metricTypeName},
-				})
-			}
 		}
+		_, virtual := extractorNs[m.Namespace]
+
+		allSeries = append(allSeries, seriesInfo{
+			ID:          strconv.FormatUint(uint64(m.Ref), 10),
+			Namespace:   m.Namespace,
+			Name:        m.Name,
+			Host:        m.Host,
+			Tags:        m.Tags.UnsafeToReadOnlySliceString(),
+			PointCount:  pointCount,
+			Virtual:     virtual,
+			MetricKind:  metricKind,
+			MetricTypes: []string{metricTypeName},
+		})
 	}
 
 	api.writeJSON(w, allSeries)
@@ -492,38 +461,21 @@ func (api *BenchAPI) handleSeriesDataByID(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if colonIdx := strings.LastIndex(seriesID, ":"); colonIdx > 0 {
-		prefix := seriesID[:colonIdx]
-		if numericID, parseErr := strconv.Atoi(prefix); parseErr == nil {
-			aggStr := seriesID[colonIdx+1:]
-			api.handleNumericSeriesData(w, observerdef.SeriesRef(numericID), aggStr, seriesID)
-			return
-		}
+	if numericID, parseErr := strconv.Atoi(seriesID); parseErr == nil {
+		api.handleNumericSeriesData(w, observerdef.SeriesRef(numericID), seriesID)
+		return
 	}
 
-	namespace, nameWithAgg, host, tags, ok := parseSeriesKey(seriesID)
+	namespace, name, host, tags, ok := parseSeriesKey(seriesID)
 	if !ok {
 		api.writeError(w, http.StatusBadRequest, "invalid series id")
 		return
 	}
-	api.handleSeriesDataForSeries(w, namespace, nameWithAgg, host, tags, seriesID)
+	api.handleSeriesDataForSeries(w, namespace, name, host, tags, seriesID)
 }
 
 // handleNumericSeriesData resolves a compact numeric ID to series data.
-func (api *BenchAPI) handleNumericSeriesData(w http.ResponseWriter, numericID observerdef.SeriesRef, aggStr string, originalID string) {
-	var agg observerdef.Aggregate
-	switch aggStr {
-	case "avg":
-		agg = observerdef.AggregateAverage
-	case "count":
-		agg = observerdef.AggregateCount
-	case "sum":
-		agg = observerdef.AggregateSum
-	default:
-		api.writeError(w, http.StatusBadRequest, "invalid aggregation suffix")
-		return
-	}
-
+func (api *BenchAPI) handleNumericSeriesData(w http.ResponseWriter, numericID observerdef.SeriesRef, originalID string) {
 	sv := api.tb.getStateView()
 	if sv == nil {
 		api.writeError(w, http.StatusServiceUnavailable, "no data loaded")
@@ -531,7 +483,7 @@ func (api *BenchAPI) handleNumericSeriesData(w http.ResponseWriter, numericID ob
 	}
 	storage := &stateViewStorage{sv: sv}
 
-	series := storage.getSeriesByNumericID(numericID, agg)
+	series := storage.getSeriesByNumericID(numericID)
 	if series == nil {
 		api.writeError(w, http.StatusNotFound, "series not found")
 		return
@@ -543,14 +495,11 @@ func (api *BenchAPI) handleNumericSeriesData(w http.ResponseWriter, numericID ob
 		return
 	}
 
-	nameWithAgg := series.Name + ":" + aggStr
-
 	sd := observerdef.SeriesDescriptor{
 		Namespace: meta.Namespace,
 		Name:      series.Name,
 		Host:      meta.Host,
 		Tags:      series.Tags,
-		Aggregate: agg,
 	}
 	anomalies := api.tb.GetMetricsAnomaliesForSource(sd)
 
@@ -596,7 +545,7 @@ func (api *BenchAPI) handleNumericSeriesData(w http.ResponseWriter, numericID ob
 	resp := seriesResponse{
 		ID:        originalID,
 		Namespace: meta.Namespace,
-		Name:      nameWithAgg,
+		Name:      series.Name,
 		Host:      meta.Host,
 		Tags:      series.Tags.UnsafeToReadOnlySliceString(),
 		Points:    make([]pointOutput, len(series.Points)),
@@ -625,33 +574,12 @@ func (api *BenchAPI) handleSeriesData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	namespace := parts[0]
-	nameWithAgg := parts[1]
-	api.handleSeriesDataForSeries(w, namespace, nameWithAgg, "", nil, "")
+	name := parts[1]
+	api.handleSeriesDataForSeries(w, namespace, name, "", nil, "")
 }
 
-func (api *BenchAPI) handleSeriesDataForSeries(w http.ResponseWriter, namespace, nameWithAgg, host string, tags []string, requestedID string) {
+func (api *BenchAPI) handleSeriesDataForSeries(w http.ResponseWriter, namespace, name, host string, tags []string, requestedID string) {
 	seriesID := requestedID
-
-	name := nameWithAgg
-	agg := observerdef.AggregateAverage
-	if idx := strings.LastIndex(nameWithAgg, ":"); idx != -1 {
-		suffix := nameWithAgg[idx+1:]
-		switch suffix {
-		case "avg":
-			agg = observerdef.AggregateAverage
-		case "count":
-			agg = observerdef.AggregateCount
-		case "sum":
-			agg = observerdef.AggregateSum
-		default:
-			// The colon may be part of the metric name rather than an aggregate
-			// suffix. Keep the full name and the default Average aggregate.
-			idx = -1
-		}
-		if idx != -1 {
-			name = nameWithAgg[:idx]
-		}
-	}
 
 	sv := api.tb.getStateView()
 	if sv == nil {
@@ -679,84 +607,10 @@ func (api *BenchAPI) handleSeriesDataForSeries(w http.ResponseWriter, namespace,
 		return
 	}
 
-	series := storage.getSeriesByNumericID(foundMeta.Ref, agg)
-	if series == nil {
-		api.writeError(w, http.StatusNotFound, "series not found")
-		return
-	}
-
 	if seriesID == "" {
-		seriesID = strconv.Itoa(int(foundMeta.Ref)) + ":" + aggSuffix(agg)
+		seriesID = strconv.FormatUint(uint64(foundMeta.Ref), 10)
 	}
-
-	type anomalyMarker struct {
-		Timestamp         int64  `json:"timestamp"`
-		DetectorName      string `json:"detectorName"`
-		DetectorComponent string `json:"detectorComponent"`
-		SourceSeriesID    string `json:"sourceSeriesId"`
-		Title             string `json:"title"`
-	}
-
-	var markers []anomalyMarker
-	sd := observerdef.SeriesDescriptor{
-		Namespace: namespace,
-		Name:      name,
-		Host:      foundMeta.Host,
-		Tags:      foundMeta.Tags,
-		Aggregate: agg,
-	}
-	anomalies := api.tb.GetMetricsAnomaliesForSource(sd)
-	detectorComponentMap := api.tb.GetDetectorComponentMap()
-	for _, a := range anomalies {
-		if a.DetectorName == "" || a.Timestamp == 0 {
-			stdlog.Printf("skipping malformed anomaly marker for series %q: detector=%q ts=%d",
-				seriesID, a.DetectorName, a.Timestamp)
-			continue
-		}
-		title, _ := observerdef.FormatAnomaly(a)
-		markers = append(markers, anomalyMarker{
-			Timestamp:         a.Timestamp,
-			DetectorName:      a.DetectorName,
-			DetectorComponent: detectorComponentMap[a.DetectorName],
-			SourceSeriesID:    seriesID,
-			Title:             title,
-		})
-	}
-
-	type pointOutput struct {
-		Timestamp int64   `json:"timestamp"`
-		Value     float64 `json:"value"`
-	}
-
-	type seriesResponse struct {
-		ID        string          `json:"id"`
-		Namespace string          `json:"namespace"`
-		Name      string          `json:"name"`
-		Host      string          `json:"host,omitempty"`
-		Tags      []string        `json:"tags"`
-		Points    []pointOutput   `json:"points"`
-		Anomalies []anomalyMarker `json:"anomalies"`
-	}
-
-	resp := seriesResponse{
-		ID:        seriesID,
-		Namespace: namespace,
-		Name:      nameWithAgg,
-		Host:      foundMeta.Host,
-		Tags:      foundMeta.Tags.UnsafeToReadOnlySliceString(),
-		Points:    make([]pointOutput, len(series.Points)),
-		Anomalies: markers,
-	}
-
-	for i, p := range series.Points {
-		value := p.Value
-		if math.IsInf(value, 0) || math.IsNaN(value) {
-			value = 0
-		}
-		resp.Points[i] = pointOutput{Timestamp: p.Timestamp, Value: value}
-	}
-
-	api.writeJSON(w, resp)
+	api.handleNumericSeriesData(w, foundMeta.Ref, seriesID)
 }
 
 // handleAnomalies returns all detected anomalies.
@@ -792,9 +646,13 @@ func (api *BenchAPI) handleAnomalies(w http.ResponseWriter, r *http.Request) {
 
 	toResponse := func(a observerdef.Anomaly) anomalyResponse {
 		title, description := observerdef.FormatAnomaly(a)
+		sourceSeriesID := ""
+		if a.SourceRef != nil {
+			sourceSeriesID = strconv.FormatUint(uint64(*a.SourceRef), 10)
+		}
 		resp := anomalyResponse{
 			Source:            a.Source.String(),
-			SourceSeriesID:    a.SourceRef.CompactID(),
+			SourceSeriesID:    sourceSeriesID,
 			DetectorName:      a.DetectorName,
 			DetectorComponent: detectorComponentMap[a.DetectorName],
 			Title:             title,
@@ -1062,8 +920,8 @@ func (api *BenchAPI) handleCorrelations(w http.ResponseWriter, _ *http.Request) 
 		for k, m := range c.Members {
 			// Find SourceRef for this member.
 			for _, a := range c.Anomalies {
-				if a.Source.Key() == m.Key() {
-					memberIDs[k] = a.SourceRef.CompactID()
+				if a.Source.Key() == m.Key() && a.SourceRef != nil {
+					memberIDs[k] = strconv.FormatUint(uint64(*a.SourceRef), 10)
 					break
 				}
 			}
@@ -1202,19 +1060,186 @@ func (api *BenchAPI) handleBenchmark(w http.ResponseWriter, _ *http.Request) {
 	api.writeJSON(w, stats)
 }
 
-// handleScores returns the current AnomalyScoreState from the live scorer.
+type scorerReportContributor struct {
+	Name  string  `json:"name"`
+	Share float64 `json:"share"`
+}
+
+type scorerReport struct {
+	Timestamp    int64                     `json:"timestamp"`
+	Contributors []scorerReportContributor `json:"contributors"`
+}
+
+type scorerInputResponse struct {
+	ArrivalSecond     int64    `json:"arrivalSecond,omitempty"`
+	LateAction        string   `json:"lateAction,omitempty"`
+	ScoringSecond     int64    `json:"scoringSecond"`
+	IsLog             bool     `json:"isLog,omitempty"`
+	Source            string   `json:"source"`
+	SourceSeriesID    string   `json:"sourceSeriesId,omitempty"`
+	DetectorName      string   `json:"detectorName"`
+	DetectorComponent string   `json:"detectorComponent,omitempty"`
+	Title             string   `json:"title"`
+	Description       string   `json:"description"`
+	Host              string   `json:"host,omitempty"`
+	Tags              []string `json:"tags"`
+	Timestamp         int64    `json:"timestamp"`
+}
+
+// scorerDelayStats summarises a set of non-negative delays in seconds.
+type scorerDelayStats struct {
+	Count      int   `json:"count"`
+	LateCount  int   `json:"late_count"`
+	MinSecs    int64 `json:"min_secs"`
+	MedianSecs int64 `json:"median_secs"`
+	MaxSecs    int64 `json:"max_secs"`
+}
+
+type scorerScoreResponse struct {
+	observerdef.AnomalyScoreState
+	Available          bool                              `json:"available"`
+	CooldownSecs       int64                             `json:"cooldown_secs"`
+	Events             []severityeventsdef.SeverityEvent `json:"events"`
+	Reports            []scorerReport                    `json:"reports"`
+	Inputs             []scorerInputResponse             `json:"inputs,omitempty"`
+	Mode               string                            `json:"mode,omitempty"`
+	ReorderWindowSecs  int64                             `json:"reorder_window_secs,omitempty"`
+	HistoryAvailable   bool                              `json:"history_available,omitempty"`
+	InputDelay         *scorerDelayStats                 `json:"input_delay,omitempty"`
+	HighCrossingDelay  *scorerDelayStats                 `json:"high_crossing_delay,omitempty"`
+	OutsideWindowCount int                               `json:"outside_window_count"`
+}
+
+// replayRequest is the POST body for /api/scores/replay.
+type replayRequest struct {
+	observerdef.AnomalyScorerConfig
+	CooldownSecs int64  `json:"cooldown_secs"`
+	Mode         string `json:"mode,omitempty"`
+	Scope        string `json:"scope,omitempty"`
+}
+
+type scopedTimelineInterval struct {
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
+	Level int   `json:"level"`
+}
+
+type scopedTimelineRow struct {
+	ID                       string                   `json:"id"`
+	Kind                     string                   `json:"kind"`
+	Label                    string                   `json:"label"`
+	AnomalyCount             int                      `json:"anomaly_count"`
+	MediumSecs               int64                    `json:"medium_secs"`
+	HighSecs                 int64                    `json:"high_secs"`
+	MaxLevel                 int                      `json:"max_level"`
+	Intervals                []scopedTimelineInterval `json:"intervals"`
+	HistoricalHighTimestamps []int64                  `json:"historical_high_timestamps,omitempty"`
+}
+
+type scopedTimelineResponse struct {
+	Available     bool                `json:"available"`
+	TimelineStart int64               `json:"timeline_start"`
+	TimelineEnd   int64               `json:"timeline_end"`
+	Rows          []scopedTimelineRow `json:"rows"`
+}
+
+func matchesReplayScope(a observerdef.Anomaly, scope string) bool {
+	if scope == "" || scope == "global" {
+		return true
+	}
+	kind, svc := observerimpl.ClassifyAnomalyScope(a, true)
+	switch scope {
+	case "host":
+		return kind == severityeventsdef.ScopeKindHost
+	case "workload":
+		return kind == severityeventsdef.ScopeKindWorkload
+	case "services":
+		return kind == severityeventsdef.ScopeKindService
+	default:
+		target := strings.TrimPrefix(scope, "service:")
+		return kind == severityeventsdef.ScopeKindService && svc == target
+	}
+}
+
+func scopeUsesMetricDedup(scope string) bool {
+	return scope == "host"
+}
+
+// Scorer replay modes: reordered replays the arrival trace with reordering,
+// detection replays it without reordering, and change-point sorts by
+// change-point timestamp (the retrospective ideal).
+const (
+	scorerReplayReordered      = "reordered"
+	scorerReplayDetection      = "detection"
+	scorerReplayChangePoint    = "change-point"
+	testbenchReorderWindowSecs = 600
+)
+
+// handleScores returns the scorer history captured during the original replay.
 // GET /api/scores
 func (api *BenchAPI) handleScores(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		api.writeError(w, http.StatusMethodNotAllowed, "use GET")
 		return
 	}
-	sv := api.tb.getStateView()
+	api.writeJSON(w, api.tb.scorerSnapshot())
+}
+
+func (tb *Bench) scorerSnapshot() scorerScoreResponse {
+	tb.mu.RLock()
+	defer tb.mu.RUnlock()
+
+	sv := tb.debug.StateView()
 	if sv == nil {
-		api.writeJSON(w, observerdef.AnomalyScoreState{})
-		return
+		return scorerScoreResponse{}
 	}
-	api.writeJSON(w, sv.ScoreState())
+	history := sv.ScorerHistory()
+	if !history.Available {
+		return scorerScoreResponse{}
+	}
+
+	storage := tb.debug.StorageReader()
+	reports := make([]scorerReport, 0, len(history.Reports))
+	for _, report := range history.Reports {
+		reports = append(reports, buildScorerReport(report.Timestamp, report.Contributors, storage))
+	}
+
+	detectorComponents := make(map[string]string)
+	for _, detector := range sv.ListDetectors() {
+		detectorComponents[detector.Name] = detector.Name
+	}
+	inputs := make([]scorerInputResponse, 0, len(history.Inputs))
+	for _, input := range history.Inputs {
+		anomaly := input.Anomaly
+		title, description := observerdef.FormatAnomaly(anomaly)
+		sourceSeriesID := ""
+		if anomaly.SourceRef != nil {
+			sourceSeriesID = strconv.FormatUint(uint64(*anomaly.SourceRef), 10)
+		}
+		inputs = append(inputs, scorerInputResponse{
+			ScoringSecond:     input.ScoringSecond,
+			IsLog:             anomaly.Type == observerdef.AnomalyTypeLog,
+			Source:            anomaly.Source.String(),
+			SourceSeriesID:    sourceSeriesID,
+			DetectorName:      anomaly.DetectorName,
+			DetectorComponent: detectorComponents[anomaly.DetectorName],
+			Title:             title,
+			Description:       description,
+			Host:              anomaly.Source.Host,
+			Tags:              anomaly.Source.Tags.UnsafeToReadOnlySliceString(),
+			Timestamp:         anomaly.Timestamp,
+		})
+	}
+
+	return scorerScoreResponse{
+		Buckets:      history.Buckets,
+		Config:       history.Config,
+		Available:    true,
+		CooldownSecs: history.CooldownSecs,
+		Events:       history.Events,
+		Reports:      reports,
+		Inputs:       inputs,
+	}
 }
 
 // handleScoresConfig returns the server-side default AnomalyScorerConfig so the UI
@@ -1233,45 +1258,41 @@ func (api *BenchAPI) handleScoresConfig(w http.ResponseWriter, r *http.Request) 
 // using a config provided in the POST body. This lets the UI inspect scorer
 // output without re-running detectors.
 //
-// The testbench simulates the live agent's 1-second timer: anomalies are sorted
-// by timestamp and fed second-by-second, with Advance called once per unique
-// second (and for any empty seconds in between).
-//
-// POST /api/scores/replay   body: { AnomalyScorerConfig fields... , "cooldown": N }
+// POST /api/scores/replay   body: { ..., "cooldown": N, "mode": "reordered" }
 func (api *BenchAPI) handleScoresReplay(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		api.writeError(w, http.StatusMethodNotAllowed, "use POST")
 		return
 	}
 
-	// replayRequest embeds the EWMA config fields at the top level and adds
-	// CooldownSecs for the subscription, preserving the flat JSON wire format
-	// the UI sends.
-	type replayRequest struct {
-		observerdef.AnomalyScorerConfig
-		CooldownSecs int64 `json:"cooldown_secs"`
-	}
-	type scorerReportContributor struct {
-		Name  string  `json:"name"`
-		Share float64 `json:"share"`
-	}
-	type scorerReport struct {
-		Timestamp    int64                     `json:"timestamp"`
-		Contributors []scorerReportContributor `json:"contributors"`
-	}
 	defaults := observerimpl.DefaultAnomalyScorerConfig()
 	req := replayRequest{AnomalyScorerConfig: defaults.AnomalyScorerConfig, CooldownSecs: defaults.CooldownSecs}
+	req.ReorderingWindowSecs = testbenchReorderWindowSecs
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		api.writeError(w, http.StatusBadRequest, "invalid config: "+err.Error())
+		return
+	}
+	if req.ScoringAlgorithm == "" {
+		req.ScoringAlgorithm = defaults.ScoringAlgorithm
+	} else if !observerimpl.ValidScoringAlgorithm(req.ScoringAlgorithm) {
+		api.writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid scoring_algorithm: %q", req.ScoringAlgorithm))
 		return
 	}
 	// Replay always keeps all buckets so the UI can render the full time range.
 	// math.MaxInt64 signals "unlimited" to the trim logic (which defaults to WindowSecs when 0).
 	req.AnomalyScorerConfig.MaxBuckets = math.MaxInt64
+	mode := req.Mode
+	if mode != scorerReplayReordered && mode != scorerReplayDetection {
+		mode = scorerReplayChangePoint
+	}
+	if mode != scorerReplayReordered {
+		req.ReorderingWindowSecs = 0
+		req.LateAnomalyBehavior = "clamp"
+	}
 
 	sv := api.tb.getStateView()
 	if sv == nil {
-		api.writeJSON(w, observerdef.AnomalyScoreState{})
+		api.writeJSON(w, scorerScoreResponse{})
 		return
 	}
 
@@ -1287,35 +1308,74 @@ func (api *BenchAPI) handleScoresReplay(w http.ResponseWriter, r *http.Request) 
 		}
 		anomalies = append(anomalies, a)
 	}
-	if len(anomalies) == 0 {
-		api.writeJSON(w, observerdef.AnomalyScoreState{Config: req.AnomalyScorerConfig})
+	if len(anomalies) == 0 && (req.Scope == "" || req.Scope == "global") {
+		api.writeJSON(w, scorerScoreResponse{
+			Config:       req.AnomalyScorerConfig,
+			Available:    true,
+			CooldownSecs: req.CooldownSecs,
+			Mode:         mode,
+		})
 		return
 	}
 
-	// Sort anomalies by timestamp so the scorer processes time monotonically.
-	//
-	// Known limitation: scan detectors (scanmw, scanwelch) emit changepoint timestamps
-	// that are historically earlier than the engine tick at which the anomaly was
-	// produced. In the live agent, ProcessAnomaly clamps such anomalies to
-	// lastAdvancedSec+1 via the engine detection tick. Faithfully replicating that
-	// requires storing the engine arrival time alongside the anomaly timestamp, which
-	// Anomaly.Timestamp does not currently encode. Sorting by Timestamp places scan
-	// anomalies at their changepoint second rather than their detection second; this
-	// is a known approximation in the Scorer tab for scan-detector scenarios.
-	sorted := make([]observerdef.Anomaly, len(anomalies))
-	copy(sorted, anomalies)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].Timestamp < sorted[j].Timestamp
-	})
+	if mode != scorerReplayChangePoint {
+		history := sv.ScorerHistory()
+		if !history.Available || len(history.Advances) == 0 {
+			api.writeJSON(w, scorerScoreResponse{
+				Config:       req.AnomalyScorerConfig,
+				Available:    false,
+				CooldownSecs: req.CooldownSecs,
+				Mode:         mode,
+			})
+			return
+		}
+		api.writeJSON(w, api.replayScoresFromArrivals(req, history, mode))
+		return
+	}
+
+	// Change-point replay ignores arrival order.
+	history := sv.ScorerHistory()
+	var first, lastAnalyzed int64
+	if len(anomalies) > 0 {
+		sort.Slice(anomalies, func(i, j int) bool {
+			return anomalies[i].Timestamp < anomalies[j].Timestamp
+		})
+		first = anomalies[0].Timestamp
+		lastAnalyzed = anomalies[len(anomalies)-1].Timestamp
+	}
+	if history.Available {
+		if len(history.Buckets) > 0 && (first == 0 || history.Buckets[0].Second < first) {
+			first = history.Buckets[0].Second
+		}
+		if len(history.Advances) > 0 {
+			lastAnalyzed = history.Advances[len(history.Advances)-1].DataTime
+		}
+	}
+
+	filtered := anomalies[:0]
+	for _, a := range anomalies {
+		if matchesReplayScope(a, req.Scope) {
+			filtered = append(filtered, a)
+		}
+	}
+	anomalies = filtered
+	if first == 0 && lastAnalyzed == 0 {
+		api.writeJSON(w, scorerScoreResponse{
+			Config:       req.AnomalyScorerConfig,
+			Available:    true,
+			CooldownSecs: req.CooldownSecs,
+			Mode:         mode,
+		})
+		return
+	}
 
 	scorerCfg := observerimpl.DefaultAnomalyScorerConfig()
 	scorerCfg.AnomalyScorerConfig = req.AnomalyScorerConfig
 	scorerCfg.CorrelationEvents = true
 	scorerCfg.CooldownSecs = req.CooldownSecs
 	scorer := observerimpl.NewAnomalyScorer(scorerCfg)
-
-	first := sorted[0].Timestamp
-	last := sorted[len(sorted)-1].Timestamp
+	scorer.SetDeduplicateByMetricName(scopeUsesMetricDedup(req.Scope))
+	last := lastAnalyzed
 
 	collector := &scorerEventCollector{}
 	subscription, err := scorer.SubscribeSeverityEvents(severityeventsdef.SeverityEventsConfiguration{
@@ -1331,8 +1391,8 @@ func (api *BenchAPI) handleScoresReplay(w http.ResponseWriter, r *http.Request) 
 	var reports []scorerReport
 	storage := api.tb.debug.StorageReader()
 	for sec := first; sec <= last; sec++ {
-		for ai < len(sorted) && sorted[ai].Timestamp == sec {
-			scorer.ProcessAnomaly(sorted[ai])
+		for ai < len(anomalies) && anomalies[ai].Timestamp == sec {
+			scorer.ProcessAnomaly(anomalies[ai])
 			ai++
 		}
 		scorer.Advance(sec)
@@ -1340,39 +1400,209 @@ func (api *BenchAPI) handleScoresReplay(w http.ResponseWriter, r *http.Request) 
 			if event.Kind != observerdef.CorrelatorEventEpisodeStarted {
 				continue
 			}
-			report := scorerReport{Timestamp: event.Timestamp}
-			for _, contributor := range event.Contributors {
-				meta := storage.GetSeriesMeta(contributor.Handle.Ref)
-				if meta == nil {
-					continue
-				}
-				contextValue, hasContext := storage.GetContext(contributor.Handle.Ref)
-				var context *observerdef.MetricContext
-				if hasContext {
-					context = &contextValue
-				}
-				report.Contributors = append(report.Contributors, scorerReportContributor{
-					Name:  scorerReportContributorName(meta, context, contributor.Handle.Aggregate),
-					Share: contributor.Share,
-				})
-			}
-			reports = append(reports, report)
+			reports = append(reports, buildScorerReport(event.Timestamp, event.Contributors, storage))
 		}
 	}
 
 	// Return a wrapper that adds the collected events alongside the state snapshot.
 	state := scorer.ScoreState()
-	api.writeJSON(w, struct {
-		observerdef.AnomalyScoreState
-		Events  []severityeventsdef.SeverityEvent `json:"events"`
-		Reports []scorerReport                    `json:"reports"`
-	}{AnomalyScoreState: state, Events: collector.events, Reports: reports})
+	api.writeJSON(w, scorerScoreResponse{
+		AnomalyScoreState: state,
+		Available:         true,
+		CooldownSecs:      req.CooldownSecs,
+		Events:            collector.events,
+		Reports:           reports,
+		Mode:              mode,
+	})
+}
+
+// replayScoresFromArrivals replays the recorded arrival trace through a fresh
+// production scorer with the requested reordering settings.
+func (api *BenchAPI) replayScoresFromArrivals(
+	req replayRequest,
+	history observerimpl.ScorerHistory,
+	mode string,
+) scorerScoreResponse {
+	scorerCfg := observerimpl.DefaultAnomalyScorerConfig()
+	scorerCfg.AnomalyScorerConfig = req.AnomalyScorerConfig
+	scorerCfg.CorrelationEvents = true
+	scorerCfg.CooldownSecs = req.CooldownSecs
+	scorer := observerimpl.NewAnomalyScorer(scorerCfg)
+	scorer.SetDeduplicateByMetricName(scopeUsesMetricDedup(req.Scope))
+
+	collector := &scorerEventCollector{}
+	subscription, err := scorer.SubscribeSeverityEvents(severityeventsdef.SeverityEventsConfiguration{
+		CooldownSecs: req.CooldownSecs,
+	}, collector)
+	if err != nil {
+		return scorerScoreResponse{Available: false, CooldownSecs: req.CooldownSecs, Mode: mode}
+	}
+	defer subscription.Unsubscribe()
+
+	windowSecs := req.AnomalyScorerConfig.ReorderingWindowSecs
+	behavior := req.AnomalyScorerConfig.LateAnomalyBehavior
+	arrivalIdx := 0
+	prevDataTime := int64(0)
+	var inputs []scorerInputResponse
+	var reports []scorerReport
+	var inputDelays []int64
+	outsideWindow := 0
+	storage := api.tb.debug.StorageReader()
+
+	for _, advance := range history.Advances {
+		for arrivalIdx < advance.ArrivalEnd && arrivalIdx < len(history.Arrivals) {
+			anomaly := history.Arrivals[arrivalIdx]
+			if !matchesReplayScope(anomaly, req.Scope) {
+				arrivalIdx++
+				continue
+			}
+			scorer.ProcessAnomaly(anomaly)
+			scoringSecond, lateAction := effectiveScoringSecond(
+				anomaly.Timestamp, prevDataTime, advance.DataTime, windowSecs, behavior,
+			)
+			delay := max(0, advance.DataTime-anomaly.Timestamp)
+			inputDelays = append(inputDelays, delay)
+			if windowSecs > 0 && (lateAction == "clamped" || lateAction == "ignored") {
+				outsideWindow++
+			}
+			inputs = append(inputs, buildScorerInput(anomaly, scoringSecond, advance.DataTime, lateAction))
+			arrivalIdx++
+		}
+		scorer.Advance(advance.DataTime)
+		for _, event := range scorer.PendingEvents() {
+			if event.Kind != observerdef.CorrelatorEventEpisodeStarted {
+				continue
+			}
+			reports = append(reports, buildScorerReport(event.Timestamp, event.Contributors, storage))
+		}
+		prevDataTime = advance.DataTime
+	}
+
+	var highDelays []int64
+	for _, event := range collector.events {
+		if event.ToLevel == severityeventsdef.SeverityHigh &&
+			event.ToLevel > event.FromLevel && event.HistoricalTimestamp > 0 {
+			highDelays = append(highDelays, max(0, event.Timestamp-event.HistoricalTimestamp))
+		}
+	}
+
+	state := scorer.ScoreState()
+	return scorerScoreResponse{
+		AnomalyScoreState:  state,
+		Available:          true,
+		CooldownSecs:       req.CooldownSecs,
+		Events:             collector.events,
+		Reports:            reports,
+		Inputs:             inputs,
+		Mode:               mode,
+		ReorderWindowSecs:  windowSecs,
+		HistoryAvailable:   true,
+		InputDelay:         newDelayStats(inputDelays),
+		HighCrossingDelay:  newDelayStats(highDelays),
+		OutsideWindowCount: outsideWindow,
+	}
+}
+
+// effectiveScoringSecond mirrors the scorer's late-arrival handling.
+func effectiveScoringSecond(anomalyTS, prevDataTime, dataTime, windowSecs int64, behavior string) (int64, string) {
+	if anomalyTS > prevDataTime {
+		return anomalyTS, ""
+	}
+	if windowSecs <= 0 {
+		if behavior == "ignore" {
+			return 0, "ignored"
+		}
+		return prevDataTime + 1, "clamped"
+	}
+	oldest := dataTime - windowSecs + 1
+	if behavior == "ignore" && anomalyTS < oldest {
+		return 0, "ignored"
+	}
+	if anomalyTS < oldest {
+		return oldest, "clamped"
+	}
+	return anomalyTS, "reordered"
+}
+
+func buildScorerInput(
+	anomaly observerdef.Anomaly,
+	scoringSecond, arrivalSecond int64,
+	lateAction string,
+) scorerInputResponse {
+	title, description := observerdef.FormatAnomaly(anomaly)
+	sourceSeriesID := ""
+	if anomaly.SourceRef != nil {
+		sourceSeriesID = strconv.FormatUint(uint64(*anomaly.SourceRef), 10)
+	}
+	return scorerInputResponse{
+		ScoringSecond:  scoringSecond,
+		ArrivalSecond:  arrivalSecond,
+		LateAction:     lateAction,
+		IsLog:          anomaly.Type == observerdef.AnomalyTypeLog,
+		Source:         anomaly.Source.String(),
+		SourceSeriesID: sourceSeriesID,
+		DetectorName:   anomaly.DetectorName,
+		Title:          title,
+		Description:    description,
+		Host:           anomaly.Source.Host,
+		Tags:           anomaly.Source.Tags.UnsafeToReadOnlySliceString(),
+		Timestamp:      anomaly.Timestamp,
+	}
+}
+
+// newDelayStats builds min/median/max stats from a list of non-negative delays.
+func newDelayStats(delays []int64) *scorerDelayStats {
+	if len(delays) == 0 {
+		return nil
+	}
+	sorted := append([]int64(nil), delays...)
+	slices.Sort(sorted)
+	late := 0
+	for _, d := range delays {
+		if d > 0 {
+			late++
+		}
+	}
+	return &scorerDelayStats{
+		Count:      len(delays),
+		LateCount:  late,
+		MinSecs:    sorted[0],
+		MedianSecs: sorted[len(sorted)/2],
+		MaxSecs:    sorted[len(sorted)-1],
+	}
+}
+
+func buildScorerReport(
+	timestamp int64,
+	contributors []observerdef.ScorerContributor,
+	storage observerdef.StorageReader,
+) scorerReport {
+	report := scorerReport{Timestamp: timestamp}
+	if storage == nil {
+		return report
+	}
+	for _, contributor := range contributors {
+		meta := storage.GetSeriesMeta(contributor.Ref)
+		if meta == nil {
+			continue
+		}
+		contextValue, hasContext := storage.GetContext(contributor.Ref)
+		var context *observerdef.MetricContext
+		if hasContext {
+			context = &contextValue
+		}
+		report.Contributors = append(report.Contributors, scorerReportContributor{
+			Name:  scorerReportContributorName(meta, context),
+			Share: contributor.Share,
+		})
+	}
+	return report
 }
 
 // scorerReportContributorName presents log-derived metrics with the same
 // readable example/pattern used by reporter events. The scorer UI otherwise
 // displays the regular metric descriptor.
-func scorerReportContributorName(meta *observerdef.SeriesMeta, context *observerdef.MetricContext, aggregate observerdef.Aggregate) string {
+func scorerReportContributorName(meta *observerdef.SeriesMeta, context *observerdef.MetricContext) string {
 	if context != nil {
 		switch meta.Namespace {
 		case "log_metrics_extractor":
@@ -1393,7 +1623,6 @@ func scorerReportContributorName(meta *observerdef.SeriesMeta, context *observer
 		Name:      meta.Name,
 		Host:      meta.Host,
 		Tags:      meta.Tags,
-		Aggregate: aggregate,
 	}.DisplayName()
 }
 
@@ -1425,6 +1654,283 @@ type scorerEventCollector struct {
 
 func (c *scorerEventCollector) OnSeverityTransition(evt severityeventsdef.SeverityEvent) {
 	c.events = append(c.events, evt)
+}
+
+type scopedTimelineScopeID struct {
+	kind severityeventsdef.ScopeKind
+	key  severityeventsdef.ScopeKey
+}
+
+type scopedTimelineRecorder struct {
+	events []severityeventsdef.ScopedSeverityEvent
+}
+
+func (r *scopedTimelineRecorder) OnScopedSeverityTransition(evt severityeventsdef.ScopedSeverityEvent) {
+	r.events = append(r.events, evt)
+}
+
+// handleScoresScoped replays the retained anomalies through a scopedAnomalyScorer
+// and returns per-scope (host, workload, and per-service) severity intervals.
+//
+// POST /api/scores/scoped
+func (api *BenchAPI) handleScoresScoped(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		api.writeError(w, http.StatusMethodNotAllowed, "use POST")
+		return
+	}
+
+	defaults := observerimpl.DefaultAnomalyScorerConfig()
+	req := replayRequest{AnomalyScorerConfig: defaults.AnomalyScorerConfig, CooldownSecs: defaults.CooldownSecs}
+	req.ReorderingWindowSecs = testbenchReorderWindowSecs
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		api.writeError(w, http.StatusBadRequest, "invalid config: "+err.Error())
+		return
+	}
+	mode := req.Mode
+	if mode != scorerReplayReordered && mode != scorerReplayDetection {
+		mode = scorerReplayChangePoint
+	}
+	if mode != scorerReplayReordered {
+		req.ReorderingWindowSecs = 0
+		req.LateAnomalyBehavior = "clamp"
+	}
+
+	sv := api.tb.getStateView()
+	if sv == nil {
+		api.writeJSON(w, scopedTimelineResponse{})
+		return
+	}
+
+	scorerCfg := observerimpl.DefaultAnomalyScorerConfig()
+	scorerCfg.AnomalyScorerConfig = req.AnomalyScorerConfig
+	scorerCfg.CooldownSecs = req.CooldownSecs
+	scopedScorer := observerimpl.NewScopedAnomalyScorer(observerimpl.ScopedAnomalyScorerConfig{
+		Scorer:                 scorerCfg,
+		HostScoringEnabled:     true,
+		WorkloadScoringEnabled: true,
+		MaxScopes:              512,
+		IdleEvictionSec:        86400,
+	})
+
+	recorder := &scopedTimelineRecorder{}
+	sub, err := scopedScorer.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{
+		CooldownSecs: req.CooldownSecs,
+	}, recorder)
+	if err != nil {
+		api.writeError(w, http.StatusInternalServerError, "subscribe scoped severity events: "+err.Error())
+		return
+	}
+	defer sub.Unsubscribe()
+
+	counts := make(map[scopedTimelineScopeID]int)
+	knownServices := make(map[severityeventsdef.ScopeKey]string)
+	trackAnomaly := func(a observerdef.Anomaly) {
+		kind, svc := observerimpl.ClassifyAnomalyScope(a, true)
+		switch kind {
+		case severityeventsdef.ScopeKindHost:
+			counts[scopedTimelineScopeID{kind: severityeventsdef.ScopeKindHost}]++
+		case severityeventsdef.ScopeKindWorkload:
+			counts[scopedTimelineScopeID{kind: severityeventsdef.ScopeKindWorkload}]++
+		case severityeventsdef.ScopeKindService:
+			k := severityeventsdef.ScopeKeyForService(svc)
+			knownServices[k] = svc
+			counts[scopedTimelineScopeID{kind: severityeventsdef.ScopeKindService, key: k}]++
+		}
+	}
+
+	var timelineStart, timelineEnd int64
+	if mode != scorerReplayChangePoint {
+		history := sv.ScorerHistory()
+		if !history.Available || len(history.Advances) == 0 {
+			api.writeJSON(w, scopedTimelineResponse{Available: false})
+			return
+		}
+		timelineStart = history.Advances[0].DataTime
+		timelineEnd = history.Advances[len(history.Advances)-1].DataTime
+		arrivalIdx := 0
+		for _, advance := range history.Advances {
+			for arrivalIdx < advance.ArrivalEnd && arrivalIdx < len(history.Arrivals) {
+				anomaly := history.Arrivals[arrivalIdx]
+				trackAnomaly(anomaly)
+				scopedScorer.ProcessAnomaly(anomaly)
+				arrivalIdx++
+			}
+			scopedScorer.Advance(advance.DataTime)
+		}
+	} else {
+		raw := sv.Anomalies()
+		anomalies := make([]observerdef.Anomaly, 0, len(raw))
+		for _, a := range raw {
+			if a.Timestamp > 0 {
+				anomalies = append(anomalies, a)
+			}
+		}
+		sort.Slice(anomalies, func(i, j int) bool {
+			return anomalies[i].Timestamp < anomalies[j].Timestamp
+		})
+		history := sv.ScorerHistory()
+		if len(anomalies) > 0 {
+			timelineStart = anomalies[0].Timestamp
+			timelineEnd = anomalies[len(anomalies)-1].Timestamp
+		}
+		if history.Available {
+			if len(history.Buckets) > 0 && (timelineStart == 0 || history.Buckets[0].Second < timelineStart) {
+				timelineStart = history.Buckets[0].Second
+			}
+			if len(history.Advances) > 0 {
+				timelineEnd = history.Advances[len(history.Advances)-1].DataTime
+			}
+		}
+		if timelineStart == 0 && timelineEnd == 0 {
+			api.writeJSON(w, scopedTimelineResponse{Available: true})
+			return
+		}
+		ai := 0
+		for sec := timelineStart; sec <= timelineEnd; sec++ {
+			for ai < len(anomalies) && anomalies[ai].Timestamp == sec {
+				trackAnomaly(anomalies[ai])
+				scopedScorer.ProcessAnomaly(anomalies[ai])
+				ai++
+			}
+			scopedScorer.Advance(sec)
+		}
+	}
+
+	events := recorder.events
+	sort.SliceStable(events, func(i, j int) bool {
+		return events[i].Event.Timestamp < events[j].Event.Timestamp
+	})
+
+	scopeSet := make(map[scopedTimelineScopeID]struct{})
+	scopeSet[scopedTimelineScopeID{kind: severityeventsdef.ScopeKindHost}] = struct{}{}
+	scopeSet[scopedTimelineScopeID{kind: severityeventsdef.ScopeKindWorkload}] = struct{}{}
+	for id := range counts {
+		scopeSet[id] = struct{}{}
+	}
+	for _, evt := range events {
+		scopeSet[scopedTimelineScopeID{kind: evt.ScopeKind, key: evt.ScopeKey}] = struct{}{}
+	}
+
+	byScope := make(map[scopedTimelineScopeID][]severityeventsdef.SeverityEvent, len(scopeSet))
+	for _, evt := range events {
+		id := scopedTimelineScopeID{kind: evt.ScopeKind, key: evt.ScopeKey}
+		byScope[id] = append(byScope[id], evt.Event)
+	}
+
+	rows := make([]scopedTimelineRow, 0, len(scopeSet))
+	for id := range scopeSet {
+		var rowID, kindStr, label string
+		switch id.kind {
+		case severityeventsdef.ScopeKindHost:
+			rowID = "host"
+			kindStr = "host"
+			label = "Host"
+		case severityeventsdef.ScopeKindWorkload:
+			rowID = "workload"
+			kindStr = "workload"
+			label = "Workload"
+		default:
+			svc := knownServices[id.key]
+			if svc == "" {
+				svc = fmt.Sprintf("scope:%d", id.key)
+			}
+			rowID = "service:" + svc
+			kindStr = "service"
+			label = svc
+		}
+
+		var intervals []scopedTimelineInterval
+		var historicalHighs []int64
+		var medSecs, highSecs int64
+		var maxLvl int
+		curLvl := severityeventsdef.SeverityLow
+		curStart := timelineStart
+		for _, ev := range byScope[id] {
+			if ev.ToLevel == severityeventsdef.SeverityHigh && ev.ToLevel > ev.FromLevel && ev.HistoricalTimestamp > 0 {
+				if len(historicalHighs) == 0 || historicalHighs[len(historicalHighs)-1] != ev.HistoricalTimestamp {
+					historicalHighs = append(historicalHighs, ev.HistoricalTimestamp)
+				}
+			}
+			ts := max(ev.Timestamp, curStart)
+			if curLvl > severityeventsdef.SeverityLow && ts > curStart {
+				dt := ts - curStart
+				if curLvl == severityeventsdef.SeverityMedium {
+					medSecs += dt
+				} else if curLvl == severityeventsdef.SeverityHigh {
+					highSecs += dt
+				}
+				intervals = append(intervals, scopedTimelineInterval{
+					Start: curStart,
+					End:   ts,
+					Level: int(curLvl),
+				})
+			}
+			curLvl = ev.ToLevel
+			if int(curLvl) > maxLvl {
+				maxLvl = int(curLvl)
+			}
+			curStart = ts
+		}
+		if curLvl > severityeventsdef.SeverityLow && timelineEnd > curStart {
+			dt := timelineEnd - curStart
+			if curLvl == severityeventsdef.SeverityMedium {
+				medSecs += dt
+			} else if curLvl == severityeventsdef.SeverityHigh {
+				highSecs += dt
+			}
+			intervals = append(intervals, scopedTimelineInterval{
+				Start: curStart,
+				End:   timelineEnd,
+				Level: int(curLvl),
+			})
+		}
+
+		rows = append(rows, scopedTimelineRow{
+			ID:                       rowID,
+			Kind:                     kindStr,
+			Label:                    label,
+			AnomalyCount:             counts[id],
+			MediumSecs:               medSecs,
+			HighSecs:                 highSecs,
+			MaxLevel:                 maxLvl,
+			Intervals:                intervals,
+			HistoricalHighTimestamps: historicalHighs,
+		})
+	}
+
+	sort.Slice(rows, func(i, j int) bool {
+		order := func(k string) int {
+			switch k {
+			case "host":
+				return 0
+			case "workload":
+				return 1
+			default:
+				return 2
+			}
+		}
+		oi, oj := order(rows[i].Kind), order(rows[j].Kind)
+		if oi != oj {
+			return oi < oj
+		}
+		if rows[i].MaxLevel != rows[j].MaxLevel {
+			return rows[i].MaxLevel > rows[j].MaxLevel
+		}
+		if rows[i].HighSecs != rows[j].HighSecs {
+			return rows[i].HighSecs > rows[j].HighSecs
+		}
+		if rows[i].MediumSecs != rows[j].MediumSecs {
+			return rows[i].MediumSecs > rows[j].MediumSecs
+		}
+		return rows[i].Label < rows[j].Label
+	})
+
+	api.writeJSON(w, scopedTimelineResponse{
+		Available:     true,
+		TimelineStart: timelineStart,
+		TimelineEnd:   timelineEnd,
+		Rows:          rows,
+	})
 }
 
 // writeJSON writes a JSON response.

@@ -1,0 +1,28 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "gds",
+    srcs = ["stats.go"],
+    importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/gds",
+    visibility = ["//visibility:public"],
+)
+
+dd_agent_go_test(
+    name = "gds_test",
+    srcs = ["stats_test.go"],
+    data = glob(["testdata/*.txt"]),
+    embed = [":gds"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# nvidia-fs stats captures (v2.30-*, v2.31-*) and hand-made edge cases
+# (old-format, unknown-lines, batchio-underflow), also used by the GPU check tests.
+filegroup(
+    name = "testdata",
+    srcs = glob(["testdata/*.txt"]),
+    visibility = ["//pkg/collector/corechecks/gpu:__pkg__"],
+)

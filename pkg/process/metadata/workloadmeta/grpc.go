@@ -59,6 +59,10 @@ var (
 
 // NewGRPCServer creates a new instance of a GRPCServer
 func NewGRPCServer(config pkgconfigmodel.Reader, extractor *WorkloadMetaExtractor, tlsConfig *tls.Config) *GRPCServer {
+	// Clone so the caller's configuration is not mutated.
+	tlsConfig = tlsConfig.Clone()
+	tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
+
 	opts := []grpc.ServerOption{
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
 		grpc.KeepaliveParams(keepalive.ServerParameters{
@@ -104,15 +108,13 @@ func (l *GRPCServer) Start() error {
 	l.addr = listener.Addr()
 	log.Info("Process Entity WorkloadMeta gRPC server has started listening on", listener.Addr().String())
 
-	l.wg.Add(1)
-	go func() {
-		defer l.wg.Done()
+	l.wg.Go(func() {
 
 		err = l.server.Serve(listener)
 		if err != nil {
 			log.Error(err)
 		}
-	}()
+	})
 
 	return nil
 }

@@ -140,7 +140,8 @@ func TestLogPatternExtractorTelemetryTracksActivePatterns(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 
 	e := NewLogPatternExtractor(DefaultLogPatternExtractorConfig())
-	e.SetObserverTelemetry(newObserverTelemetry(telComp))
+	tel := newObserverTelemetry(telComp)
+	e.SetObserverTelemetry(tel)
 
 	// These use separate tag groups, so each creates one active pattern even
 	// though neither has reached the metric-emission threshold yet.
@@ -155,9 +156,11 @@ func TestLogPatternExtractorTelemetryTracksActivePatterns(t *testing.T) {
 		tags:    []string{"service:worker"},
 	})
 
+	tel.flush()
 	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
 
 	e.Reset()
+	tel.flush()
 	assert.Equal(t, 0.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
 }
 
@@ -205,7 +208,8 @@ func TestLogPatternExtractor_GarbageCollectRemovesStaleClusterAndContext(t *test
 	telComp := telemetryimpl.NewMock(t)
 
 	e := NewLogPatternExtractor(DefaultLogPatternExtractorConfig())
-	e.SetObserverTelemetry(newObserverTelemetry(telComp))
+	tel := newObserverTelemetry(telComp)
+	e.SetObserverTelemetry(tel)
 	e.config.MinClusterSizeBeforeEmit = 1
 	e.config.ClusterTimeToLiveSec = 10
 	// GC scheduling uses wall-clock seconds; 0 means the next ProcessLog can run
@@ -247,6 +251,7 @@ func TestLogPatternExtractor_GarbageCollectRemovesStaleClusterAndContext(t *test
 	// Only cluster B should remain in the tagged clusterer.
 	remaining := e.taggedClusterer.GetAllClusters()
 	require.Len(t, remaining, 1, "stale cluster should be removed from tagged clusterer")
+	tel.flush()
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue(),
 		"active-pattern telemetry should remove the stale cluster before counting its replacement")
 }
@@ -357,7 +362,8 @@ func TestLogPatternExtractor_LRUCapEvictsAndDropsContext(t *testing.T) {
 	cfg.MaxPatternsPerGroup = 2
 	cfg.MaxTagGroups = -1 // disable group cap so we test only per-group LRU
 	e := NewLogPatternExtractor(cfg)
-	e.SetObserverTelemetry(newObserverTelemetry(telComp))
+	tel := newObserverTelemetry(telComp)
+	e.SetObserverTelemetry(tel)
 
 	tags := []string{"service:api"}
 	// Three distinct shapes (different token counts → different signatures →
@@ -394,6 +400,7 @@ func TestLogPatternExtractor_LRUCapEvictsAndDropsContext(t *testing.T) {
 	require.Len(t, e.taggedClusterer.GetAllClusters(), 2, "cap holds at MaxPatternsPerGroup=2")
 	require.Len(t, e.taggedClusterer.patternEntries, 2)
 	require.Len(t, e.taggedClusterer.patternTouches, 2)
+	tel.flush()
 	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue(),
 		"active-pattern telemetry should track the LRU-bounded resident set")
 }
@@ -449,7 +456,7 @@ func TestEngine_LogPatternLRUEvictionFreesStorage(t *testing.T) {
 	extractor := NewLogPatternExtractor(cfg)
 
 	storage := newTimeSeriesStorage()
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:    storage,
 		extractors: []observerdef.LogMetricsExtractor{extractor},
 	})
@@ -485,6 +492,47 @@ func TestEngine_LogPatternLRUEvictionFreesStorage(t *testing.T) {
 	}
 }
 
+func TestLogPatternExtractor_PropagatesServiceAndPrecedence(t *testing.T) {
+	e := NewLogPatternExtractor(DefaultLogPatternExtractorConfig())
+	e.config.MinClusterSizeBeforeEmit = 1
+
+	resA := e.ProcessLog(&mockLogView{
+		service:     "checkout",
+		content:     "GET /users/123 returned 500",
+		timestampMs: 1_000,
+	})
+	resB := e.ProcessLog(&mockLogView{
+		service:     "payments",
+		content:     "GET /users/123 returned 500",
+		timestampMs: 2_000,
+	})
+	require.Len(t, resA.Metrics, 1)
+	require.Len(t, resB.Metrics, 1)
+	assert.NotEqual(t, resA.Metrics[0].Name, resB.Metrics[0].Name)
+	assert.Equal(t, "checkout", resA.Metrics[0].Context.Service)
+	assert.Equal(t, "payments", resB.Metrics[0].Context.Service)
+	assert.Equal(t, map[string]string{"service": "checkout"}, resA.Metrics[0].Context.SplitTags)
+
+	resOriginWins := e.ProcessLog(&mockLogView{
+		service:     "origin-svc",
+		tags:        []string{"service:tag-svc"},
+		content:     "GET /users/123 returned 500",
+		timestampMs: 3_000,
+	})
+	require.Len(t, resOriginWins.Metrics, 1)
+	assert.Equal(t, "origin-svc", resOriginWins.Metrics[0].Context.Service)
+	assert.Equal(t, map[string]string{"service": "origin-svc"}, resOriginWins.Metrics[0].Context.SplitTags)
+
+	resTagFallback := e.ProcessLog(&mockLogView{
+		tags:        []string{"service:tag-svc"},
+		content:     "GET /users/123 returned 500",
+		timestampMs: 4_000,
+	})
+	require.Len(t, resTagFallback.Metrics, 1)
+	assert.Equal(t, "tag-svc", resTagFallback.Metrics[0].Context.Service)
+	assert.Equal(t, map[string]string{"service": "tag-svc"}, resTagFallback.Metrics[0].Context.SplitTags)
+}
+
 // TestEngine_LogPatternLRUEvictionFreesDetectorState extends
 // TestEngine_LogPatternLRUEvictionFreesStorage to cover the detector side.
 // Storage frees the evicted series via RemoveSeriesByKeys, but stateful
@@ -505,12 +553,13 @@ func TestEngine_LogPatternLRUEvictionFreesDetectorState(t *testing.T) {
 	bocpdConfig.WarmupPoints = 2
 	bocpdConfig.MaxRunLength = 2
 	bocpd := NewBOCPDDetector(bocpdConfig)
-	scanmw := NewScanMWDetector()
-	scanwelch := NewScanWelchDetector()
-	scanmw.MinPoints = 2
-	scanwelch.MinPoints = 2
-	scanmw.MinSegment = 1
-	scanwelch.MinSegment = 1
+	scanmwConfig := DefaultScanMWConfig()
+	scanmwConfig.MinPoints, scanmwConfig.MinSegment = 2, 1
+	scanmw := NewScanMWDetector(scanmwConfig)
+	scanwelchCfg := DefaultScanWelchConfig()
+	scanwelchCfg.MinPoints = 2
+	scanwelchCfg.MinSegment = 1
+	scanwelch := NewScanWelchDetector(scanwelchCfg)
 
 	// Stateless detector that does NOT implement SeriesRemover. Registering it
 	// alongside the stateful ones exercises the fanOutSeriesRemoval type-assertion
@@ -520,14 +569,14 @@ func TestEngine_LogPatternLRUEvictionFreesDetectorState(t *testing.T) {
 	stateless := &statelessTestDetector{name: "stateless"}
 
 	storage := newTimeSeriesStorage()
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:    storage,
 		extractors: []observerdef.LogMetricsExtractor{extractor},
-		detectors: []observerdef.Detector{
-			bocpd,
-			scanmw,
-			scanwelch,
-			stateless,
+		detectors: []detectorRegistration{
+			{detector: bocpd},
+			{detector: scanmw},
+			{detector: scanwelch},
+			{detector: stateless},
 		},
 	})
 
@@ -550,9 +599,9 @@ func TestEngine_LogPatternLRUEvictionFreesDetectorState(t *testing.T) {
 
 	// Drive Detect() so the detectors observe the series and populate their
 	// per-series state maps. dataTime needs to be ahead of the last point.
-	bocpd.Detect(storage, 1_002)
-	scanmw.Detect(storage, 1_002)
-	scanwelch.Detect(storage, 1_002)
+	bocpd.Detect(storage, 1_002, observerdef.DetectionFilter{})
+	scanmw.Detect(storage, 1_002, observerdef.DetectionFilter{})
+	scanwelch.Detect(storage, 1_002, observerdef.DetectionFilter{})
 
 	bocpdBefore := len(bocpd.series)
 	scanmwBefore := len(scanmw.series)
@@ -572,31 +621,25 @@ func TestEngine_LogPatternLRUEvictionFreesDetectorState(t *testing.T) {
 	})
 
 	// Storage shrunk to two series (LRU cap), so detector maps must now
-	// have at most two entries per agg too. Without the fan-out, they
+	// have at most two entries too. Without the fan-out, they
 	// would still hold three entries (one per series ever observed).
 	require.Equal(t, 2, storage.TotalSeriesCount(), "LRU should keep storage bounded")
 
-	// Each detector defaults to 2 aggregations (Average, Count). Before the
-	// fan-out fix, the maps held 3 series × 2 aggs = 6 entries even though
-	// only 2 series remained live. After the fix the engine drops the evicted
-	// ref's entries, so we expect at most 2 × 2 = 4 (and certainly fewer than
-	// the pre-eviction count, which had to grow first to detect the leak).
-	// Before the fan-out fix the maps held bocpdBefore entries (2 series ×
-	// 2 aggs = 4) and stayed there even after one of the series was evicted,
-	// because storage cleanup didn't propagate to detector state. After the
-	// fix, fanOutSeriesRemoval drops exactly the evicted ref's entries.
+	// Before the fan-out fix, the maps held 3 entries even though only 2 series
+	// remained live. After the fix, fanOutSeriesRemoval drops the evicted ref's
+	// entry so at most 2 entries remain.
 	require.Less(t, len(bocpd.series), bocpdBefore,
 		"BOCPD per-series map must shrink when storage evicts a series; without the fan-out it stays at %d", bocpdBefore)
-	require.LessOrEqual(t, len(bocpd.series), 2*len(bocpd.config.Aggregations),
-		"BOCPD per-series map must not exceed live series × aggregations")
+	require.LessOrEqual(t, len(bocpd.series), 2,
+		"BOCPD per-series map must not exceed live series")
 	require.Less(t, len(scanmw.series), scanmwBefore,
 		"ScanMW per-series map must shrink when storage evicts a series; without the fan-out it stays at %d", scanmwBefore)
-	require.LessOrEqual(t, len(scanmw.series), 2*len(scanmw.Aggregations),
-		"ScanMW per-series map must not exceed live series × aggregations")
+	require.LessOrEqual(t, len(scanmw.series), 2,
+		"ScanMW per-series map must not exceed live series")
 	require.Less(t, len(scanwelch.series), scanwelchBefore,
 		"ScanWelch per-series map must shrink when storage evicts a series; without the fan-out it stays at %d", scanwelchBefore)
-	require.LessOrEqual(t, len(scanwelch.series), 2*len(scanwelch.Aggregations),
-		"ScanWelch per-series map must not exceed live series \u00d7 aggregations")
+	require.LessOrEqual(t, len(scanwelch.series), 2,
+		"ScanWelch per-series map must not exceed live series")
 
 	// Sanity check the stateless detector: registering it alongside the
 	// stateful ones means the eviction fan-out above iterated over it. The
@@ -617,7 +660,7 @@ type statelessTestDetector struct {
 
 func (s *statelessTestDetector) Name() string { return s.name }
 func (*statelessTestDetector) Ready() bool    { return true }
-func (s *statelessTestDetector) Detect(_ observerdef.StorageReader, _ int64) observerdef.DetectionResult {
+func (s *statelessTestDetector) Detect(_ observerdef.StorageReader, _ int64, _ observerdef.DetectionFilter) observerdef.DetectionResult {
 	return observerdef.DetectionResult{}
 }
 
@@ -640,7 +683,7 @@ func TestLogPatternExtractor_TotalPatternLimit(t *testing.T) {
 	d := process("d", "WARN another shape", 999)
 	require.Equal(t, []string{a.Metrics[0].Name}, d.EvictedMetricNames)
 	require.Len(t, e.taggedClusterer.patternEntries, 2)
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		process("d", "WARN another shape", 1004)
 	}
 	require.Len(t, e.taggedClusterer.patternTouches, 2)
@@ -674,7 +717,7 @@ func TestEngine_LogPatternTotalLimitFreesStorage(t *testing.T) {
 	extractor := NewLogPatternExtractor(cfg)
 
 	storage := newTimeSeriesStorage()
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:    storage,
 		extractors: []observerdef.LogMetricsExtractor{extractor},
 	})

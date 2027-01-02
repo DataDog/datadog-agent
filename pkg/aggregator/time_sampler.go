@@ -13,7 +13,6 @@ import (
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
-	filterlist "github.com/DataDog/datadog-agent/comp/filterlist/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/ckey"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/internal/tags"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
@@ -91,7 +90,7 @@ func (s *TimeSampler) isBucketStillOpen(bucketStartTimestamp, timestamp int64) b
 	return bucketStartTimestamp+s.interval > timestamp
 }
 
-func (s *TimeSampler) sample(metricSample *metrics.MetricSample, timestamp float64, filterList filterlist.TagMatcher) {
+func (s *TimeSampler) sample(metricSample *metrics.MetricSample, timestamp float64, filterList metricname.TagMatcher) {
 	// use the timestamp provided in the sample if any
 	if metricSample.Timestamp > 0 {
 		timestamp = metricSample.Timestamp
@@ -160,15 +159,13 @@ func (s *TimeSampler) newSketchSeries(ck ckey.ContextKey, points []metrics.Sketc
 	}
 
 	ss := &metrics.SketchSeries{
-		DistributionMetadata: metrics.DistributionMetadata{
-			Name:     ctx.Name,
-			Tags:     ctx.Tags(),
-			Host:     ctx.Host,
-			Interval: s.interval,
-			Source:   ctx.source,
-			NoIndex:  ctx.noIndex,
-		},
-		Points: points,
+		Name:     ctx.Name,
+		Tags:     ctx.Tags(),
+		Host:     ctx.Host,
+		Interval: s.interval,
+		Source:   ctx.source,
+		NoIndex:  ctx.noIndex,
+		Points:   points,
 	}
 
 	return ss
@@ -315,7 +312,7 @@ func (s *TimeSampler) updateMetrics() {
 	tlmDogstatsdTimeBuckets.Set(float64(len(s.metricsByTimestamp)), s.idString)
 
 	countByMtype := s.contextResolver.countsByMtype()
-	for i := 0; i < int(metrics.NumMetricTypes); i++ {
+	for i := range int(metrics.NumMetricTypes) {
 		count := countByMtype[i]
 
 		aggregatorDogstatsdContextsByMtype[i].Set(int64(count))

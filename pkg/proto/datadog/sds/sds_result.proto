@@ -71,6 +71,8 @@ message SdsResultPayload {
       RdsTable rdsTable = 7;
       SnowflakeTable snowflakeTable = 8;
       PostgresTable postgresTable = 9;
+      DatabricksTable databricksTable = 10;
+      MysqlTable mysqlTable = 11;
     }
   }
 
@@ -102,6 +104,25 @@ message SdsResultPayload {
     }
   }
 
+  message DatabricksTable {
+    // Uses Data Observability naming: account_name is the Databricks metastore ID.
+    string account_name = 1;
+    // Uses Data Observability naming: database_name is the Databricks catalog name.
+    string database_name = 2;
+    string schema_name = 3;
+    string table_name = 4;
+    int64 last_modified_timestamp = 5;
+    optional int64 table_row_count = 6;
+    int64 scanned_row_count = 7;
+    repeated ScannedColumn scanned_columns = 8;
+    string entity_id = 9;
+
+    message ScannedColumn {
+      string name = 1;
+      string data_type = 2;
+    }
+  }
+
   message PostgresTable {
     string database_cluster_name = 1;
     string database_instance_name = 2;
@@ -119,11 +140,35 @@ message SdsResultPayload {
     }
   }
 
+  message MysqlTable {
+    string database_cluster_name = 1;
+    string database_instance_name = 2;
+    string database_host_name = 3;
+    string database_name = 4;
+    string table_name = 5;
+    int64 table_row_count = 6;
+    int64 scanned_row_count = 7;
+    repeated ScannedColumn scanned_columns = 8;
+    // Always equal to database_name: MySQL has no schema level.
+    string schema_name = 9;
+
+    message ScannedColumn {
+      string name = 1;
+      string data_type = 2;
+    }
+  }
+
   message S3File {
     string path = 1;
     int64 last_modified_timestamp = 2;
     int64 compressed_size_in_bytes = 3;
     int64 uncompressed_size_in_bytes = 4;
+    // The file type detected by the scanner based on how it interprets and processes the file;
+    // it may differ from the filename extension. For example, a data.txt file containing JSON
+    // is reported as "json", while a plain-text data.txt file is reported as "text".
+    optional string file_type = 5;
+    // AWS account ID that owns the bucket. The bucket ARN does not contain it.
+    optional string account_id = 6;
   }
 
   message RuleInfo {

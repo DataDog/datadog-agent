@@ -69,7 +69,7 @@ func TestDetermineConnectionsToCreate_SingleBundle(t *testing.T) {
 }
 
 func TestDetermineConnectionsToCreate_NoRelevantBundles(t *testing.T) {
-	actionsAllowlist := []string{"com.datadoghq.gitlab.issues.getIssues"}
+	actionsAllowlist := []string{"com.datadoghq.gitlab.issues.getIssues", "com.datadoghq.remoteaction.rshell.runCommand"}
 
 	definitions := DetermineConnectionsToCreate(actionsAllowlist)
 

@@ -6,14 +6,13 @@ import glob
 import hashlib
 import sys
 from os import getenv, makedirs, path
-from pathlib import PurePosixPath
 
 from invoke import task
 
 from tasks.build_tags import (
     compute_build_tags_for_flavor,
 )
-from tasks.flavor import AgentFlavor
+from tasks.flavor import FipsBackend
 from tasks.libs.build.bazel import build_binary_with_bazel
 from tasks.libs.common.go import go_build
 from tasks.libs.common.utils import REPO_PATH, bin_name, get_build_flags
@@ -39,7 +38,7 @@ def build(
     go_mod="readonly",
     no_strip_binary=True,
     no_cgo=False,
-    fips_mode=False,
+    fips_backend=FipsBackend.none,
     enable_bazel=False,
 ):
     """
@@ -59,28 +58,27 @@ def build(
             raise NotImplementedError("--enable-bazel does not support --output-bin.")
         if not no_strip_binary:
             raise NotImplementedError("--enable-bazel does not support --no-strip-binary=False.")
-        if fips_mode:
-            raise NotImplementedError("--enable-bazel does not support --fips-mode.")
-        build_binary_with_bazel(BAZEL_TARGET, bin_path=INSTALLER_BIN)
+        build_binary_with_bazel(BAZEL_TARGET, bin_path=INSTALLER_BIN, fips_backend=fips_backend)
         return
 
     ldflags, gcflags, env = get_build_flags(ctx, install_path=install_path, run_path=run_path)
 
     if sys.platform == 'win32':
-        build_messagetable(ctx)
+        build_messagetable(ctx, fips_backend=fips_backend)
         vars = versioninfo_vars(ctx)
         build_rc(
             ctx,
             "cmd/installer/windows_resources/datadog-installer.rc",
             vars=vars,
             out="cmd/installer/rsrc.syso",
+            fips_backend=fips_backend,
         )
 
     build_tags = compute_build_tags_for_flavor(
         build="installer",
         build_include=build_include,
         build_exclude=build_exclude,
-        flavor=AgentFlavor.fips if fips_mode else AgentFlavor.base,
+        flavor=fips_backend.agent_flavor(),
     )
 
     installer_bin = INSTALLER_BIN
@@ -89,12 +87,6 @@ def build(
 
     if no_cgo:
         env["CGO_ENABLED"] = "0"
-        if fips_mode and install_path:
-            rpath = [f"{install_path}/embedded/lib"]  # OpenSSL is dlopen'ed from there at runtime
-            package_path = PurePosixPath(install_path).parent
-            if package_path.parent.name == "datadog-packages":
-                rpath.append(f"{package_path}/stable/embedded/lib")  # OpenSSL is dlopen'ed from there at upgrade time
-            ldflags += f" -r {':'.join(rpath)}"
     else:
         env["CGO_ENABLED"] = "1"
 
@@ -113,6 +105,8 @@ def build(
         bin_path=installer_bin,
         check_deadcode=getenv("DEPLOY_AGENT") == "true",
         env=env,
+        fips_backend=fips_backend,
+        install_path=install_path,
     )
 
 
@@ -136,11 +130,14 @@ def build_linux_script(ctx, flavor, version, bin_amd64, bin_arm64, output, packa
     install_script = install_script.replace('INSTALLER_ARM64_SHA256', bin_arm64_sha256)
     install_script = install_script.replace('PACKAGE_NAME', package)
 
-    if flavor in ("emr", "databricks", "dataproc"):
+    if flavor in ("emr", "databricks", "databricks-gpu", "dataproc"):
         install_script = install_script.replace(
             'DATADOG_AGENT_OPTIONAL_REMOVE_CMD',
             """
-if command -v dpkg >/dev/null && dpkg -s datadog-agent >/dev/null 2>&1; then
+# Keep the Agent already on the host when DD_NO_AGENT_INSTALL=true, since setup won't install one
+if [ "${DD_NO_AGENT_INSTALL:-}" = "true" ]; then
+  :
+elif command -v dpkg >/dev/null && dpkg -s datadog-agent >/dev/null 2>&1; then
   "${sudo_cmd[@]+"${sudo_cmd[@]}"}" datadog-agent purge >/dev/null 2>&1 || true
   "${sudo_cmd[@]+"${sudo_cmd[@]}"}" dpkg --purge datadog-agent >/dev/null 2>&1 || true
   DATADOG_AGENT_OPTIONAL_REMOVE_DEB_CMD

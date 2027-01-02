@@ -35,6 +35,7 @@ static __always_inline void copy_proc_entry(struct process_entry_t *src, struct 
     dst->exec_timestamp = src->exec_timestamp;
     copy_tty_name(src->tty_name, dst->tty_name);
     bpf_probe_read(dst->comm, TASK_COMM_LEN, src->comm);
+    dst->file_capabilities = src->file_capabilities;
 }
 
 static __always_inline void copy_pid_cache_except_exit_ts(struct pid_cache_t *src, struct pid_cache_t *dst) {
@@ -68,6 +69,24 @@ static __always_inline struct proc_cache_t *get_proc_cache(u32 tgid) {
     return get_proc_from_cookie(pid_entry->cookie);
 }
 
+static __attribute__((always_inline)) void refresh_syscall_usage_cgroup(u32 tgid, u64 cgroup_id) {
+    struct syscall_usage_t *usage = bpf_map_lookup_elem(&syscall_usage, &tgid);
+    if (!usage) {
+        return;
+    }
+    u8 excluded = bpf_map_lookup_elem(&excluded_cgroups, &cgroup_id) != NULL ? 1 : 0;
+    if (usage->excluded == excluded) {
+        return;
+    }
+    if (!excluded) {
+        bpf_map_delete_elem(&syscall_usage, &tgid);
+        return;
+    }
+    __builtin_memset(usage->period, 0, sizeof(usage->period));
+    usage->new_syscalls = 0;
+    usage->excluded = 1;
+}
+
 // update_proc_cache_cgroup refreshes the cached cgroup inode of the current task inline,
 // for hook points that cannot use the tail-call variant because they already chain to a
 // different tail call (e.g. resolve_dentry).
@@ -76,8 +95,9 @@ static __attribute__((always_inline)) void update_proc_cache_cgroup() {
     if (cgroup_id) {
         u32 pid = bpf_get_current_pid_tgid() >> 32;
         struct proc_cache_t *entry = get_proc_cache(pid);
-        if (entry) {
+        if (entry && entry->cgroup.path_key.ino != cgroup_id) {
             entry->cgroup.path_key.ino = cgroup_id;
+            refresh_syscall_usage_cgroup(pid, cgroup_id);
         }
     }
 }
@@ -182,15 +202,12 @@ static __always_inline u32 get_namespace_nr_from_task_struct(struct task_struct 
     return namespace_nr;
 }
 
-static __always_inline struct process_event_t *new_process_event(u8 is_fork) {
+static __always_inline struct process_event_t *new_process_event(void) {
     u32 key = bpf_get_current_pid_tgid() % EVENT_GEN_SIZE;
     struct process_event_t *evt = bpf_map_lookup_elem(&process_event_gen, &key);
 
     if (evt) {
         __builtin_memset(evt, 0, sizeof(*evt));
-        if (!is_fork) {
-            evt->event.flags |= EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE;
-        }
     }
 
     return evt;

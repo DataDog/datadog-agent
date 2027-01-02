@@ -1,0 +1,29 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+LUA_VERSION = "5.5.1"
+
+LUA_URL = "https://www.lua.org/ftp/lua-{}.tar.gz".format(LUA_VERSION)
+
+# Read by lua.BUILD.bazel for the package_metadata purl.
+constants_repo(
+    name = "lua_constants",
+    items = {
+        "URL": LUA_URL,
+        "VERSION": LUA_VERSION,
+    },
+)
+
+http_archive(
+    name = "lua",
+    files = {
+        "BUILD.bazel": "//deps/lua:lua.BUILD.bazel",
+        "license_file": "//deps/lua:license",
+    },
+    sha256 = "1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce",
+    strip_prefix = "lua-{}".format(LUA_VERSION),
+    urls = [
+        LUA_URL,
+    ],
+)

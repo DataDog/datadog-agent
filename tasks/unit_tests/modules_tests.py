@@ -17,7 +17,7 @@ Here is an abstract of the go.mod file format:
 
 {
     "Module": {"Path": "github.com/DataDog/datadog-agent"},
-    "Go": "1.26",
+    "Go": "1.22",
     "Require": [
         {"Path": "github.com/DataDog/datadog-agent/pkg/config/logs", "Version": "v0.51.0-rc.2"},
         {"Path": "k8s.io/kms", "Version": "v0.27.6", "Indirect": true},
@@ -129,6 +129,7 @@ class TestGoModuleSerialization(unittest.TestCase):
         self.assertEqual(module2.should_test_condition, module.should_test_condition)
         self.assertEqual(module2.used_by_otel, module.used_by_otel)
         self.assertEqual(module2.workspace_dir(), 'pkg/my/module_local')
+        self.assertEqual(module2.full_workspace_dir(), str(Path.cwd() / 'pkg/my/module_local'))
 
     def test_get_default_modules(self):
         # Ensure modules are loaded

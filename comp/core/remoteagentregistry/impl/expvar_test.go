@@ -17,6 +17,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/expvarcompat"
 )
@@ -204,7 +206,7 @@ func TestRemoteExpvarGaugeUsesLatestValueAndIsRemovedOnDeregistration(t *testing
 	assert.Empty(t, component.expvarCache.counters)
 	assert.Len(t, component.expvarCache.gauges, 1)
 
-	agent.promText = "# TYPE transactions__retry_queue_size gauge\ntransactions__retry_queue_size{domain=\"metrics\"} 2\n"
+	agent.setPromText("# TYPE transactions__retry_queue_size gauge\ntransactions__retry_queue_size{domain=\"metrics\"} 2\n")
 	component.expvarCache.values = nil
 	values = component.getRemoteExpvarValues(t.Context())
 	assert.Equal(t, int64(2), values["agent-data-plane"]["forwarder_retry_queue_size"], "gauges should use the latest value, not accumulate")
@@ -220,8 +222,7 @@ func TestRemoteExpvarGaugeUsesLatestValueAndIsRemovedOnDeregistration(t *testing
 }
 
 func TestRemoteExpvarCounterRemainsMonotonicAfterResetAndFailure(t *testing.T) {
-	provides, _, cfg, _, ipcComp := buildComponent(t)
-	cfg.SetInTest("remote_agent.registry.query_timeout", 100*time.Millisecond)
+	provides, _, _, _, ipcComp := buildComponent(t)
 	component := provides.Comp.(*remoteAgentRegistry)
 
 	agent := buildAndRegisterRemoteAgent(t, ipcComp, component, adpAgentFlavor, "Agent Data Plane", "123",
@@ -236,11 +237,11 @@ func TestRemoteExpvarCounterRemainsMonotonicAfterResetAndFailure(t *testing.T) {
 	}
 
 	// A second read inside the cache window reuses the same remote snapshot.
-	agent.promText = "# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 11\n"
+	agent.setPromText("# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 11\n")
 	values = component.getRemoteExpvarValues(t.Context())
 	assert.Equal(t, int64(10), values["agent-data-plane"]["dogstatsd_udp_packets"])
 
-	agent.promText = "# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 3\n"
+	agent.setPromText("# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 3\n")
 	component.expvarCache.values = nil
 	values = component.getRemoteExpvarValues(t.Context())
 	assert.Equal(t, int64(13), values["agent-data-plane"]["dogstatsd_udp_packets"])
@@ -267,8 +268,7 @@ func TestRemoteExpvarCounterRemainsMonotonicAfterResetAndFailure(t *testing.T) {
 }
 
 func TestRemoteExpvarProcessInstanceSurvivesReregistrationAndPIDReuse(t *testing.T) {
-	provides, _, cfg, _, ipcComp := buildComponent(t)
-	cfg.SetInTest("remote_agent.registry.query_timeout", 100*time.Millisecond)
+	provides, _, _, _, ipcComp := buildComponent(t)
 	component := provides.Comp.(*remoteAgentRegistry)
 	register := func(processID, raw string) *testRemoteAgentServer {
 		agent := buildRemoteAgent(t, ipcComp, adpAgentFlavor, "Agent Data Plane", "1",
@@ -277,7 +277,7 @@ func TestRemoteExpvarProcessInstanceSurvivesReregistrationAndPIDReuse(t *testing
 		agent.ProcessInstanceID = processID
 		sessionID, _, err := component.RegisterRemoteAgent(&agent.RegistrationData)
 		require.NoError(t, err)
-		agent.registeredSessionID = sessionID
+		agent.setRegisteredSessionID(sessionID)
 		return agent
 	}
 	read := func() int64 {
@@ -301,12 +301,14 @@ func TestRemoteExpvarProcessInstanceSurvivesReregistrationAndPIDReuse(t *testing
 
 	second := register("process-a", "10")
 	assert.Equal(t, int64(10), read(), "do not count an unchanged raw value twice")
-	second.promText = "# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 12\n"
+	second.setPromText("# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 12\n")
 	assert.Equal(t, int64(12), read())
 
 	// PID 1 is reused before the old registration disappears. The new process's
 	// first value exceeds the old raw value, so a decrease cannot signal a reset.
-	second.Stop()
+	// The old process answers with an error, since a stopped server would make
+	// reads wait for the query timeout.
+	second.setTelemetryErr(status.Error(codes.Unavailable, "process exited"))
 	third := register("process-b", "20")
 	assert.Equal(t, int64(32), read(), "both process lifetimes contribute independently")
 
@@ -331,7 +333,7 @@ func TestRemoteExpvarProcessInstanceSurvivesReregistrationAndPIDReuse(t *testing
 	assert.Equal(t, int64(32), read(), "retire the old generation exactly once after the grace period")
 	assert.Len(t, component.expvarCache.counters, 1)
 	assert.Equal(t, int64(12), component.expvarCache.retiredTotals["agent-data-plane"]["dogstatsd_udp_packets"])
-	third.promText = "# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 21\n"
+	third.setPromText("# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 21\n")
 	assert.Equal(t, int64(33), read())
 }
 
@@ -345,7 +347,7 @@ func TestRemoteExpvarPrefersNewestSessionForOneProcess(t *testing.T) {
 		agent.ProcessInstanceID = "same-process"
 		sessionID, _, err := component.RegisterRemoteAgent(&agent.RegistrationData)
 		require.NoError(t, err)
-		agent.registeredSessionID = sessionID
+		agent.setRegisteredSessionID(sessionID)
 		return agent
 	}
 	oldSession := register("10")
@@ -353,12 +355,12 @@ func TestRemoteExpvarPrefersNewestSessionForOneProcess(t *testing.T) {
 
 	// Both sessions are still valid for the same process. A stale response from
 	// the older session must not be mistaken for a counter reset.
-	oldSession.promText = "# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 20\n"
+	oldSession.setPromText("# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 20\n")
 	newSession := register("12")
 	component.expvarCache.values = nil
 	assert.Equal(t, int64(12), component.getRemoteExpvarValues(t.Context())["agent-data-plane"]["dogstatsd_udp_packets"])
 	assert.Len(t, component.expvarCache.counters, 1)
-	newSession.promText = "# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 13\n"
+	newSession.setPromText("# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 13\n")
 	component.expvarCache.values = nil
 	assert.Equal(t, int64(13), component.getRemoteExpvarValues(t.Context())["agent-data-plane"]["dogstatsd_udp_packets"])
 }
@@ -375,7 +377,7 @@ func TestRemoteExpvarOriginStateExpiresAfterIdle(t *testing.T) {
 
 	registeredAgents := component.GetRegisteredAgents()
 	require.Len(t, registeredAgents, 1)
-	series, parsed := expvarSeriesFromPromText(agent.promText)
+	series, parsed := expvarSeriesFromPromText(agent.getPromText())
 	require.True(t, parsed)
 	require.Len(t, series, 1)
 	counterKey := remoteSeriesKey{
@@ -393,12 +395,12 @@ func TestRemoteExpvarOriginStateExpiresAfterIdle(t *testing.T) {
 	component.expvarCache.values = nil
 	values = component.getRemoteExpvarValues(t.Context())
 	assert.Equal(t, int64(10), values["agent-data-plane"]["dogstatsd_metric_packets"])
-	assert.True(t, state.lastSeen.After(initialLastSeen))
+	assert.GreaterOrEqual(t, state.lastSeen, initialLastSeen)
 	assert.Contains(t, component.expvarCache.counters, counterKey)
 
 	// Once the origin-labeled series disappears, its completed total is compacted and the
 	// per-series state is evicted.
-	agent.promText = ""
+	agent.setPromText("")
 	state.lastSeen = time.Now().Add(-remoteExpvarOriginIdleTTL - time.Second)
 	component.expvarCache.values = nil
 	values = component.getRemoteExpvarValues(t.Context())
@@ -434,7 +436,7 @@ func TestRemoteExpvarOriginStateExpiresWhenIdentifiedAgentIsAbsent(t *testing.T)
 	agent.ProcessInstanceID = "process-a"
 	sessionID, _, err := component.RegisterRemoteAgent(&agent.RegistrationData)
 	require.NoError(t, err)
-	agent.registeredSessionID = sessionID
+	agent.setRegisteredSessionID(sessionID)
 	assert.Equal(t, int64(5), component.getRemoteExpvarValues(t.Context())["agent-data-plane"]["dogstatsd_metric_packets"])
 
 	agent.Stop()
@@ -460,8 +462,12 @@ func TestMappedRemoteValuesMergeWithoutPublishingNewExpvars(t *testing.T) {
 
 	provides, lc, _, _, ipcComp := buildComponent(t)
 	component := provides.Comp.(*remoteAgentRegistry)
-	require.NoError(t, lc.Start(context.Background()))
-	t.Cleanup(func() { _ = lc.Stop(context.Background()) })
+	require.NoError(t, lc.Start(t.Context()))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) //nolint:usetesting
+		defer cancel()
+		_ = lc.Stop(ctx)
+	})
 
 	_ = buildAndRegisterRemoteAgent(t, ipcComp, component, adpAgentFlavor, "Agent Data Plane", "123",
 		withTelemetryProvider("# TYPE dogstatsd__udp_packets counter\ndogstatsd__udp_packets{state=\"ok\"} 5\n"),

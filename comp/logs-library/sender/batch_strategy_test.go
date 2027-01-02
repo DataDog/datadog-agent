@@ -84,7 +84,7 @@ func TestBatchStrategySendsPayloadWhenBufferIsOutdated(t *testing.T) {
 		"test")
 	s.Start()
 
-	for round := 0; round < 3; round++ {
+	for range 3 {
 		m := message.NewMessage([]byte("a"), nil, "", 0)
 		input <- m
 
@@ -225,6 +225,38 @@ func TestBatchStrategySynchronousFlush(t *testing.T) {
 	case <-output:
 		assert.Fail(t, "the output channel should still be empty")
 	default:
+	}
+}
+
+func TestBatchStrategyDrainQueuedOnFlush(t *testing.T) {
+	input := make(chan *message.Message, 2)
+	output := make(chan *message.Payload, 2)
+	flush := make(chan struct{}, 1)
+	strategy := NewBatchStrategyWithTerminalLoss(
+		input, output, flush, NewMockServerlessMeta(false), time.Hour, 100, 100, "test",
+		compressionfx.NewMockCompressor().NewCompressor(compression.NoneKind, 1),
+		metrics.NewNoopPipelineMonitor(""), "test", nil, DrainQueuedOnFlush,
+	)
+	log := message.NewMessage([]byte("a"), nil, "", 0)
+	ack := make(chan struct{})
+	marker := &message.Message{}
+	marker.SetRoutingBarrier(ack)
+	input <- marker
+	input <- log
+	flush <- struct{}{}
+	strategy.Start()
+	defer strategy.Stop()
+
+	select {
+	case payload := <-output:
+		assert.Equal(t, []*message.MessageMetadata{&log.MessageMetadata}, payload.MessageMetas)
+	case <-time.After(3 * time.Second):
+		t.Fatal("flush did not include the queued log")
+	}
+	select {
+	case <-ack:
+	default:
+		t.Fatal("queued barrier was not acknowledged")
 	}
 }
 
@@ -372,7 +404,7 @@ func TestBatchStrategyFlushWaitsForQueuedMessages(t *testing.T) {
 		messageMeta[idx] = &m.MessageMetadata
 	}
 
-	strategy.(*batchStrategy).Flush(context.Background())
+	strategy.(*batchStrategy).Flush(t.Context())
 
 	// Once Flush returns, every message queued before it is in a single payload on the output
 	if assert.Len(t, output, 1) {
@@ -408,13 +440,13 @@ func TestBatchStrategyFlushAfterPendingSendWaitTimesOut(t *testing.T) {
 
 	first := message.NewMessage([]byte("a"), nil, "", 0)
 	input <- first
-	batchStrategy.Flush(context.Background())
+	batchStrategy.Flush(t.Context())
 	if assert.Len(t, output, 1) {
 		assert.Equal(t, &first.MessageMetadata, (<-output).MessageMetas[0])
 	}
 
 	// The first payload is still pending, so the wait ends only when its context is done
-	waitCtx, cancelWait := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancelWait()
 	serverlessMeta.WaitPendingSends(waitCtx)
 	assert.ErrorIs(t, waitCtx.Err(), context.DeadlineExceeded)
@@ -422,7 +454,7 @@ func TestBatchStrategyFlushAfterPendingSendWaitTimesOut(t *testing.T) {
 	// The next flush must queue its payload without waiting for the first one to be sent
 	second := message.NewMessage([]byte("b"), nil, "", 0)
 	input <- second
-	flushCtx, cancelFlush := context.WithTimeout(context.Background(), 10*time.Second)
+	flushCtx, cancelFlush := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancelFlush()
 	batchStrategy.Flush(flushCtx)
 	assert.NoError(t, flushCtx.Err(), "the flush waited for the earlier pending send")
@@ -433,7 +465,7 @@ func TestBatchStrategyFlushAfterPendingSendWaitTimesOut(t *testing.T) {
 	// Once both payloads are sent, nothing is pending
 	serverlessMeta.PendingSendDone()
 	serverlessMeta.PendingSendDone()
-	doneCtx, cancelDone := context.WithTimeout(context.Background(), 10*time.Second)
+	doneCtx, cancelDone := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancelDone()
 	serverlessMeta.WaitPendingSends(doneCtx)
 	assert.NoError(t, doneCtx.Err(), "sends were still pending after both were marked as sent")

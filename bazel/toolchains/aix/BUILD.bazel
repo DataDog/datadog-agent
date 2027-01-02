@@ -1,0 +1,207 @@
+load("@rules_cc//cc/toolchains:args.bzl", "cc_args")
+load("@rules_cc//cc/toolchains:feature.bzl", "cc_feature")
+load("@rules_cc//cc/toolchains:tool_map.bzl", "cc_tool_map")
+load("@rules_cc//cc/toolchains:toolchain.bzl", "cc_toolchain")
+
+exports_files(["toolchain.BUILD.bazel"])
+
+cc_args(
+    name = "aix64",
+    actions = [
+        "@rules_cc//cc/toolchains/actions:compile_actions",
+        "@rules_cc//cc/toolchains/actions:link_actions",
+    ],
+    args = ["-maix64"],
+)
+
+cc_args(
+    name = "ar_64bit",
+    actions = ["@rules_cc//cc/toolchains/actions:ar_actions"],
+    args = ["-X64"],
+)
+
+cc_args(
+    name = "large_code_model",
+    actions = ["@rules_cc//cc/toolchains/actions:compile_actions"],
+    args = ["-mcmodel=large"],
+)
+
+cc_args(
+    name = "no_canonical_prefixes",
+    actions = [
+        "@rules_cc//cc/toolchains/actions:compile_actions",
+        "@rules_cc//cc/toolchains/actions:link_actions",
+    ],
+    args = ["-no-canonical-prefixes"],
+)
+
+cc_args(
+    name = "no_canonical_system_headers",
+    actions = ["@rules_cc//cc/toolchains/actions:compile_actions"],
+    args = ["-fno-canonical-system-headers"],
+)
+
+cc_args(
+    name = "link_flags",
+    actions = ["@rules_cc//cc/toolchains/actions:link_actions"],
+    args = [
+        "-Wl,-bbigtoc",
+        "-Wl,-blibpath:/usr/lib:/lib",
+    ],
+)
+
+cc_args(
+    name = "export_symbols",
+    actions = ["@rules_cc//cc/toolchains/actions:dynamic_library_link_actions"],
+    args = ["-Wl,-bexpfull"],
+)
+
+cc_args(
+    name = "runtime_linking",
+    actions = ["@rules_cc//cc/toolchains/actions:link_actions"],
+    args = ["-Wl,-brtl"],
+)
+
+# rules_go always disables this feature, so -brtl reaches C/C++ links but
+# not cgo's _cgo_.o or the final Go link.
+cc_feature(
+    name = "rules_go_unsupported_feature",
+    args = [":runtime_linking"],
+    feature_name = "rules_go_unsupported_feature",
+)
+
+cc_args(
+    name = "aarch64_library_search_directories",
+    actions = ["@rules_cc//cc/toolchains/actions:link_actions"],
+    args = [
+        "-L{gcc_lib}",
+        "-L{target_lib}",
+    ],
+    format = {
+        "gcc_lib": "@aix_toolchain_aarch64//:gcc_lib",
+        "target_lib": "@aix_toolchain_aarch64//:target_lib",
+    },
+    tags = ["manual"],
+)
+
+cc_tool_map(
+    name = "aarch64_tools",
+    tags = ["manual"],
+    tools = {
+        "@rules_cc//cc/toolchains/actions:ar_actions": "@aix_toolchain_aarch64//:ar",
+        "@rules_cc//cc/toolchains/actions:assembly_actions": "@aix_toolchain_aarch64//:gcc",
+        "@rules_cc//cc/toolchains/actions:c_compile": "@aix_toolchain_aarch64//:gcc",
+        "@rules_cc//cc/toolchains/actions:cpp_compile_actions": "@aix_toolchain_aarch64//:g++",
+        "@rules_cc//cc/toolchains/actions:link_actions": "@aix_toolchain_aarch64//:gcc",
+        "@rules_cc//cc/toolchains/actions:objcopy_embed_data": "@aix_toolchain_aarch64//:objcopy",
+        "@rules_cc//cc/toolchains/actions:strip": "@aix_toolchain_aarch64//:strip",
+    },
+)
+
+cc_toolchain(
+    name = "aarch64_cc_toolchain",
+    args = [
+        ":aarch64_library_search_directories",
+        ":aix64",
+        ":ar_64bit",
+        ":large_code_model",
+        ":no_canonical_prefixes",
+        ":no_canonical_system_headers",
+        ":link_flags",
+        ":export_symbols",
+    ],
+    compiler = "gcc",
+    enabled_features = [
+        ":rules_go_unsupported_feature",
+        "@rules_cc//cc/toolchains/args:experimental_replace_legacy_action_config_features",
+    ],
+    known_features = [
+        ":rules_go_unsupported_feature",
+        "@rules_cc//cc/toolchains/args:experimental_replace_legacy_action_config_features",
+    ],
+    tags = ["manual"],
+    target_system_name = "powerpc-ibm-aix7.3.0.0",
+    tool_map = ":aarch64_tools",
+)
+
+toolchain(
+    name = "aarch64_to_aix_ppc64",
+    exec_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+    ],
+    target_compatible_with = [
+        "@platforms//os:aix",
+        "@platforms//cpu:ppc",
+    ],
+    toolchain = ":aarch64_cc_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+cc_args(
+    name = "x86_64_library_search_directories",
+    actions = ["@rules_cc//cc/toolchains/actions:link_actions"],
+    args = [
+        "-L{gcc_lib}",
+        "-L{target_lib}",
+    ],
+    format = {
+        "gcc_lib": "@aix_toolchain_x86_64//:gcc_lib",
+        "target_lib": "@aix_toolchain_x86_64//:target_lib",
+    },
+    tags = ["manual"],
+)
+
+cc_tool_map(
+    name = "x86_64_tools",
+    tags = ["manual"],
+    tools = {
+        "@rules_cc//cc/toolchains/actions:ar_actions": "@aix_toolchain_x86_64//:ar",
+        "@rules_cc//cc/toolchains/actions:assembly_actions": "@aix_toolchain_x86_64//:gcc",
+        "@rules_cc//cc/toolchains/actions:c_compile": "@aix_toolchain_x86_64//:gcc",
+        "@rules_cc//cc/toolchains/actions:cpp_compile_actions": "@aix_toolchain_x86_64//:g++",
+        "@rules_cc//cc/toolchains/actions:link_actions": "@aix_toolchain_x86_64//:gcc",
+        "@rules_cc//cc/toolchains/actions:objcopy_embed_data": "@aix_toolchain_x86_64//:objcopy",
+        "@rules_cc//cc/toolchains/actions:strip": "@aix_toolchain_x86_64//:strip",
+    },
+)
+
+cc_toolchain(
+    name = "x86_64_cc_toolchain",
+    args = [
+        ":x86_64_library_search_directories",
+        ":aix64",
+        ":ar_64bit",
+        ":large_code_model",
+        ":no_canonical_prefixes",
+        ":no_canonical_system_headers",
+        ":link_flags",
+        ":export_symbols",
+    ],
+    compiler = "gcc",
+    enabled_features = [
+        ":rules_go_unsupported_feature",
+        "@rules_cc//cc/toolchains/args:experimental_replace_legacy_action_config_features",
+    ],
+    known_features = [
+        ":rules_go_unsupported_feature",
+        "@rules_cc//cc/toolchains/args:experimental_replace_legacy_action_config_features",
+    ],
+    tags = ["manual"],
+    target_system_name = "powerpc-ibm-aix7.3.0.0",
+    tool_map = ":x86_64_tools",
+)
+
+toolchain(
+    name = "x86_64_to_aix_ppc64",
+    exec_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+    target_compatible_with = [
+        "@platforms//os:aix",
+        "@platforms//cpu:ppc",
+    ],
+    toolchain = ":x86_64_cc_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)

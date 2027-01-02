@@ -71,10 +71,8 @@ type StringMapItem struct {
 // MarshalBinary returns the binary representation of a StringMapItem
 func (i *StringMapItem) MarshalBinary() ([]byte, error) {
 	rep := make([]byte, i.size)
-	n := i.size - 1 // leave room for trailing \0
-	if len(i.str) < n {
-		n = len(i.str)
-	}
+	// Leave room for the trailing NUL byte.
+	n := min(len(i.str), i.size-1)
 	copy(rep, i.str[:n])
 	return rep, nil
 }

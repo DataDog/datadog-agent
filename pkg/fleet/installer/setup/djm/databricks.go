@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -23,10 +24,14 @@ import (
 
 const (
 	databricksInjectorVersion   = "0.71.2-1"
-	databricksJavaTracerVersion = "1.67.0-1"
+	databricksJavaTracerVersion = "1.70.0-1"
 	databricksAgentVersion      = "7.84.6-1"
 	gpuIntegrationRestartDelay  = 60 * time.Second
 	restartLogFile              = "/var/log/datadog-gpu-restart"
+	// databricksTraceFlushPeriodSeconds replaces the trace-agent's 5s default flush period. Databricks
+	// tears nodes down without a graceful agent stop, so the agent's final flush never runs; a short
+	// period gets the tracer's last spans (sent at JVM shutdown) to intake before the node dies.
+	databricksTraceFlushPeriodSeconds = 1
 )
 
 var (
@@ -40,14 +45,14 @@ var (
 			Path:                   "/databricks/driver/logs/*.log",
 			Source:                 "driver_logs",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 		{
 			Type:                   "file",
 			Path:                   "/databricks/driver/logs/stderr",
 			Source:                 "driver_stderr",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 		{
 			Type:    "file",
@@ -57,7 +62,7 @@ var (
 			LogProcessingRules: []config.LogProcessingRule{
 				{Type: "multi_line", Name: "logger_multiline", Pattern: "(^\\+[-+]+\\n(\\|.*\\n)+\\+[-+]+$)|^(ERROR|INFO|DEBUG|WARN|CRITICAL|NOTSET|Traceback)"},
 			},
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 	}
 	driverLogsStandardAccessMode = []config.IntegrationConfigLogs{
@@ -66,14 +71,14 @@ var (
 			Path:                   "/var/log/databricks_privileged/*.log",
 			Source:                 "driver_logs",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 		{
 			Type:                   "file",
 			Path:                   "/var/log/databricks_privileged/stderr",
 			Source:                 "driver_stderr",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 		{
 			Type:    "file",
@@ -83,7 +88,7 @@ var (
 			LogProcessingRules: []config.LogProcessingRule{
 				{Type: "multi_line", Name: "logger_multiline", Pattern: "(^\\+[-+]+\\n(\\|.*\\n)+\\+[-+]+$)|^(ERROR|INFO|DEBUG|WARN|CRITICAL|NOTSET|Traceback)"},
 			},
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 	}
 	workerLogs = []config.IntegrationConfigLogs{
@@ -92,14 +97,14 @@ var (
 			Path:                   "/databricks/spark/work/*/*/stderr",
 			Source:                 "worker_stderr",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 		{
 			Type:                   "file",
 			Path:                   "/databricks/spark/work/*/*/stdout",
 			Source:                 "worker_stdout",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 	}
 	workerLogsStandardAccessMode = []config.IntegrationConfigLogs{
@@ -108,19 +113,19 @@ var (
 			Path:                   "/var/log/databricks_privileged/*/*/stderr",
 			Source:                 "worker_stderr",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 		{
 			Type:                   "file",
 			Path:                   "/var/log/databricks_privileged/*/*/stdout",
 			Source:                 "worker_stdout",
 			Service:                "databricks",
-			AutoMultiLineDetection: config.BoolToPtr(true),
+			AutoMultiLineDetection: new(true),
 		},
 	}
 	tracerConfigDatabricks = config.APMConfigurationDefault{
-		DataJobsEnabled:     config.BoolToPtr(true),
-		IntegrationsEnabled: config.BoolToPtr(false),
+		DataJobsEnabled:     new(true),
+		IntegrationsEnabled: new(false),
 	}
 )
 
@@ -138,29 +143,32 @@ func SetupDatabricks(s *common.Setup) error {
 		return fmt.Errorf("failed to get hostname: %w", err)
 	}
 	s.Config.DatadogYAML.Hostname = hostname
-	s.Config.DatadogYAML.DJM.Enabled = config.BoolToPtr(true)
+	s.Config.DatadogYAML.DJM.Enabled = new(true)
 	s.Config.DatadogYAML.ExpectedTagsDuration = "10m"
 	s.Config.DatadogYAML.ProcessConfig.ExpvarPort = 6063 // avoid port conflict on 6062
 
 	if os.Getenv("DD_TRACE_DEBUG") == "true" {
 		s.Out.WriteString("Enabling Datadog Java Tracer DEBUG logs on DD_TRACE_DEBUG=true\n")
-		tracerConfigDatabricks.TraceDebug = config.BoolToPtr(true)
+		tracerConfigDatabricks.TraceDebug = new(true)
 	}
 	if os.Getenv("DD_PROFILING_ENABLED") == "true" {
 		s.Out.WriteString("Enabling Datadog Profiler on DD_PROFILING_ENABLED=true\n")
 		profilingEnabled := "true"
 		tracerConfigDatabricks.ProfilingEnabled = &profilingEnabled
 	}
+	if enabled, err := strconv.ParseBool(os.Getenv("DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED")); err == nil {
+		s.Out.WriteString(fmt.Sprintf("Propagating variable DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED=%t to tracer configuration\n", enabled))
+		tracerConfigDatabricks.DataJobsSparkSpanLinksEnabled = new(enabled)
+	}
+	if idleTimeout := os.Getenv("DD_DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS"); idleTimeout != "" {
+		s.Out.WriteString("Propagating variable DD_DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS=" + idleTimeout + " to tracer configuration\n")
+		tracerConfigDatabricks.DataJobsDatabricksIdleTimeout = idleTimeout
+	}
 	s.Config.ApplicationMonitoringYAML = &config.ApplicationMonitoringConfig{
 		Default: tracerConfigDatabricks,
 	}
 
-	// Disable credit card obfuscation for Databricks to avoid issues with job and run ids
-	s.Config.DatadogYAML.APMConfig.ObfuscationConfig = &config.ObfuscationConfig{
-		CreditCards: config.CreditCardObfuscationConfig{
-			KeepValues: []string{"databricks_job_id", "databricks_job_run_id", "databricks_task_run_id", "config.spark_app_startTime", "config.spark_databricks_job_parentRunId"},
-		},
-	}
+	setupDatabricksAPMConfig(s)
 
 	setupCommonHostTags(s)
 	installMethod := "manual"
@@ -183,6 +191,19 @@ func SetupDatabricks(s *common.Setup) error {
 		loadLogProcessingRules(s)
 	}
 	return nil
+}
+
+// setupDatabricksAPMConfig sets the trace-agent options in datadog.yaml for Databricks nodes
+func setupDatabricksAPMConfig(s *common.Setup) {
+	// Disable credit card obfuscation for Databricks to avoid issues with job and run ids
+	s.Config.DatadogYAML.APMConfig.ObfuscationConfig = &config.ObfuscationConfig{
+		CreditCards: config.CreditCardObfuscationConfig{
+			KeepValues: []string{"databricks_job_id", "databricks_job_run_id", "databricks_task_run_id", "config.spark_app_startTime", "config.spark_databricks_job_parentRunId"},
+		},
+	}
+	s.Config.DatadogYAML.APMConfig.TraceWriter = &config.TraceWriterConfig{
+		FlushPeriodSeconds: databricksTraceFlushPeriodSeconds,
+	}
 }
 
 // normalizeWorkspaceName normalizes a workspace name to match Python's normalize_tags behavior:
@@ -349,7 +370,7 @@ func setupGPUIntegration(s *common.Setup) {
 	s.Out.WriteString("Setting up GPU monitoring based on env variable DD_GPU_ENABLED=true\n")
 	s.Span.SetTag("host_tag_set.gpu_monitoring_enabled", "true")
 
-	s.Config.DatadogYAML.GPUCheck.Enabled = config.BoolToPtr(true)
+	s.Config.DatadogYAML.GPUCheck.Enabled = new(true)
 
 	// Agent must be restarted after NVML initialization, which occurs after init script execution
 	s.DelayedAgentRestartConfig.Scheduled = true
@@ -370,7 +391,7 @@ func setupPrivilegedLogs(s *common.Setup, sparkNode string) {
 	if s.Config.SystemProbeYAML == nil {
 		s.Config.SystemProbeYAML = &config.SystemProbeConfig{}
 	}
-	s.Config.SystemProbeYAML.PrivilegedLogsConfig.Enabled = config.BoolToPtr(true)
+	s.Config.SystemProbeYAML.PrivilegedLogsConfig.Enabled = new(true)
 
 	if err := os.MkdirAll("/var/log/databricks_privileged", 0755); err != nil {
 		log.Warnf("Failed to create /var/log/databricks_privileged directory: %v", err)
@@ -392,7 +413,7 @@ func setupDatabricksDriver(s *common.Setup) {
 
 	var sparkIntegration config.IntegrationConfig
 	if os.Getenv("DRIVER_LOGS_ENABLED") == "true" {
-		s.Config.DatadogYAML.LogsEnabled = config.BoolToPtr(true)
+		s.Config.DatadogYAML.LogsEnabled = new(true)
 
 		// Use mounted disk log collection by default, unless explicitly disabled
 		if os.Getenv("STANDARD_ACCESS_MODE") == "false" {
@@ -424,7 +445,7 @@ func setupDatabricksWorker(s *common.Setup) {
 	var sparkIntegration config.IntegrationConfig
 
 	if os.Getenv("WORKER_LOGS_ENABLED") == "true" {
-		s.Config.DatadogYAML.LogsEnabled = config.BoolToPtr(true)
+		s.Config.DatadogYAML.LogsEnabled = new(true)
 
 		// Use mounted disk log collection by default, unless explicitly disabled
 		if os.Getenv("STANDARD_ACCESS_MODE") == "false" {

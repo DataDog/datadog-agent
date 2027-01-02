@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+    <dict>
+        <key>Label</key>
+        <string>com.datadoghq.installer{{if not .Stable}}-exp{{end}}</string>
+{{- /* Only the stable daemon starts at load and is relaunched by launchd: a reboot
+       mid-experiment brings back only the stable daemon, which reports the experiment for Fleet
+       to stop. The experiment daemon is never relaunched: any exit of it, clean or not, fails the
+       experiment, and the unit supervisor starts the stable set again. It is replaced by the stable
+       daemon when the experiment ends. */}}
+        <key>RunAtLoad</key>
+        <{{if .Stable}}true{{else}}false{{end}}/>
+{{- if .Stable}}
+{{- /* SuccessfulExit false: a clean exit is respected, so the daemon can exit 0 when it is not
+       enabled without launchd relaunching it, while a crash is relaunched. */}}
+        <key>KeepAlive</key>
+        <dict>
+            <key>SuccessfulExit</key>
+            <false/>
+        </dict>
+{{- end}}
+        <key>EnvironmentVariables</key>
+        <dict>
+            <key>DD_LOG_TO_CONSOLE</key>
+            <string>false</string>
+        </dict>
+{{- /* The daemon runs as root, so its pidfile goes in the root-only state directory rather than the
+       Agent's run directory, which belongs to the Agent's account. */}}
+        <key>ProgramArguments</key>
+        <array>
+            <string>{{.InstallDir}}/embedded/bin/installer</string>
+            <string>run</string>
+            <string>-c</string>
+            <string>{{.EtcDir}}</string>
+            <string>-p</string>
+            <string>/opt/datadog-packages/run/installer.pid</string>
+        </array>
+        <key>StandardOutPath</key>
+        <string>{{.InstallDir}}/logs/launchd_installer{{if not .Stable}}-exp{{end}}.log</string>
+        <key>StandardErrorPath</key>
+        <string>{{.InstallDir}}/logs/launchd_installer{{if not .Stable}}-exp{{end}}.log</string>
+        <key>ExitTimeOut</key>
+        <integer>10</integer>
+        <key>UserName</key>
+        <string>root</string>
+        <key>GroupName</key>
+        <string>admin</string>
+    </dict>
+</plist>

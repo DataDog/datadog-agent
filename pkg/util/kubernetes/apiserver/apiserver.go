@@ -50,7 +50,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/retry"
 	"github.com/DataDog/datadog-agent/pkg/version"
 
@@ -244,8 +243,12 @@ func WaitForAPIClient(ctx context.Context) (*APIClient, error) {
 	}
 }
 
-// GetClientConfig returns a REST client configuration
-func GetClientConfig(timeout time.Duration, qps float32, burst int) (*rest.Config, error) {
+// baseClientConfig is the source of the REST client configuration that GetClientConfig completes.
+// It is a variable only to support testing, see SetBaseClientConfig.
+var baseClientConfig = kubeconfigOrInCluster
+
+// kubeconfigOrInCluster builds the REST client configuration from the configured kubeconfig or from the service account.
+func kubeconfigOrInCluster() (*rest.Config, error) {
 	var clientConfig *rest.Config
 	var err error
 	cfgPath := pkgconfigsetup.Datadog().GetString("kubernetes_kubeconfig_path")
@@ -270,6 +273,15 @@ func GetClientConfig(timeout time.Duration, qps float32, burst int) (*rest.Confi
 			log.Debugf("Can't create a config for the official client from the configured path to the kubeconfig: %s, %v", cfgPath, err)
 			return nil, err
 		}
+	}
+	return clientConfig, nil
+}
+
+// GetClientConfig returns a REST client configuration
+func GetClientConfig(timeout time.Duration, qps float32, burst int) (*rest.Config, error) {
+	clientConfig, err := baseClientConfig()
+	if err != nil {
+		return nil, err
 	}
 
 	if pkgconfigsetup.Datadog().GetBool("kubernetes_apiserver_use_protobuf") {
@@ -526,10 +538,8 @@ func (c *APIClient) getOrCreateConfigMap(name, namespace string) (cmEvent *v1.Co
 		}
 		log.Errorf("Could not get the ConfigMap %s: %s, trying to create it.", name, err.Error())
 		cmEvent, err = c.Cl.CoreV1().ConfigMaps(namespace).Create(context.TODO(), &v1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      name,
-				Namespace: namespace,
-			},
+			Name:      name,
+			Namespace: namespace,
 		}, metav1.CreateOptions{})
 		if err != nil {
 			return nil, fmt.Errorf("could not create the ConfigMap: %s", err.Error())
@@ -702,7 +712,7 @@ func getMetadataMapBundle(nodeName string) (*MetadataMapperBundle, error) {
 }
 
 func getNodeList(cl *APIClient) ([]v1.Node, error) {
-	nodes, err := cl.Cl.CoreV1().Nodes().List(context.TODO(), metav1.ListOptions{TimeoutSeconds: pointer.Ptr(int64(cl.defaultClientTimeout.Seconds()))})
+	nodes, err := cl.Cl.CoreV1().Nodes().List(context.TODO(), metav1.ListOptions{TimeoutSeconds: new(int64(cl.defaultClientTimeout.Seconds()))})
 	if err != nil {
 		log.Errorf("Can't list nodes from the API server: %s", err.Error())
 		return nil, err
@@ -744,7 +754,7 @@ func (c *APIClient) IsAPIServerReady() (bool, bool, error) {
 
 	apiServerReady := false
 	etcdReady := false
-	for _, line := range strings.Split(string(body), "\n") {
+	for line := range strings.SplitSeq(string(body), "\n") {
 		switch {
 		case strings.Contains(line, "ready checked passed"):
 			apiServerReady = true

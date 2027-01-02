@@ -6,8 +6,10 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -15,8 +17,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	cloudauthconfig "github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/config"
+	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
 	delegatedauth "github.com/DataDog/datadog-agent/comp/core/delegatedauth/def"
 	delegatedauthmock "github.com/DataDog/datadog-agent/comp/core/delegatedauth/mock"
+	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
 )
 
@@ -25,11 +30,13 @@ import (
 type recordingComponent struct {
 	*delegatedauthmock.Mock
 	recorded []delegatedauth.InstanceParams
+	rejected map[string]string
 }
 
 func newRecordingComponent() *recordingComponent {
-	rec := &recordingComponent{}
+	rec := &recordingComponent{rejected: map[string]string{}}
 	rec.Mock = &delegatedauthmock.Mock{
+		RejectInstanceFunc: func(key string, reason error) { rec.rejected[key] = reason.Error() },
 		AddInstanceFunc: func(_ context.Context, params delegatedauth.InstanceParams) error {
 			rec.recorded = append(rec.recorded, params)
 			return nil
@@ -50,7 +57,7 @@ func discoverEndpoints(t *testing.T, additionalEndpoints map[string][]string) *r
 	}
 
 	rec := newRecordingComponent()
-	configureAdditionalEndpointsDelegatedAuth(context.Background(), confFromYAML(t, yaml.String()), rec, nil)
+	configureAdditionalEndpointsDelegatedAuth(t.Context(), confFromYAML(t, yaml.String()), rec, nil)
 	return rec
 }
 
@@ -99,16 +106,17 @@ func TestOnlyDirectivesRegisterInstances(t *testing.T) {
 	assert.Equal(t, "org-uuid-1", rec.recorded[0].OrgUUID)
 }
 
-func TestAPMAdditionalEndpointsAreOutsideTheInitialScope(t *testing.T) {
+func TestTraceProxyAdditionalEndpointsRemainOutsideScope(t *testing.T) {
+	// apm_config.additional_endpoints is enrolled (trace writers hold pending endpoints);
+	// the proxy settings (profiling, debugger, symdb, evp, ol) are not, until their
+	// senders gain pending handling. Keep a canary so their enrollment is a conscious act.
 	rec := newRecordingComponent()
-	config := confFromYAML(t, `
-apm_config:
-  additional_endpoints:
-    "https://trace.agent.second-org.datadoghq.com":
-      - "DELA[org-uuid-1, aws]"
-`)
+	config := confFromYAML(t, "site: datadogh.com\n")
+	config.SetInTest("apm_config.profiling_additional_endpoints", map[string][]string{
+		"https://trace.agent.second-org.datadoghq.com": {"DELA[org-uuid-1, aws]"},
+	})
 
-	configureAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil)
+	configureAdditionalEndpointsDelegatedAuth(t.Context(), config, rec, nil)
 	assert.Empty(t, rec.recorded)
 }
 
@@ -121,7 +129,7 @@ process_config:
       - "DELA[org-uuid-1, aws]"
 `)
 
-	configureAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil)
+	configureAdditionalEndpointsDelegatedAuth(t.Context(), config, rec, nil)
 	require.Len(t, rec.recorded, 1)
 	assert.Equal(t, "org-uuid-1", rec.recorded[0].OrgUUID)
 }
@@ -306,6 +314,99 @@ func TestFallbackParameterIsIgnored(t *testing.T) {
 	assert.Empty(t, rec.recorded[0].FallbackAPIKey)
 }
 
+func TestFallbackAPIKeysPopulateDirectiveInstances(t *testing.T) {
+	config := confFromYAML(t, `
+delegated_auth:
+  fallback_api_keys:
+    ORG-UUID-1: " static-key-1 "
+    org-uuid-2: static-key-2
+additional_endpoints:
+  "https://app.datadoghq.eu":
+    - "DELA[org-uuid-1, aws]"
+    - "DELA[org-uuid-3, aws]"
+logs_config:
+  force_use_http: true
+  additional_endpoints:
+    - host: org2.datadoghq.com
+      api_key: "DELA[org-uuid-2, aws]"
+`)
+	rec := newRecordingComponent()
+	configureAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil)
+	configureListShapeAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil)
+
+	got := map[string]string{}
+	for _, params := range rec.recorded {
+		got[params.OrgUUID] = params.FallbackAPIKey
+	}
+	assert.Equal(t, map[string]string{"org-uuid-1": "static-key-1", "org-uuid-2": "static-key-2", "org-uuid-3": ""}, got)
+}
+
+func TestFallbackAPIKeysFromEnv(t *testing.T) {
+	t.Setenv("DD_DELEGATED_AUTH_FALLBACK_API_KEYS", `{"org-uuid-1": "static-key-1"}`)
+	config := confFromYAML(t, `
+additional_endpoints:
+  "https://app.datadoghq.eu":
+    - "DELA[org-uuid-1, aws]"
+`)
+	rec := newRecordingComponent()
+	configureAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil)
+
+	require.Len(t, rec.recorded, 1)
+	assert.Equal(t, "static-key-1", rec.recorded[0].FallbackAPIKey)
+}
+
+func TestFallbackAPIKeySkippedWhenSiblingEntryAlreadyUsesIt(t *testing.T) {
+	const directive = "DELA[org-uuid-1, aws]"
+	for name, test := range map[string]struct {
+		sibling map[string]any
+		want    string
+	}{
+		"same host and key":           {map[string]any{"host": "logs.datadoghq.eu", "api_key": "static-key"}, ""},
+		"same host in different case": {map[string]any{"Host": "LOGS.datadoghq.eu", "API_KEY": " static-key "}, ""},
+		"different key":               {map[string]any{"host": "logs.datadoghq.eu", "api_key": "other-key"}, "static-key"},
+		"different host":              {map[string]any{"host": "logs.datadoghq.com", "api_key": "static-key"}, "static-key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := confFromYAML(t, `
+delegated_auth:
+  fallback_api_keys:
+    org-uuid-1: static-key
+logs_config:
+  force_use_http: true
+`)
+			config.SetInTest("logs_config.additional_endpoints", []any{
+				test.sibling,
+				map[string]any{"host": "logs.datadoghq.eu", "api_key": directive},
+			})
+			rec := newRecordingComponent()
+			configureListShapeAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil)
+
+			require.Len(t, rec.recorded, 1, "the directive still registers")
+			assert.Equal(t, test.want, rec.recorded[0].FallbackAPIKey)
+		})
+	}
+}
+
+func TestFallbackAPIKeysRejectUnresolvedValues(t *testing.T) {
+	for _, value := range []string{"DELA[org-uuid-9, aws]", "dela[org-uuid-9, aws]", "ENC[vault://agent/key]", "  "} {
+		t.Run(value, func(t *testing.T) {
+			config := confFromYAML(t, fmt.Sprintf(`
+delegated_auth:
+  fallback_api_keys:
+    org-uuid-1: %q
+additional_endpoints:
+  "https://app.datadoghq.eu":
+    - "DELA[org-uuid-1, aws]"
+`, value))
+			rec := newRecordingComponent()
+			configureAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil)
+
+			require.Len(t, rec.recorded, 1)
+			assert.Empty(t, rec.recorded[0].FallbackAPIKey)
+		})
+	}
+}
+
 func discoverListShape(t *testing.T, entries []map[string]any) *recordingComponent {
 	t.Helper()
 	var yaml strings.Builder
@@ -327,7 +428,7 @@ func discoverListShape(t *testing.T, entries []map[string]any) *recordingCompone
 	}
 
 	rec := newRecordingComponent()
-	configureListShapeAdditionalEndpointsDelegatedAuth(context.Background(), confFromYAML(t, yaml.String()), rec, nil)
+	configureListShapeAdditionalEndpointsDelegatedAuth(t.Context(), confFromYAML(t, yaml.String()), rec, nil)
 	return rec
 }
 
@@ -354,7 +455,7 @@ logs_config:
       api_key: DELA[org-uuid-2, aws]
 `)
 
-	configureListShapeAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil)
+	configureListShapeAdditionalEndpointsDelegatedAuth(t.Context(), config, rec, nil)
 	assert.Empty(t, rec.recorded)
 }
 
@@ -372,7 +473,7 @@ func TestListShapeDirectiveRegistersWhenLogsUseHTTPWithoutForcing(t *testing.T) 
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := newRecordingComponent()
-			configureListShapeAdditionalEndpointsDelegatedAuth(context.Background(), confFromYAML(t, yaml), rec, nil)
+			configureListShapeAdditionalEndpointsDelegatedAuth(t.Context(), confFromYAML(t, yaml), rec, nil)
 			assert.Len(t, rec.recorded, 1)
 		})
 	}
@@ -388,7 +489,7 @@ logs_config:
       API_KEY: DELA[org-uuid-2, aws]
 `)
 
-	configureListShapeAdditionalEndpointsDelegatedAuth(context.Background(), config, rec, nil)
+	configureListShapeAdditionalEndpointsDelegatedAuth(t.Context(), config, rec, nil)
 	require.Len(t, rec.recorded, 1)
 	assert.Equal(t, "logs_config.additional_endpoints", rec.recorded[0].AdditionalEndpointsListConfigKey)
 }
@@ -437,9 +538,450 @@ func TestListShapeTwoOrgsOnOneHostStayDistinct(t *testing.T) {
 }
 
 func TestConfigureDelegatedAuthReturnsContextError(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	err := configureDelegatedAuth(ctx, confFromYAML(t, ""), newRecordingComponent())
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestSecurityEndpointsAreWithinScope(t *testing.T) {
+	rec := newRecordingComponent()
+	config := confFromYAML(t, `
+runtime_security_config:
+  endpoints:
+    additional_endpoints:
+      - host: org2.datadoghq.com
+        api_key: DELA[org-uuid-1, aws]
+compliance_config:
+  endpoints:
+    additional_endpoints:
+      - host: org3.datadoghq.com
+        api_key: DELA[org-uuid-2, aws]
+runtime_security_config_activity_dump_remote_storage: placeholder
+`)
+
+	// The activity-dump key is nested too deep for the YAML helper's flat style below,
+	// so set it directly.
+	config.SetInTest("runtime_security_config.activity_dump.remote_storage.endpoints.additional_endpoints",
+		[]any{map[string]any{"host": "org4.datadoghq.com", "api_key": "DELA[org-uuid-3, aws]"}})
+
+	configureListShapeAdditionalEndpointsDelegatedAuth(t.Context(), config, rec, nil)
+	require.Len(t, rec.recorded, 3)
+	assert.Equal(t, "org-uuid-1", rec.recorded[0].OrgUUID)
+	assert.Equal(t, "org-uuid-2", rec.recorded[1].OrgUUID)
+	assert.Equal(t, "org-uuid-3", rec.recorded[2].OrgUUID)
+}
+
+func TestSecurityKeysRegisterWithoutLogsHTTPTransport(t *testing.T) {
+	rec := newRecordingComponent()
+	config := confFromYAML(t, `
+logs_config:
+  additional_endpoints:
+    - host: org2.datadoghq.com
+      api_key: DELA[org-uuid-1, aws]
+runtime_security_config:
+  endpoints:
+    additional_endpoints:
+      - host: org2.datadoghq.com
+        api_key: DELA[org-uuid-2, aws]
+`)
+
+	// No logs_config.use_http/force_use_http: the logs pipeline would use TCP and
+	// ignore its delegated-auth entries, but the security pipelines are always HTTP.
+	configureListShapeAdditionalEndpointsDelegatedAuth(t.Context(), config, rec, nil)
+	require.Len(t, rec.recorded, 1)
+	assert.Equal(t, "org-uuid-2", rec.recorded[0].OrgUUID)
+}
+
+func TestConfigureDelegatedAuthEndpointsCoversLateMergedValues(t *testing.T) {
+	rec := newRecordingComponent()
+	config := confFromYAML(t, `
+site: datadogh.com
+`)
+
+	ConfigureDelegatedAuthEndpoints(t.Context(), config, rec)
+	assert.Empty(t, rec.recorded, "nothing to register yet")
+
+	// Values merged after LoadDatadog (e.g. security-agent.yaml) must still register.
+	config.SetInTest("runtime_security_config.endpoints.additional_endpoints",
+		[]any{map[string]any{"host": "org2.datadoghq.com", "api_key": "DELA[org-uuid-1, aws]"}})
+
+	ConfigureDelegatedAuthEndpoints(t.Context(), config, rec)
+	require.Len(t, rec.recorded, 1)
+	assert.Equal(t, "org-uuid-1", rec.recorded[0].OrgUUID)
+}
+
+func TestWarnDirectSendDelegatedAuthDirectives(t *testing.T) {
+	var output bytes.Buffer
+	logger, err := log.LoggerFromWriterWithMinLevelAndMsgFormat(&output, log.WarnLvl)
+	require.NoError(t, err)
+	log.SetupLogger(logger, log.WarnStr)
+	t.Cleanup(func() {
+		log.SetupLogger(log.Default(), log.DebugStr)
+		logger.Close()
+	})
+
+	for _, tc := range []struct {
+		key  string
+		flag string
+	}{
+		{"runtime_security_config.endpoints.additional_endpoints", "runtime_security_config.direct_send_from_system_probe"},
+		{"runtime_security_config.activity_dump.remote_storage.endpoints.additional_endpoints", "runtime_security_config.direct_send_from_system_probe"},
+		{"compliance_config.endpoints.additional_endpoints", "compliance_config.run_in_system_probe"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			config := confFromYAML(t, "{}")
+			config.SetInTest(tc.flag, true)
+			output.Reset()
+			WarnDirectSendDelegatedAuthDirectives(config)
+			assert.Empty(t, output.String(), "no directives present")
+
+			config.SetInTest(tc.key, []any{
+				nil,
+				"invalid-entry",
+				map[string]any{"host": "static.example.com", "api_key": "static-key"},
+				map[string]any{"host": "org2.datadoghq.com", "API_KEY": " DELA[org-uuid-1, aws] "},
+			})
+			WarnDirectSendDelegatedAuthDirectives(config)
+			assert.Equal(t, fmt.Sprintf("%s[3] uses delegated auth, but %s ships its payloads from the system-probe process, which cannot resolve delegated-auth directives; those payloads will not dual-ship\n", tc.key, tc.flag), output.String())
+
+			config.SetInTest(tc.flag, false)
+			output.Reset()
+			WarnDirectSendDelegatedAuthDirectives(config)
+			assert.Empty(t, output.String(), "security-agent ships and can resolve")
+		})
+	}
+}
+
+func TestWarnDirectSendDelegatedAuthDirectivesSkipsUnknownFlags(t *testing.T) {
+	var output bytes.Buffer
+	logger, err := log.LoggerFromWriterWithMinLevelAndMsgFormat(&output, log.WarnLvl)
+	require.NoError(t, err)
+	log.SetupLogger(logger, log.WarnStr)
+	t.Cleanup(func() {
+		log.SetupLogger(log.Default(), log.DebugStr)
+		logger.Close()
+	})
+
+	config := newEmptyMockConf(t)
+	InitSystemProbeConfig(config)
+	config.BuildSchema()
+	config.SetTestOnlyDynamicSchema(false)
+	require.False(t, config.IsKnown("compliance_config.run_in_system_probe"))
+
+	WarnDirectSendDelegatedAuthDirectives(config)
+	assert.Empty(t, output.String())
+}
+
+func TestConfigureDelegatedAuthEndpointsSkipsResolvedEntries(t *testing.T) {
+	rec := newRecordingComponent()
+	config := confFromYAML(t, `
+site: datadogh.com
+`)
+	cwsKey := "runtime_security_config.endpoints.additional_endpoints"
+	config.SetInTest(cwsKey, []any{map[string]any{"host": "org2.datadoghq.com", "api_key": "DELA[org-uuid-1, aws]"}})
+
+	ConfigureDelegatedAuthEndpoints(t.Context(), config, rec)
+	require.Len(t, rec.recorded, 1)
+
+	// The writeback replaces the directive with the resolved key; a re-scan of the
+	// effective config must not register the entry again.
+	config.SetInTest(cwsKey, []any{map[string]any{"host": "org2.datadoghq.com", "api_key": "resolved-api-key"}})
+	ConfigureDelegatedAuthEndpoints(t.Context(), config, rec)
+	assert.Len(t, rec.recorded, 1, "resolved entry must not re-register")
+}
+
+func TestOrchestratorEndpointsAreWithinScope(t *testing.T) {
+	for _, key := range []string{
+		"orchestrator_explorer.orchestrator_additional_endpoints",
+		"process_config.orchestrator_additional_endpoints",
+	} {
+		rec := newRecordingComponent()
+		config := confFromYAML(t, "site: datadogh.com\n")
+		config.SetInTest(key, map[string][]string{
+			"https://orchestrator.agent.second-org.datadoghq.com": {"DELA[org-uuid-1, aws]"},
+		})
+
+		configureAdditionalEndpointsDelegatedAuth(t.Context(), config, rec, nil)
+		require.Len(t, rec.recorded, 1, "key %s", key)
+		assert.Equal(t, "org-uuid-1", rec.recorded[0].OrgUUID)
+		assert.Equal(t, key, rec.recorded[0].AdditionalEndpointsConfigKey)
+	}
+}
+
+func TestEventPlatformEndpointsAreWithinScope(t *testing.T) {
+	// The full list is composed from the model's pipeline registry and pinned against
+	// the eventplatform descriptors in that package; one representative key here.
+	rec := newRecordingComponent()
+	config := confFromYAML(t, "site: datadogh.com\n")
+	config.SetInTest("container_image.additional_endpoints", []any{
+		map[string]any{"host": "org2.datadoghq.com", "api_key": "DELA[org-uuid-1, aws]"},
+	})
+
+	configureListShapeAdditionalEndpointsDelegatedAuth(t.Context(), config, rec, nil)
+	require.Len(t, rec.recorded, 1)
+	assert.Equal(t, "org-uuid-1", rec.recorded[0].OrgUUID)
+	assert.Equal(t, "container_image.additional_endpoints", rec.recorded[0].AdditionalEndpointsListConfigKey)
+}
+
+func TestTelemetryAndPcapEndpointsRegisterWithoutLogsHTTP(t *testing.T) {
+	for _, configKey := range []string{"agent_telemetry.additional_endpoints", "network_pcap.forwarder.additional_endpoints"} {
+		t.Run(configKey, func(t *testing.T) {
+			config := confFromYAML(t, "{}")
+			config.SetInTest(configKey, []map[string]any{
+				{"host": "intake.datadoghq.eu", "api_key": "DELA[org-uuid-1, aws]"},
+			})
+			rec := newRecordingComponent()
+			ConfigureDelegatedAuthEndpoints(t.Context(), config, rec)
+			require.Len(t, rec.recorded, 1)
+			assert.Equal(t, "org-uuid-1", rec.recorded[0].OrgUUID)
+			assert.Equal(t, configKey, rec.recorded[0].AdditionalEndpointsListConfigKey)
+			assert.Equal(t, 0, rec.recorded[0].ListEntryIndex)
+		})
+	}
+}
+
+func TestAPMAdditionalEndpointsAreWithinScope(t *testing.T) {
+	rec := newRecordingComponent()
+	config := confFromYAML(t, "site: datadogh.com\n")
+	config.SetInTest("apm_config.additional_endpoints", map[string][]string{
+		"https://trace.agent.second-org.datadoghq.com": {"DELA[org-uuid-1, aws]"},
+	})
+
+	configureAdditionalEndpointsDelegatedAuth(t.Context(), config, rec, nil)
+	require.Len(t, rec.recorded, 1)
+	assert.Equal(t, "org-uuid-1", rec.recorded[0].OrgUUID)
+	assert.Equal(t, "apm_config.additional_endpoints", rec.recorded[0].AdditionalEndpointsConfigKey)
+}
+
+func TestDefaultProviderConfigForOIDC(t *testing.T) {
+	config := confFromYAML(t, `
+delegated_auth:
+  provider: oidc
+  oidc:
+    token_file: /var/run/secrets/datadog/token
+`)
+	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: "/var/run/secrets/datadog/token"}, defaultProviderConfigForConfig(config))
+}
+
+func TestDefaultProviderConfigForOIDCFromEnv(t *testing.T) {
+	t.Setenv("DD_DELEGATED_AUTH_PROVIDER", "oidc")
+	t.Setenv("DD_DELEGATED_AUTH_OIDC_TOKEN_FILE", "/var/run/secrets/datadog/token")
+	config := confFromYAML(t, "")
+	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: "/var/run/secrets/datadog/token"}, defaultProviderConfigForConfig(config))
+}
+
+func TestOIDCDirectiveRegistersInstanceWithTokenFile(t *testing.T) {
+	config := oidcConfFromYAML(t, `
+delegated_auth:
+  provider: oidc
+  oidc:
+    token_file: /var/run/secrets/datadog/token
+additional_endpoints:
+  "https://app.datadoghq.com":
+    - "DELA[org-uuid-1, oidc]"
+`)
+	rec := newRecordingComponent()
+	ConfigureDelegatedAuthEndpoints(t.Context(), config, rec)
+	require.Len(t, rec.recorded, 1)
+	assert.Equal(t, "org-uuid-1", rec.recorded[0].OrgUUID)
+	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: absPath("/var/run/secrets/datadog/token")}, rec.recorded[0].ProviderConfig)
+}
+
+func TestOIDCDirectiveRejectsMissingOrMismatchedConfig(t *testing.T) {
+	tests := map[string]struct {
+		directive     string
+		defaultConfig common.ProviderConfig
+	}{
+		"no default provider":  {"DELA[org-uuid-1, oidc]", nil},
+		"aws default provider": {"DELA[org-uuid-1, oidc]", &cloudauthconfig.AWSProviderConfig{Region: "us-east-1"}},
+		"no token file":        {"DELA[org-uuid-1, oidc]", &cloudauthconfig.OIDCProviderConfig{}},
+		"relative token file":  {"DELA[org-uuid-1, oidc]", &cloudauthconfig.OIDCProviderConfig{TokenFile: "token"}},
+		"aws region parameter": {"DELA[org-uuid-1, oidc, region=us-east-1]", &cloudauthconfig.OIDCProviderConfig{TokenFile: "/token"}},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			directive, ok := parseDelaDirective(test.directive)
+			require.True(t, ok)
+			_, err := providerConfigForDirective(directive, test.defaultConfig)
+			assert.Error(t, err)
+		})
+	}
+}
+
+// absPath gives a Unix-style test path a drive on Windows, where filepath.IsAbs requires one.
+func absPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + p
+	}
+	return p
+}
+
+// oidcConfFromYAML is confFromYAML with every "key: /path" value made absolute on this OS.
+func oidcConfFromYAML(t *testing.T, yaml string) pkgconfigmodel.BuildableConfig {
+	t.Helper()
+	return confFromYAML(t, strings.ReplaceAll(yaml, ": /", ": "+absPath("/")))
+}
+
+func captureErrorLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var output bytes.Buffer
+	logger, err := log.LoggerFromWriterWithMinLevelAndMsgFormat(&output, log.ErrorLvl)
+	require.NoError(t, err)
+	log.SetupLogger(logger, log.ErrorStr)
+	t.Cleanup(func() {
+		log.SetupLogger(log.Default(), log.DebugStr)
+		logger.Close()
+	})
+	return &output
+}
+
+func oidcProviderConfigsByOrg(rec *recordingComponent) map[string]common.ProviderConfig {
+	byOrg := map[string]common.ProviderConfig{}
+	for _, params := range rec.recorded {
+		byOrg[params.OrgUUID] = params.ProviderConfig
+	}
+	return byOrg
+}
+
+func TestOIDCInstancesUseTheirOrgTokenFile(t *testing.T) {
+	output := captureErrorLogs(t)
+	config := oidcConfFromYAML(t, `
+delegated_auth:
+  provider: oidc
+  org_uuid: org-uuid-1
+  oidc:
+    token_file: /tokens/{org_uuid}/{org_uuid}.jwt
+additional_endpoints:
+  "https://app.datadoghq.eu":
+    - "DELA[org-uuid-2, oidc]"
+logs_config:
+  force_use_http: true
+  delegated_auth:
+    org_uuid: org-uuid-3
+  additional_endpoints:
+    - host: agent-http-intake.logs.datadoghq.eu
+      api_key: "DELA[ORG-UUID-4, oidc]"
+`)
+	rec := newRecordingComponent()
+	require.NoError(t, configureDelegatedAuth(context.Background(), config, rec))
+
+	require.Len(t, rec.recorded, 4)
+	assert.Equal(t, map[string]common.ProviderConfig{
+		"org-uuid-1": &cloudauthconfig.OIDCProviderConfig{TokenFile: absPath("/tokens/org-uuid-1/org-uuid-1.jwt")},
+		"org-uuid-2": &cloudauthconfig.OIDCProviderConfig{TokenFile: absPath("/tokens/org-uuid-2/org-uuid-2.jwt")},
+		"org-uuid-3": &cloudauthconfig.OIDCProviderConfig{TokenFile: absPath("/tokens/org-uuid-3/org-uuid-3.jwt")},
+		"ORG-UUID-4": &cloudauthconfig.OIDCProviderConfig{TokenFile: absPath("/tokens/org-uuid-4/org-uuid-4.jwt")},
+	}, oidcProviderConfigsByOrg(rec))
+	assert.Empty(t, output.String())
+}
+
+func TestOIDCTokenFileOrgPlaceholderFromEnv(t *testing.T) {
+	t.Setenv("DD_DELEGATED_AUTH_PROVIDER", "oidc")
+	t.Setenv("DD_DELEGATED_AUTH_OIDC_TOKEN_FILE", absPath("/tokens/{org_uuid}"))
+	config := confFromYAML(t, `
+additional_endpoints:
+  "https://app.datadoghq.eu":
+    - "DELA[org-uuid-1, oidc]"
+`)
+	rec := newRecordingComponent()
+	ConfigureDelegatedAuthEndpoints(context.Background(), config, rec)
+
+	require.Len(t, rec.recorded, 1)
+	assert.Equal(t, &cloudauthconfig.OIDCProviderConfig{TokenFile: absPath("/tokens/org-uuid-1")}, rec.recorded[0].ProviderConfig)
+}
+
+func TestOIDCTokenFileOrgPlaceholderRejectsUnsafeOrgUUID(t *testing.T) {
+	for _, orgUUID := range []string{"../../etc", "..", "org/uuid", `org\uuid`, "org uuid", ""} {
+		t.Run(orgUUID, func(t *testing.T) {
+			_, err := providerConfigForOrg(&cloudauthconfig.OIDCProviderConfig{TokenFile: absPath("/tokens/{org_uuid}/token")}, orgUUID)
+			require.ErrorContains(t, err, "the org UUID must contain only letters, digits and dashes")
+			if orgUUID != "" && orgUUID != ".." {
+				assert.NotContains(t, err.Error(), orgUUID)
+			}
+		})
+	}
+}
+
+func TestOIDCPrimaryWithUnsafeOrgUUIDIsSkipped(t *testing.T) {
+	output := captureErrorLogs(t)
+	config := oidcConfFromYAML(t, `
+delegated_auth:
+  provider: oidc
+  org_uuid: ../../etc
+  oidc:
+    token_file: /tokens/{org_uuid}/token
+additional_endpoints:
+  "https://app.datadoghq.eu":
+    - "DELA[org-uuid-2, oidc]"
+`)
+	rec := newRecordingComponent()
+	require.NoError(t, configureDelegatedAuth(context.Background(), config, rec))
+
+	require.Len(t, rec.recorded, 1, "other orgs still register")
+	assert.Equal(t, "org-uuid-2", rec.recorded[0].OrgUUID)
+	assert.Equal(t, 1, strings.Count(output.String(), "\n"), output.String())
+	assert.Contains(t, output.String(), "'api_key' keeps its statically configured value")
+	assert.NotContains(t, output.String(), "../../etc")
+	assert.Contains(t, rec.rejected["api_key"], "the org UUID must contain only")
+	assert.Len(t, rec.rejected, 1)
+}
+
+func TestOIDCPrimaryWithoutTokenFileIsSkipped(t *testing.T) {
+	output := captureErrorLogs(t)
+	config := confFromYAML(t, `
+delegated_auth:
+  provider: oidc
+  org_uuid: org-uuid-1
+`)
+	rec := newRecordingComponent()
+	require.NoError(t, configureDelegatedAuth(context.Background(), config, rec))
+
+	assert.Empty(t, rec.recorded)
+	assert.Equal(t, 1, strings.Count(output.String(), "\n"), output.String())
+	assert.Contains(t, output.String(), "requires delegated_auth.oidc.token_file")
+	assert.Contains(t, output.String(), "'api_key' keeps its statically configured value")
+	assert.Equal(t, map[string]string{"api_key": "the oidc provider requires delegated_auth.oidc.token_file"}, rec.rejected)
+}
+
+func TestOIDCDirectivesWithoutTokenFileAreRejected(t *testing.T) {
+	config := confFromYAML(t, `
+delegated_auth:
+  provider: oidc
+additional_endpoints:
+  "https://app.datadoghq.eu":
+    - "DELA[org-uuid-1, oidc]"
+logs_config:
+  force_use_http: true
+  additional_endpoints:
+    - host: agent-http-intake.logs.datadoghq.eu
+      api_key: "DELA[org-uuid-2, oidc]"
+`)
+	rec := newRecordingComponent()
+	ConfigureDelegatedAuthEndpoints(context.Background(), config, rec)
+
+	assert.Empty(t, rec.recorded)
+	const reason = "the oidc provider requires delegated_auth.oidc.token_file"
+	assert.Equal(t, map[string]string{
+		"additional_endpoints[https://app.datadoghq.eu][0][org-uuid-1]": reason,
+		"logs_config.additional_endpoints[0][org-uuid-2]":               reason,
+	}, rec.rejected)
+}
+
+func TestOIDCPrimaryWithRelativeTokenFileIsSkipped(t *testing.T) {
+	output := captureErrorLogs(t)
+	config := confFromYAML(t, `
+delegated_auth:
+  provider: oidc
+  org_uuid: org-uuid-1
+  oidc:
+    token_file: tokens/default
+`)
+	rec := newRecordingComponent()
+	require.NoError(t, configureDelegatedAuth(context.Background(), config, rec))
+
+	assert.Empty(t, rec.recorded)
+	assert.Contains(t, output.String(), "must be an absolute path")
+	assert.Equal(t, map[string]string{"api_key": "delegated_auth.oidc.token_file must be an absolute path"}, rec.rejected)
 }

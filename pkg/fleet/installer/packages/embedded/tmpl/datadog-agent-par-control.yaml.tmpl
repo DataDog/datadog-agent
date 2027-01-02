@@ -7,8 +7,8 @@ args:
   - ${DD_CONF_DIR}/ipc_cert.pem
 # Core Agent authorizes the initial launch; keep crash recovery after that handoff.
 auto_start: false
-# par-control drains for at most 170 seconds, including terminal publication.
-stop_timeout: 180
+# Must fit systemd's 90s stop timeout with procmgr's 10s force-kill wait.
+stop_timeout: 70
 condition_path_exists: ${DD_INSTALL_DIR}/embedded/bin/par-control
 restart: on-failure
 restart_sec: 2

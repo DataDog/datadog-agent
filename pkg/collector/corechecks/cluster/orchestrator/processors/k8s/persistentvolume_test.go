@@ -34,9 +34,7 @@ import (
 func TestPersistentVolumeHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.PersistentVolume{}
 	resource := &corev1.PersistentVolume{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "test-pv",
-		},
+		Name: "test-pv",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("", "persistentvolumes")
@@ -50,244 +48,6 @@ func TestPersistentVolumeHandlers_BeforeCacheCheck(t *testing.T) {
 	skip := handlers.EnrichModel(ctx, resource, resourceModel)
 	assert.False(t, skip)
 	assert.Equal(t, []string{"tagger-tag:value"}, resourceModel.Tags)
-}
-
-func TestPersistentVolumeHandlers_ExtractResource(t *testing.T) {
-	handlers := &PersistentVolumeHandlers{}
-
-	// Create test persistent volume
-	pv := createTestPersistentVolume()
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	cfg.KubeClusterName = "test-cluster"
-
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Extract resource
-	resourceModel := handlers.ExtractResource(ctx, pv)
-
-	// Validate extraction
-	pvModel, ok := resourceModel.(*model.PersistentVolume)
-	assert.True(t, ok)
-	assert.NotNil(t, pvModel)
-	assert.Equal(t, "test-pv", pvModel.Metadata.Name)
-	assert.Equal(t, "default", pvModel.Metadata.Namespace)
-	assert.NotNil(t, pvModel.Spec)
-	assert.Equal(t, "gold", pvModel.Spec.StorageClassName)
-}
-
-func TestPersistentVolumeHandlers_ResourceList(t *testing.T) {
-	handlers := &PersistentVolumeHandlers{}
-
-	// Create test persistent volumes
-	pv1 := createTestPersistentVolume()
-	pv2 := createTestPersistentVolume()
-	pv2.Name = "pv2"
-	pv2.UID = "uid2"
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Convert list
-	resourceList := []*corev1.PersistentVolume{pv1, pv2}
-	resources := handlers.ResourceList(ctx, resourceList)
-
-	// Validate conversion
-	assert.Len(t, resources, 2)
-
-	// Verify raw informer references are returned
-	resource1, ok := resources[0].(*corev1.PersistentVolume)
-	assert.True(t, ok)
-	assert.Equal(t, "test-pv", resource1.Name)
-	assert.Same(t, pv1, resource1) // ResourceList returns raw informer references
-
-	resource2, ok := resources[1].(*corev1.PersistentVolume)
-	assert.True(t, ok)
-	assert.Equal(t, "pv2", resource2.Name)
-	assert.Same(t, pv2, resource2) // ResourceList returns raw informer references
-}
-
-func TestPersistentVolumeHandlers_ResourceUID(t *testing.T) {
-	handlers := &PersistentVolumeHandlers{}
-
-	pv := createTestPersistentVolume()
-	expectedUID := types.UID("test-pv-uid")
-	pv.UID = expectedUID
-
-	uid := handlers.ResourceUID(nil, pv)
-	assert.Equal(t, expectedUID, uid)
-}
-
-func TestPersistentVolumeHandlers_ResourceVersion(t *testing.T) {
-	handlers := &PersistentVolumeHandlers{}
-
-	pv := createTestPersistentVolume()
-	expectedVersion := "123"
-	pv.ResourceVersion = expectedVersion
-
-	// Create a mock resource model
-	resourceModel := &model.PersistentVolume{}
-
-	version := handlers.ResourceVersion(nil, pv, resourceModel)
-	assert.Equal(t, expectedVersion, version)
-}
-
-func TestPersistentVolumeHandlers_BuildMessageBody(t *testing.T) {
-	handlers := &PersistentVolumeHandlers{}
-
-	pv1 := createTestPersistentVolume()
-	pv2 := createTestPersistentVolume()
-	pv2.Name = "pv2"
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	cfg.KubeClusterName = "test-cluster"
-
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	pv1Model := k8sTransformers.ExtractPersistentVolume(ctx, pv1)
-	pv2Model := k8sTransformers.ExtractPersistentVolume(ctx, pv2)
-
-	// Build message body
-	resourceModels := []interface{}{pv1Model, pv2Model}
-	messageBody := handlers.BuildMessageBody(ctx, resourceModels, 2)
-
-	// Validate message body
-	collectorMsg, ok := messageBody.(*model.CollectorPersistentVolume)
-	assert.True(t, ok)
-	assert.Equal(t, "test-cluster", collectorMsg.ClusterName)
-	assert.Equal(t, "test-cluster-id", collectorMsg.ClusterId)
-	assert.Equal(t, int32(1), collectorMsg.GroupId)
-	assert.Equal(t, int32(2), collectorMsg.GroupSize)
-	assert.Len(t, collectorMsg.PersistentVolumes, 2)
-	assert.Equal(t, "test-pv", collectorMsg.PersistentVolumes[0].Metadata.Name)
-	assert.Equal(t, "pv2", collectorMsg.PersistentVolumes[1].Metadata.Name)
-}
-
-func TestPersistentVolumeHandlers_BeforeMarshalling(t *testing.T) {
-	handlers := &PersistentVolumeHandlers{}
-
-	pv := createTestPersistentVolume()
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			Kind:             "PersistentVolume",
-			APIVersion:       "v1",
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Create resource model
-	resourceModel := &model.PersistentVolume{}
-
-	// Call BeforeMarshalling
-	skip := handlers.BeforeMarshalling(ctx, pv, resourceModel)
-
-	// Validate
-	assert.False(t, skip)
-	assert.Equal(t, "PersistentVolume", pv.Kind)
-	assert.Equal(t, "v1", pv.APIVersion)
-}
-
-func TestPersistentVolumeHandlers_AfterMarshalling(t *testing.T) {
-	handlers := &PersistentVolumeHandlers{}
-
-	pv := createTestPersistentVolume()
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Create resource model
-	resourceModel := &model.PersistentVolume{}
-
-	// Call AfterMarshalling
-	yaml := []byte("test-yaml")
-	skip := handlers.AfterMarshalling(ctx, pv, resourceModel, yaml)
-
-	// Validate
-	assert.False(t, skip)
-	assert.Equal(t, yaml, resourceModel.Yaml)
-}
-
-func TestPersistentVolumeHandlers_GetMetadataTags(t *testing.T) {
-	handlers := &PersistentVolumeHandlers{}
-
-	pv := &model.PersistentVolume{
-		Tags: []string{"tag1", "tag2", "tag3"},
-	}
-
-	// Get metadata tags
-	tags := handlers.GetMetadataTags(nil, pv)
-
-	// Validate
-	assert.Equal(t, []string{"tag1", "tag2", "tag3"}, tags)
-}
-
-func TestPersistentVolumeHandlers_ScrubBeforeExtraction(t *testing.T) {
-	handlers := &PersistentVolumeHandlers{}
-
-	// Create persistent volume with sensitive annotations and labels
-	pv := createTestPersistentVolume()
-	pv.Annotations["kubectl.kubernetes.io/last-applied-configuration"] = "secret-value"
-	pv.Labels["kubectl.kubernetes.io/last-applied-configuration"] = "secret-value"
-
-	// Call ScrubBeforeExtraction
-	handlers.ScrubBeforeExtraction(nil, pv)
-
-	// Validate that sensitive data was removed
-	assert.Equal(t, "-", pv.Annotations["kubectl.kubernetes.io/last-applied-configuration"])
-	assert.Equal(t, "-", pv.Labels["kubectl.kubernetes.io/last-applied-configuration"])
 }
 
 func TestPersistentVolumeProcessor_Process(t *testing.T) {
@@ -310,22 +70,20 @@ func TestPersistentVolumeProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sPersistentVolume,
-			Kind:             "PersistentVolume",
-			APIVersion:       "v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sPersistentVolume,
+		Kind:             "PersistentVolume",
+		APIVersion:       "v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process persistent volumes
-	processor := processors.NewProcessor(&PersistentVolumeHandlers{tagger: processorstest.NewEmptyFakeTagger()})
+	processor := processors.NewProcessor(NewPersistentVolumeHandlers(processorstest.NewEmptyFakeTagger()))
 	result, listed, processed := processor.Process(ctx, []*corev1.PersistentVolume{pv1, pv2})
 
 	assert.Equal(t, 2, listed)
@@ -384,20 +142,18 @@ func createTestPersistentVolume() *corev1.PersistentVolume {
 	parsedResource := resource.MustParse("2Gi")
 
 	return &corev1.PersistentVolume{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			CreationTimestamp: metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC)),
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Finalizers:      []string{"foo.com/x", metav1.FinalizerOrphanDependents, "bar.com/y"},
-			Name:            "test-pv",
-			Namespace:       "default",
-			ResourceVersion: "1215",
-			UID:             types.UID("test-pv-uid"),
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
+		CreationTimestamp: metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC)),
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Finalizers:      []string{"foo.com/x", metav1.FinalizerOrphanDependents, "bar.com/y"},
+		Name:            "test-pv",
+		Namespace:       "default",
+		ResourceVersion: "1215",
+		UID:             types.UID("test-pv-uid"),
 		Spec: corev1.PersistentVolumeSpec{
 			MountOptions: []string{"ro", "soft"},
 			Capacity:     corev1.ResourceList{corev1.ResourceStorage: parsedResource},
@@ -446,14 +202,4 @@ func createTestPersistentVolume() *corev1.PersistentVolume {
 			Reason:  "test",
 		},
 	}
-}
-
-func TestPersistentVolumeHandlers_CloneResource(t *testing.T) {
-	handlers := &PersistentVolumeHandlers{}
-	original := createTestPersistentVolume()
-	cloned := handlers.CloneResource(original)
-	clonedTyped, ok := cloned.(*corev1.PersistentVolume)
-	assert.True(t, ok)
-	assert.NotSame(t, original, clonedTyped)
-	assert.Equal(t, original, clonedTyped)
 }

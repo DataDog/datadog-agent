@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"mvdan.cc/sh/v3/expand"
@@ -32,7 +33,7 @@ func checkRunner(t *testing.T, options ...RunnerOption) *Runner {
 
 func checkScript(t *testing.T, runner *Runner, script string) *CheckResult {
 	t.Helper()
-	result, err := runner.Check(context.Background(), script)
+	result, err := runner.Check(t.Context(), script)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Equal(t, result.Status == CheckAllowed, result.Allowed)
@@ -117,7 +118,7 @@ func TestCheckCommands(t *testing.T) {
 			}
 			// Both entry points must share syntax, flags, traversal, command
 			// policy, and the complete report envelope without a second matrix.
-			remote, err := CheckRemote(context.Background(), test.script, RemotePolicy{AllowedCommands: test.allowed})
+			remote, err := CheckRemote(t.Context(), test.script, RemotePolicy{AllowedCommands: test.allowed})
 			require.NoError(t, err)
 			assert.Equal(t, result.Status, remote.Status)
 			assert.Equal(t, result.Allowed, remote.Allowed)
@@ -221,7 +222,7 @@ func TestCheckBuiltinHelpPolicyMatchesRun(t *testing.T) {
 				result := checkScript(t, runner, script)
 				program, err := ParseScript(script, "")
 				require.NoError(t, err)
-				err = runner.Run(context.Background(), program)
+				err = runner.Run(t.Context(), program)
 				assert.Equal(t, err == nil, result.Allowed, "%+v", result)
 			})
 		}
@@ -276,7 +277,7 @@ func TestCheckDoesNotExecuteOrChangeRunner(t *testing.T) {
 	assert.Zero(t, position)
 	program, err := ParseScript(`echo "$X"`, "")
 	require.NoError(t, err)
-	require.NoError(t, runner.Run(context.Background(), program))
+	require.NoError(t, runner.Run(t.Context(), program))
 	assert.Equal(t, "original\n", stdout.String())
 	assert.True(t, checkScript(t, runner, `sudo echo hi`).Allowed)
 	assert.True(t, checkHasIssue(checkScript(t, runner, `echo hi | (sudo echo there)`), CheckElevationNotAllowed))
@@ -298,13 +299,38 @@ func TestCheckExpansionBudgets(t *testing.T) {
 	assert.True(t, checkHasIssue(result, CheckLimitExceeded))
 }
 
+// Check defers brace words to execution instead of expanding them, so a
+// compact word that Run rejects for brace work cannot stall Check either.
+func TestCheckBraceExpansionWorkBounded(t *testing.T) {
+	runner := checkRunner(t, allowAllCommandsOpt())
+	chain := strings.Repeat("{a..a}", 2000)
+	for name, script := range map[string]string{
+		"argument":           "echo " + chain,
+		"nested":             "echo " + strings.Repeat("{a,", 1000) + strings.Repeat("}", 1000),
+		"unclosed":           "echo " + strings.Repeat("{a", 2000),
+		"redirect":           "cat < " + chain,
+		"int64 edge repeats": "echo " + strings.Repeat("{9223372036854759424..9223372036854775807}", 1000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			result := checkScript(t, runner, script)
+			assert.False(t, result.Allowed)
+			assert.True(t, checkHasIssue(result, CheckRequiresExecution))
+			assert.Less(t, time.Since(start), 5*time.Second)
+		})
+	}
+	result := checkScript(t, runner, "echo x~"+strings.Repeat("{", maxBraceTildeDepth)+strings.Repeat("$e", 20000))
+	assert.Equal(t, CheckDenied, result.Status)
+	assert.True(t, checkHasIssue(result, CheckUnsupportedSyntax))
+}
+
 func TestCheckUsesCurrentRunnerState(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, "subdir"), 0700))
 	runner := checkRunner(t, allowAllCommandsOpt(), AllowedPaths([]string{root}))
 	program, err := ParseScript(`F=../../outside; cd subdir`, "")
 	require.NoError(t, err)
-	require.NoError(t, runner.Run(context.Background(), program))
+	require.NoError(t, runner.Run(t.Context(), program))
 	result := checkScript(t, runner, `cat "$F"`)
 	assert.Equal(t, CheckDenied, result.Status)
 	assert.True(t, checkHasIssue(result, CheckPathNotAllowed))
@@ -348,13 +374,13 @@ func TestCheckPositionsWarningsAndJSON(t *testing.T) {
 
 func TestCheckCancellationAndLimits(t *testing.T) {
 	runner := checkRunner(t, allowAllCommandsOpt())
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	result, err := runner.Check(ctx, "echo hi")
 	assert.Nil(t, result)
 	assert.ErrorIs(t, err, context.Canceled)
 	bounded := checkRunner(t, allowAllCommandsOpt(), MaxExecutionTime(time.Nanosecond))
-	_, err = bounded.Check(context.Background(), strings.Repeat("echo hi;", 1000))
+	_, err = bounded.Check(t.Context(), strings.Repeat("echo hi;", 1000))
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 	result = checkScript(t, runner, strings.Repeat(" ", MaxScriptBytes+1))
 	assert.True(t, checkHasIssue(result, CheckParseError))
@@ -363,7 +389,7 @@ func TestCheckCancellationAndLimits(t *testing.T) {
 	assert.True(t, checkHasIssue(result, CheckLimitExceeded))
 	assert.Len(t, result.Commands, MaxCheckCommands)
 	var invalid Runner
-	_, err = invalid.Check(context.Background(), "")
+	_, err = invalid.Check(t.Context(), "")
 	require.Error(t, err)
 }
 
@@ -385,12 +411,12 @@ func (e *cancelAssignmentEnvironment) Get(name string) expand.Variable {
 func (*cancelAssignmentEnvironment) Each(func(string, expand.Variable) bool) {}
 
 func TestCheckCancellationDuringAssignments(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	env := &cancelAssignmentEnvironment{cancel: cancel}
 	runner := checkRunner(t, func(r *Runner) error { r.Env = env; return nil })
 	var script strings.Builder
-	for i := 0; i < 25000; i++ {
+	for i := range 25000 {
 		fmt.Fprintf(&script, "V%d= ", i)
 	}
 	// Cancel only once checking has reached assignment 100. This exercises
@@ -441,7 +467,7 @@ func TestCheckElevatedXargsChildRequiresGrant(t *testing.T) {
 					panic("check must never elevate")
 				}))
 			result := checkScript(t, runner, test.script)
-			remote, err := CheckRemote(context.Background(), test.script, RemotePolicy{
+			remote, err := CheckRemote(t.Context(), test.script, RemotePolicy{
 				AllowedCommands: allowed, ElevatableCommands: test.elevatable, Mode: ModeRemediation,
 			})
 			require.NoError(t, err)
@@ -450,5 +476,89 @@ func TestCheckElevatedXargsChildRequiresGrant(t *testing.T) {
 				assert.Equal(t, test.denied, checkHasIssue(report, CheckElevationNotAllowed), "%+v", report)
 			}
 		})
+	}
+}
+
+// TestCheckHelpOfRemediationOnlyBuiltinMatchesRun asserts Check never approves
+// `help <cmd>` for a RemediationOnly builtin outside remediation mode when Run
+// refuses it. The builtins are enumerated from the registry so new ones are
+// covered.
+func TestCheckHelpOfRemediationOnlyBuiltinMatchesRun(t *testing.T) {
+	checkRunner(t) // registers the builtins
+	var names []string
+	for _, name := range builtins.Names() {
+		if meta, ok := builtins.Meta(name); ok && meta.RemediationOnly {
+			names = append(names, name)
+		}
+	}
+	require.NotEmpty(t, names)
+	for _, name := range names {
+		for _, mode := range []Mode{ModeReadOnly, ModeRemediation} {
+			t.Run(name+"/"+string(mode), func(t *testing.T) {
+				script := "help " + name
+				runner := checkRunner(t, allowAllCommandsOpt(), WithMode(mode))
+				result := checkScript(t, runner, script)
+				program, err := ParseScript(script, "")
+				require.NoError(t, err)
+				err = runner.Run(t.Context(), program)
+				assert.Equal(t, err == nil, result.Allowed, "%+v", result)
+				if mode == ModeReadOnly {
+					assert.False(t, result.Allowed, "%+v", result)
+					assert.True(t, checkHasIssue(result, CheckRemediationRequired), "%+v", result)
+				} else {
+					assert.True(t, result.Allowed, "%+v", result)
+				}
+			})
+		}
+	}
+}
+
+// Input redirects are authorized as an implicit cat at run time, so Check
+// must deny them under the same policy and agree with Run.
+func TestCheckInputRedirectRequiresCatMatchesRun(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "data.txt"), []byte("x\n"), 0o600))
+	for _, allowed := range [][]string{{"rshell:echo", "rshell:tr", "rshell:read"}, {"rshell:echo", "rshell:tr", "rshell:read", "rshell:cat"}} {
+		catAllowed := len(allowed) == 4
+		for _, script := range []string{
+			"echo hi < data.txt",
+			"tr a-z A-Z < data.txt",
+			"tr a-z A-Z 0< data.txt",
+			"{ tr a-z A-Z; } < data.txt",
+			"while read -r l; do echo \"$l\"; done < data.txt",
+			"echo \"$(tr a-z A-Z < data.txt)\"",
+			"< data.txt",
+		} {
+			t.Run(fmt.Sprintf("%s/cat=%v", script, catAllowed), func(t *testing.T) {
+				var stderr strings.Builder
+				runner := checkRunner(t, StdIO(nil, io.Discard, &stderr), AllowedCommands(allowed), AllowedPaths([]string{root}))
+				runner.Dir = root
+				result := checkScript(t, runner, script)
+				program, err := ParseScript(script, "")
+				require.NoError(t, err)
+				_ = runner.Run(t.Context(), program)
+				gated := strings.Contains(stderr.String(), "cat not in allowed commands")
+				assert.Equal(t, !catAllowed, gated, "run stderr: %s", stderr.String())
+				assert.Equal(t, !catAllowed, checkHasIssue(result, CheckCommandNotAllowed), "%+v", result)
+				if !catAllowed {
+					assert.Equal(t, CheckDenied, result.Status, "%+v", result)
+				}
+			})
+		}
+	}
+	// `cat < file` and `$(<file)` report the cat denial once, via command policy.
+	runner := checkRunner(t, AllowedCommands([]string{"rshell:echo"}), AllowedPaths([]string{root}))
+	runner.Dir = root
+	for _, script := range []string{"cat < data.txt", "echo \"$(<data.txt)\""} {
+		result := checkScript(t, runner, script)
+		count := 0
+		for _, command := range result.Commands {
+			for _, issue := range command.Issues {
+				if issue.Code == CheckCommandNotAllowed {
+					count++
+				}
+			}
+		}
+		assert.Equal(t, 1, count, "%s: %+v", script, result)
 	}
 }

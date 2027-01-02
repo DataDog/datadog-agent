@@ -1,7 +1,20 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
-load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files")
 
 package(default_visibility = ["//packages:__subpackages__"])
+
+write_file(
+    name = "install_root_marker",
+    out = ".install_root",
+    content = [],
+)
+
+pkg_files(
+    name = "install_root",
+    srcs = [":install_root_marker"],
+    attributes = pkg_attributes(mode = "644"),
+)
 
 pkg_filegroup(
     name = "embedded",

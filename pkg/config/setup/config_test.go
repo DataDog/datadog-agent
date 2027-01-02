@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +32,64 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
 )
 
+// noopSchemaValidator is a pkgconfigmodel.SchemaValidator that never reports any violation
+type noopSchemaValidator struct{}
+
+func (noopSchemaValidator) ValidateConfig(pkgconfigmodel.Reader) ([]*pkgconfigmodel.Violation, error) {
+	return nil, nil
+}
+
+// hostnameViolationValidator is a pkgconfigmodel.SchemaValidator reporting the hostname as invalid
+type hostnameViolationValidator struct{}
+
+func (hostnameViolationValidator) ValidateConfig(pkgconfigmodel.Reader) ([]*pkgconfigmodel.Violation, error) {
+	return []*pkgconfigmodel.Violation{{Message: "invalid hostname", Path: "/hostname", SettingKey: "hostname"}}, nil
+}
+
+func TestLoadCustomSchemaEnforcement(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		yaml     string
+		hostname string
+	}{
+		{"disabled by default", "hostname: invalid\n", "invalid"},
+		{"enabled in the file", "hostname: invalid\nschema:\n  enforce: true\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := newTestConf(t)
+			configPath := filepath.Join(t.TempDir(), "datadog.yaml")
+			require.NoError(t, os.WriteFile(configPath, []byte(tc.yaml), 0o600))
+			config.SetConfigFile(configPath)
+
+			// schema.enforce is read once the file is loaded, so it can come from the file itself
+			require.NoError(t, loadCustom(config, hostnameViolationValidator{}, config, false))
+			assert.Equal(t, tc.hostname, config.GetString("hostname"))
+		})
+	}
+}
+
+func TestLoadCustomSchemaEnforcementFromAnotherConfig(t *testing.T) {
+	// like system-probe.yaml, whose enforcement is configured in datadog.yaml
+	for _, enforce := range []bool{true, false} {
+		t.Run(strconv.FormatBool(enforce), func(t *testing.T) {
+			ddConf := newTestConf(t)
+			ddConf.SetInTest("schema.enforce", enforce)
+
+			config := newTestConf(t)
+			configPath := filepath.Join(t.TempDir(), "datadog.yaml")
+			require.NoError(t, os.WriteFile(configPath, []byte("hostname: invalid\n"), 0o600))
+			config.SetConfigFile(configPath)
+
+			require.NoError(t, loadCustom(config, hostnameViolationValidator{}, ddConf, false))
+			if enforce {
+				assert.Equal(t, "", config.GetString("hostname"))
+			} else {
+				assert.Equal(t, "invalid", config.GetString("hostname"))
+			}
+		})
+	}
+}
+
 func TestConfigureDelegatedAuthAllowsAsyncStartupOnlyForPrimaryKey(t *testing.T) {
 	config := newTestConf(t)
 	config.SetInTest("delegated_auth.org_uuid", "primary-org")
@@ -41,7 +101,7 @@ func TestConfigureDelegatedAuthAllowsAsyncStartupOnlyForPrimaryKey(t *testing.T)
 		return nil
 	}}
 
-	require.NoError(t, configureDelegatedAuth(context.Background(), config, comp))
+	require.NoError(t, configureDelegatedAuth(t.Context(), config, comp))
 	require.Contains(t, paramsByKey, "api_key")
 	require.Contains(t, paramsByKey, "logs_config.api_key")
 	assert.True(t, paramsByKey["api_key"].AllowAsyncStartup)
@@ -90,6 +150,59 @@ logs_config:
 	} {
 		require.Contains(t, paramsByKey, key)
 		assert.True(t, paramsByKey[key].AllowAsyncStartup)
+	}
+}
+
+func TestDelegatedAuthScansStartupTimeout(t *testing.T) {
+	for _, scan := range []struct {
+		name string
+		run  func(context.Context, pkgconfigmodel.Config, delegatedauth.Component) error
+	}{
+		{"initial", configureDelegatedAuth},
+		{"rescan", func(ctx context.Context, config pkgconfigmodel.Config, comp delegatedauth.Component) error {
+			ConfigureDelegatedAuthEndpoints(ctx, config, comp)
+			return nil
+		}},
+	} {
+		for _, timeout := range []int{-1, 0, 5} {
+			t.Run(fmt.Sprintf("%s/timeout_%d", scan.name, timeout), func(t *testing.T) {
+				config := confFromYAML(t, `
+additional_endpoints:
+  https://metrics.datadoghq.com:
+    - DELA[map-org, aws]
+logs_config:
+  force_use_http: true
+  additional_endpoints:
+    - host: logs.datadoghq.com
+      api_key: DELA[list-org, aws]
+`)
+				config.SetInTest("delegated_auth.startup_timeout_secs", timeout)
+				parent, cancelParent := context.WithCancel(t.Context())
+				defer cancelParent()
+				var contexts []context.Context
+				comp := &delegatedauthmock.Mock{AddInstanceFunc: func(ctx context.Context, _ delegatedauth.InstanceParams) error {
+					require.NoError(t, ctx.Err())
+					contexts = append(contexts, ctx)
+					return nil
+				}}
+
+				startedAt := time.Now()
+				require.NoError(t, scan.run(parent, config, comp))
+				require.Len(t, contexts, 2)
+				assert.Same(t, contexts[0], contexts[1])
+				require.NoError(t, parent.Err())
+				if timeout > 0 {
+					deadline, ok := contexts[0].Deadline()
+					require.True(t, ok)
+					assert.WithinDuration(t, startedAt.Add(time.Duration(timeout)*time.Second), deadline, time.Second)
+					assert.ErrorIs(t, contexts[0].Err(), context.Canceled)
+				} else {
+					assert.Same(t, parent, contexts[0])
+					cancelParent()
+					assert.ErrorIs(t, contexts[0].Err(), context.Canceled)
+				}
+			})
+		}
 	}
 }
 
@@ -470,12 +583,13 @@ func TestProxy(t *testing.T) {
 			tests: func(t *testing.T, config pkgconfigmodel.Config) {
 				assert.Equal(t,
 					&pkgconfigmodel.Proxy{
-						HTTP:  "http_url",
-						HTTPS: "https_url",
+						HTTP:    "http_url",
+						HTTPS:   "https_url",
+						NoProxy: []string{},
 					},
 					config.GetProxies())
 				fmt.Printf("%#v\n", config.Get("proxy.no_proxy"))
-				assert.Equal(t, []string(nil), config.Get("proxy.no_proxy"))
+				assert.Equal(t, []string{}, config.Get("proxy.no_proxy"))
 			},
 			proxyForCloudMetadata: true,
 		},
@@ -530,7 +644,7 @@ func TestProxy(t *testing.T) {
 				c.setup(t, config)
 			}
 
-			err := LoadDatadog(config, resolver, delegatedauthmock.New(t))
+			err := LoadDatadog(config, resolver, delegatedauthmock.New(t), noopSchemaValidator{}, false)
 			require.NoError(t, err)
 
 			c.tests(t, config)
@@ -647,7 +761,7 @@ func TestDatabaseMonitoringAurora(t *testing.T) {
 				c.setup(t, config)
 			}
 
-			err := LoadDatadog(config, resolver, delegatedauthmock.New(t))
+			err := LoadDatadog(config, resolver, delegatedauthmock.New(t), noopSchemaValidator{}, false)
 			require.NoError(t, err)
 
 			c.tests(t, config)
@@ -843,6 +957,35 @@ logon_duration:
 		"explicit user logon_duration.enabled=false should override the EUD default")
 }
 
+// System-probe clears its env layer and applies the core config stream snapshot on startup,
+// which rebuilds the config from its layers. The end_user_device defaults must survive that,
+// otherwise the software_inventory module is never registered.
+func TestInfrastructureModeEndUserDeviceSurvivesLayerRebuild(t *testing.T) {
+	config := confFromYAML(t, `
+infrastructure_mode: end_user_device
+`)
+	applyInfrastructureModeOverrides(config)
+
+	control, ok := config.(pkgconfigmodel.EnvVarControl)
+	require.True(t, ok)
+	control.ClearEnvVars()
+
+	for _, key := range []string{
+		"software_inventory.enabled",
+		"notable_events.enabled",
+		"logon_duration.enabled",
+		"process_config.process_collection.enabled",
+	} {
+		assert.True(t, config.GetBool(key), "%s should stay enabled after a layer rebuild", key)
+		assert.Equal(t, pkgconfigmodel.SourceInfraMode, config.GetSource(key), key)
+	}
+
+	// The flare's runtime_config_dump.yaml is built from AllSettingsWithoutSecrets.
+	softwareInventory, ok := config.AllSettingsWithoutSecrets()["software_inventory"].(map[string]interface{})
+	require.True(t, ok)
+	assert.Equal(t, true, softwareInventory["enabled"])
+}
+
 func TestApplyUseDogstatsdSuppression(t *testing.T) {
 	t.Run("use_dogstatsd=false forces data_plane.dogstatsd.enabled=false", func(t *testing.T) {
 		cfg := confFromYAML(t, `
@@ -942,20 +1085,52 @@ data_plane:
 	})
 }
 
+func TestDataPlaneAPIListenAddressDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		dockerDDAgent string
+		expected      string
+	}{
+		{name: "host", dockerDDAgent: "", expected: "tcp://127.0.0.1:5100"},
+		// Kubernetes HTTP probes connect to the pod IP, so loopback isn't reachable.
+		{name: "container", dockerDDAgent: "true", expected: "tcp://0.0.0.0:5100"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DOCKER_DD_AGENT", tc.dockerDDAgent)
+			cfg := confFromYAML(t, "")
+			assert.Equal(t, tc.expected, cfg.GetString("data_plane.api_listen_address"))
+			assert.Equal(t, "tcp://127.0.0.1:5101", cfg.GetString("data_plane.secure_api_listen_address"))
+		})
+	}
+}
+
 func TestDataPlaneDefaults(t *testing.T) {
 	cfg := confFromYAML(t, "")
 
 	assert.True(t, cfg.GetBool("data_plane.use_new_config_stream_endpoint"))
 	assert.True(t, cfg.GetBool("data_plane.remote_agent_enabled"))
-	assert.Equal(t, "tcp://0.0.0.0:5100", cfg.GetString("data_plane.api_listen_address"))
-	assert.Equal(t, "tcp://0.0.0.0:5101", cfg.GetString("data_plane.secure_api_listen_address"))
 	assert.Equal(t, 3, cfg.GetInt("data_plane.serializer_zstd_compressor_level"))
 	assert.False(t, cfg.GetBool("data_plane.telemetry_enabled"))
 	assert.Equal(t, "tcp://0.0.0.0:5102", cfg.GetString("data_plane.telemetry_listen_addr"))
 	assert.Equal(t, defaultpaths.GetDefaultDataPlaneLogFile(), cfg.GetString("data_plane.log_file"))
-	assert.True(t, cfg.GetBool("data_plane.otlp.proxy.traces.enabled"))
-	assert.True(t, cfg.GetBool("data_plane.otlp.proxy.metrics.enabled"))
-	assert.True(t, cfg.GetBool("data_plane.otlp.proxy.logs.enabled"))
+	assert.False(t, cfg.GetBool(DataPlaneOTLPEnabled))
+	assert.Equal(t, "127.0.0.1:4319", cfg.GetString(DataPlaneExperimentalOTLPProxyAgentReceiverGRPCEndpoint))
+	assert.Equal(t, "127.0.0.1:4320", cfg.GetString(DataPlaneExperimentalOTLPProxyAgentReceiverHTTPEndpoint))
+	for _, signal := range []string{"logs", "metrics", "traces"} {
+		key := DataPlaneExperimentalOTLPProxySection + "." + signal
+		assert.True(t, cfg.IsKnown(key))
+		assert.False(t, cfg.GetBool(key))
+		assert.False(t, cfg.IsConfigured(key))
+	}
+	for _, key := range []string{
+		"data_plane.otlp.proxy.enabled",
+		"data_plane.otlp.proxy.logs.enabled",
+		"data_plane.otlp.proxy.metrics.enabled",
+		"data_plane.otlp.proxy.traces.enabled",
+		"data_plane.otlp.proxy.receiver.protocols.grpc.endpoint",
+	} {
+		assert.False(t, cfg.IsKnown(key), "%s must not have a compatibility alias", key)
+	}
 }
 
 func TestUsePodmanLogsAndDockerPathOverride(t *testing.T) {
@@ -1377,7 +1552,7 @@ func TestConfigAssignAtPath(t *testing.T) {
 	os.WriteFile(configPath, testExampleConf, 0o600)
 	config.SetConfigFile(configPath)
 
-	err := loadCustom(config)
+	err := loadCustom(config, noopSchemaValidator{}, config, false)
 	assert.NoError(t, err)
 
 	err = configAssignAtPath(config, []string{"secret_backend_command"}, "different")
@@ -1425,7 +1600,7 @@ func TestConfigAssignAtPathWorksWithGet(t *testing.T) {
 	os.WriteFile(configPath, testExampleConf, 0o600)
 	config.SetConfigFile(configPath)
 
-	err := loadCustom(config)
+	err := loadCustom(config, noopSchemaValidator{}, config, false)
 	assert.NoError(t, err)
 
 	err = configAssignAtPath(config, []string{"secret_backend_command"}, "different")
@@ -1440,17 +1615,16 @@ func TestConfigAssignAtPathWorksWithGet(t *testing.T) {
 	require.Equal(t, "different", config.Get("secret_backend_command"))
 
 	assert.Equal(t,
-		map[string]interface{}(
-			map[string]interface{}{
-				"https://url1.com": []interface{}{"first", "changed"},
-				"https://url2.eu":  []interface{}{"third"},
-			}),
+		map[string][]string{
+			"https://url1.com": {"first", "changed"},
+			"https://url2.eu":  {"third"},
+		},
 		config.Get("additional_endpoints"))
 	assert.Equal(t,
-		map[string]interface{}(
-			map[string]interface{}{
-				"https://url1.com": []interface{}{"fourth", "fifth"},
-				"https://url2.eu":  []interface{}{"modified"}}),
+		map[string][]string{
+			"https://url1.com": {"fourth", "fifth"},
+			"https://url2.eu":  {"modified"},
+		},
 		config.Get("process_config.additional_endpoints"))
 }
 
@@ -1467,7 +1641,7 @@ func TestConfigAssignAtPathSimple(t *testing.T) {
 	os.WriteFile(configPath, testSimpleConf, 0o600)
 	config.SetConfigFile(configPath)
 
-	err := loadCustom(config)
+	err := loadCustom(config, noopSchemaValidator{}, config, false)
 	assert.NoError(t, err)
 
 	err = configAssignAtPath(config, []string{"secret_backend_arguments", "0"}, "password1")
@@ -1520,7 +1694,7 @@ use_proxy_for_cloud_metadata: true
 		"diff_url": "second_value",
 	})
 
-	err := loadCustom(config)
+	err := loadCustom(config, noopSchemaValidator{}, config, false)
 	assert.NoError(t, err)
 
 	err = resolveSecrets(config, resolver, "unit_test")
@@ -1567,15 +1741,40 @@ additional_endpoints:
 	os.WriteFile(configPath, testIntKeysConf, 0o600)
 	config.SetConfigFile(configPath)
 
-	err := loadCustom(config)
+	err := loadCustom(config, noopSchemaValidator{}, config, false)
 	assert.NoError(t, err)
 
 	err = configAssignAtPath(config, []string{"additional_endpoints", "2"}, "cherry")
 	assert.NoError(t, err)
 
 	assert.Equal(t,
-		map[string]string{"0": "apple", "1": "banana", "2": "cherry"},
-		config.GetStringMapString("additional_endpoints"),
+		map[string][]string{"0": {"apple"}, "1": {"banana"}, "2": {"cherry"}},
+		config.GetStringMapStringSlice("additional_endpoints"),
+	)
+}
+
+func TestConfigAssignAtPathStringMap(t *testing.T) {
+	testStringMapConf := []byte(`
+kubernetes_node_labels_as_tags:
+  label.one: ENC[tag1]
+  label.two: ENC[tag2]
+`)
+	config := newTestConf(t)
+	configPath := filepath.Join(t.TempDir(), "datadog.yaml")
+	os.WriteFile(configPath, testStringMapConf, 0o600)
+	config.SetConfigFile(configPath)
+
+	err := loadCustom(config, noopSchemaValidator{}, config, false)
+	assert.NoError(t, err)
+
+	err = configAssignAtPath(config, []string{"kubernetes_node_labels_as_tags", "label.one"}, "first")
+	assert.NoError(t, err)
+	err = configAssignAtPath(config, []string{"kubernetes_node_labels_as_tags", "label.two"}, "second")
+	assert.NoError(t, err)
+
+	assert.Equal(t,
+		map[string]string{"label.one": "first", "label.two": "second"},
+		config.GetStringMapString("kubernetes_node_labels_as_tags"),
 	)
 }
 
@@ -1597,6 +1796,7 @@ func TestServerlessConfigInit(t *testing.T) {
 	assert.True(t, conf.IsKnown("inventories_first_run_delay"))
 	assert.True(t, conf.IsKnown("serverless.metadata_enabled"))
 	assert.True(t, conf.IsKnown("serverless.metadata_wrapped_command_enabled"))
+	assert.True(t, conf.IsKnown("serverless.metadata_runtime"))
 
 	// comp/trace/config reads these unconditionally; serverless builds only run
 	// initCommonConfigComponents, so the defaults must be reachable from here.
@@ -1715,7 +1915,7 @@ flare_stripped_keys:
 	require.NoError(t, err)
 	cfg.SetConfigFile(configPath)
 
-	err = LoadDatadog(cfg, secretsmock.New(t), delegatedauthmock.New(t))
+	err = LoadDatadog(cfg, secretsmock.New(t), delegatedauthmock.New(t), noopSchemaValidator{}, false)
 	require.NoError(t, err)
 
 	stringToScrub := `api_key: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
@@ -1745,6 +1945,10 @@ func TestLoadProxyFromEnv(t *testing.T) {
 	assert.Equal(t, "http://www.example.com/", cfg.Get("proxy.http"))
 	assert.Equal(t, pkgconfigmodel.SourceConfigPostInit, cfg.GetSource("proxy.http"))
 }
+
+// adpInstalled stands in for dataPlaneBinaryInstalled where a test is not about the
+// binary being missing.
+func adpInstalled() bool { return true }
 
 func TestSanitizeDataPlaneConfig(t *testing.T) {
 	tests := []struct {
@@ -1788,7 +1992,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows procmgr disabled resets true to false",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(false),
+			processManagerEnabled: new(false),
 			initialValue:          true,
 			wantValue:             false,
 			wantSource:            pkgconfigmodel.SourceAgentRuntime,
@@ -1796,7 +2000,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows procmgr disabled locks false via SourceAgentRuntime",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(false),
+			processManagerEnabled: new(false),
 			initialValue:          false,
 			wantValue:             false,
 			wantSource:            pkgconfigmodel.SourceAgentRuntime,
@@ -1804,7 +2008,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows procmgr disabled bypass: force-enable=true preserves true",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(false),
+			processManagerEnabled: new(false),
 			forceEnable:           "true",
 			initialValue:          true,
 			wantValue:             true,
@@ -1820,7 +2024,7 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 		{
 			name:                  "windows clears runtime lock when procmgr enabled after fleet merge",
 			goos:                  "windows",
-			processManagerEnabled: boolPtr(true),
+			processManagerEnabled: new(true),
 			initialValue:          true,
 			wantValue:             true,
 			wantSource:            pkgconfigmodel.SourceFleetPolicies,
@@ -1872,11 +2076,11 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := newTestConf(t)
+			cfg := newTestConfWithoutOverrides(t)
 			if tt.priorRuntimeLock {
 				cfg.Set("process_manager.enabled", false, pkgconfigmodel.SourceFile)
 				cfg.Set("data_plane.enabled", tt.initialValue, pkgconfigmodel.SourceFleetPolicies)
-				sanitizeDataPlaneConfig(cfg, tt.goos, func(string) string { return "" })
+				sanitizeDataPlaneConfig(cfg, tt.goos, func(string) string { return "" }, adpInstalled)
 			}
 			cfg.Set("data_plane.enabled", tt.initialValue, pkgconfigmodel.SourceFile)
 			if tt.priorRuntimeLock {
@@ -1895,12 +2099,201 @@ func TestSanitizeDataPlaneConfig(t *testing.T) {
 				}
 				return ""
 			}
-			sanitizeDataPlaneConfig(cfg, tt.goos, envLookup)
+			sanitizeDataPlaneConfig(cfg, tt.goos, envLookup, adpInstalled)
 
 			assert.Equal(t, tt.wantValue, cfg.GetBool("data_plane.enabled"))
 			assert.Equal(t, tt.wantSource, cfg.GetSource("data_plane.enabled"))
 		})
 	}
+}
+
+// ADP subscribes to the core Agent's config stream through the remote agent registry, so with the
+// registry disabled ADP can't start and a default-on data_plane.enabled would leave nothing serving
+// DogStatsD.
+func TestSanitizeDataPlaneConfigRegistryDisabled(t *testing.T) {
+	noEnv := func(string) string { return "" }
+	installed := func() bool { return true }
+
+	t.Run("default turns off", func(t *testing.T) {
+		cfg := newTestConfWithoutOverrides(t)
+		cfg.Set("remote_agent.registry.enabled", false, pkgconfigmodel.SourceFile)
+		sanitizeDataPlaneConfig(cfg, "linux", noEnv, installed)
+		assert.False(t, cfg.GetBool("data_plane.enabled"))
+		assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
+	})
+
+	t.Run("explicit true is kept", func(t *testing.T) {
+		cfg := newTestConfWithoutOverrides(t)
+		cfg.Set("remote_agent.registry.enabled", false, pkgconfigmodel.SourceFile)
+		cfg.Set("data_plane.enabled", true, pkgconfigmodel.SourceFile)
+		sanitizeDataPlaneConfig(cfg, "linux", noEnv, installed)
+		assert.True(t, cfg.GetBool("data_plane.enabled"))
+	})
+}
+
+// TestSanitizeDataPlaneConfigNotRunnable covers installs that do not ship the ADP binary (IoT,
+// Heroku, standalone DogStatsD). A default-on data_plane.enabled there would hand DogStatsD to an
+// ADP that never starts.
+func TestSanitizeDataPlaneConfigNotRunnable(t *testing.T) {
+	tests := []struct {
+		name       string
+		goos       string
+		installed  bool
+		explicit   *bool // value set from file, nil leaves the default
+		wantValue  bool
+		wantSource pkgconfigmodel.Source
+	}{
+		{
+			name:       "linux default stays on when ADP is installed",
+			goos:       "linux",
+			installed:  true,
+			wantValue:  true,
+			wantSource: pkgconfigmodel.SourceDefault,
+		},
+		{
+			name:       "linux default turns off when ADP is not installed",
+			goos:       "linux",
+			installed:  false,
+			wantValue:  false,
+			wantSource: pkgconfigmodel.SourceDefault,
+		},
+		{
+			name:       "darwin default turns off when ADP is not installed",
+			goos:       "darwin",
+			installed:  false,
+			wantValue:  false,
+			wantSource: pkgconfigmodel.SourceDefault,
+		},
+		{
+			name:       "aix default turns off when ADP is not installed",
+			goos:       "aix",
+			installed:  false,
+			wantValue:  false,
+			wantSource: pkgconfigmodel.SourceDefault,
+		},
+		{
+			name:       "windows default turns off when ADP is not installed",
+			goos:       "windows",
+			installed:  false,
+			wantValue:  false,
+			wantSource: pkgconfigmodel.SourceDefault,
+		},
+		{
+			// ADP can run in its own container next to the core Agent, so an explicit
+			// true is honoured even though the binary is not on this filesystem.
+			name:       "explicit true is kept when ADP is not installed",
+			goos:       "linux",
+			installed:  false,
+			explicit:   new(true),
+			wantValue:  true,
+			wantSource: pkgconfigmodel.SourceFile,
+		},
+		{
+			name:       "explicit false is kept when ADP is installed",
+			goos:       "linux",
+			installed:  true,
+			explicit:   new(false),
+			wantValue:  false,
+			wantSource: pkgconfigmodel.SourceFile,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newTestConfWithoutOverrides(t)
+			if tt.explicit != nil {
+				cfg.Set("data_plane.enabled", *tt.explicit, pkgconfigmodel.SourceFile)
+			}
+			require.Equal(t, tt.explicit == nil, cfg.GetSource("data_plane.enabled") == pkgconfigmodel.SourceDefault)
+
+			noEnv := func(string) string { return "" }
+			sanitizeDataPlaneConfig(cfg, tt.goos, noEnv, func() bool { return tt.installed })
+
+			assert.Equal(t, tt.wantValue, cfg.GetBool("data_plane.enabled"))
+			assert.Equal(t, tt.wantSource, cfg.GetSource("data_plane.enabled"))
+		})
+	}
+}
+
+func TestDataPlaneExplicitlyEnabled(t *testing.T) {
+	cfg := newTestConfWithoutOverrides(t)
+	assert.False(t, dataPlaneExplicitlyEnabled(cfg), "the default must not count as explicit")
+
+	cfg.Set("data_plane.enabled", true, pkgconfigmodel.SourceFile)
+	assert.True(t, dataPlaneExplicitlyEnabled(cfg))
+
+	cfg.Set("data_plane.enabled", false, pkgconfigmodel.SourceAgentRuntime)
+	assert.False(t, dataPlaneExplicitlyEnabled(cfg))
+}
+
+func TestDataPlaneEnabledDefaultsOn(t *testing.T) {
+	cfg := newTestConfWithoutOverrides(t)
+	assert.True(t, cfg.GetBool("data_plane.enabled"))
+	assert.Equal(t, pkgconfigmodel.SourceDefault, cfg.GetSource("data_plane.enabled"))
+}
+
+// In a container, ADP runs next to the core Agent only when the entrypoint starts it, which the
+// entrypoint signals with DOCKER_DD_DATA_PLANE_SUPERVISED. ENTRYPOINT=agent or a custom
+// `agent run` command runs only the core Agent, so the default must turn off there.
+func TestSanitizeDataPlaneConfigInContainers(t *testing.T) {
+	tests := []struct {
+		name       string
+		goos       string
+		supervised bool
+		installed  bool
+		explicit   *bool // value set from file, nil leaves the default
+		wantValue  bool
+	}{
+		{name: "linux default stays on when the entrypoint starts ADP", goos: "linux", supervised: true, installed: true, wantValue: true},
+		{name: "linux default turns off when only the core Agent runs", goos: "linux", installed: true, wantValue: false},
+		{name: "linux default turns off when the image does not ship ADP", goos: "linux", supervised: true, wantValue: false},
+		// No Windows entrypoint sets the marker yet.
+		{name: "windows default turns off without the marker", goos: "windows", installed: true, wantValue: false},
+		// Helm and the Operator run ADP in its own container and set this explicitly.
+		{name: "explicit true is kept without the marker", goos: "linux", explicit: new(true), wantValue: true},
+		{name: "explicit false is kept with the marker", goos: "linux", supervised: true, installed: true, explicit: new(false), wantValue: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newTestConfWithoutOverrides(t)
+			cfg.Set("process_manager.enabled", true, pkgconfigmodel.SourceFile)
+			if tt.explicit != nil {
+				cfg.Set("data_plane.enabled", *tt.explicit, pkgconfigmodel.SourceFile)
+			}
+			env := map[string]string{"DOCKER_DD_AGENT": "true"}
+			if tt.supervised {
+				env["DOCKER_DD_DATA_PLANE_SUPERVISED"] = "true"
+			}
+
+			sanitizeDataPlaneConfig(cfg, tt.goos, func(k string) string { return env[k] }, func() bool { return tt.installed })
+
+			assert.Equal(t, tt.wantValue, cfg.GetBool("data_plane.enabled"))
+			wantSource := pkgconfigmodel.SourceDefault
+			if tt.explicit != nil {
+				wantSource = pkgconfigmodel.SourceFile
+			}
+			assert.Equal(t, wantSource, cfg.GetSource("data_plane.enabled"))
+		})
+	}
+}
+
+func TestIsRunnableFile(t *testing.T) {
+	dir := t.TempDir()
+	executable := filepath.Join(dir, "executable")
+	require.NoError(t, os.WriteFile(executable, nil, 0o755))
+	notExecutable := filepath.Join(dir, "not-executable")
+	require.NoError(t, os.WriteFile(notExecutable, nil, 0o644))
+
+	if runtime.GOOS != "windows" {
+		// Windows file modes carry no exec bit, so these files only differ on other hosts.
+		assert.True(t, isRunnableFile(executable, "linux"))
+		assert.False(t, isRunnableFile(notExecutable, "linux"))
+	}
+	assert.True(t, isRunnableFile(notExecutable, "windows"), "windows has no exec bit")
+	assert.False(t, isRunnableFile(dir, "linux"), "directory")
+	assert.False(t, isRunnableFile(dir, "windows"), "directory")
+	assert.False(t, isRunnableFile(filepath.Join(dir, "missing"), "linux"))
 }
 
 func TestApplyKubernetesContainerDefaults(t *testing.T) {
@@ -1966,6 +2359,14 @@ func TestApplyKubernetesContainerDefaults(t *testing.T) {
 	})
 }
 
-func boolPtr(b bool) *bool {
-	return &b
+// gpu.kai_scheduler.enabled moved to gpu.schedulers.kai.gpu_sharing.enabled; the former name must keep working.
+func TestGPUKAISchedulerRenamedFromYAML(t *testing.T) {
+	cfg := confFromYAML(t, "gpu:\n  kai_scheduler:\n    enabled: true\n")
+	assert.True(t, cfg.GetBool("gpu.schedulers.kai.gpu_sharing.enabled"))
+}
+
+func TestGPUKAISchedulerRenamedFromEnv(t *testing.T) {
+	t.Setenv("DD_GPU_KAI_SCHEDULER_ENABLED", "true")
+	cfg := newTestConf(t)
+	assert.True(t, cfg.GetBool("gpu.schedulers.kai.gpu_sharing.enabled"))
 }

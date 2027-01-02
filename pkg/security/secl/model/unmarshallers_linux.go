@@ -172,9 +172,22 @@ func isValidTTYName(ttyName string) bool {
 	return IsPrintableASCII(ttyName) && (strings.HasPrefix(ttyName, "tty") || strings.HasPrefix(ttyName, "pts"))
 }
 
+// UnmarshalBinary unmarshals the file_capabilities_t representation.
+func (e *FileCapabilities) UnmarshalBinary(data []byte) (int, error) {
+	if len(data) < FileCapabilitiesSize {
+		return 0, ErrNotEnoughData
+	}
+
+	e.Permitted = binary.NativeEndian.Uint64(data[0:8])
+	e.Inheritable = binary.NativeEndian.Uint64(data[8:16])
+	e.Effective = binary.NativeEndian.Uint32(data[16:20]) == 1
+	e.Available = binary.NativeEndian.Uint32(data[20:24]) == 1
+	return FileCapabilitiesSize, nil
+}
+
 // UnmarshalProcEntryBinary unmarshalls process_entry_t from process.h
 func (e *Process) UnmarshalProcEntryBinary(data []byte) (int, error) {
-	const size = 160
+	const size = ProcessEntrySize
 	if len(data) < size {
 		return 0, ErrNotEnoughData
 	}
@@ -206,6 +219,12 @@ func (e *Process) UnmarshalProcEntryBinary(data []byte) (int, error) {
 	}
 	read += 16
 
+	n, err := e.FileCapabilities.UnmarshalBinary(data[read:])
+	if err != nil {
+		return 0, err
+	}
+	read += n
+
 	return validateReadSize(size, read)
 }
 
@@ -232,7 +251,7 @@ func (e *Process) UnmarshalPidCacheBinary(data []byte) (int, error) {
 	e.UserSession.K8SSessionID = binary.NativeEndian.Uint64(data[24:32])
 	e.ForkFlags = binary.NativeEndian.Uint64(data[32:40])
 	e.PIDContext.SID = binary.NativeEndian.Uint32(data[40:44])
-	// [44:48] padding_sid
+	// [44:48] exit_code
 
 	// Unmarshal the credentials contained in pid_cache_t
 	read, err := e.Credentials.UnmarshalBinary(data[48:])
@@ -246,7 +265,7 @@ func (e *Process) UnmarshalPidCacheBinary(data []byte) (int, error) {
 
 // UnmarshalBinary unmarshalls a binary representation of itself
 func (e *Process) UnmarshalBinary(data []byte) (int, error) {
-	const size = 300 // size of struct exec_event_t starting from process_entry_t, inclusive
+	const size = ProcessEntrySize + PidCacheEntrySize + PathKeySize + 28 // process_event_t starting at process_entry_t
 	if len(data) < size {
 		return 0, ErrNotEnoughData
 	}
@@ -339,10 +358,7 @@ func (e *ArgsEnvsEvent) UnmarshalBinary(data []byte) (int, error) {
 	}
 
 	e.ID = binary.NativeEndian.Uint64(data[0:8])
-	e.Size = binary.NativeEndian.Uint32(data[8:12])
-	if e.Size > sharedconsts.MaxArgEnvSize {
-		e.Size = sharedconsts.MaxArgEnvSize
-	}
+	e.Size = min(binary.NativeEndian.Uint32(data[8:12]), sharedconsts.MaxArgEnvSize)
 
 	argsEnvSize := int(e.Size)
 	data = data[12:]
@@ -867,7 +883,7 @@ func parseHelpers(helpers []uint64) []uint32 {
 	}
 	rep := make([]uint32, 0, popcnt)
 
-	for i := 0; i < 192; i++ {
+	for i := range 192 {
 		add := false
 		if i < 64 {
 			if helpers[0]&(1<<i) == (1 << i) {
@@ -1029,29 +1045,6 @@ func (e *SpliceEvent) UnmarshalBinary(data []byte) (int, error) {
 }
 
 // UnmarshalBinary unmarshals a binary representation of itself
-func (e *CgroupTracingEvent) UnmarshalBinary(data []byte) (int, error) {
-	read, err := e.CGroupContext.UnmarshalBinary(data)
-	if err != nil {
-		return 0, err
-	}
-	cursor := read
-
-	read, err = e.Config.EventUnmarshalBinary(data[cursor:])
-	if err != nil {
-		return 0, err
-	}
-	cursor += read
-
-	if len(data)-cursor < 12 {
-		return 0, ErrNotEnoughData
-	}
-
-	e.ConfigCookie = binary.NativeEndian.Uint64(data[cursor : cursor+8])
-	e.Pid = binary.NativeEndian.Uint32(data[cursor+8 : cursor+12])
-	return cursor + 12, nil
-}
-
-// UnmarshalBinary unmarshals a binary representation of itself
 func (e *CgroupWriteEvent) UnmarshalBinary(data []byte) (int, error) {
 	read, err := e.File.PathKey.UnmarshalBinary(data)
 	if err != nil {
@@ -1067,34 +1060,6 @@ func (e *CgroupWriteEvent) UnmarshalBinary(data []byte) (int, error) {
 	read += 8
 
 	return read, nil
-}
-
-// EventUnmarshalBinary unmarshals a binary representation of itself
-func (adlc *ActivityDumpLoadConfig) EventUnmarshalBinary(data []byte) (int, error) {
-	if len(data) < 48 {
-		return 0, ErrNotEnoughData
-	}
-
-	eventMask := binary.NativeEndian.Uint64(data[0:8])
-	for i := uint64(0); i < 64; i++ {
-		if eventMask&(1<<i) == (1 << i) {
-			adlc.TracedEventTypes = append(adlc.TracedEventTypes, EventType(i)+FirstDiscarderEventType)
-		}
-	}
-	adlc.Timeout = time.Duration(binary.NativeEndian.Uint64(data[8:16]))
-	adlc.WaitListTimestampRaw = binary.NativeEndian.Uint64(data[16:24])
-	adlc.StartTimestampRaw = binary.NativeEndian.Uint64(data[24:32])
-	adlc.EndTimestampRaw = binary.NativeEndian.Uint64(data[32:40])
-	adlc.Rate = binary.NativeEndian.Uint16(data[40:42])
-	// 2 bytes of padding
-	adlc.Paused = binary.NativeEndian.Uint32(data[44:48])
-	return 48, nil
-}
-
-// UnmarshalBinary unmarshals a binary representation of itself
-func (adlc *ActivityDumpLoadConfig) UnmarshalBinary(data []byte) error {
-	_, err := adlc.EventUnmarshalBinary(data)
-	return err
 }
 
 // UnmarshalBinary unmarshalls a binary representation of itself
@@ -1438,7 +1403,7 @@ func (e *SyscallsEvent) UnmarshalBinary(data []byte) (int, error) {
 
 	for i, b := range data[8:72] {
 		// compute the ID of the syscall
-		for j := 0; j < 8; j++ {
+		for j := range 8 {
 			if b&(1<<j) > 0 {
 				e.Syscalls = append(e.Syscalls, Syscall(i*8+j))
 			}

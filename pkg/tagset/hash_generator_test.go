@@ -53,7 +53,7 @@ func TestTagsAreDedupedWhileGeneratingCKey(t *testing.T) {
 
 			hg := NewHashGenerator()
 			expKey := hg.Hash(tagsBuf.Dup())
-			for i := 0; i < iterations; i++ {
+			for range iterations {
 				tags := tagsBuf.Copy()
 				r.Shuffle(size, func(i, j int) { tags[i], tags[j] = tags[j], tags[i] })
 				tagsBuf := NewHashingTagsAccumulatorWithTags(tags)
@@ -102,7 +102,7 @@ func BenchmarkHashGeneration(b *testing.B) {
 func genTags(count int, div int) ([]string, []string) {
 	var tags []string
 	uniqMap := make(map[string]struct{})
-	for i := 0; i < count; i++ {
+	for i := range count {
 		tag := fmt.Sprintf("tag%d:value%d", i/div, i/div)
 		tags = append(tags, tag)
 		uniqMap[tag] = struct{}{}
@@ -167,7 +167,7 @@ func TestDedup2Rand(t *testing.T) {
 
 	for i := 1; i <= 1024; i *= 4 {
 		for j := 1; j < 4; j++ {
-			for k := 0; k < 20; k++ {
+			for range 20 {
 				tags, _ := genTags(i, j)
 				rand.Shuffle(len(tags), func(i, j int) { tags[i], tags[j] = tags[j], tags[i] })
 				for n := 0; n <= len(tags); n += len(tags)/5 + 1 {

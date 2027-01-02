@@ -1,0 +1,28 @@
+# Matches hardcoded AWS ECR registry hostnames
+# (`<account>.dkr.ecr[-fips].<region>.amazonaws.com[.cn]` and dual-stack
+# `<account>.dkr-ecr[-fips].<region>.on.aws`) in YAML scalar values
+# under `test/new-e2e/` (excluding `internet-access.yaml`). YAML `#` comments
+# are ignored, while `#` lines inside block scalars (`|`/`>`) are scanned as
+# literal data.
+id: no-e2e-hardcoded-ecr-yaml
+language: yaml
+severity: error
+files:
+  - "test/new-e2e/**/*.yaml"
+  - "test/new-e2e/**/*.yml"
+  - "**/test/new-e2e/**/*.yaml"
+  - "**/test/new-e2e/**/*.yml"
+ignores:
+  - "test/new-e2e/internet-access.yaml"
+  - "**/test/new-e2e/internet-access.yaml"
+message: >-
+  Do not hardcode an AWS ECR registry host in E2E YAML manifests or compose
+  files. Parameterize the registry host (e.g. `${DD_REGISTRY:-docker.io}/...`)
+  from the runner parameter store instead. See `test/new-e2e/codereview_guideline.md`.
+rule:
+  any:
+    - kind: plain_scalar
+    - kind: double_quote_scalar
+    - kind: single_quote_scalar
+    - kind: block_scalar
+  regex: "(?i)(?:^|[^a-z0-9.-]|:-|\\$\\{[a-z0-9_]+-)[0-9]{12}\\.(?:dkr\\.ecr(?:-fips)?\\.[a-z0-9-]+\\.amazonaws\\.com(?:\\.cn)?|dkr-ecr(?:-fips)?\\.[a-z0-9-]+\\.on\\.aws)(?:$|[^a-z0-9.-])"

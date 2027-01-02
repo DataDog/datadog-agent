@@ -1,17 +1,24 @@
 import hashlib
+import json
+import os
+import shlex
 import tempfile
 import unittest
 from io import StringIO
-from unittest.mock import patch
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from invoke.exceptions import Exit
 
 from tasks.anomalydetection import (
     AWS_VAULT_PROFILE,
+    _build_testbench,
     _local_aws_command,
     _local_ddeval_command,
     eval_ddeval,
 )
+from tasks.libs.anomalydetection.datasets import DEFAULT_DATASET, DEFAULT_PROJECT
 from tasks.libs.anomalydetection.ddeval import (
     ARTIFACT_PREFIX,
     RedactingWriter,
@@ -52,6 +59,44 @@ class TestLocalDDEvalArtifacts(unittest.TestCase):
 
         self.assertEqual(command, [executable])
         self.assertIsNone(command_dir)
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_installed_ddeval_is_used_by_default(self):
+        with (
+            patch("tasks.anomalydetection.shutil.which", return_value="/opt/dogbrew/bin/ddeval"),
+            patch("tasks.anomalydetection._find_dd_source_root", return_value=Path("/tmp/dd-source")),
+        ):
+            command, command_dir = _local_ddeval_command("", "")
+
+        self.assertEqual(command, ["/opt/dogbrew/bin/ddeval"])
+        self.assertEqual(command_dir, Path("/tmp/dd-source"))
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_relative_ddeval_path_is_made_absolute(self):
+        with (
+            patch("tasks.anomalydetection.shutil.which", return_value=".venv/bin/ddeval"),
+            patch("tasks.anomalydetection._find_dd_source_root", return_value=Path("/tmp/dd-source")),
+        ):
+            command, _ = _local_ddeval_command("", "")
+
+        self.assertEqual(command, [os.path.abspath(".venv/bin/ddeval")])
+        self.assertTrue(os.path.isabs(command[0]))
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_ddsource_is_used_when_ddeval_is_missing(self):
+        with (
+            patch("tasks.anomalydetection.shutil.which", return_value=None),
+            patch("tasks.anomalydetection._find_dd_source_root", return_value=Path("/tmp/dd-source")),
+        ):
+            command, command_dir = _local_ddeval_command("", "")
+
+        self.assertEqual(command, ["bzl", "run", "//domains/ai_platform/shared/libs/ddeval/cli:ddeval", "--"])
+        self.assertEqual(command_dir, Path("/tmp/dd-source"))
+
+    @patch.dict("os.environ", {"DDEVAL_EXECUTABLE": ""})
+    def test_missing_ddsource_reports_a_clear_error(self):
+        with self.assertRaisesRegex(ValueError, "dd-source checkout does not contain"):
+            _local_ddeval_command("", "/tmp/does-not-exist")
 
     def test_sha256_file_streams_file(self):
         with tempfile.NamedTemporaryFile() as testbench:
@@ -170,7 +215,6 @@ class TestLocalDDEvalArtifacts(unittest.TestCase):
             config_path="/tmp/config.json",
             jobs=20,
             max_attempts=1,
-            data_env="staging",
             limit=2,
             where_in="metadata.record_id=a,b",
         )
@@ -180,6 +224,200 @@ class TestLocalDDEvalArtifacts(unittest.TestCase):
         self.assertEqual(args[args.index("--dataset-version") + 1], "6")
         self.assertIn("metadata.record_id=a,b", args)
         self.assertNotIn("--workflow-test-drive", args)
+        self.assertNotIn("--data-env", args)
+
+
+class TestDDEvalAlignment(unittest.TestCase):
+    def submit(self, *, config_flag="config", **kwargs):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            binary = directory / "testbench"
+            elf_header = bytearray(20)
+            elf_header[:6] = b"\x7fELF\x02\x01"
+            elf_header[18:20] = (62).to_bytes(2, "little")
+            binary.write_bytes(elf_header)
+            params = directory / "params.json"
+            params.write_text(json.dumps({"components": {"bocpd": {"enabled": True}}}))
+            submitted = {}
+
+            def run(command, **_kwargs):
+                args = shlex.split(command)
+                stdout = ""
+                if args[:2] == ["git", "rev-parse"]:
+                    stdout = "commit"
+                elif "head-object" in args:
+                    stdout = json.dumps(
+                        {"ContentLength": binary.stat().st_size, "Metadata": {"sha256": sha256_file(binary)}}
+                    )
+                elif "presign" in args:
+                    stdout = PRESIGNED_URL
+                elif args[:3] == ["ddeval", "workflow", "run"]:
+                    submitted["args"] = args
+                    submitted["config"] = json.loads(Path(args[args.index("-f") + 1]).read_text())
+                else:
+                    raise AssertionError(f"Unexpected command: {args}")
+                return SimpleNamespace(ok=True, failed=False, exited=0, stdout=stdout, stderr="")
+
+            ctx = Mock()
+            ctx.run.side_effect = run
+            with patch("tasks.anomalydetection._local_ddeval_command", return_value=(["ddeval"], None)):
+                eval_ddeval.body(ctx, build=False, testbench_binary=str(binary), **{config_flag: str(params)}, **kwargs)
+            return submitted
+
+    def test_defaults_select_shared_dataset_and_production_worker(self):
+        submitted = self.submit()
+        args = submitted["args"]
+        self.assertEqual(args[args.index("-d") + 1], DEFAULT_DATASET)
+        self.assertEqual(args[args.index("-p") + 1], DEFAULT_PROJECT)
+        self.assertEqual(args[args.index("--env") + 1], "ddbuild")
+        self.assertNotIn("--data-env", args)
+        self.assertNotIn("--dataset-version", args)
+        self.assertEqual(
+            submitted["config"]["input_parameters"]["testbench_config"],
+            {"components": {"bocpd": {"enabled": True}}},
+        )
+
+    def test_legacy_config_alias_and_explicit_selection_still_work(self):
+        submitted = self.submit(
+            config_flag="testbench_config", dataset="another-dataset", project="another-project", data_env="prod"
+        )
+        args = submitted["args"]
+        self.assertEqual(args[args.index("-d") + 1], "another-dataset")
+        self.assertEqual(args[args.index("-p") + 1], "another-project")
+        self.assertNotIn("--data-env", args)
+        self.assertEqual(
+            submitted["config"]["input_parameters"]["testbench_config"],
+            {"components": {"bocpd": {"enabled": True}}},
+        )
+
+    def test_unsupported_sites_fail_before_build_or_upload(self):
+        for kwargs in ({"site": "datad0g.com"}, {"site": "datadoghq.eu"}, {"data_env": "staging"}):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(Exit, "production LLMObs"):
+                eval_ddeval.body(None, **kwargs)
+
+    def test_staging_submits_to_named_test_drive_with_pinned_artifact(self):
+        submitted = self.submit(env="staging", workflow_test_drive="aad165-scorer-v3", limit=1)
+        args = submitted["args"]
+        self.assertEqual(args[args.index("--env") + 1], "staging")
+        self.assertEqual(args[args.index("--workflow-test-drive") + 1], "aad165-scorer-v3")
+        self.assertEqual(args[args.index("--limit") + 1], "1")
+        self.assertNotIn("--data-env", args)
+        executor_config = submitted["config"]["executor_config"]
+        self.assertEqual(executor_config["binary_artifacts"]["testbench"]["uri"], PRESIGNED_URL)
+        self.assertFalse(executor_config["score_timeout_as_zero"])
+        self.assertNotIn("time_mode", executor_config)
+
+    def test_invalid_remote_targets_fail_before_build_or_upload(self):
+        for kwargs, message in (
+            ({"env": "prod"}, "--env must be"),
+            ({"env": "staging", "workflow_test_drive": " "}, "requires --workflow-test-drive"),
+            ({"workflow_test_drive": "my-drive"}, "requires --env staging"),
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(Exit, message):
+                eval_ddeval.body(None, **kwargs)
+
+    def test_conflicting_config_aliases_fail_before_build_or_upload(self):
+        with self.assertRaisesRegex(Exit, "must not specify different files"):
+            eval_ddeval.body(None, config="one.json", testbench_config="two.json")
+
+    def test_build_testbench_stamps_git_commit_ldflags(self):
+        sha = "a" * 40
+        base = "d" * 40
+        ctx = Mock()
+        ctx.run.side_effect = [
+            SimpleNamespace(ok=True, stdout=f"{sha}\n"),
+            SimpleNamespace(ok=True, stdout=""),
+            SimpleNamespace(ok=True, stdout=f"{base}\n"),
+            SimpleNamespace(ok=True),
+        ]
+        with (
+            patch("tasks.anomalydetection.schema_codegen"),
+            patch.dict("os.environ", {"CI_COMMIT_SHA": ""}, clear=False),
+        ):
+            _build_testbench(ctx)
+        build_cmd = shlex.split(ctx.run.call_args_list[-1].args[0])
+        self.assertIn("-ldflags", build_cmd)
+        self.assertEqual(
+            build_cmd[build_cmd.index("-ldflags") + 1],
+            (
+                f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={sha} "
+                f"-X github.com/DataDog/datadog-agent/internal/anomalydetection/testbench/bench.MainBaseCommit={base}"
+            ),
+        )
+
+    def test_build_testbench_marks_dirty_working_tree_and_falls_back_to_local_main(self):
+        sha = "c" * 40
+        base = "e" * 40
+        ctx = Mock()
+        ctx.run.side_effect = [
+            SimpleNamespace(ok=True, stdout=f"{sha}\n"),
+            SimpleNamespace(ok=True, stdout=" M comp/anomalydetection/observer/impl/observer.go\n"),
+            SimpleNamespace(ok=False, stdout=""),
+            SimpleNamespace(ok=True, stdout=f"{base}\n"),
+            SimpleNamespace(ok=True),
+        ]
+        with (
+            patch("tasks.anomalydetection.schema_codegen"),
+            patch.dict("os.environ", {"CI_COMMIT_SHA": ""}, clear=False),
+        ):
+            _build_testbench(ctx)
+        build_cmd = shlex.split(ctx.run.call_args_list[-1].args[0])
+        self.assertEqual(
+            build_cmd[build_cmd.index("-ldflags") + 1],
+            (
+                f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={sha}-dirty "
+                f"-X github.com/DataDog/datadog-agent/internal/anomalydetection/testbench/bench.MainBaseCommit={base}"
+            ),
+        )
+
+    def test_build_testbench_prefers_ci_commit_sha_and_omits_unavailable_main_base(self):
+        sha = "b" * 40
+        ctx = Mock()
+        ctx.run.side_effect = [
+            SimpleNamespace(ok=False, stdout=""),
+            SimpleNamespace(ok=False, stdout=""),
+            SimpleNamespace(ok=True),
+        ]
+        with (
+            patch("tasks.anomalydetection.schema_codegen"),
+            patch.dict("os.environ", {"CI_COMMIT_SHA": sha}, clear=False),
+        ):
+            _build_testbench(ctx)
+        self.assertEqual(ctx.run.call_count, 3)
+        build_cmd = shlex.split(ctx.run.call_args_list[-1].args[0])
+        self.assertEqual(
+            build_cmd[build_cmd.index("-ldflags") + 1],
+            f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={sha}",
+        )
+
+    def test_scoped_flag_sets_executor_config(self):
+        submitted = self.submit(
+            env="staging",
+            workflow_test_drive="aad-scoped-test",
+            limit=1,
+            scoped=True,
+            scoped_host_and_workload=False,
+            scoped_host_max_severity="medium",
+        )
+        executor_config = submitted["config"]["executor_config"]
+        self.assertTrue(executor_config["scoped"])
+        self.assertFalse(executor_config["scoped_host_and_workload"])
+        self.assertEqual(executor_config["scoped_host_max_severity"], "medium")
+        self.assertEqual(
+            submitted["config"]["notification_labels"]["Scoring"],
+            "scoped-high-severity-onset-recovery-v1",
+        )
+
+    def test_default_run_sets_global_scoring_notification_label(self):
+        submitted = self.submit(env="staging", workflow_test_drive="aad-global-test", limit=1)
+        self.assertEqual(
+            submitted["config"]["notification_labels"]["Scoring"],
+            "high-severity-onset-recovery-v3",
+        )
+
+    def test_invalid_scoped_host_max_severity_fails_before_build(self):
+        with self.assertRaisesRegex(Exit, "--scoped-host-max-severity"):
+            eval_ddeval.body(None, scoped=True, scoped_host_max_severity="critical")
 
 
 if __name__ == "__main__":

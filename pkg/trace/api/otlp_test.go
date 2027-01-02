@@ -6,8 +6,6 @@
 package api
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -15,7 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode"
 
 	"github.com/DataDog/datadog-agent/pkg/trace/transform"
 
@@ -132,6 +129,33 @@ var otlpTestDDSpanLinks = []*pb.SpanLink{
 	{TraceID: 0xabcdef0123456789, TraceIDHigh: 0xabcdef0123456789, SpanID: 0xfedcba9876543210},
 }
 
+// otlpTestDDSpanEvents returns the Datadog span events expected from the "boom" and
+// "exception" span events of the test spans, whose "boom" message is set under boomKey.
+func otlpTestDDSpanEvents(boomKey string) []*pb.SpanEvent {
+	str := func(s string) *pb.AttributeAnyValue {
+		return &pb.AttributeAnyValue{Type: pb.AttributeAnyValue_STRING_VALUE, StringValue: s}
+	}
+	return []*pb.SpanEvent{
+		{
+			TimeUnixNano: 123,
+			Name:         "boom",
+			Attributes: map[string]*pb.AttributeAnyValue{
+				boomKey:    str("Out of memory"),
+				"accuracy": {Type: pb.AttributeAnyValue_DOUBLE_VALUE, DoubleValue: 2.4},
+			},
+		},
+		{
+			TimeUnixNano: 456,
+			Name:         "exception",
+			Attributes: map[string]*pb.AttributeAnyValue{
+				"exception.message":    str("Out of memory"),
+				"exception.type":       str("mem"),
+				"exception.stacktrace": str("1/2/3"),
+			},
+		},
+	}
+}
+
 var otlpTestTracesRequest = testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
 	{
 		LibName:    "libname",
@@ -226,7 +250,7 @@ func testOTLPMetrics(enableReceiveResourceSpansV2 bool, t *testing.T) {
 	}()
 	defer close(stop)
 
-	rcv.Export(context.Background(), req)
+	rcv.Export(t.Context(), req)
 
 	calls := stats.CountCalls
 	assert.Equal(5, len(calls))
@@ -256,7 +280,7 @@ func testOTLPNameRemapping(enableReceiveResourceSpansV2 bool, t *testing.T) {
 	cfg.OTLPReceiver.SpanNameRemappings = map[string]string{"libname.unspecified": "new"}
 	out := make(chan *Payload, 1)
 	rcv := NewOTLPReceiver(out, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
-	rcv.ReceiveResourceSpans(context.Background(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
+	rcv.ReceiveResourceSpans(t.Context(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
 		{
 			LibName:    "libname",
 			LibVersion: "1.2",
@@ -284,7 +308,7 @@ func TestOTLPSampleRateFromTracestate(t *testing.T) {
 	cfg := NewTestConfig(t)
 	out := make(chan *Payload, 1)
 	rcv := NewOTLPReceiver(out, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
-	rcv.ReceiveResourceSpans(context.Background(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
+	rcv.ReceiveResourceSpans(t.Context(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
 		{
 			LibName:    "libname",
 			LibVersion: "1.2",
@@ -742,7 +766,7 @@ func testOTLPSpanNameV2(enableReceiveResourceSpansV2 bool, t *testing.T) {
 	} {
 		t.Run("", func(t *testing.T) {
 			rspans := testutil.NewOTLPTracesRequest(tt.in).Traces().ResourceSpans().At(0)
-			rcv.ReceiveResourceSpans(context.Background(), rspans, http.Header{}, nil)
+			rcv.ReceiveResourceSpans(t.Context(), rspans, http.Header{}, nil)
 			timeout := time.After(500 * time.Millisecond)
 			select {
 			case <-timeout:
@@ -851,6 +875,63 @@ func TestCreateChunks(t *testing.T) {
 	}
 }
 
+// TestCreateChunksDecisionMakerOnlyOnKeep checks that createChunks sets the `_dd.p.dm` decision
+// maker only for the keep priorities (1 and 2): a user priority outside of them, such as 3, is kept
+// on the chunk as is, without a decision maker.
+func TestCreateChunksDecisionMakerOnlyOnKeep(t *testing.T) {
+	cfg := NewTestConfig(t)
+	cfg.ProbabilisticSamplerEnabled = false // otherwise no sampling decision is made here
+	o := NewOTLPReceiver(nil, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
+	traces := map[uint64]pb.Trace{
+		1: {{TraceID: 1, SpanID: 1}},
+		2: {{TraceID: 2, SpanID: 1}},
+		3: {{TraceID: 3, SpanID: 1}},
+		4: {{TraceID: 4, SpanID: 1}},
+	}
+	priorities := map[uint64]sampler.SamplingPriority{
+		1: sampler.PriorityAutoKeep,
+		2: sampler.PriorityUserKeep,
+		3: sampler.SamplingPriority(3),
+		4: sampler.PriorityUserDrop,
+	}
+	chunks := o.createChunks(traces, priorities)
+	require.Len(t, chunks, len(traces))
+	for _, c := range chunks {
+		id := c.Spans[0].TraceID
+		require.Equal(t, int32(priorities[id]), c.Priority, "trace %d: priority", id)
+		dm, ok := c.Spans[0].Meta["_dd.p.dm"]
+		if id == 1 || id == 2 {
+			require.Equal(t, "-4", dm, "trace %d: a keep priority must set the decision maker", id)
+		} else {
+			require.False(t, ok, "trace %d: a priority that isn't a keep priority must not set the decision maker, got %q", id, dm)
+		}
+	}
+}
+
+// TestReceiveResourceSpansV2ChunkGrouping checks that receiveResourceSpansV2 creates one chunk per
+// trace, even when the spans of a trace aren't adjacent. The order of the chunks is unspecified.
+func TestReceiveResourceSpansV2ChunkGrouping(t *testing.T) {
+	traceID := func(n byte) [16]byte { return [16]byte{15: n} }
+	var spans []*testutil.OTLPSpan
+	for i, tid := range []byte{3, 1, 3, 2, 1, 3} {
+		spans = append(spans, &testutil.OTLPSpan{TraceID: traceID(tid), SpanID: [8]byte{7: byte(i + 1)}, Name: "span"})
+	}
+	rspans := testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
+		{LibName: "libname", LibVersion: "1.2", Spans: spans},
+	}).Traces().ResourceSpans().At(0)
+	o := NewOTLPReceiver(nil, NewTestConfig(t), &statsd.NoOpClient{}, &timing.NoopReporter{})
+	p, _ := o.receiveResourceSpansV2(t.Context(), rspans, false, nil)
+	spansByTrace := map[uint64]int{}
+	for _, c := range p.TracerPayload.Chunks {
+		for _, sp := range c.Spans {
+			assert.Equal(t, c.Spans[0].TraceID, sp.TraceID, "every span of a chunk must belong to its trace")
+		}
+		spansByTrace[c.Spans[0].TraceID] = len(c.Spans)
+	}
+	assert.Len(t, p.TracerPayload.Chunks, 3)
+	assert.Equal(t, map[uint64]int{1: 2, 2: 1, 3: 3}, spansByTrace)
+}
+
 func TestOTLPReceiveResourceSpans(t *testing.T) {
 	t.Run("ReceiveResourceSpansV1", func(t *testing.T) {
 		testOTLPReceiveResourceSpans(false, t)
@@ -859,6 +940,54 @@ func TestOTLPReceiveResourceSpans(t *testing.T) {
 	t.Run("ReceiveResourceSpansV2", func(t *testing.T) {
 		testOTLPReceiveResourceSpans(true, t)
 	})
+}
+
+func TestOTLPReceiveStructuredBytes(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			cfg := NewTestConfig(t)
+			if legacy {
+				cfg.Features["disable_receive_resource_spans_v2"] = struct{}{}
+			}
+			out := make(chan *Payload, 1)
+			rcv := NewOTLPReceiver(out, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
+			report := []byte{0x81, 0xa8, 't', 'r', 'i', 'g', 'g', 'e', 'r', 's', 0x90}
+			rspans := testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{{
+				Attributes: map[string]interface{}{"telemetry.sdk.name": "opentelemetry", "appsec": "resource fallback"},
+				Spans: []*testutil.OTLPSpan{{Attributes: map[string]interface{}{
+					"appsec.event": "true", "_dd.appsec.enabled": 1,
+				}}},
+			}}).Traces().ResourceSpans().At(0)
+			inputSpan := rspans.ScopeSpans().At(0).Spans().At(0)
+			inputSpan.Attributes().PutEmptyBytes("appsec").FromRaw(report)
+			inputSpan.Attributes().PutEmptyBytes("_dd.stack").FromRaw(report)
+			inputSpan.Attributes().PutEmptyBytes("custom.report").FromRaw(report)
+			if legacy {
+				inputSpan.Attributes().PutStr("http.request.method", "GET")
+				inputSpan.Attributes().PutEmptyBytes("http.method").FromRaw([]byte{1})
+			}
+			_, err := rcv.ReceiveResourceSpans(t.Context(), rspans, http.Header{}, nil)
+			require.NoError(t, err)
+			select {
+			case p := <-out:
+				require.Len(t, p.TracerPayload.Chunks, 1)
+				require.Len(t, p.TracerPayload.Chunks[0].Spans, 1)
+				span := p.TracerPayload.Chunks[0].Spans[0]
+				assert.Equal(t, report, span.MetaStruct["appsec"])
+				assert.Equal(t, report, span.MetaStruct["_dd.stack"])
+				assert.NotContains(t, span.MetaStruct, "custom.report")
+				assert.Equal(t, "gah0cmlnZ2Vyc5A=", span.Meta["custom.report"])
+				assert.NotContains(t, span.Meta, "appsec")
+				assert.Equal(t, "true", span.Meta["appsec.event"])
+				assert.Equal(t, float64(1), span.Metrics["_dd.appsec.enabled"])
+				if legacy {
+					assert.Equal(t, "GET", span.Meta["http.method"])
+				}
+			default:
+				t.Fatal("the OTLP receiver did not emit the converted trace")
+			}
+		})
+	}
 }
 
 func testOTLPReceiveResourceSpans(enableReceiveResourceSpansV2 bool, t *testing.T) {
@@ -1118,7 +1247,7 @@ func testOTLPReceiveResourceSpans(enableReceiveResourceSpansV2 bool, t *testing.
 					0x90a0b0c0d0e0f12: 0,
 					0x90a0b0c0d0e0f13: 1,
 				}
-				for i := 0; i < 4; i++ {
+				for i := range 4 {
 					traceID := out.Chunks[i].Spans[0].TraceID
 					p, ok := traceIDPriority[traceID]
 					require.True(ok, fmt.Sprintf("%v trace ID not found", traceID))
@@ -1165,7 +1294,7 @@ func testOTLPReceiveResourceSpans(enableReceiveResourceSpansV2 bool, t *testing.
 	} {
 		t.Run("", func(t *testing.T) {
 			rspans := testutil.NewOTLPTracesRequest(tt.in).Traces().ResourceSpans().At(0)
-			rcv.ReceiveResourceSpans(context.Background(), rspans, http.Header{}, nil)
+			rcv.ReceiveResourceSpans(t.Context(), rspans, http.Header{}, nil)
 			timeout := time.After(500 * time.Millisecond)
 			select {
 			case <-timeout:
@@ -1181,7 +1310,7 @@ func testOTLPReceiveResourceSpans(enableReceiveResourceSpansV2 bool, t *testing.
 	testAndExpect := func(spans []testutil.OTLPResourceSpan, header http.Header, fn func(p *Payload)) func(t *testing.T) {
 		return func(t *testing.T) {
 			rspans := testutil.NewOTLPTracesRequest(spans).Traces().ResourceSpans().At(0)
-			rcv.ReceiveResourceSpans(context.Background(), rspans, header, nil)
+			rcv.ReceiveResourceSpans(t.Context(), rspans, header, nil)
 			timeout := time.After(500 * time.Millisecond)
 			select {
 			case <-timeout:
@@ -1322,7 +1451,7 @@ func TestOTLPReceiveDoesNotHoistSDKOtlpExport(t *testing.T) {
 			},
 		},
 	}).Traces().ResourceSpans().At(0)
-	rcv.ReceiveResourceSpans(context.Background(), rspans, http.Header{}, nil)
+	rcv.ReceiveResourceSpans(t.Context(), rspans, http.Header{}, nil)
 
 	select {
 	case <-time.After(500 * time.Millisecond):
@@ -1481,7 +1610,7 @@ func testOTLPHostname(enableReceiveResourceSpansV2 bool, t *testing.T) {
 		if tt.span != "" {
 			rattr["_dd.hostname"] = tt.span
 		}
-		src, _ := rcv.ReceiveResourceSpans(context.Background(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
+		src, _ := rcv.ReceiveResourceSpans(t.Context(), testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
 			{
 				LibName:    "a",
 				LibVersion: "1.2",
@@ -1490,7 +1619,7 @@ func testOTLPHostname(enableReceiveResourceSpansV2 bool, t *testing.T) {
 			},
 		}).Traces().ResourceSpans().At(0), http.Header{}, nil)
 		assert.Equal(t, src.Kind, source.HostnameKind)
-		assert.Equal(t, src.Identifier, tt.out) //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
+		assert.Equal(t, src.SourceIdentifier.Primary, tt.out)
 		timeout := time.After(500 * time.Millisecond)
 		select {
 		case <-timeout:
@@ -1560,13 +1689,13 @@ func testOTLPReceiver(enableReceiveResourceSpansV2 bool, t *testing.T) {
 			cfg.Features["disable_receive_resource_spans_v2"] = struct{}{}
 		}
 		o := NewOTLPReceiver(out, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
-		o.processRequest(context.Background(), http.Header(map[string][]string{
+		o.processRequest(t.Context(), http.Header(map[string][]string{
 			header.Lang:        {"go"},
 			header.ContainerID: {"containerdID"},
 		}), otlpTestTracesRequest)
 		ps := make([]*Payload, 2)
 		timeout := time.After(time.Second / 2)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			select {
 			case p := <-out:
 				if !enableReceiveResourceSpansV2 {
@@ -1837,14 +1966,15 @@ func testOTelSpanToDDSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 			resourceNameV1:  "/path",
 			resourceNameV2:  "/path",
 			out: &pb.Span{
-				Service:   "pylons",
-				TraceID:   2594128270069917171,
-				SpanID:    2594128270069917171,
-				ParentID:  0,
-				Start:     int64(now),
-				Duration:  200000000,
-				Error:     1,
-				SpanLinks: otlpTestDDSpanLinks,
+				Service:    "pylons",
+				TraceID:    2594128270069917171,
+				SpanID:     2594128270069917171,
+				ParentID:   0,
+				Start:      int64(now),
+				Duration:   200000000,
+				Error:      1,
+				SpanLinks:  otlpTestDDSpanLinks,
+				SpanEvents: otlpTestDDSpanEvents("key"),
 				Meta: map[string]string{
 					"name":                          "john",
 					"otel.trace_id":                 "72df520af2bde7a5240031ead750e5f3",
@@ -1858,7 +1988,6 @@ func testOTelSpanToDDSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 					"service.version":               "v1.2.3",
 					"w3c.tracestate":                "state",
 					"version":                       "v1.2.3",
-					"events":                        `[{"time_unix_nano":123,"name":"boom","attributes":{"key":"Out of memory","accuracy":2.4},"dropped_attributes_count":2},{"time_unix_nano":456,"name":"exception","attributes":{"exception.message":"Out of memory","exception.type":"mem","exception.stacktrace":"1/2/3"},"dropped_attributes_count":2}]`,
 					"error.msg":                     "Error",
 					"span.kind":                     "server",
 					"_dd.span_events.has_exception": "true",
@@ -1964,14 +2093,15 @@ func testOTelSpanToDDSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 			resourceNameV1:  "GET /path",
 			resourceNameV2:  "GET /path",
 			out: &pb.Span{
-				Service:   "myservice",
-				TraceID:   2594128270069917171,
-				SpanID:    2594128270069917171,
-				ParentID:  0,
-				Start:     int64(now),
-				Duration:  200000000,
-				Error:     1,
-				SpanLinks: otlpTestDDSpanLinks,
+				Service:    "myservice",
+				TraceID:    2594128270069917171,
+				SpanID:     2594128270069917171,
+				ParentID:   0,
+				Start:      int64(now),
+				Duration:   200000000,
+				Error:      1,
+				SpanLinks:  otlpTestDDSpanLinks,
+				SpanEvents: otlpTestDDSpanEvents("message"),
 				Meta: map[string]string{
 					"name":                          "john",
 					"otel.trace_id":                 "72df520af2bde7a5240031ead750e5f3",
@@ -1984,7 +2114,6 @@ func testOTelSpanToDDSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 					"service.version":               "v1.2.3",
 					"w3c.tracestate":                "state",
 					"version":                       "v1.2.3",
-					"events":                        "[{\"time_unix_nano\":123,\"name\":\"boom\",\"attributes\":{\"message\":\"Out of memory\",\"accuracy\":2.4},\"dropped_attributes_count\":2},{\"time_unix_nano\":456,\"name\":\"exception\",\"attributes\":{\"exception.message\":\"Out of memory\",\"exception.type\":\"mem\",\"exception.stacktrace\":\"1/2/3\"},\"dropped_attributes_count\":2}]",
 					"error.msg":                     "Error",
 					"http.method":                   "GET",
 					"http.route":                    "/path",
@@ -2103,14 +2232,15 @@ func testOTelSpanToDDSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 			resourceNameV1:  "GET /path",
 			resourceNameV2:  "GET /path",
 			out: &pb.Span{
-				Service:   "pylons",
-				TraceID:   2594128270069917171,
-				SpanID:    2594128270069917171,
-				ParentID:  0,
-				Start:     int64(now),
-				Duration:  200000000,
-				Error:     1,
-				SpanLinks: otlpTestDDSpanLinks,
+				Service:    "pylons",
+				TraceID:    2594128270069917171,
+				SpanID:     2594128270069917171,
+				ParentID:   0,
+				Start:      int64(now),
+				Duration:   200000000,
+				Error:      1,
+				SpanLinks:  otlpTestDDSpanLinks,
+				SpanEvents: otlpTestDDSpanEvents("message"),
 				Meta: map[string]string{
 					"name":                          "john",
 					"env":                           "staging",
@@ -2124,7 +2254,6 @@ func testOTelSpanToDDSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 					"w3c.tracestate":                "state",
 					"version":                       "v1.2.3",
 					"otel.trace_id":                 "72df520af2bde7a5240031ead750e5f3",
-					"events":                        "[{\"time_unix_nano\":123,\"name\":\"boom\",\"attributes\":{\"message\":\"Out of memory\",\"accuracy\":2.4},\"dropped_attributes_count\":2},{\"time_unix_nano\":456,\"name\":\"exception\",\"attributes\":{\"exception.message\":\"Out of memory\",\"exception.type\":\"mem\",\"exception.stacktrace\":\"1/2/3\"},\"dropped_attributes_count\":2}]",
 					"error.msg":                     "Error",
 					"http.method":                   "GET",
 					"http.route":                    "/path",
@@ -2446,14 +2575,15 @@ func testOTelSpanToDDSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 			resourceNameV1:  "GET /path",
 			resourceNameV2:  "GET /path",
 			out: &pb.Span{
-				Service:   "pylons",
-				TraceID:   2594128270069917171,
-				SpanID:    2594128270069917171,
-				ParentID:  0,
-				Start:     int64(now),
-				Duration:  200000000,
-				Error:     1,
-				SpanLinks: otlpTestDDSpanLinks,
+				Service:    "pylons",
+				TraceID:    2594128270069917171,
+				SpanID:     2594128270069917171,
+				ParentID:   0,
+				Start:      int64(now),
+				Duration:   200000000,
+				Error:      1,
+				SpanLinks:  otlpTestDDSpanLinks,
+				SpanEvents: otlpTestDDSpanEvents("message"),
 				Meta: map[string]string{
 					"name":                          "john",
 					"otel.status_code":              "Error",
@@ -2465,7 +2595,6 @@ func testOTelSpanToDDSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 					"service.version":               "v1.2.3",
 					"w3c.tracestate":                "state",
 					"otel.trace_id":                 "72df520af2bde7a5240031ead750e5f3",
-					"events":                        "[{\"time_unix_nano\":123,\"name\":\"boom\",\"attributes\":{\"message\":\"Out of memory\",\"accuracy\":2.4},\"dropped_attributes_count\":2},{\"time_unix_nano\":456,\"name\":\"exception\",\"attributes\":{\"exception.message\":\"Out of memory\",\"exception.type\":\"mem\",\"exception.stacktrace\":\"1/2/3\"},\"dropped_attributes_count\":2}]",
 					"http.route":                    "/path",
 					"_dd.span_events.has_exception": "true",
 					"http.method":                   "GET",
@@ -2653,26 +2782,10 @@ func testOTelSpanToDDSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 				t.Fatalf("(%d) Meta count mismatch:\n%#v", i, got.Meta)
 			}
 			for k, v := range want.Meta {
-				switch k {
-				case "events":
-					// events contain maps with no guaranteed order of
-					// traversal; best to unpack to compare
-					var gote, wante []testutil.OTLPSpanEvent
-					if err := json.Unmarshal([]byte(v), &wante); err != nil {
-						t.Fatalf("(%d) Error unmarshalling: %v", i, err)
-					}
-					if err := json.Unmarshal([]byte(got.Meta[k]), &gote); err != nil {
-						t.Fatalf("(%d) Error unmarshalling: %v", i, err)
-					}
-					assert.Equal(wante, gote)
-				default:
-					assert.Equal(v, got.Meta[k], fmt.Sprintf("(%d) Meta %v:%v", i, k, v))
-				}
+				assert.Equal(v, got.Meta[k], fmt.Sprintf("(%d) Meta %v:%v", i, k, v))
 			}
 			for k, v := range got.Meta {
-				if k != "events" {
-					assert.Equal(want.Meta[k], v, fmt.Sprintf("(%d) Meta %v:%v", i, k, v))
-				}
+				assert.Equal(want.Meta[k], v, fmt.Sprintf("(%d) Meta %v:%v", i, k, v))
 			}
 			if len(want.Metrics) != len(got.Metrics) {
 				t.Fatalf("(%d) Metrics count mismatch:\n\n%v\n\n%v", i, want.Metrics, got.Metrics)
@@ -2743,14 +2856,15 @@ func testOTLPConvertSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 			resourceNameV1:  "/path",
 			resourceNameV2:  "/path",
 			out: &pb.Span{
-				Service:   "pylons",
-				TraceID:   2594128270069917171,
-				SpanID:    2594128270069917171,
-				ParentID:  0,
-				Start:     int64(now),
-				Duration:  200000000,
-				Error:     1,
-				SpanLinks: otlpTestDDSpanLinks,
+				Service:    "pylons",
+				TraceID:    2594128270069917171,
+				SpanID:     2594128270069917171,
+				ParentID:   0,
+				Start:      int64(now),
+				Duration:   200000000,
+				Error:      1,
+				SpanLinks:  otlpTestDDSpanLinks,
+				SpanEvents: otlpTestDDSpanEvents("key"),
 				Meta: map[string]string{
 					"name":                          "john",
 					"otel.trace_id":                 "72df520af2bde7a5240031ead750e5f3",
@@ -2762,7 +2876,6 @@ func testOTLPConvertSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 					"service.version":               "v1.2.3",
 					"w3c.tracestate":                "state",
 					"version":                       "v1.2.3",
-					"events":                        `[{"time_unix_nano":123,"name":"boom","attributes":{"key":"Out of memory","accuracy":2.4},"dropped_attributes_count":2},{"time_unix_nano":456,"name":"exception","attributes":{"exception.message":"Out of memory","exception.type":"mem","exception.stacktrace":"1/2/3"},"dropped_attributes_count":2}]`,
 					"error.msg":                     "Error",
 					"span.kind":                     "server",
 					"_dd.span_events.has_exception": "true",
@@ -2869,14 +2982,15 @@ func testOTLPConvertSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 			resourceNameV1:  "GET /path",
 			resourceNameV2:  "GET /path",
 			out: &pb.Span{
-				Service:   "myservice",
-				TraceID:   2594128270069917171,
-				SpanID:    2594128270069917171,
-				ParentID:  0,
-				Start:     int64(now),
-				Duration:  200000000,
-				Error:     1,
-				SpanLinks: otlpTestDDSpanLinks,
+				Service:    "myservice",
+				TraceID:    2594128270069917171,
+				SpanID:     2594128270069917171,
+				ParentID:   0,
+				Start:      int64(now),
+				Duration:   200000000,
+				Error:      1,
+				SpanLinks:  otlpTestDDSpanLinks,
+				SpanEvents: otlpTestDDSpanEvents("message"),
 				Meta: map[string]string{
 					"name":                          "john",
 					"env":                           "prod",
@@ -2889,7 +3003,6 @@ func testOTLPConvertSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 					"service.version":               "v1.2.3",
 					"w3c.tracestate":                "state",
 					"version":                       "v1.2.3",
-					"events":                        "[{\"time_unix_nano\":123,\"name\":\"boom\",\"attributes\":{\"message\":\"Out of memory\",\"accuracy\":2.4},\"dropped_attributes_count\":2},{\"time_unix_nano\":456,\"name\":\"exception\",\"attributes\":{\"exception.message\":\"Out of memory\",\"exception.type\":\"mem\",\"exception.stacktrace\":\"1/2/3\"},\"dropped_attributes_count\":2}]",
 					"error.msg":                     "Error",
 					"http.method":                   "GET",
 					"http.route":                    "/path",
@@ -2998,14 +3111,15 @@ func testOTLPConvertSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 			resourceNameV1:  "GET /path",
 			resourceNameV2:  "GET /path",
 			out: &pb.Span{
-				Service:   "pylons",
-				TraceID:   2594128270069917171,
-				SpanID:    2594128270069917171,
-				ParentID:  0,
-				Start:     int64(now),
-				Duration:  200000000,
-				Error:     1,
-				SpanLinks: otlpTestDDSpanLinks,
+				Service:    "pylons",
+				TraceID:    2594128270069917171,
+				SpanID:     2594128270069917171,
+				ParentID:   0,
+				Start:      int64(now),
+				Duration:   200000000,
+				Error:      1,
+				SpanLinks:  otlpTestDDSpanLinks,
+				SpanEvents: otlpTestDDSpanEvents("message"),
 				Meta: map[string]string{
 					"name":                          "john",
 					"env":                           "staging",
@@ -3017,7 +3131,6 @@ func testOTLPConvertSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 					"w3c.tracestate":                "state",
 					"version":                       "v1.2.3",
 					"otel.trace_id":                 "72df520af2bde7a5240031ead750e5f3",
-					"events":                        "[{\"time_unix_nano\":123,\"name\":\"boom\",\"attributes\":{\"message\":\"Out of memory\",\"accuracy\":2.4},\"dropped_attributes_count\":2},{\"time_unix_nano\":456,\"name\":\"exception\",\"attributes\":{\"exception.message\":\"Out of memory\",\"exception.type\":\"mem\",\"exception.stacktrace\":\"1/2/3\"},\"dropped_attributes_count\":2}]",
 					"error.msg":                     "Error",
 					"http.method":                   "GET",
 					"http.route":                    "/path",
@@ -3233,21 +3346,7 @@ func testOTLPConvertSpan(enableOperationAndResourceNameV2 bool, t *testing.T) {
 				t.Fatalf("(%d) Meta count mismatch:\n%#v", i, got.Meta)
 			}
 			for k, v := range want.Meta {
-				switch k {
-				case "events":
-					// events contain maps with no guaranteed order of
-					// traversal; best to unpack to compare
-					var gote, wante []testutil.OTLPSpanEvent
-					if err := json.Unmarshal([]byte(v), &wante); err != nil {
-						t.Fatalf("(%d) Error unmarshalling: %v", i, err)
-					}
-					if err := json.Unmarshal([]byte(got.Meta[k]), &gote); err != nil {
-						t.Fatalf("(%d) Error unmarshalling: %v", i, err)
-					}
-					assert.Equal(wante, gote)
-				default:
-					assert.Equal(v, got.Meta[k], fmt.Sprintf("(%d) Meta %v:%v", i, k, v))
-				}
+				assert.Equal(v, got.Meta[k], fmt.Sprintf("(%d) Meta %v:%v", i, k, v))
 			}
 			if len(want.Metrics) != len(got.Metrics) {
 				t.Fatalf("(%d) Metrics count mismatch:\n\n%v\n\n%v", i, want.Metrics, got.Metrics)
@@ -4108,170 +4207,6 @@ func makeEventsSlice(name string, attrs map[string]any, timestamp int, dropped u
 	return s
 }
 
-func TestMarshalEvents(t *testing.T) {
-	for _, tt := range []struct {
-		in  ptrace.SpanEventSlice
-		out string
-	}{
-		{
-			in: makeEventsSlice("", map[string]any{
-				"message": "OOM",
-			}, 0, 3),
-			out: `[{
-					"attributes": {"message":"OOM"},
-					"dropped_attributes_count":3
-				}]`,
-		}, {
-			in:  makeEventsSlice("boom", nil, 0, 0),
-			out: `[{"name":"boom"}]`,
-		}, {
-			in: makeEventsSlice("boom", map[string]any{
-				"message": "OOM",
-			}, 0, 3),
-			out: `[{
-					"name":"boom",
-					"attributes": {"message":"OOM"},
-					"dropped_attributes_count":3
-				}]`,
-		}, {
-			in: makeEventsSlice("boom", map[string]any{
-				"message": "OOM",
-			}, 123, 2),
-			out: `[{
-					"time_unix_nano":123,
-					"name":"boom",
-					"attributes": { "message":"OOM" },
-					"dropped_attributes_count":2
-				}]`,
-		}, {
-			in:  makeEventsSlice("", nil, 0, 2),
-			out: `[{"dropped_attributes_count":2}]`,
-		}, {
-			in: makeEventsSlice("", map[string]any{
-				"message":  "OOM",
-				"accuracy": "2.40",
-			}, 123, 2),
-			out: `[{
-					"time_unix_nano":123,
-					"attributes": {
-						"accuracy":"2.40",
-						"message":"OOM"
-					},
-					"dropped_attributes_count":2
-				}]`,
-		}, {
-			in: makeEventsSlice("boom", map[string]any{
-				"message":  "OOM",
-				"accuracy": "2.40",
-			}, 123, 0),
-			out: `[{
-					"time_unix_nano":123,
-					"name":"boom",
-					"attributes": {
-						"accuracy":"2.40",
-						"message":"OOM"
-					}
-				}]`,
-		}, {
-			in: makeEventsSlice("boom", nil, 123, 2),
-			out: `[{
-					"time_unix_nano":123,
-					"name":"boom",
-					"dropped_attributes_count":2
-				}]`,
-		}, {
-			in: makeEventsSlice("boom", map[string]any{
-				"message":  "OOM",
-				"accuracy": "2.4",
-			}, 123, 2),
-			out: `[{
-					"time_unix_nano":123,
-					"name":"boom",
-					"attributes": {
-						"accuracy":"2.4",
-						"message":"OOM"
-					},
-					"dropped_attributes_count":2
-				}]`,
-		}, {
-			in: (func() ptrace.SpanEventSlice {
-				e1 := makeEventsSlice("boom", map[string]any{
-					"message":  "OOM",
-					"accuracy": "2.4",
-				}, 123, 2)
-				e2 := makeEventsSlice("exception", map[string]any{
-					"exception.message":    "OOM",
-					"exception.stacktrace": "1/2/3",
-					"exception.type":       "mem",
-				}, 456, 2)
-				e2.MoveAndAppendTo(e1)
-				return e1
-			})(),
-			out: `[{
-					"time_unix_nano":123,
-					"name":"boom",
-					"attributes": {
-						"accuracy":"2.4",
-						"message":"OOM"
-					},
-					"dropped_attributes_count":2
-				}, {
-					"time_unix_nano":456,
-					"name":"exception",
-					"attributes": {
-						"exception.message":"OOM",
-						"exception.stacktrace":"1/2/3",
-						"exception.type":"mem"
-					},
-					"dropped_attributes_count":2
-				}]`,
-		},
-	} {
-		assert.Equal(t, trimSpaces(tt.out), transform.MarshalEvents(tt.in))
-	}
-}
-
-func TestMarshalJSONUnsafeEvents(t *testing.T) {
-	name := `something:"nested"`
-	key := `abc\def\`
-	val := []any{`test\"1\`, `/test2\\`}
-
-	events := makeEventsSlice(name, map[string]any{
-		key: val,
-	}, 0, 3)
-
-	jsonName, err := json.Marshal(name)
-	if err != nil {
-		t.Fatal("Failure parsing name")
-	}
-	jsonKey, err := json.Marshal(key)
-	if err != nil {
-		t.Fatal("Failure parsing key")
-	}
-	jsonVal, err := json.Marshal(val)
-	if err != nil {
-		t.Fatal("Failure parsing val")
-	}
-
-	out := fmt.Sprintf(`[{
-				"name": %v,
-				"attributes": {%v: %v},
-				"dropped_attributes_count":3
-			}]`, string(jsonName), string(jsonKey), string(jsonVal))
-
-	assert.Equal(t, trimSpaces(out), transform.MarshalEvents(events))
-}
-
-func trimSpaces(str string) string {
-	var out strings.Builder
-	for _, ch := range str {
-		if !unicode.IsSpace(ch) {
-			out.WriteRune(ch)
-		}
-	}
-	return out.String()
-}
-
 func TestComputeTopLevelAndMeasured(t *testing.T) {
 	testCases := []struct {
 		span        *pb.Span
@@ -4333,11 +4268,11 @@ func TestComputeTopLevelAndMeasured(t *testing.T) {
 
 func generateTraceRequest(traceCount int, spanCount int, attrCount int, attrLength int) ptraceotlp.ExportRequest {
 	traces := make([]testutil.OTLPResourceSpan, traceCount)
-	for k := 0; k < traceCount; k++ {
+	for k := range traceCount {
 		spans := make([]*testutil.OTLPSpan, spanCount)
-		for i := 0; i < spanCount; i++ {
+		for i := range spanCount {
 			attributes := make(map[string]interface{})
-			for j := 0; j < attrCount; j++ {
+			for j := range attrCount {
 				attributes["key_"+strconv.Itoa(j)] = strings.Repeat("x", attrLength)
 			}
 
@@ -4350,7 +4285,7 @@ func generateTraceRequest(traceCount int, spanCount int, attrCount int, attrLeng
 			}
 		}
 		rattributes := make(map[string]interface{})
-		for j := 0; j < attrCount; j++ {
+		for j := range attrCount {
 			rattributes["key_"+strconv.Itoa(j)] = strings.Repeat("x", attrLength)
 		}
 		rattributes["service.name"] = "test-service"
@@ -4402,7 +4337,7 @@ func benchmarkProcessRequest(enableReceiveResourceSpansV2 bool, b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		r.processRequest(context.Background(), metadata, largeTraces)
+		r.processRequest(b.Context(), metadata, largeTraces)
 	}
 	b.StopTimer()
 	end <- struct{}{}
@@ -4447,7 +4382,7 @@ func benchmarkProcessRequestTopLevel(enableReceiveResourceSpansV2 bool, b *testi
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		r.processRequest(context.Background(), metadata, largeTraces)
+		r.processRequest(b.Context(), metadata, largeTraces)
 	}
 	b.StopTimer()
 	end <- struct{}{}
@@ -4563,6 +4498,36 @@ func TestConvertSpanSpanAttributePrecedence(t *testing.T) {
 			} else {
 				assert.NotContains(t, ddspan.Metrics, "team")
 			}
+		})
+	}
+}
+
+// TestTracerDecisionMakerPrefersRealDecision checks that "-0", the tracer's startup fallback, is returned
+// only when no other decision maker is present on the chunk, from either `_dd.p.dm` or the tracestate.
+func TestTracerDecisionMakerPrefersRealDecision(t *testing.T) {
+	dm := func(v string) *pb.Span { return &pb.Span{Meta: map[string]string{"_dd.p.dm": v}} }
+	ts := func(v string) *pb.Span { return &pb.Span{Meta: map[string]string{"w3c.tracestate": v}} }
+	tests := []struct {
+		name     string
+		spans    pb.Trace
+		expected string
+		ok       bool
+	}{
+		{"default then rule", pb.Trace{dm("-0"), dm("-3")}, "-3", true},
+		{"rule then default", pb.Trace{dm("-3"), dm("-0")}, "-3", true},
+		{"first real decision wins", pb.Trace{dm("-0"), dm("-3"), dm("-8")}, "-3", true},
+		{"tracestate beats default attribute", pb.Trace{dm("-0"), ts("dd=s:2;t.dm:-11")}, "-11", true},
+		{"attribute beats tracestate", pb.Trace{ts("dd=s:2;t.dm:-11"), dm("-3")}, "-3", true},
+		{"only default", pb.Trace{dm("-0"), ts("dd=s:1;t.dm:-0")}, "-0", true},
+		{"out of range attribute skipped", pb.Trace{dm("-0"), dm("-99999999999")}, "-0", true},
+		{"out of range tracestate skipped", pb.Trace{dm("-0"), ts("dd=s:2;t.dm:-99999999999")}, "-0", true},
+		{"no decision maker", pb.Trace{{}, dm("abc")}, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := tracerDecisionMaker(tt.spans)
+			assert.Equal(t, tt.ok, ok)
+			assert.Equal(t, tt.expected, got)
 		})
 	}
 }

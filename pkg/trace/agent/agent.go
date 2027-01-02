@@ -29,6 +29,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/trace/payload"
 	"github.com/DataDog/datadog-agent/pkg/trace/remoteconfighandler"
 	"github.com/DataDog/datadog-agent/pkg/trace/sampler"
+	"github.com/DataDog/datadog-agent/pkg/trace/semantics"
 	"github.com/DataDog/datadog-agent/pkg/trace/stats"
 	"github.com/DataDog/datadog-agent/pkg/trace/telemetry"
 	"github.com/DataDog/datadog-agent/pkg/trace/timing"
@@ -63,7 +64,7 @@ const (
 	probabilitySamplingV1 = 9
 
 	// tagDecisionMaker specifies the sampling decision maker
-	tagDecisionMaker = "_dd.p.dm"
+	tagDecisionMaker = string(semantics.ConceptDDDecisionMaker)
 
 	// tagAPMMode specifies whether running APM in "edge" mode (may support other modes in the future)
 	tagAPMMode = "_dd.apm_mode"
@@ -290,11 +291,11 @@ func (a *Agent) Run() {
 
 	log.Infof("Processing Pipeline configured with %d workers", workers)
 	a.processWg.Add(workers)
-	for i := 0; i < workers; i++ {
+	for range workers {
 		go a.work()
 	}
 	a.processWg.Add(workers)
-	for i := 0; i < workers; i++ {
+	for range workers {
 		go a.workV1()
 	}
 
@@ -526,6 +527,9 @@ func (a *Agent) Process(p *api.Payload) {
 			p.ContainerTags = cTags
 		}
 	}
+	if a.conf.PeerK8sScopeEnabled() {
+		statsInput.KubeNamespace = callerKubeNamespace(p.ContainerTags, p.TracerPayload.Tags[tagContainersTags])
+	}
 
 	if a.TracerPayloadModifier != nil {
 		a.TracerPayloadModifier.Modify(p.TracerPayload)
@@ -684,6 +688,17 @@ func enrichTracesWithCtags(p *writer.SampledChunks, ctags []string, err error, d
 	p.TracerPayload.Tags[tagContainersTags] = strings.Join(ctags, ",")
 }
 
+// callerKubeNamespace returns the Kubernetes namespace of the container that sent a
+// payload, for the peer.k8s.* stats tags. It prefers the container tags resolved by the
+// Agent over payloadContainerTags, the comma-separated container tags sent with the
+// payload, which OTLP payloads take from resource attributes.
+func callerKubeNamespace(containerTags []string, payloadContainerTags string) string {
+	if ns := stats.KubeNamespaceFromTags(containerTags); ns != "" {
+		return ns
+	}
+	return stats.KubeNamespaceFromTagString(payloadContainerTags)
+}
+
 // ProcessV1 is the default work unit for a V1 payload that receives a trace, transforms it and
 // passes it downstream.
 // The payload and its nested pointer slices must not contain nil entries;
@@ -712,6 +727,10 @@ func (a *Agent) ProcessV1(p *api.PayloadV1) {
 			p.ContainerTags = cTags
 		}
 	}
+	if a.conf.PeerK8sScopeEnabled() {
+		payloadContainerTags, _ := p.TracerPayload.GetAttributeAsString(tagContainersTags)
+		statsInput.KubeNamespace = callerKubeNamespace(p.ContainerTags, payloadContainerTags)
+	}
 
 	if a.TracerPayloadModifierV1 != nil {
 		a.TracerPayloadModifierV1.ModifyV1(p.TracerPayload)
@@ -732,6 +751,11 @@ func (a *Agent) ProcessV1(p *api.PayloadV1) {
 
 		tracen := int64(len(chunk.Spans))
 		ts.SpansReceived.Add(tracen)
+		if p.TracerPayload.ChunkEnvVersionOverridesEnabled() {
+			// Keep a single, normalized "env"/"version" attribute per chunk so the forwarded
+			// chunk carries exactly the values used for sampling and stats.
+			chunk.CanonicalizeEnvVersion(normalize.NormalizeTagValue)
+		}
 		err := a.normalizeTraceChunkV1(ts, chunk)
 		if err != nil {
 			log.Debugf("Dropping invalid trace: %s", err)
@@ -771,7 +795,7 @@ func (a *Agent) ProcessV1(p *api.PayloadV1) {
 			if a.SpanModifierV1 != nil {
 				a.SpanModifierV1.ModifySpanV1(chunk, span)
 			}
-			a.obfuscateSpanInternal(span)
+			a.obfuscateSpanV1(span)
 			a.TruncateV1(span)
 			if p.ClientComputedTopLevel {
 				traceutil.UpdateTracerTopLevelV1(span)
@@ -932,6 +956,16 @@ func processedTraceV1(p *api.PayloadV1, chunk *idx.InternalTraceChunk, root *idx
 		ClientDroppedP0sWeight: float64(p.ClientDroppedP0s) / float64(len(p.TracerPayload.Chunks)),
 		GitCommitSha:           gitCommitSha,
 	}
+	// A chunk-level env/app version overrides the payload-level value for this chunk only.
+	// Only native v1 payloads opt in; converted legacy payloads keep their chunk tags as plain attributes.
+	if p.TracerPayload.ChunkEnvVersionOverridesEnabled() {
+		if env := chunk.Env(); env != "" {
+			pt.TracerEnv = env
+		}
+		if version := chunk.AppVersion(); version != "" {
+			pt.AppVersion = version
+		}
+	}
 	pt.ImageTag = imageTag
 	if payloadGitCommitSha, ok := p.TracerPayload.GetAttributeAsString("_dd.git.commit.sha"); ok {
 		pt.GitCommitSha = payloadGitCommitSha
@@ -1027,7 +1061,13 @@ func (a *Agent) processStats(in *pb.ClientStatsPayload, lang, tracerVersion, con
 	}
 	shouldObfuscate := obfuscationVersion == ""
 	if !shouldObfuscate {
-		if versionInt, err := strconv.Atoi(obfuscationVersion); err != nil && versionInt < obfuscate.Version {
+		versionInt, err := strconv.Atoi(obfuscationVersion)
+		if err != nil {
+			log.Debugf("Tracer sent an invalid obfuscation version %q, obfuscating stats in the agent", obfuscationVersion)
+			shouldObfuscate = true
+		} else if versionInt < obfuscate.Version {
+			// Obfuscation isn't idempotent, so stats the tracer already
+			// obfuscated with an older version are not obfuscated again.
 			log.Debugf("Tracer is using older version of obfuscation %d", versionInt)
 		}
 	}
@@ -1291,12 +1331,13 @@ func (a *Agent) runSamplers(now time.Time, ts *info.TagStats, pt traceutil.Proce
 	return false, true
 }
 
-// runSamplers runs the agent's configured samplers on pt and returns the sampling decision along
-// with the sampling rate.
+// runSamplersV1 runs the agent's configured samplers on pt and returns the sampling decision along
+// with the sampling rate. It is the V1 counterpart of runSamplers and must make the same decisions.
 //
 // If the agent is set as Error Tracking Standalone, only the ErrorSampler is run (other samplers are bypassed).
 // Otherwise, the rare sampler is run first, catching all rare traces early. If the probabilistic sampler is
-// enabled, it is run on the trace, followed by the error sampler. Otherwise, If the trace has a
+// enabled, the trace is kept if the rare sampler kept it, else if the probabilistic sampler keeps it; only
+// an errored trace neither of them kept goes to the error sampler. Otherwise, If the trace has a
 // priority set, the sampling priority is used with the Priority Sampler. When there is no priority
 // set, the NoPrioritySampler is run. Finally, if the trace has not been sampled by the other
 // samplers, the error sampler is run.
@@ -1322,15 +1363,14 @@ func (a *Agent) runSamplersV1(now time.Time, ts *info.TagStats, pt traceutil.Pro
 	if a.conf.ProbabilisticSamplerEnabled {
 		samplerName = sampler.NameProbabilistic
 		probKeep := false
+
 		if rare {
 			samplerName = sampler.NameRare
 			probKeep = true
-		}
-		if a.ProbabilisticSampler.SampleV1(pt.TraceChunk.TraceID, pt.Root) {
+		} else if a.ProbabilisticSampler.SampleV1(pt.TraceChunk.TraceID, pt.Root) {
 			pt.TraceChunk.SetSamplingMechanism(probabilitySamplingV1)
 			probKeep = true
-		}
-		if traceContainsErrorV1(pt.TraceChunk.Spans, false) {
+		} else if traceContainsErrorV1(pt.TraceChunk.Spans, false) {
 			samplerName = sampler.NameError
 			probKeep = a.ErrorsSampler.SampleV1(now, pt.TraceChunk, pt.Root, pt.TracerEnv)
 		}

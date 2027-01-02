@@ -14,7 +14,7 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/ast"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model/sharedconsts"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model/usersession"
 )
@@ -25,7 +25,7 @@ const (
 
 	// MaxPathDepth defines the maximum depth of a path
 	// see pkg/security/ebpf/c/dentry_resolver.h: DR_MAX_TAIL_CALL * DR_MAX_ITERATION_DEPTH
-	MaxPathDepth = 1160
+	MaxPathDepth = 928
 
 	// MaxBpfObjName defines the maximum length of a Bpf object name
 	MaxBpfObjName = 16
@@ -41,9 +41,6 @@ const (
 
 	// MaxSymlinks maximum symlinks captured
 	MaxSymlinks = 2
-
-	// MaxTracedCgroupsCount hard limit for the count of traced cgroups
-	MaxTracedCgroupsCount = 128
 )
 
 const (
@@ -52,11 +49,11 @@ const (
 	// EventFlagsAsync async event
 	EventFlagsAsync = 1 << iota
 
-	// EventFlagsSavedByAD saved by ad
-	EventFlagsSavedByAD
+	// EventFlagsSavedBySecurityProfile saved by security profile
+	EventFlagsSavedBySecurityProfile
 
-	// EventFlagsActivityDumpSample an AD sample
-	EventFlagsActivityDumpSample
+	// 1 << 2 is reserved (was EventFlagsActivityDumpSample)
+	_
 
 	// EventFlagsSecurityProfileInProfile true if the event was found in a profile
 	EventFlagsSecurityProfileInProfile
@@ -69,8 +66,8 @@ const (
 
 	// non kernel flags
 
-	// EventFlagsHasActiveActivityDump true if the event has an active activity dump associated to it
-	EventFlagsHasActiveActivityDump
+	// 1 << 6 is reserved (was EventFlagsHasActiveActivityDump)
+	_
 
 	// EventFlagsFromReplay is true if the event is generated from a replay
 	EventFlagsFromReplay
@@ -248,16 +245,16 @@ var (
 		"BADALG":   21,
 	}
 
-	// BooleanConstants holds the evaluator for boolean constants
+	// BooleanConstants holds the values of the boolean constants
 	// generate_constants:Boolean constants,Boolean constants are the supported boolean constants.
-	BooleanConstants = map[string]interface{}{
+	BooleanConstants = map[string]ast.Node{
 		// boolean
-		"true":  &eval.BoolEvaluator{Value: true},
-		"false": &eval.BoolEvaluator{Value: false},
+		"true":  &ast.Literal{Value: ast.MakeBool(true)},
+		"false": &ast.Literal{Value: ast.MakeBool(false)},
 	}
 
 	// seclConstants are constants supported in runtime security agent rules
-	seclConstants = map[string]interface{}{}
+	seclConstants = map[string]ast.Node{}
 
 	// L3ProtocolConstants is the list of supported L3 protocols
 	// generate_constants:L3 protocols,L3 protocols are the supported Layer 3 protocols.
@@ -559,69 +556,69 @@ func (r SyscallDriftEventReason) String() string {
 
 func initErrorConstants() {
 	for k, v := range errorConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: v}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(v)}
 	}
 }
 
 func initDNSQClassConstants() {
 	for k, v := range DNSQClassConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: v}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(v)}
 		dnsQClassStrings[uint32(v)] = k
 	}
 }
 
 func initDNSResponseCodeConstants() {
 	for k, v := range DNSResponseCodeConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: v}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(v)}
 		dnsResponseCodeStrings[uint32(v)] = k
 	}
 }
 
 func initDNSQTypeConstants() {
 	for k, v := range DNSQTypeConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: v}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(v)}
 		dnsQTypeStrings[uint32(v)] = k
 	}
 }
 
 func initL3ProtocolConstants() {
 	for k, v := range L3ProtocolConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		l3ProtocolStrings[v] = k
 	}
 }
 
 func initL4ProtocolConstants() {
 	for k, v := range L4ProtocolConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		l4ProtocolStrings[v] = k
 	}
 }
 
 func initNetworkProtocolTypeConstants() {
 	for k, v := range NetworkProtocolTypeConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		networkProtocolTypeStrings[v] = k
 	}
 }
 
 func initNetworkDirectionContants() {
 	for k, v := range NetworkDirectionConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		networkDirectionStrings[v] = k
 	}
 }
 
 func initCredentialSourceConstants() {
 	for k, v := range CredentialSourceConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		credentialSourceStrings[v] = k
 	}
 }
 
 func initAddressFamilyConstants() {
 	for k, v := range addressFamilyConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 	}
 
 	for k, v := range addressFamilyConstants {
@@ -631,7 +628,7 @@ func initAddressFamilyConstants() {
 
 func initExitCauseConstants() {
 	for k, v := range exitCauseConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 	}
 }
 
@@ -641,56 +638,56 @@ func initBoolConstants() {
 
 func initSSLVersionConstants() {
 	for k, v := range tlsVersionContants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		tlsVersionStrings[v] = k
 	}
 }
 
 func initABIConstants() {
 	for k, v := range ABIConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		abiStrings[v] = k
 	}
 }
 
 func initArchitectureConstants() {
 	for k, v := range ArchitectureConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		architectureStrings[v] = k
 	}
 }
 
 func initCompressionTypeConstants() {
 	for k, v := range CompressionTypeConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		compressionTypeStrings[v] = k
 	}
 }
 
 func initFileTypeConstants() {
 	for k, v := range FileTypeConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		fileTypeStrings[v] = k
 	}
 }
 
 func initLinkageTypeConstants() {
 	for k, v := range LinkageTypeConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		linkageTypeStrings[v] = k
 	}
 }
 
 func initUserSessionTypes() {
 	for k, v := range UserSessionTypes {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		userSessionTypeStrings[v] = k
 	}
 }
 
 func initSSHAuthMethodConstants() {
 	for k, v := range SSHAuthMethodConstants {
-		seclConstants[k] = &eval.IntEvaluator{Value: int(v)}
+		seclConstants[k] = &ast.Literal{Value: ast.MakeInt(int(v))}
 		sshAuthMethodStrings[v] = k
 	}
 }
@@ -764,7 +761,7 @@ var constantsInitialized sync.Once
 
 // SECLConstants returns the constants supported in runtime security agent rules,
 // initializing these constants during the first call
-func SECLConstants() map[string]interface{} {
+func SECLConstants() map[string]ast.Node {
 	constantsInitialized.Do(func() {
 		initConstants()
 	})

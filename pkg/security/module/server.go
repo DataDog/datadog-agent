@@ -24,11 +24,13 @@ import (
 	empty "google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	compression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/def"
 	sbomapi "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/events"
@@ -204,9 +206,16 @@ func mergeJSON(j1, j2 []byte) ([]byte, error) {
 type SBOMAPIServer struct {
 	sbomapi.UnimplementedSBOMCollectorServer
 
-	sboms    *sbomQueue
+	sboms    *sbomStreams
+	replayer usageReplayer // the usage recorder of the probe, if any
 	probe    *sprobe.Probe
 	stopChan chan struct{}
+}
+
+// usageReplayer hands a stream that opens the current usage report of every
+// workload, as the usage recorder does once its startup hold ends.
+type usageReplayer interface {
+	Replay(push func(*usage.Report))
 }
 
 // APIServer represents a gRPC server in charge of receiving events sent by
@@ -359,6 +368,21 @@ func slicesDeleteUntilFalse(s []*pendingMsg, f func(*pendingMsg) bool) []*pendin
 	return nil
 }
 
+// newSecurityEventMessage builds the message for a rule or custom event. It always carries this
+// system-probe's hostname: when the message is relayed through another process (for instance a
+// host system-probe receiving events from a micro VM over vsock), the relay only falls back to its
+// own hostname for messages that have none, which would attribute this host's events to the relay.
+func (a *APIServer) newSecurityEventMessage(ruleID string, data []byte, service string, tags []string, timestamp time.Time) *api.SecurityEventMessage {
+	return &api.SecurityEventMessage{
+		RuleID:    ruleID,
+		Data:      data,
+		Service:   service,
+		Tags:      tags,
+		Timestamp: timestamppb.New(timestamp),
+		Hostname:  a.hostname,
+	}
+}
+
 func (a *APIServer) updateMsgService(msg *api.SecurityEventMessage) {
 	// look for the service tag if we don't have one yet
 	if len(msg.Service) == 0 {
@@ -445,14 +469,7 @@ func (a *APIServer) start(ctx context.Context) {
 
 				seclog.Tracef("Sending event message for rule `%s` to security-agent `%s`", msg.ruleID, string(data))
 
-				m := &api.SecurityEventMessage{
-					RuleID:    msg.ruleID,
-					Data:      data,
-					Service:   msg.service,
-					Tags:      msg.tags,
-					Timestamp: timestamppb.New(msg.timestamp),
-					Hostname:  a.hostname,
-				}
+				m := a.newSecurityEventMessage(msg.ruleID, data, msg.service, msg.tags, msg.timestamp)
 				a.updateMsgService(m)
 
 				if err := a.statsdClient.Distribution(metrics.MetricEventServerRetriesBeforeSend, float64(msg.retry), []string{}, 1.0); err != nil {
@@ -485,20 +502,17 @@ func (a *APIServer) Start(ctx context.Context) {
 		})
 		go a.securityAgentAPIClient.SendActivityDumps(ctx, a.activityDumps)
 	}
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
+	a.wg.Go(func() {
 		a.start(ctx)
-	}()
+	})
 }
 
 // GetConfig returns config of the runtime security module required by the security agent
 func (a *APIServer) GetConfig(_ context.Context, _ *api.GetConfigParams) (*api.SecurityConfigMessage, error) {
 	if a.cfg != nil {
 		return &api.SecurityConfigMessage{
-			FIMEnabled:          a.cfg.FIMEnabled,
-			RuntimeEnabled:      a.cfg.RuntimeEnabled,
-			ActivityDumpEnabled: a.probe.IsActivityDumpEnabled(),
+			FIMEnabled:     a.cfg.FIMEnabled,
+			RuntimeEnabled: a.cfg.RuntimeEnabled,
 		}, nil
 	}
 	return &api.SecurityConfigMessage{}, nil
@@ -513,20 +527,18 @@ func (a *APIServer) SendEvent(rule *rules.Rule, event events.Event, extTagsCb fu
 	}
 
 	backendEvent := events.BackendEvent{
-		Title: rule.Def.Description,
-		AgentContext: events.AgentContext{
-			RuleID:         groupRuleID,
-			OriginalRuleID: originalRuleID,
-			RuleVersion:    rule.Def.Version,
-			Version:        version.AgentVersion,
-			OS:             runtime.GOOS,
-			Arch:           utils.RuntimeArch(),
-			Origin:         a.probe.Origin(),
-			KernelVersion:  a.kernelVersion,
-			Distribution:   a.distribution,
-			PolicyName:     rule.Policy.Name,
-			PolicyVersion:  rule.Policy.Version,
-		},
+		Title:          rule.Def.Description,
+		RuleID:         groupRuleID,
+		OriginalRuleID: originalRuleID,
+		RuleVersion:    rule.Def.Version,
+		Version:        version.AgentVersion,
+		OS:             runtime.GOOS,
+		Arch:           utils.RuntimeArch(),
+		Origin:         a.probe.Origin(),
+		KernelVersion:  a.kernelVersion,
+		Distribution:   a.distribution,
+		PolicyName:     rule.Policy.Name,
+		PolicyVersion:  rule.Policy.Version,
 	}
 
 	seclog.Tracef("Prepare event message for rule `%s`", groupRuleID)
@@ -611,14 +623,8 @@ func (a *APIServer) SendEvent(rule *rules.Rule, event events.Event, extTagsCb fu
 		// for custom events, we can use the current time as timestamp
 		timestamp := time.Now()
 
-		m := &api.SecurityEventMessage{
-			RuleID:         groupRuleID,
-			OriginalRuleID: originalRuleID,
-			Data:           data,
-			Service:        service,
-			Tags:           tags,
-			Timestamp:      timestamppb.New(timestamp),
-		}
+		m := a.newSecurityEventMessage(groupRuleID, data, service, tags, timestamp)
+		m.OriginalRuleID = originalRuleID
 		a.updateCustomEventTags(m)
 		a.updateMsgService(m)
 		a.updateMsgTrack(m)
@@ -912,7 +918,7 @@ func getEnvAsTags(cfg *config.RuntimeSecurityConfig) []string {
 }
 
 // NewAPIServer returns a new gRPC event server
-func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSender MsgSender[api.SecurityEventMessage], client statsd.ClientInterface, selfTester *selftests.SelfTester, compression compression.Component, hostname string, stopChan chan struct{}, secretsComp secrets.Component, filterStore workloadfilter.Component) (*APIServer, error) {
+func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSender MsgSender[api.SecurityEventMessage], client statsd.ClientInterface, selfTester *selftests.SelfTester, compression compression.Component, hostname string, stopChan chan struct{}, secretsComp secrets.Component, filterStore workloadfilter.Component, ipcComp ipc.Component) (*APIServer, error) {
 	stopper := startstop.NewSerialStopper()
 
 	var containerFilter workloadfilter.FilterBundle
@@ -925,7 +931,7 @@ func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSen
 
 	as := &APIServer{
 		events:          make(chan *api.SecurityEventMessage, cfg.EventServerBurst*3),
-		activityDumps:   make(chan *api.ActivityDumpStreamMessage, model.MaxTracedCgroupsCount*2),
+		activityDumps:   make(chan *api.ActivityDumpStreamMessage, 256),
 		expiredEvents:   make(map[rules.RuleID]*atomic.Int64),
 		expiredDumps:    atomic.NewInt64(0),
 		statsdClient:    client,
@@ -945,7 +951,7 @@ func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSen
 	if !cfg.SendPayloadsFromSystemProbe && (cfg.EventGRPCServer == "security-agent" || cfg.EventGRPCServer == "system-probe") {
 		seclog.Infof("setting up runtime security agent api client")
 
-		securityAgentAPIClient, err := NewSecurityAgentAPIClient(cfg)
+		securityAgentAPIClient, err := NewSecurityAgentAPIClient(cfg, ipcComp)
 		if err != nil {
 			return nil, err
 		}
@@ -987,14 +993,23 @@ func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSen
 	return as, nil
 }
 
+// usageQueueSize and usageQueueKeys bound the usage reports waiting for each
+// SBOM stream and their keys: twice the workloads and the keys a usage
+// recorder holds, for the last reports of the workloads it lets go, so that
+// each workload keeps its place.
+const (
+	usageQueueSize = 2048
+	usageQueueKeys = 1 << 19
+)
+
 // NewSBOMAPIServer returns a new gRPC SBOM server
 func NewSBOMAPIServer(probe *sprobe.Probe, stopChan chan struct{}) *SBOMAPIServer {
 	as := &SBOMAPIServer{
 		probe:    probe,
-		sboms:    newSBOMQueue(100),
+		sboms:    newSBOMStreams(usageQueueSize, usageQueueKeys),
 		stopChan: stopChan,
 	}
 
-	as.collectSBOMS()
+	as.replayer = as.collectSBOMS()
 	return as
 }

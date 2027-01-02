@@ -131,13 +131,11 @@ func parsePod(pod *corev1.Pod, collectEphemeralContainers bool) []workloadmeta.C
 	}
 
 	entity := &workloadmeta.KubernetesPod{
-		EntityID: podID,
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        pod.Name,
-			Namespace:   pod.Namespace,
-			Annotations: pod.Annotations,
-			Labels:      pod.Labels,
-		},
+		EntityID:                   podID,
+		Name:                       pod.Name,
+		Namespace:                  pod.Namespace,
+		Annotations:                pod.Annotations,
+		Labels:                     pod.Labels,
 		Owners:                     owners,
 		PersistentVolumeClaimNames: pvcNames,
 		InitContainers:             initContainers,
@@ -152,6 +150,9 @@ func parsePod(pod *corev1.Pod, collectEphemeralContainers bool) []workloadmeta.C
 		RuntimeClass:               runtimeClass,
 		NodeName:                   pod.Spec.NodeName,
 		HostNetwork:                pod.Spec.HostNetwork,
+		HostPID:                    pod.Spec.HostPID,
+		HostIPC:                    pod.Spec.HostIPC,
+		HostUsers:                  pod.Spec.HostUsers,
 		HostIP:                     pod.Status.HostIP,
 		CreationTimestamp:          pod.CreationTimestamp.Time,
 		DeletionTimestamp:          deletionTimestamp,
@@ -256,17 +257,16 @@ func parsePodContainers(
 			ResizePolicy: resizePolicy,
 		})
 
+		// The Kubernetes API reports no container creation time.
 		containerState := workloadmeta.ContainerState{}
 		switch {
 		case status.State.Running != nil:
 			containerState.Running = true
 			containerState.Status = workloadmeta.ContainerStatusRunning
-			containerState.CreatedAt = status.State.Running.StartedAt.Time
 			containerState.StartedAt = status.State.Running.StartedAt.Time
 		case status.State.Terminated != nil:
 			containerState.Running = false
 			containerState.Status = workloadmeta.ContainerStatusStopped
-			containerState.CreatedAt = status.State.Terminated.StartedAt.Time
 			containerState.StartedAt = status.State.Terminated.StartedAt.Time
 			containerState.FinishedAt = status.State.Terminated.FinishedAt.Time
 		}
@@ -281,15 +281,11 @@ func parsePodContainers(
 			Source: workloadmeta.SourceNodeOrchestrator,
 			Type:   workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: status.Name,
-					Labels: map[string]string{
-						kubernetes.CriContainerNamespaceLabel: namespace,
-					},
+				Kind: workloadmeta.KindContainer,
+				ID:   containerID,
+				Name: status.Name,
+				Labels: map[string]string{
+					kubernetes.CriContainerNamespaceLabel: namespace,
 				},
 				Image:        image,
 				EnvVars:      env,
@@ -343,7 +339,14 @@ func extractEnvFromSpec(envSpec []corev1.EnvVar) map[string]string {
 		value := e.Value
 		ok := true
 		if value != "" {
-			value, ok = expansion.Expand(value, mappingFunc)
+			var err error
+			value, ok, err = expansion.ExpandWithLimit(value, mappingFunc, containers.MaxEnvVarValueLen)
+			if err != nil {
+				// Drop the variable so later references to it stay unresolved.
+				log.Debugf("ignoring env var %q: %s", e.Name, err)
+				delete(env, e.Name)
+				continue
+			}
 		}
 		if !ok {
 			continue

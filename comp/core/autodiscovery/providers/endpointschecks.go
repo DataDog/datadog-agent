@@ -46,11 +46,11 @@ func NewEndpointsChecksConfigProvider(providerConfig *constants.ConfigurationPro
 		c.degradedDuration = time.Duration(providerConfig.DegradedDeadlineMinutes) * time.Minute
 	}
 
-	var err error
-	c.nodeName, err = getNodename(context.TODO())
+	// The kubelet may not be reachable yet when the Agent starts. Don't fail
+	// here: the provider would never be registered. Collect retries.
+	err := c.initNodeName(context.TODO())
 	if err != nil {
-		log.Errorf("Cannot get node name: %s", err)
-		return nil, err
+		log.Warnf("Cannot get node name, will retry: %v", err)
 	}
 	err = c.initClient()
 	if err != nil {
@@ -75,6 +75,12 @@ func (c *EndpointsChecksConfigProvider) withinDegradedModePeriod() bool {
 
 // Collect retrieves endpoints checks configurations the cluster-agent dispatched to this agent
 func (c *EndpointsChecksConfigProvider) Collect(ctx context.Context) ([]integration.Config, error) {
+	if c.nodeName == "" {
+		err := c.initNodeName(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if c.dcaClient == nil {
 		err := c.initClient()
 		if err != nil {
@@ -123,6 +129,15 @@ func getNodename(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return ku.GetNodename(ctx)
+}
+
+// initNodeName sets the node name that endpoints checks are dispatched to.
+func (c *EndpointsChecksConfigProvider) initNodeName(ctx context.Context) error {
+	nodeName, err := getNodename(ctx)
+	if err == nil {
+		c.nodeName = nodeName
+	}
+	return err
 }
 
 // initClient initializes a cluster agent client.

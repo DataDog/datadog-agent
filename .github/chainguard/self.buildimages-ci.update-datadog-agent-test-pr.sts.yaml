@@ -1,0 +1,18 @@
+---
+# Policy used by the `update_datadog_agent_pr_with_test_images` job
+# in `datadog-agent-buildimages` CI.
+# Restricted to the Go-update branches (`automation/go-update-<go_version>-<target_branch>`).
+issuer: https://gitlab.ddbuild.io
+
+subject_pattern: "project_path:DataDog/datadog-agent-buildimages:.*"
+
+claim_pattern:
+  project_path: DataDog/datadog-agent-buildimages
+  pipeline_source: push
+  ref_type: branch
+  ref: automation/go-update-.*
+  ref_path: refs/heads/automation/go-update-.*
+
+permissions:
+  contents: write
+  pull_requests: write

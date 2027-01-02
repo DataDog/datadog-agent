@@ -1,0 +1,2 @@
+# `conf/**/*.yml` only matches files in subfolders of conf/.
+include: conf/**/*.yml

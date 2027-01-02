@@ -17,7 +17,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
 	"github.com/DataDog/datadog-agent/pkg/util/containers/metrics/system"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	systemutils "github.com/DataDog/datadog-agent/pkg/util/system"
 )
 
@@ -33,19 +32,19 @@ func convertContainerStats(stats *container.StatsResponse) *provider.ContainerSt
 
 func convertCPUStats(cpuStats *container.CPUStats) *provider.ContainerCPUStats {
 	return &provider.ContainerCPUStats{
-		Total:            pointer.Ptr(float64(cpuStats.CPUUsage.TotalUsage)),
-		System:           pointer.Ptr(float64(cpuStats.CPUUsage.UsageInKernelmode)),
-		User:             pointer.Ptr(float64(cpuStats.CPUUsage.UsageInUsermode)),
-		ThrottledPeriods: pointer.Ptr(float64(cpuStats.ThrottlingData.ThrottledPeriods)),
-		ThrottledTime:    pointer.Ptr(float64(cpuStats.ThrottlingData.ThrottledTime)),
+		Total:            new(float64(cpuStats.CPUUsage.TotalUsage)),
+		System:           new(float64(cpuStats.CPUUsage.UsageInKernelmode)),
+		User:             new(float64(cpuStats.CPUUsage.UsageInUsermode)),
+		ThrottledPeriods: new(float64(cpuStats.ThrottlingData.ThrottledPeriods)),
+		ThrottledTime:    new(float64(cpuStats.ThrottlingData.ThrottledTime)),
 	}
 }
 
 func convertMemoryStats(memStats *container.MemoryStats) *provider.ContainerMemStats {
 	containerMemStats := &provider.ContainerMemStats{
-		UsageTotal: pointer.Ptr(float64(memStats.Usage)),
-		Limit:      pointer.Ptr(float64(memStats.Limit)),
-		OOMEvents:  pointer.Ptr(float64(memStats.Failcnt)),
+		UsageTotal: new(float64(memStats.Usage)),
+		Limit:      new(float64(memStats.Limit)),
+		OOMEvents:  new(float64(memStats.Failcnt)),
 		// keys are cgroupv1, cgroupv2
 		RSS:        getFieldFromMap(memStats.Stats, "total_rss", "anon"),
 		Cache:      getFieldFromMap(memStats.Stats, "total_cache", "file"),
@@ -55,14 +54,14 @@ func convertMemoryStats(memStats *container.MemoryStats) *provider.ContainerMemS
 
 	inactiveFile := getFieldFromMap(memStats.Stats, "total_inactive_file", "inactive_file")
 	if inactiveFile != nil && *inactiveFile < *containerMemStats.UsageTotal {
-		containerMemStats.WorkingSet = pointer.Ptr(*containerMemStats.UsageTotal - *inactiveFile)
+		containerMemStats.WorkingSet = new(*containerMemStats.UsageTotal - *inactiveFile)
 	}
 
 	// `kernel_stack` and `slab`, which are used to compute `KernelMemory` are available only with cgroup v2
 	kernelStack := getFieldFromMap(memStats.Stats, "", "kernel_stack")
 	slab := getFieldFromMap(memStats.Stats, "", "slab")
 	if kernelStack != nil && slab != nil {
-		containerMemStats.KernelMemory = pointer.Ptr(*kernelStack + *slab)
+		containerMemStats.KernelMemory = new(*kernelStack + *slab)
 	}
 
 	return containerMemStats
@@ -70,10 +69,10 @@ func convertMemoryStats(memStats *container.MemoryStats) *provider.ContainerMemS
 
 func convertIOStats(ioStats *container.BlkioStats) *provider.ContainerIOStats {
 	containerIOStats := provider.ContainerIOStats{
-		ReadBytes:       pointer.Ptr(0.0),
-		WriteBytes:      pointer.Ptr(0.0),
-		ReadOperations:  pointer.Ptr(0.0),
-		WriteOperations: pointer.Ptr(0.0),
+		ReadBytes:       new(0.0),
+		WriteBytes:      new(0.0),
+		ReadOperations:  new(0.0),
+		WriteOperations: new(0.0),
 		Devices:         make(map[string]provider.DeviceIOStats),
 	}
 
@@ -93,10 +92,10 @@ func convertIOStats(ioStats *container.BlkioStats) *provider.ContainerIOStats {
 
 		switch blkioStatEntry.Op {
 		case "Read":
-			device.ReadBytes = pointer.Ptr(float64(blkioStatEntry.Value))
+			device.ReadBytes = new(float64(blkioStatEntry.Value))
 			*containerIOStats.ReadBytes += *device.ReadBytes
 		case "Write":
-			device.WriteBytes = pointer.Ptr(float64(blkioStatEntry.Value))
+			device.WriteBytes = new(float64(blkioStatEntry.Value))
 			*containerIOStats.WriteBytes += *device.WriteBytes
 		}
 
@@ -115,10 +114,10 @@ func convertIOStats(ioStats *container.BlkioStats) *provider.ContainerIOStats {
 
 		switch blkioStatEntry.Op {
 		case "Read":
-			device.ReadOperations = pointer.Ptr(float64(blkioStatEntry.Value))
+			device.ReadOperations = new(float64(blkioStatEntry.Value))
 			*containerIOStats.ReadOperations += *device.ReadOperations
 		case "Write":
-			device.WriteOperations = pointer.Ptr(float64(blkioStatEntry.Value))
+			device.WriteOperations = new(float64(blkioStatEntry.Value))
 			*containerIOStats.WriteOperations += *device.WriteOperations
 		}
 
@@ -132,8 +131,8 @@ func convertIOStats(ioStats *container.BlkioStats) *provider.ContainerIOStats {
 
 func convertPIDStats(pidStats *container.PidsStats) *provider.ContainerPIDStats {
 	return &provider.ContainerPIDStats{
-		ThreadCount: pointer.Ptr(float64(pidStats.Current)),
-		ThreadLimit: pointer.Ptr(float64(pidStats.Limit)),
+		ThreadCount: new(float64(pidStats.Current)),
+		ThreadLimit: new(float64(pidStats.Limit)),
 	}
 }
 
@@ -181,5 +180,5 @@ func getFieldFromMap(stats map[string]uint64, keys ...string) *float64 {
 		return nil
 	}
 
-	return pointer.Ptr(float64(val))
+	return new(float64(val))
 }

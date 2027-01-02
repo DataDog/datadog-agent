@@ -6,6 +6,7 @@
 package trace
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace/idx"
@@ -1240,7 +1241,7 @@ func createBenchmarkPayload(numSpans int, unusedStringRatio float64) *AgentPaylo
 
 	// Per-span strings (service, name, resource, type)
 	spanStrings := []string{}
-	for i := 0; i < numSpans; i++ {
+	for i := range numSpans {
 		spanStrings = append(spanStrings,
 			"service-"+string(rune('a'+i%26)),
 			"operation-"+string(rune('a'+i%26)),
@@ -1255,7 +1256,7 @@ func createBenchmarkPayload(numSpans int, unusedStringRatio float64) *AgentPaylo
 
 	// Add unused strings
 	unusedStrings := make([]string, unusedCount)
-	for i := 0; i < unusedCount; i++ {
+	for i := range unusedCount {
 		unusedStrings[i] = "unused-string-that-was-removed-from-trace-" + string(rune('0'+i%10))
 	}
 
@@ -1267,7 +1268,7 @@ func createBenchmarkPayload(numSpans int, unusedStringRatio float64) *AgentPaylo
 
 	// Create spans referencing the span strings
 	spans := make([]*idx.Span, numSpans)
-	for i := 0; i < numSpans; i++ {
+	for i := range numSpans {
 		baseIdx := uint32(len(baseStrings) + i*4)
 		spans[i] = &idx.Span{
 			ServiceRef:  baseIdx,
@@ -1492,9 +1493,7 @@ func cloneAgentPayload(src *AgentPayload) *AgentPayload {
 
 	if src.Tags != nil {
 		dst.Tags = make(map[string]string, len(src.Tags))
-		for k, v := range src.Tags {
-			dst.Tags[k] = v
-		}
+		maps.Copy(dst.Tags, src.Tags)
 	}
 
 	if src.IdxTracerPayloads != nil {
@@ -1808,4 +1807,142 @@ func TestMarshalAgentPayload_WithContainerDebugPartialFields(t *testing.T) {
 	assert.True(t, cd.WasBuffered)
 	assert.Equal(t, int64(50), cd.BufferMs)
 	assert.Equal(t, uint32(0), cd.BufferEvictionReasonRef)
+}
+
+func TestMarshalAgentPayloadPrepared(t *testing.T) {
+	t.Run("multi-payload parity and repeated marshal", func(t *testing.T) {
+		base1 := createBenchmarkPayload(25, 0.5)
+		base2 := createBenchmarkPayload(15, 1.5)
+		ap := &AgentPayload{
+			HostName:          "test-host",
+			Env:               "prod",
+			AgentVersion:      "7.60.0",
+			IdxTracerPayloads: []*idx.TracerPayload{base1.IdxTracerPayloads[0], base2.IdxTracerPayloads[0]},
+		}
+
+		prepared := []*PreparedTracerPayload{
+			PrepareTracerPayload(ap.IdxTracerPayloads[0]),
+			PrepareTracerPayload(ap.IdxTracerPayloads[1]),
+		}
+
+		// Marshal twice to verify PreparedTracerPayload is reusable without mutation.
+		data1, err := MarshalAgentPayloadPrepared(ap, prepared)
+		require.NoError(t, err)
+		data2, err := MarshalAgentPayloadPrepared(ap, prepared)
+		require.NoError(t, err)
+		assert.Equal(t, data1, data2)
+
+		// Compare against MarshalAgentPayload and verify both proto.Unmarshal and UnmarshalVT.
+		unprepared, err := MarshalAgentPayload(ap)
+		require.NoError(t, err)
+		assert.Equal(t, SizeAgentPayload(ap), len(unprepared))
+		assert.Equal(t, len(unprepared), len(data1))
+
+		decodedProto := &AgentPayload{}
+		require.NoError(t, proto.Unmarshal(data1, decodedProto))
+		require.Len(t, decodedProto.IdxTracerPayloads, 2)
+
+		decodedVT := &AgentPayload{}
+		require.NoError(t, decodedVT.UnmarshalVT(data1))
+		require.Len(t, decodedVT.IdxTracerPayloads, 2)
+
+		decodedUnprepared := &AgentPayload{}
+		require.NoError(t, proto.Unmarshal(unprepared, decodedUnprepared))
+		assert.True(t, proto.Equal(decodedUnprepared, decodedProto))
+		assert.True(t, proto.Equal(decodedUnprepared, decodedVT))
+	})
+
+	t.Run("PrepareTracerPayloadWithChunks", func(t *testing.T) {
+		src := &idx.TracerPayload{
+			Strings: []string{"", "svc", "op", "res"},
+			Chunks: []*idx.TraceChunk{
+				{Priority: 1, Spans: []*idx.Span{{ServiceRef: 1, NameRef: 2, ResourceRef: 3, SpanID: 1}}},
+				{Priority: 2, Spans: []*idx.Span{{ServiceRef: 1, NameRef: 2, ResourceRef: 3, SpanID: 2}}},
+			},
+		}
+
+		sub := PrepareTracerPayloadWithChunks(src, src.Chunks[:1])
+		ap := &AgentPayload{HostName: "test-host"}
+		data, err := MarshalAgentPayloadPrepared(ap, []*PreparedTracerPayload{sub})
+		require.NoError(t, err)
+
+		decoded := &AgentPayload{}
+		require.NoError(t, proto.Unmarshal(data, decoded))
+		require.Len(t, decoded.IdxTracerPayloads, 1)
+		require.Len(t, decoded.IdxTracerPayloads[0].Chunks, 1)
+		assert.Equal(t, uint64(1), decoded.IdxTracerPayloads[0].Chunks[0].Spans[0].SpanID)
+	})
+
+	t.Run("nil entries do not corrupt wire framing or size", func(t *testing.T) {
+		tp := &idx.TracerPayload{
+			Strings: []string{"", "svc", "op", "res", "k", "v"},
+			Chunks: []*idx.TraceChunk{
+				nil,
+				{
+					Priority: 1,
+					TraceID:  []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
+					Spans: []*idx.Span{
+						nil,
+						{
+							ServiceRef:  1,
+							NameRef:     2,
+							ResourceRef: 3,
+							SpanID:      42,
+							Attributes: map[uint32]*idx.AnyValue{
+								4: {Value: &idx.AnyValue_StringValueRef{StringValueRef: 5}},
+							},
+							Links:  []*idx.SpanLink{nil, {SpanID: 7}},
+							Events: []*idx.SpanEvent{nil, {NameRef: 2, Time: 100}},
+						},
+					},
+				},
+			},
+		}
+		ap := &AgentPayload{
+			HostName:          "nil-test",
+			IdxTracerPayloads: []*idx.TracerPayload{nil, tp},
+		}
+
+		prepared := []*PreparedTracerPayload{nil, PrepareTracerPayload(nil), PrepareTracerPayload(tp)}
+		data, err := MarshalAgentPayloadPrepared(ap, prepared)
+		require.NoError(t, err)
+
+		unprepared, err := MarshalAgentPayload(ap)
+		require.NoError(t, err)
+		assert.Equal(t, SizeAgentPayload(ap), len(unprepared))
+		assert.Equal(t, len(unprepared), len(data))
+
+		decoded := &AgentPayload{}
+		require.NoError(t, proto.Unmarshal(data, decoded))
+		require.Len(t, decoded.IdxTracerPayloads, 1)
+		require.Len(t, decoded.IdxTracerPayloads[0].Chunks, 1)
+		require.Len(t, decoded.IdxTracerPayloads[0].Chunks[0].Spans, 1)
+		sp := decoded.IdxTracerPayloads[0].Chunks[0].Spans[0]
+		assert.Equal(t, uint64(42), sp.SpanID)
+		assert.Len(t, sp.Links, 1)
+		assert.Len(t, sp.Events, 1)
+	})
+}
+
+// BenchmarkPrepared_Attributes is BenchmarkPrepared_MediumPayload with 8 string attributes
+// per span, so that attribute sorting and sizing are part of the measurement.
+func BenchmarkPrepared_Attributes(b *testing.B) {
+	template := createBenchmarkPayload(100, 0)
+	tp := template.IdxTracerPayloads[0]
+	for _, span := range tp.Chunks[0].Spans {
+		span.Attributes = make(map[uint32]*idx.AnyValue, 8)
+		for k := range 8 {
+			tp.Strings = append(tp.Strings, "attr-"+string(rune('a'+k)), "value-"+string(rune('a'+k)))
+			n := uint32(len(tp.Strings))
+			span.Attributes[n-2] = &idx.AnyValue{Value: &idx.AnyValue_StringValueRef{StringValueRef: n - 1}}
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		ap := cloneAgentPayload(template)
+		prepared := []*PreparedTracerPayload{PrepareTracerPayload(ap.IdxTracerPayloads[0])}
+		if _, err := MarshalAgentPayloadPrepared(ap, prepared); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

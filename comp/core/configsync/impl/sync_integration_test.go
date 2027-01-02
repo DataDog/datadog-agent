@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,10 @@ import (
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
+// maxWait is how long the tests wait for a config sync. Tests on Windows CI can pause for
+// more than a second while writing their logs. The checks return as soon as they pass.
+const maxWait = 5 * time.Second
+
 func TestRunWithChan(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		var called bool
@@ -28,7 +33,7 @@ func TestRunWithChan(t *testing.T) {
 			w.Write([]byte(`{"key1": "value1", "key2": "value2", "key3": "value3", "key4": "value4"}`))
 		}
 
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		cs := makeConfigSyncWithServer(t, ctx, handler)
 
 		cs.Config.Set("key0", "value0", pkgconfigmodel.SourceFile)
@@ -38,8 +43,22 @@ func TestRunWithChan(t *testing.T) {
 
 		ch := make(chan time.Time, 1)
 		ch <- time.Now()
-		time.AfterFunc(500*time.Millisecond, cancel)
-		cs.runWithChan(ch)
+		t.Cleanup(cancel)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			cs.runWithChan(ch)
+		}()
+
+		require.EventuallyWithT(t, func(t *assert.CollectT) {
+			assertConfigIsSet(t, cs.Config, "key1", "value1")
+			assertConfigIsSet(t, cs.Config, "key2", "value2")
+			assertConfigIsSet(t, cs.Config, "key3", "value3")
+		}, maxWait, 10*time.Millisecond)
+
+		// Wait for runWithChan to return so that the whole update has been applied.
+		cancel()
+		<-done
 
 		require.True(t, called)
 
@@ -62,7 +81,7 @@ func TestRunWithChan(t *testing.T) {
 			}
 		}
 
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 		cs := makeConfigSyncWithServer(t, ctx, handler)
 
@@ -76,14 +95,14 @@ func TestRunWithChan(t *testing.T) {
 			require.EventuallyWithT(t, func(t *assert.CollectT) {
 				assert.EqualValues(t, i, callnb.Load())
 				assert.Equal(t, "not-value1", cs.Config.GetString("key1"))
-			}, 200*time.Millisecond, 10*time.Millisecond)
+			}, maxWait, 10*time.Millisecond)
 		}
 
 		ch <- time.Now()
 		require.EventuallyWithT(t, func(t *assert.CollectT) {
 			assert.EqualValues(t, errnums+1, callnb.Load())
 			assertConfigIsSet(t, cs.Config, "key1", "value1")
-		}, 200*time.Millisecond, 10*time.Millisecond)
+		}, maxWait, 10*time.Millisecond)
 	})
 }
 
@@ -98,14 +117,13 @@ func TestRunWithInterval(t *testing.T) {
 		w.Write([]byte(fmt.Sprintf(`{"api_key": "%s"}`, key)))
 	})
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	cs := makeConfigSyncWithServer(t, ctx, handler)
 	t.Setenv("api_key", "api_key_remote")
 
 	refreshInterval := time.Millisecond * 200
-	maxWaitInterval := 5 * refreshInterval
 
 	t.Log("Starting config server")
 	go cs.runWithInterval(refreshInterval)
@@ -113,12 +131,68 @@ func TestRunWithInterval(t *testing.T) {
 	t.Log("Waiting for the first config sync")
 	require.EventuallyWithT(t, func(t *assert.CollectT) {
 		assertConfigIsSet(t, cs.Config, "api_key", "api_key_core1")
-	}, maxWaitInterval, refreshInterval)
+	}, maxWait, refreshInterval)
 
 	t.Log("Updating api_key in the core config")
 	configCore.Set("api_key", "api_key_core2", pkgconfigmodel.SourceAgentRuntime)
 	t.Log("Waiting for the next config sync")
 	require.EventuallyWithT(t, func(t *assert.CollectT) {
 		assertConfigIsSet(t, cs.Config, "api_key", "api_key_core2")
-	}, maxWaitInterval, refreshInterval)
+	}, maxWait, refreshInterval)
+}
+
+// TestRunWithIntervalFiresOnUpdateForAPIKey pins the contract the Datadog OTel
+// extension's API-key bridge depends on: when configsync pulls a rotated api_key from
+// the core Agent, the write must reach subscribers registered through Config.OnUpdate.
+//
+// The forwarder's domain resolver already relies on this (see
+// comp/forwarder/defaultforwarder/resolver.OnUpdateConfig), but nothing asserted it, so a
+// change to how configsync writes could silently break rotation for every subscriber.
+func TestRunWithIntervalFiresOnUpdateForAPIKey(t *testing.T) {
+	// Two independent config objects, mimicking the core Agent and the otel-agent.
+	configCore := create.NewConfig("test")
+	configCore.SetTestOnlyDynamicSchema(true)
+	configCore.Set("api_key", "api_key_core1", pkgconfigmodel.SourceFile)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(fmt.Sprintf(`{"api_key": "%s"}`, configCore.GetString("api_key"))))
+	})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	cs := makeConfigSyncWithServer(t, ctx, handler)
+
+	var (
+		mu       sync.Mutex
+		observed []string
+	)
+	cs.Config.OnUpdate(func(setting string, _ pkgconfigmodel.Source, _, newValue any, _ uint64, _ pkgconfigmodel.Source) {
+		if setting != "api_key" {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		observed = append(observed, fmt.Sprintf("%v", newValue))
+	})
+
+	refreshInterval := time.Millisecond * 200
+
+	go cs.runWithInterval(refreshInterval)
+
+	require.EventuallyWithT(t, func(t *assert.CollectT) {
+		assertConfigIsSet(t, cs.Config, "api_key", "api_key_core1")
+	}, maxWait, refreshInterval)
+
+	configCore.Set("api_key", "api_key_core2", pkgconfigmodel.SourceAgentRuntime)
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Contains(c, observed, "api_key_core2",
+			"configsync must notify OnUpdate subscribers when it rotates api_key")
+	}, maxWait, refreshInterval)
+
+	// And the notification must carry the value that actually landed in the config.
+	assertConfigIsSet(t, cs.Config, "api_key", "api_key_core2")
 }

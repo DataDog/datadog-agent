@@ -9,6 +9,7 @@ import (
 	"math"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -18,20 +19,18 @@ func TestWeightedQueue(t *testing.T) {
 	q := NewWeightedQueue(10, math.MaxInt64)
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			item, ok := q.Poll()
 
 			assert.True(t, ok)
 			assert.Equal(t, "item", item.Type())
 			assert.Equal(t, int64(i), item.Weight())
 		}
-	}()
+	})
 
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		q.Add(newItem("item", int64(i)))
 	}
 
@@ -39,43 +38,47 @@ func TestWeightedQueue(t *testing.T) {
 }
 
 func TestWeightedQueuePollInterruptMultiple(t *testing.T) {
-	q := NewWeightedQueue(3, math.MaxInt64)
+	synctest.Test(t, func(t *testing.T) {
+		q := NewWeightedQueue(3, math.MaxInt64)
 
-	results := make(chan bool)
-	poll := func() {
-		item, ok := q.Poll()
-		results <- !ok && item == nil
-	}
+		results := make(chan bool)
+		poll := func() {
+			item, ok := q.Poll()
+			results <- !ok && item == nil
+		}
 
-	// queue up three Poll calls
-	go poll()
-	go poll()
-	go poll()
+		// queue up three Poll calls
+		go poll()
+		go poll()
+		go poll()
 
-	// give them time to start
-	time.Sleep(500 * time.Millisecond)
+		// give them time to start
+		time.Sleep(500 * time.Millisecond)
 
-	// stop the queue
-	q.Stop()
+		// stop the queue
+		q.Stop()
 
-	// wait for them to finish
-	assert.Equal(t, true, <-results)
-	assert.Equal(t, true, <-results)
-	assert.Equal(t, true, <-results)
+		// wait for them to finish
+		assert.Equal(t, true, <-results)
+		assert.Equal(t, true, <-results)
+		assert.Equal(t, true, <-results)
+	})
 }
 
 func TestWeightedQueuePollBlocking(t *testing.T) {
-	q := NewWeightedQueue(3, math.MaxInt64)
+	synctest.Test(t, func(t *testing.T) {
+		q := NewWeightedQueue(3, math.MaxInt64)
 
-	go func() {
-		time.Sleep(500 * time.Millisecond)
-		q.Add(newItem("item", 1))
-	}()
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			q.Add(newItem("item", 1))
+		}()
 
-	item, ok := q.Poll()
-	assert.True(t, ok)
-	assert.Equal(t, "item", item.Type())
-	assert.Equal(t, int64(1), item.Weight())
+		item, ok := q.Poll()
+		assert.True(t, ok)
+		assert.Equal(t, "item", item.Type())
+		assert.Equal(t, int64(1), item.Weight())
+	})
 }
 
 func TestWeightedQueueItemsEvicted(t *testing.T) {

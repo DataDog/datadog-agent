@@ -82,7 +82,7 @@ type InstanceParams struct {
 
 	// FallbackAPIKey, if set, is written when no delegated-auth key can be
 	// obtained so dual-shipping still works. A later successful fetch replaces it.
-	// Current DELA[...] discovery does not populate this field.
+	// DELA[...] discovery fills it from delegated_auth.fallback_api_keys.
 	FallbackAPIKey string
 
 	// ProviderConfig contains provider-specific configuration.
@@ -102,4 +102,15 @@ type Component interface {
 	// or key exchange failures when AllowAsyncStartup is false. An unavailable
 	// auto-detected provider leaves the static key in place and returns nil.
 	AddInstance(ctx context.Context, params InstanceParams) error
+
+	// RejectInstance reports on the status page why the configuration for apiKeyConfigKey
+	// can't be used. Nothing is started or retried; a later AddInstance for the key clears it.
+	RejectInstance(apiKeyConfigKey string, reason error)
+
+	// GetWorkloadToken requests a fresh token using the provider, organization, and
+	// site of the instance registered under apiKeyConfigKey (e.g. "api_key").
+	// It returns an error if that instance is unavailable or its provider does not
+	// support workload tokens. It never falls back to another instance or API key.
+	// Each call makes one attempt; it does not cache tokens or change intake keys.
+	GetWorkloadToken(ctx context.Context, apiKeyConfigKey string, request common.WorkloadTokenRequest) (string, error)
 }

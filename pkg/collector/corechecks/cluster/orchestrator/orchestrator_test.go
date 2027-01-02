@@ -8,7 +8,6 @@
 package orchestrator
 
 import (
-	"context"
 	"sync"
 	"testing"
 	"time"
@@ -61,19 +60,18 @@ func newCollectorBundle(t *testing.T, chk *OrchestratorCheck) *CollectorBundle {
 		check:              chk,
 		inventory:          inventory.NewCollectorInventory(cfg, mockStore, fakeTagger),
 		runCfg: &collectors.CollectorRunConfig{
-			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
-				APIClient:                   chk.apiClient,
-				OrchestratorInformerFactory: chk.orchestratorInformerFactory,
-			},
-			ClusterID:   chk.clusterID,
-			Config:      chk.orchestratorConfig,
-			MsgGroupRef: chk.groupID,
+			APIClient:                   chk.apiClient,
+			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
+			ClusterID:                   chk.clusterID,
+			Config:                      chk.orchestratorConfig,
+			MsgGroupRef:                 chk.groupID,
 		},
 		stopCh:                chk.stopCh,
 		manifestBuffer:        NewManifestBuffer(chk),
 		activatedCollectors:   map[string]struct{}{},
 		initializedCollectors: map[string]struct{}{},
 		startedInformers:      map[cache.Store]struct{}{},
+		unsyncedInformers:     map[apiserver.InformerName]cache.SharedInformer{},
 	}
 	bundle.importCollectorsFromInventory()
 	bundle.prepareExtraSyncTimeout()
@@ -104,7 +102,7 @@ func TestOrchestratorCheckSafeReSchedule(t *testing.T) {
 	_ = orchCheck.Configure(mockSenderManager, uint64(1), integration.Data{}, integration.Data{}, "test", "provider")
 	orchCheck.apiClient = cl
 
-	orchCheck.orchestratorInformerFactory = getOrchestratorInformerFactory(cl)
+	orchCheck.orchestratorInformerFactory = getOrchestratorInformerFactory(cl, "")
 	bundle := newCollectorBundle(t, orchCheck)
 	bundle.Initialize()
 
@@ -113,7 +111,7 @@ func TestOrchestratorCheckSafeReSchedule(t *testing.T) {
 	// getting rescheduled.
 	orchCheck.Cancel()
 
-	bundle.runCfg.OrchestratorInformerFactory = getOrchestratorInformerFactory(cl)
+	bundle.runCfg.OrchestratorInformerFactory = getOrchestratorInformerFactory(cl, "")
 	bundle.stopCh = make(chan struct{})
 	bundle.initializedCollectors = map[string]struct{}{}
 	bundle.startedInformers = map[cache.Store]struct{}{}
@@ -134,13 +132,11 @@ func TestOrchestratorCheckSafeReSchedule(t *testing.T) {
 
 func writeNode(t *testing.T, client *fake.Clientset, version string) {
 	kubeN := corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: version,
-			UID:             types.UID("126430c6-5e57-11ea-91d5-42010a8400c6-" + version),
-			Name:            "another-system-" + version,
-		},
+		ResourceVersion: version,
+		UID:             types.UID("126430c6-5e57-11ea-91d5-42010a8400c6-" + version),
+		Name:            "another-system-" + version,
 	}
-	_, err := client.CoreV1().Nodes().Create(context.TODO(), &kubeN, metav1.CreateOptions{})
+	_, err := client.CoreV1().Nodes().Create(t.Context(), &kubeN, metav1.CreateOptions{})
 	assert.NoError(t, err)
 }
 
@@ -508,8 +504,8 @@ func TestOrchestratorCheck_IsLeader(t *testing.T) {
 func TestGetOrchestratorInformerFactoryHelmReleaseConfigMaps(t *testing.T) {
 	configMap := func(name string, labels map[string]string) *metav1.PartialObjectMetadata {
 		return &metav1.PartialObjectMetadata{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Labels: labels},
+			APIVersion: "v1", Kind: "ConfigMap",
+			Name: name, Namespace: "default", Labels: labels,
 		}
 	}
 	scheme := runtime.NewScheme()
@@ -520,7 +516,7 @@ func TestGetOrchestratorInformerFactoryHelmReleaseConfigMaps(t *testing.T) {
 	)
 
 	listConfigMaps := func(t *testing.T) []string {
-		of := getOrchestratorInformerFactory(&apiserver.APIClient{MetadataInformerCl: metadataClient})
+		of := getOrchestratorInformerFactory(&apiserver.APIClient{MetadataInformerCl: metadataClient}, "")
 		informer := of.ConfigMapMetadataInformerFactory.ForResource(corev1.SchemeGroupVersion.WithResource("configmaps")).Informer()
 		stopCh := make(chan struct{})
 		defer close(stopCh)

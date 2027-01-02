@@ -14,7 +14,7 @@ import (
 	"go.opentelemetry.io/collector/extension"
 
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
@@ -132,7 +132,7 @@ func createDefaultConfig() component.Config {
 	trueVal := true
 	return &Config{
 		EnableMetadataCollection: &trueVal,
-		MetadataInterval:         300, // 5 minutes
+		MetadataInterval:         0, // The Agent's host metadata interval
 		EnableTaggerServer:       false,
 		TaggerServerPort:         0, // Auto-assign
 		TaggerServerAddr:         "localhost",

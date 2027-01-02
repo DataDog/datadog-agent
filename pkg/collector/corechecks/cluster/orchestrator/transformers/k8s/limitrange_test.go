@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
@@ -21,11 +20,9 @@ import (
 
 func TestExtractResourceLimit(t *testing.T) {
 	input := corev1.LimitRange{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        "limit-range",
-			Labels:      map[string]string{"app": "my-app"},
-			Annotations: map[string]string{"annotation": "my-annotation"},
-		},
+		Name:        "limit-range",
+		Labels:      map[string]string{"app": "my-app"},
+		Annotations: map[string]string{"annotation": "my-annotation"},
 		Spec: corev1.LimitRangeSpec{
 			Limits: []corev1.LimitRangeItem{
 				{

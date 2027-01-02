@@ -30,7 +30,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/common"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	"github.com/DataDog/datadog-agent/pkg/util/testutil"
 )
 
@@ -66,14 +65,12 @@ func (f *horizontalControllerFixture) resetFakeScaler() {
 	f.controller.scaler = f.scaler
 }
 
-func (f *horizontalControllerFixture) runSync(fakePai *model.FakePodAutoscalerInternal) (model.PodAutoscalerInternal, autoscaling.ProcessResult, error) {
+func (f *horizontalControllerFixture) runSync(ctx context.Context, fakePai *model.FakePodAutoscalerInternal) (model.PodAutoscalerInternal, autoscaling.ProcessResult, error) {
 	// PodAutoscaler object is only used to attach events to the fake recorder
 	// The controller does not interact with the object itself
 	fakeAutoscaler := &datadoghq.DatadogPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      fakePai.Name,
-			Namespace: fakePai.Namespace,
-		},
+		Name:      fakePai.Name,
+		Namespace: fakePai.Namespace,
 	}
 
 	autoscalerInternal := fakePai.Build()
@@ -84,11 +81,11 @@ func (f *horizontalControllerFixture) runSync(fakePai *model.FakePodAutoscalerIn
 	var scaleErr error
 	if autoscalerInternal.Spec() != nil {
 		if gvk, err := autoscalerInternal.TargetGVK(); err == nil {
-			scale, gr, scaleErr = f.scaler.get(context.Background(), fakePai.Namespace, autoscalerInternal.Spec().TargetRef.Name, gvk)
+			scale, gr, scaleErr = f.scaler.get(ctx, fakePai.Namespace, autoscalerInternal.Spec().TargetRef.Name, gvk)
 		}
 	}
 
-	res, err := f.controller.sync(context.Background(), fakeAutoscaler, &autoscalerInternal, scale, gr, scaleErr)
+	res, err := f.controller.sync(ctx, fakeAutoscaler, &autoscalerInternal, scale, gr, scaleErr)
 	return autoscalerInternal, res, err
 }
 
@@ -104,7 +101,7 @@ type horizontalScalingTestArgs struct {
 	scaleLimitReason string
 }
 
-func (f *horizontalControllerFixture) testScalingDecision(args horizontalScalingTestArgs) (autoscaling.ProcessResult, error) {
+func (f *horizontalControllerFixture) testScalingDecision(ctx context.Context, args horizontalScalingTestArgs) (autoscaling.ProcessResult, error) {
 	f.t.Helper()
 	f.resetFakeScaler()
 	f.scaler.mockGet(*args.fakePai, args.currentReplicas, args.statusReplicas, nil)
@@ -126,7 +123,7 @@ func (f *horizontalControllerFixture) testScalingDecision(args horizontalScaling
 		Replicas:    args.recReplicas,
 	})
 
-	autoscaler, result, err := f.runSync(args.fakePai)
+	autoscaler, result, err := f.runSync(ctx, args.fakePai)
 	f.scaler.AssertNumberOfCalls(f.t, "get", 1)
 	f.scaler.AssertNumberOfCalls(f.t, "update", expectedUpdateCalls)
 
@@ -136,7 +133,7 @@ func (f *horizontalControllerFixture) testScalingDecision(args horizontalScaling
 			Time:                metav1.NewTime(f.clock.Now()),
 			FromReplicas:        args.currentReplicas,
 			ToReplicas:          args.scaleReplicas,
-			RecommendedReplicas: pointer.Ptr(args.recReplicas),
+			RecommendedReplicas: new(args.recReplicas),
 		}
 		if args.scaleLimitReason != "" {
 			action.LimitedReason = &args.scaleLimitReason
@@ -168,11 +165,11 @@ func TestHorizontalControllerSyncPrerequisites(t *testing.T) {
 	fakePai := &model.FakePodAutoscalerInternal{
 		Namespace:       autoscalerNamespace,
 		Name:            autoscalerName,
-		CurrentReplicas: pointer.Ptr[int32](5),
+		CurrentReplicas: new(int32(5)),
 	}
 
 	// Test case: no Spec, no action taken
-	autoscaler, result, err := f.runSync(fakePai)
+	autoscaler, result, err := f.runSync(t.Context(), fakePai)
 	assert.Equal(t, result, autoscaling.NoRequeue)
 	assert.Nil(t, err)
 	model.AssertPodAutoscalersEqual(t, fakePai.Build(), autoscaler)
@@ -215,7 +212,7 @@ func TestHorizontalControllerSyncPrerequisites(t *testing.T) {
 		targetGR,
 		nil,
 	)
-	autoscaler, result, err = f.runSync(fakePai)
+	autoscaler, result, err = f.runSync(t.Context(), fakePai)
 	f.scaler.AssertNumberOfCalls(t, "get", 1)
 	assert.Equal(t, result, autoscaling.NoRequeue)
 	assert.NoError(t, err)
@@ -224,7 +221,7 @@ func TestHorizontalControllerSyncPrerequisites(t *testing.T) {
 		Namespace:       autoscalerNamespace,
 		Name:            autoscalerName,
 		Spec:            fakePai.Spec,
-		CurrentReplicas: pointer.Ptr[int32](5),
+		CurrentReplicas: new(int32(5)),
 		TargetGVK:       expectedGVK,
 	}
 	model.AssertPodAutoscalersEqual(t, *fakePai, autoscaler)
@@ -232,7 +229,7 @@ func TestHorizontalControllerSyncPrerequisites(t *testing.T) {
 	// Test case: Error returned while getting scale subresource
 	f.resetFakeScaler()
 	f.scaler.On("get", mock.Anything, autoscalerNamespace, autoscalerName, expectedGVK).Return(&autoscalingv1.Scale{}, schema.GroupResource{}, testutil.NewErrorString("some k8s error"))
-	autoscaler, result, err = f.runSync(fakePai)
+	autoscaler, result, err = f.runSync(t.Context(), fakePai)
 	f.scaler.AssertNumberOfCalls(t, "get", 1)
 	assert.Equal(t, result, autoscaling.Requeue)
 	assert.EqualError(t, err, "failed to get scale subresource for autoscaler default/test, err: some k8s error")
@@ -240,7 +237,7 @@ func TestHorizontalControllerSyncPrerequisites(t *testing.T) {
 		Namespace:                  autoscalerNamespace,
 		Name:                       autoscalerName,
 		Spec:                       fakePai.Spec,
-		CurrentReplicas:            pointer.Ptr[int32](5),
+		CurrentReplicas:            new(int32(5)),
 		TargetGVK:                  expectedGVK,
 		HorizontalLastActionError:  testutil.NewErrorString("failed to get scale subresource for autoscaler default/test, err: some k8s error"),
 		HorizontalActionErrorCount: 1,
@@ -250,7 +247,7 @@ func TestHorizontalControllerSyncPrerequisites(t *testing.T) {
 	fakePai.Spec.ApplyPolicy = &datadoghq.DatadogPodAutoscalerApplyPolicy{
 		Mode: datadoghq.DatadogPodAutoscalerApplyModePreview,
 	}
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		currentReplicas: 5,
@@ -267,10 +264,10 @@ func TestHorizontalControllerSyncPrerequisites(t *testing.T) {
 		Mode: datadoghq.DatadogPodAutoscalerApplyModePreview,
 	}
 	fakePai.Spec.Constraints = &datadoghqcommon.DatadogPodAutoscalerConstraints{
-		MinReplicas: pointer.Ptr[int32](2),
-		MaxReplicas: pointer.Ptr[int32](8),
+		MinReplicas: new(int32(2)),
+		MaxReplicas: new(int32(8)),
 	}
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		currentReplicas: 10,
@@ -286,7 +283,7 @@ func TestHorizontalControllerSyncPrerequisites(t *testing.T) {
 	fakePai.Spec.ApplyPolicy = nil
 	fakePai.Spec.Constraints = nil
 	fakePai.Paused = true
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		currentReplicas: 5,
@@ -308,7 +305,7 @@ func TestHorizontalControllerSyncPrerequisites(t *testing.T) {
 	fakePai.Spec.ApplyPolicy = &datadoghq.DatadogPodAutoscalerApplyPolicy{
 		Mode: datadoghq.DatadogPodAutoscalerApplyModeApply,
 	}
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerLocalValueSource,
 		currentReplicas: 6,
@@ -327,7 +324,7 @@ func TestHorizontalControllerSyncPrerequisites(t *testing.T) {
 	fakePai.Spec.ApplyPolicy = &datadoghq.DatadogPodAutoscalerApplyPolicy{
 		Mode: datadoghq.DatadogPodAutoscalerApplyModeApply,
 	}
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerLocalValueSource,
 		currentReplicas: 6,
@@ -403,11 +400,11 @@ func TestHorizontalControllerSyncScaleDecisions(t *testing.T) {
 			},
 		},
 		TargetGVK:       expectedGVK,
-		CurrentReplicas: pointer.Ptr[int32](5),
+		CurrentReplicas: new(int32(5)),
 	}
 
 	// Step: same number of replicas, no action taken, only updating status
-	result, err := f.testScalingDecision(horizontalScalingTestArgs{
+	result, err := f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -422,7 +419,7 @@ func TestHorizontalControllerSyncScaleDecisions(t *testing.T) {
 	// Step: Received increased replicas, should scale up
 	// Step is 30s later
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -437,7 +434,7 @@ func TestHorizontalControllerSyncScaleDecisions(t *testing.T) {
 	// Step: Received decreased replicas, should scale down
 	// Step is 30s later
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -452,7 +449,7 @@ func TestHorizontalControllerSyncScaleDecisions(t *testing.T) {
 	// Step: Error while scaling down to 3 replicas
 	// Step is 30s later
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -468,7 +465,7 @@ func TestHorizontalControllerSyncScaleDecisions(t *testing.T) {
 	// Step:: No error, scaling resumed
 	// Step is 30s later
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -485,10 +482,10 @@ func TestHorizontalControllerSyncScaleDecisions(t *testing.T) {
 	// Step is 30s later
 	f.clock.Step(defaultStepDuration)
 	fakePai.Spec.Constraints = &datadoghqcommon.DatadogPodAutoscalerConstraints{
-		MinReplicas: pointer.Ptr[int32](2),
-		MaxReplicas: pointer.Ptr[int32](8),
+		MinReplicas: new(int32(2)),
+		MaxReplicas: new(int32(8)),
 	}
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -505,10 +502,10 @@ func TestHorizontalControllerSyncScaleDecisions(t *testing.T) {
 	// Step is 30s later
 	f.clock.Step(defaultStepDuration)
 	fakePai.Spec.Constraints = &datadoghqcommon.DatadogPodAutoscalerConstraints{
-		MinReplicas: pointer.Ptr[int32](2),
-		MaxReplicas: pointer.Ptr[int32](8),
+		MinReplicas: new(int32(2)),
+		MaxReplicas: new(int32(8)),
 	}
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -526,10 +523,10 @@ func TestHorizontalControllerSyncScaleDecisions(t *testing.T) {
 	// Step is 30s later
 	f.clock.Step(defaultStepDuration)
 	fakePai.Spec.Constraints = &datadoghqcommon.DatadogPodAutoscalerConstraints{
-		MinReplicas: pointer.Ptr[int32](8),
-		MaxReplicas: pointer.Ptr[int32](10),
+		MinReplicas: new(int32(8)),
+		MaxReplicas: new(int32(10)),
 	}
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -546,10 +543,10 @@ func TestHorizontalControllerSyncScaleDecisions(t *testing.T) {
 	// Step is 30s later
 	f.clock.Step(defaultStepDuration)
 	fakePai.Spec.Constraints = &datadoghqcommon.DatadogPodAutoscalerConstraints{
-		MinReplicas: pointer.Ptr[int32](8),
-		MaxReplicas: pointer.Ptr[int32](10),
+		MinReplicas: new(int32(8)),
+		MaxReplicas: new(int32(10)),
 	}
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -595,7 +592,7 @@ func TestHorizontalControllerSyncScaleUpWithRules(t *testing.T) {
 			},
 			ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 				ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-					Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
+					Strategy: new(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
 					Rules: []datadoghqcommon.DatadogPodAutoscalerScalingRule{
 						{
 							Type:          datadoghqcommon.DatadogPodAutoscalerPodsScalingRuleType,
@@ -628,7 +625,7 @@ func TestHorizontalControllerSyncScaleUpWithRules(t *testing.T) {
 	}
 
 	// Step: Increase of 4 replicas in 30s, should scale up without limits
-	result, err := f.testScalingDecision(horizontalScalingTestArgs{
+	result, err := f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -643,7 +640,7 @@ func TestHorizontalControllerSyncScaleUpWithRules(t *testing.T) {
 	// Step: Another increase of 4 replicas 30s later (so 8 in 1min), should be blocked to 5 replicas due to first rule
 	// Earliest event expiration will be in 30s, so we should requeue after 31s
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -668,7 +665,7 @@ func TestHorizontalControllerSyncScaleUpWithRules(t *testing.T) {
 		scaleReplicas:   105,
 	}
 
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		f.clock.Step(defaultStepDuration)
 
 		args.currentReplicas = args.scaleReplicas
@@ -683,14 +680,14 @@ func TestHorizontalControllerSyncScaleUpWithRules(t *testing.T) {
 		args.scaleReplicas += addedReplicas
 		args.scaleLimitReason = fmt.Sprintf("desired replica count limited to %d (originally 125) due to scaling policy", args.scaleReplicas)
 
-		result, err = f.testScalingDecision(args)
+		result, err = f.testScalingDecision(t.Context(), args)
 		assert.Equal(t, autoscaling.Requeue.After(31*time.Second), result)
 		assert.NoError(t, err)
 	}
 
 	// Now we can check that we are limited to 120 replicas
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -709,12 +706,12 @@ func TestHorizontalControllerSyncScaleUpWithRules(t *testing.T) {
 		Time:                metav1.NewTime(f.clock.Now()),
 		FromReplicas:        120,
 		ToReplicas:          198,
-		RecommendedReplicas: pointer.Ptr[int32](198),
+		RecommendedReplicas: new(int32(198)),
 	})
 
 	// Moving clock 6 minutes forward to only block on 100% rule
 	f.clock.Step(6 * time.Minute)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -729,9 +726,9 @@ func TestHorizontalControllerSyncScaleUpWithRules(t *testing.T) {
 
 	// Changing strategy from MinChange to MaxChange, the 20% rule should now be the limiting factor (as we moved 6 minutes since large increase)
 	// 20% of 198 leads to 238
-	fakePai.Spec.ApplyPolicy.ScaleUp.Strategy = pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerMaxChangeStrategySelect)
+	fakePai.Spec.ApplyPolicy.ScaleUp.Strategy = new(datadoghqcommon.DatadogPodAutoscalerMaxChangeStrategySelect)
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -777,7 +774,7 @@ func TestHorizontalControllerSyncScaleDownWithRules(t *testing.T) {
 			},
 			ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 				ScaleDown: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-					Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
+					Strategy: new(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
 					Rules: []datadoghqcommon.DatadogPodAutoscalerScalingRule{
 						{
 							Type:          datadoghqcommon.DatadogPodAutoscalerPodsScalingRuleType,
@@ -810,7 +807,7 @@ func TestHorizontalControllerSyncScaleDownWithRules(t *testing.T) {
 	}
 
 	// Step: Decrease of 4 replicas in 30s, should scale down without limits
-	result, err := f.testScalingDecision(horizontalScalingTestArgs{
+	result, err := f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -825,7 +822,7 @@ func TestHorizontalControllerSyncScaleDownWithRules(t *testing.T) {
 	// Step: Another decrease of 4 replicas 30s later (so 8 in 1min), should be blocked to 5 replicas due to first rule
 	// Earliest event expiration will be in 30s, so we should requeue after 31s
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -850,7 +847,7 @@ func TestHorizontalControllerSyncScaleDownWithRules(t *testing.T) {
 		scaleReplicas:   95,
 	}
 
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		f.clock.Step(defaultStepDuration)
 
 		args.currentReplicas = args.scaleReplicas
@@ -865,14 +862,14 @@ func TestHorizontalControllerSyncScaleDownWithRules(t *testing.T) {
 		args.scaleReplicas -= deletedReplicas
 		args.scaleLimitReason = fmt.Sprintf("desired replica count limited to %d (originally 75) due to scaling policy", args.scaleReplicas)
 
-		result, err = f.testScalingDecision(args)
+		result, err = f.testScalingDecision(t.Context(), args)
 		assert.Equal(t, autoscaling.Requeue.After(31*time.Second), result)
 		assert.NoError(t, err)
 	}
 
 	// Now we can check that we are limited to 80 replicas
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -891,12 +888,12 @@ func TestHorizontalControllerSyncScaleDownWithRules(t *testing.T) {
 		Time:                metav1.NewTime(f.clock.Now()),
 		FromReplicas:        80,
 		ToReplicas:          52,
-		RecommendedReplicas: pointer.Ptr[int32](52),
+		RecommendedReplicas: new(int32(52)),
 	})
 
 	// Moving clock 6 minutes forward to only block on 50% rule
 	f.clock.Step(6 * time.Minute)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -911,9 +908,9 @@ func TestHorizontalControllerSyncScaleDownWithRules(t *testing.T) {
 
 	// Changing strategy from MinChange to MaxChange, the 20% rule should now be the limiting factor (as we moved 6 minutes since large decrease)
 	// 20% of 52 leads to 41.6 (41)
-	fakePai.Spec.ApplyPolicy.ScaleDown.Strategy = pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerMaxChangeStrategySelect)
+	fakePai.Spec.ApplyPolicy.ScaleDown.Strategy = new(datadoghqcommon.DatadogPodAutoscalerMaxChangeStrategySelect)
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -954,8 +951,8 @@ func TestHorizontalControllerSyncScaleDecisionsWithRules(t *testing.T) {
 				APIVersion: expectedGVK.Group + "/" + expectedGVK.Version,
 			},
 			Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-				MinReplicas: pointer.Ptr[int32](90),
-				MaxReplicas: pointer.Ptr[int32](120),
+				MinReplicas: new(int32(90)),
+				MaxReplicas: new(int32(120)),
 			},
 			ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 				ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
@@ -991,7 +988,7 @@ func TestHorizontalControllerSyncScaleDecisionsWithRules(t *testing.T) {
 
 	// Test scale up to 103 replicas (not limited)
 	f.clock.Step(defaultStepDuration)
-	result, err := f.testScalingDecision(horizontalScalingTestArgs{
+	result, err := f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1005,7 +1002,7 @@ func TestHorizontalControllerSyncScaleDecisionsWithRules(t *testing.T) {
 
 	// Test scale down to 97 replicas (not limited)
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1019,7 +1016,7 @@ func TestHorizontalControllerSyncScaleDecisionsWithRules(t *testing.T) {
 
 	// Test scale down to 92 replicas, limited to 95
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -1034,7 +1031,7 @@ func TestHorizontalControllerSyncScaleDecisionsWithRules(t *testing.T) {
 
 	// Test scale up to 110 replicas, limited to 105
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -1050,7 +1047,7 @@ func TestHorizontalControllerSyncScaleDecisionsWithRules(t *testing.T) {
 	// Test out of range current replicas of 130, limited to 120
 	// Moving clock 10 minutes forward to avoid the 5 pods rule
 	f.clock.Step(10 * time.Minute)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -1066,8 +1063,8 @@ func TestHorizontalControllerSyncScaleDecisionsWithRules(t *testing.T) {
 	// Setting Upscaling strategy to Disabled, should only allow downscaling
 	// Moving clock 10 minutes forward to avoid the 5 pods rule
 	f.clock.Step(10 * time.Minute)
-	fakePai.Spec.ApplyPolicy.ScaleUp.Strategy = pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	fakePai.Spec.ApplyPolicy.ScaleUp.Strategy = new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect)
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1082,7 +1079,7 @@ func TestHorizontalControllerSyncScaleDecisionsWithRules(t *testing.T) {
 
 	// Verify scale down works as expected
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1097,9 +1094,9 @@ func TestHorizontalControllerSyncScaleDecisionsWithRules(t *testing.T) {
 	// Setting Downscaling strategy to Disabled, Upscaling allowed
 	// Moving clock 10 minutes forward to avoid the 5 pods rule
 	f.clock.Step(10 * time.Minute)
-	fakePai.Spec.ApplyPolicy.ScaleDown.Strategy = pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect)
+	fakePai.Spec.ApplyPolicy.ScaleDown.Strategy = new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect)
 	fakePai.Spec.ApplyPolicy.ScaleUp.Strategy = nil
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1235,8 +1232,8 @@ func TestHorizontalControllerSyncScaleDownWithStabilization(t *testing.T) {
 				APIVersion: expectedGVK.Group + "/" + expectedGVK.Version,
 			},
 			Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-				MinReplicas: pointer.Ptr[int32](90),
-				MaxReplicas: pointer.Ptr[int32](120),
+				MinReplicas: new(int32(90)),
+				MaxReplicas: new(int32(120)),
 			},
 			ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 				ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
@@ -1257,7 +1254,7 @@ func TestHorizontalControllerSyncScaleDownWithStabilization(t *testing.T) {
 
 	// Test scale up to 100 replicas (not limited)
 	f.clock.Step(defaultStepDuration)
-	result, err := f.testScalingDecision(horizontalScalingTestArgs{
+	result, err := f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1271,7 +1268,7 @@ func TestHorizontalControllerSyncScaleDownWithStabilization(t *testing.T) {
 
 	// Test scale down to 97 replicas, limited to 100
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -1286,7 +1283,7 @@ func TestHorizontalControllerSyncScaleDownWithStabilization(t *testing.T) {
 
 	// Test scale down to 95 replicas, still limited to 100
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -1302,7 +1299,7 @@ func TestHorizontalControllerSyncScaleDownWithStabilization(t *testing.T) {
 	// Test scale down to 92 replicas (not limited)
 	// Moving clock 5 minutes forward to get past stabilization window
 	f.clock.Step(5 * time.Minute)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1316,7 +1313,7 @@ func TestHorizontalControllerSyncScaleDownWithStabilization(t *testing.T) {
 
 	// Test scale up to 100 replicas (not limited)
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1354,8 +1351,8 @@ func TestHorizontalControllerSyncScaleUpWithStabilization(t *testing.T) {
 				APIVersion: expectedGVK.Group + "/" + expectedGVK.Version,
 			},
 			Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-				MinReplicas: pointer.Ptr[int32](90),
-				MaxReplicas: pointer.Ptr[int32](120),
+				MinReplicas: new(int32(90)),
+				MaxReplicas: new(int32(120)),
 			},
 			ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 				ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
@@ -1383,7 +1380,7 @@ func TestHorizontalControllerSyncScaleUpWithStabilization(t *testing.T) {
 
 	// Test scale down to 100 replicas (not limited)
 	f.clock.Step(defaultStepDuration)
-	result, err := f.testScalingDecision(horizontalScalingTestArgs{
+	result, err := f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1397,7 +1394,7 @@ func TestHorizontalControllerSyncScaleUpWithStabilization(t *testing.T) {
 
 	// Test scale up to 102 replicas, limited to 100
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -1412,7 +1409,7 @@ func TestHorizontalControllerSyncScaleUpWithStabilization(t *testing.T) {
 
 	// Test scale up to 105 replicas, still limited to 100
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -1428,7 +1425,7 @@ func TestHorizontalControllerSyncScaleUpWithStabilization(t *testing.T) {
 	// Test scale up to 102 replicas (not limited)
 	// Moving clock 4 minutes forward to get past stabilization window
 	f.clock.Step(4 * time.Minute)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1442,7 +1439,7 @@ func TestHorizontalControllerSyncScaleUpWithStabilization(t *testing.T) {
 
 	// Test scale down to 100 replicas (not limited)
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1504,7 +1501,7 @@ func TestHorizontalControllerSyncScaleWithBothStabilizationWindows(t *testing.T)
 	// Step 1: Desired jumps to 120 but current (100) is inside the envelope [95, 120],
 	// so no scaling should occur, and stabilization should report a limit reason.
 	f.clock.Step(defaultStepDuration)
-	result, err := f.testScalingDecision(horizontalScalingTestArgs{
+	result, err := f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -1520,7 +1517,7 @@ func TestHorizontalControllerSyncScaleWithBothStabilizationWindows(t *testing.T)
 	// Step 2: After 5 minutes the lower bound (95) expires; the envelope allows scaling up.
 	// We should scale up to 120 now that we are outside the envelope.
 	f.clock.Step(5 * time.Minute)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1535,7 +1532,7 @@ func TestHorizontalControllerSyncScaleWithBothStabilizationWindows(t *testing.T)
 	// Step 3: Desired drops to 80 but recent high recommendation (120) keeps the
 	// upper envelope bound at 120; current 120 is on the boundary, so no scale down.
 	f.clock.Step(defaultStepDuration)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:          fakePai,
 		dataSource:       datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:       defaultStepDuration,
@@ -1551,7 +1548,7 @@ func TestHorizontalControllerSyncScaleWithBothStabilizationWindows(t *testing.T)
 	// Step 4: After 5 minutes the upper bound (120) expires; now current 120 is
 	// outside the envelope and we scale down to 80.
 	f.clock.Step(5 * time.Minute)
-	result, err = f.testScalingDecision(horizontalScalingTestArgs{
+	result, err = f.testScalingDecision(t.Context(), horizontalScalingTestArgs{
 		fakePai:         fakePai,
 		dataSource:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
 		dataOffset:      defaultStepDuration,
@@ -1585,8 +1582,8 @@ func TestHorizontalControllerForceReplicas(t *testing.T) {
 					APIVersion: expectedGVK.Group + "/" + expectedGVK.Version,
 				},
 				Constraints: &datadoghqcommon.DatadogPodAutoscalerConstraints{
-					MinReplicas: pointer.Ptr[int32](1),
-					MaxReplicas: pointer.Ptr[int32](20),
+					MinReplicas: new(int32(1)),
+					MaxReplicas: new(int32(20)),
 				},
 				ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 					Mode: datadoghq.DatadogPodAutoscalerApplyModeApply,
@@ -1609,15 +1606,15 @@ func TestHorizontalControllerForceReplicas(t *testing.T) {
 		horizontalSource, verticalSource := getActiveScalingSources(f.clock.Now(), &autoscalerInternal)
 		autoscalerInternal.SetActiveScalingValues(f.clock.Now(), horizontalSource, verticalSource)
 
-		scale, gr, scaleErr := f.scaler.get(context.Background(), fakePai.Namespace, fakePai.Spec.TargetRef.Name, expectedGVK)
-		_, err := f.controller.sync(context.Background(), &datadoghq.DatadogPodAutoscaler{
-			ObjectMeta: metav1.ObjectMeta{Name: fakePai.Name, Namespace: fakePai.Namespace},
+		scale, gr, scaleErr := f.scaler.get(t.Context(), fakePai.Namespace, fakePai.Spec.TargetRef.Name, expectedGVK)
+		_, err := f.controller.sync(t.Context(), &datadoghq.DatadogPodAutoscaler{
+			Name: fakePai.Name, Namespace: fakePai.Namespace,
 		}, &autoscalerInternal, scale, gr, scaleErr)
 		require.NoError(f.t, err)
 		return autoscalerInternal
 	}
 
-	disabled := pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect)
+	disabled := new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect)
 	for _, tt := range []struct {
 		name            string
 		annotations     map[string]string
@@ -1723,9 +1720,9 @@ func TestHorizontalControllerForceReplicas(t *testing.T) {
 			autoscaler.UpdateFromOpsAnnotations(annotations)
 			horizontalSource, verticalSource := getActiveScalingSources(f.clock.Now(), &autoscaler)
 			autoscaler.SetActiveScalingValues(f.clock.Now(), horizontalSource, verticalSource)
-			scale, gr, scaleErr := f.scaler.get(context.Background(), fakePai.Namespace, fakePai.Spec.TargetRef.Name, expectedGVK)
-			_, err := f.controller.sync(context.Background(), &datadoghq.DatadogPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{Name: fakePai.Name, Namespace: fakePai.Namespace},
+			scale, gr, scaleErr := f.scaler.get(t.Context(), fakePai.Namespace, fakePai.Spec.TargetRef.Name, expectedGVK)
+			_, err := f.controller.sync(t.Context(), &datadoghq.DatadogPodAutoscaler{
+				Name: fakePai.Name, Namespace: fakePai.Namespace,
 			}, &autoscaler, scale, gr, scaleErr)
 			require.NoError(t, err)
 		}

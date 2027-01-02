@@ -19,12 +19,13 @@ import (
 type recorderImpl struct {
 	metrics recorder.MetricWriter
 	logs    recorder.LogWriter
+	filter  recorder.MetricFilter
 }
 
 // NewComponent wraps the supplied writers with recorder middleware.
 // The caller owns their lifecycle.
-func NewComponent(metrics recorder.MetricWriter, logs recorder.LogWriter) recorder.Component {
-	return &recorderImpl{metrics: metrics, logs: logs}
+func NewComponent(metrics recorder.MetricWriter, logs recorder.LogWriter, filter recorder.MetricFilter) recorder.Component {
+	return &recorderImpl{metrics: metrics, logs: logs, filter: filter}
 }
 
 func (r *recorderImpl) GetHandle(inner observer.HandleFunc) observer.HandleFunc {
@@ -39,7 +40,7 @@ func (r *recorderImpl) RecordLog(source string, msg observer.LogView) {
 		timestampMs = time.Now().UnixMilli()
 	}
 	r.logs.WriteLog(recorder.LogData{
-		Source: source, TimestampMs: timestampMs,
+		Source: source, Service: msg.GetService(), TimestampMs: timestampMs,
 		Content: []byte(msg.GetContent()), Status: msg.GetStatus(),
 		Hostname: msg.GetHostname(), Tags: slices.Clone(msg.Tags()),
 	})
@@ -68,6 +69,9 @@ func (h *recordingHandle) ObserveMetric(sample observer.MetricView, contextKey u
 		timestamp = time.Now().Unix()
 	}
 	tagsView := sample.GetTags()
+	if h.recorder.filter != nil && h.recorder.filter.IsExcluded(sample) {
+		return
+	}
 	tags := make([]string, 0, tagsView.Len()+1)
 	tagsView.ForEach(func(tag string) { tags = append(tags, tag) })
 	if host := sample.GetHost(); host != "" && !slices.Contains(tags, "host:"+host) {

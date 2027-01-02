@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/catalog"
@@ -17,7 +18,7 @@ import (
 )
 
 func TestUpdateHandlerAppliesMergedSnapshotAndAcknowledgesUpdates(t *testing.T) {
-	first := catalog.Package{Name: "first", Version: "1.0.0", URL: "https://example.com/first"}
+	first := catalog.Package{Name: "first", Version: "1.0.0", URL: "https://example.com/first", Latest: true}
 	second := catalog.Package{Name: "second", Version: "2.0.0", URL: "https://example.com/second"}
 	updates := map[string]state.RawConfig{
 		"first":  rawCatalog(t, catalog.Catalog{Packages: []catalog.Package{first}}),
@@ -152,12 +153,7 @@ func rawCatalog(t *testing.T, c catalog.Catalog) state.RawConfig {
 }
 
 func containsPackage(packages []catalog.Package, want catalog.Package) bool {
-	for _, pkg := range packages {
-		if pkg == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(packages, want)
 }
 
 func assertErrorStatus(t *testing.T, statuses map[string]state.ApplyStatus, path string) {

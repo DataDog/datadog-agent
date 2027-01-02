@@ -83,6 +83,7 @@ write_source_files(
         ":syscalls_linux_arm64",
         ":syscalls_string_linux_arm64",
     ],
+    visibility = ["//visibility:public"],
 )
 
 exports_files(
@@ -313,7 +314,6 @@ go_library(
         "mount_flags.go",
         "oo_ondemand.go",
         "oo_overlayfs_unix.go",
-        "oo_packet_filter_common.go",
         "oo_packet_filter_unix.go",
         "oo_packet_filter_unsupported.go",
         "oo_symlink_unix.go",
@@ -336,6 +336,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/discovery/tracermetadata/model",
+        "//pkg/security/secl/compiler/ast",
         "//pkg/security/secl/compiler/eval",
         "//pkg/security/secl/containerutils",
         "//pkg/security/secl/model/sharedconsts",
@@ -475,14 +476,17 @@ go_library(
 dd_agent_go_test(
     name = "model_test",
     srcs = [
+        "args_envs_test.go",
         "consts_test.go",
         "dns_helpers_linux_test.go",
         "event_deep_copy_unix_test.go",
         "event_zeroer_unix_test.go",
         "events_test.go",
+        "file_capabilities_linux_test.go",
         "marshallers_test.go",
         "model_test.go",
         "mount_flags_test.go",
+        "process_ancestors_iterator_test.go",
         "process_cache_entry_unix_test.go",
         "strings_test.go",
         "unmarshallers_fuzz_linux_test.go",

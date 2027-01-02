@@ -42,7 +42,7 @@ func TestStats(t *testing.T) {
 			select {
 			case <-ticker.C:
 				// send a few events per second
-				for i := 0; i < 10; i++ {
+				for i := range 10 {
 					s.StatEvent(int64(i))
 				}
 			case <-deadline:

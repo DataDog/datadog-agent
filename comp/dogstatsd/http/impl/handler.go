@@ -6,6 +6,7 @@
 package httpimpl
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -15,8 +16,10 @@ import (
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/intake"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/spool"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 	filterlist "github.com/DataDog/datadog-agent/comp/filterlist/def"
-	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/dogstatsdhttp"
 )
 
 type requestCtx struct {
@@ -53,20 +56,24 @@ type handlerBase struct {
 	maxPayloadSize int64
 }
 
+func (h *handlerBase) newRequestCtx(w http.ResponseWriter, r *http.Request) requestCtx {
+	return requestCtx{
+		prefix: fmt.Sprintf("dogstatsdhttp %q: ", r.RemoteAddr),
+		log:    h.log,
+		writer: w,
+	}
+}
+
 func (h *handlerBase) handle(
 	w http.ResponseWriter, r *http.Request,
-	processPayload func(orig origin, payload *pb.Payload) (payloadStats, error),
+	processPayload func(orig origin, r *stream.Reader) error,
 ) {
 	start := time.Now()
 	defer func() {
 		h.tlm.requestDuration.Add(time.Since(start).Seconds())
 	}()
 
-	ctx := requestCtx{
-		prefix: fmt.Sprintf("dogstatsdhttp %q: ", r.RemoteAddr),
-		log:    h.log,
-		writer: w,
-	}
+	ctx := h.newRequestCtx(w, r)
 
 	// Claimed before anything else so that an overloaded server spends as little
 	// as possible on a request it is going to refuse. The client is expected to
@@ -85,45 +92,62 @@ func (h *handlerBase) handle(
 		return
 	}
 
-	reader := io.Reader(r.Body)
-	if h.maxPayloadSize > 0 {
-		reader = http.MaxBytesReader(w, r.Body, h.maxPayloadSize)
+	if h.maxPayloadSize > 0 && r.ContentLength > h.maxPayloadSize {
+		h.tlm.requestTooLarge.Inc()
+		ctx.respond(http.StatusRequestEntityTooLarge, "payload exceeds the %d byte limit", h.maxPayloadSize)
+		return
 	}
-	body, err := io.ReadAll(reader)
+	bodyReader := io.Reader(r.Body)
+	if h.maxPayloadSize > 0 {
+		bodyReader = http.MaxBytesReader(w, r.Body, h.maxPayloadSize)
+	}
+	body := &countingReader{r: bodyReader}
+	var reader stream.Reader
+	maxSize := int64(stream.MaxMetricData)
+	if h.maxPayloadSize > 0 {
+		maxSize = min(maxSize, h.maxPayloadSize)
+	}
+	err = parsePayload(&reader, bufio.NewReader(body), int(maxSize))
 	r.Body.Close()
-	// A failed read still consumed whatever it returned.
-	h.tlm.requestBytes.Add(float64(len(body)))
+	h.tlm.requestBytes.Add(float64(body.n))
 	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		_, bodyTooLarge := errors.AsType[*http.MaxBytesError](err)
+		switch {
+		case bodyTooLarge, errors.Is(err, stream.ErrMessageTooLarge):
 			h.tlm.requestTooLarge.Inc()
-			ctx.respond(http.StatusRequestEntityTooLarge, "payload exceeds the %d byte limit", h.maxPayloadSize)
-			return
-		}
-		// The read deadline comes from the server's ReadTimeout, so the client
-		// is slow rather than wrong.
-		if errors.Is(err, os.ErrDeadlineExceeded) {
+			ctx.respond(http.StatusRequestEntityTooLarge, "payload exceeds the %d byte limit", maxSize)
+		case errors.Is(err, os.ErrDeadlineExceeded):
 			h.tlm.requestTimeout.Inc()
 			ctx.respond(http.StatusRequestTimeout, "timed out reading request body")
-			return
+		case errors.Is(err, stream.ErrMalformed):
+			h.tlm.requestParseError.Inc()
+			ctx.respond(http.StatusBadRequest, "error parsing body: %v", err)
+		default:
+			h.tlm.requestReadError.Inc()
+			ctx.respond(http.StatusBadRequest, "error reading body: %v", err)
 		}
-		h.tlm.requestReadError.Inc()
-		ctx.respond(http.StatusBadRequest, "error reading body: %v", err)
 		return
 	}
 
-	var payload pb.Payload
-	if err = payload.UnmarshalVT(body); err != nil {
-		h.tlm.requestParseError.Inc()
-		ctx.respond(http.StatusBadRequest, "error parsing payload: %v", err)
-		return
-	}
-
-	stats, err := processPayload(origin, &payload)
-	stats.report(&h.tlm)
-	if err != nil {
-		h.tlm.requestProcessError.Inc()
-		ctx.respond(http.StatusBadRequest, "error processing payload: %v", err)
+	if err := processPayload(origin, &reader); err != nil {
+		switch {
+		case errors.Is(err, spool.ErrNotOpen):
+			h.tlm.requestNotOpen.Inc()
+			ctx.respond(http.StatusUnprocessableEntity, "window not open for payloads")
+		case errors.Is(err, spool.ErrFull):
+			h.tlm.requestSpoolFull.Inc()
+			ctx.respond(http.StatusServiceUnavailable, "spool full")
+		case errors.Is(err, spool.ErrTooLarge):
+			h.tlm.requestTooLarge.Inc()
+			ctx.respond(http.StatusRequestEntityTooLarge, "payload larger than the spool")
+		case errors.Is(err, spool.ErrIO):
+			h.tlm.requestSpoolError.Inc()
+			h.log.Warnf("dogstatsd http: storing payload: %v", err)
+			ctx.respond(http.StatusInternalServerError, "error storing payload")
+		default:
+			h.tlm.requestProcessError.Inc()
+			ctx.respond(http.StatusBadRequest, "error processing payload: %v", err)
+		}
 		return
 	}
 
@@ -131,21 +155,61 @@ func (h *handlerBase) handle(
 	ctx.respond(http.StatusOK, "OK")
 }
 
+// countingReader counts the bytes read from r.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// parsePayload points r at the metric data of a client payload, which holds
+// exactly one MetricData message, of at most maxSize bytes, with nothing after
+// it. A larger message is rejected with an error wrapping stream.ErrMessageTooLarge.
+func parsePayload(r *stream.Reader, in *bufio.Reader, maxSize int) error {
+	if err := r.ReadPayload(in, maxSize); err != nil {
+		return err
+	}
+	if _, err := in.Peek(1); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("%w: unexpected data after payload", stream.ErrMalformed)
+		}
+		return err
+	}
+	return nil
+}
+
+// requireHistoricColumns rejects a payload without the columns of historic
+// metrics.
+func requireHistoricColumns(r *stream.Reader) error {
+	for _, c := range []stream.Column{stream.ColTimestamps, stream.ColIntervals} {
+		if !r.HasColumn(c) {
+			return fmt.Errorf("%w: missing required field %v", stream.ErrMalformed, c)
+		}
+	}
+	return nil
+}
+
 type seriesHandler struct {
 	handlerBase
 }
 
 func (h *seriesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.handle(w, r, func(origin origin, payload *pb.Payload) (payloadStats, error) {
-		it, err := newSeriesIterator(payload, origin, h.hostname, h.filterList.GetMetricFilterList())
-		if err != nil {
-			return payloadStats{}, err
+	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
+		if err := requireHistoricColumns(reader); err != nil {
+			return err
 		}
-		err = h.out.SendIterableSeries(it)
+		it := newSeriesIterator(reader, origin, h.hostname, h.filterList.GetMetricFilterList())
+		err := h.out.SendIterableSeries(it)
+		it.stats.report(&h.tlm)
 		if err == nil {
 			err = it.err
 		}
-		return it.stats, err
+		return err
 	})
 }
 
@@ -154,15 +218,50 @@ type sketchesHandler struct {
 }
 
 func (h *sketchesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.handle(w, r, func(origin origin, payload *pb.Payload) (payloadStats, error) {
-		it, err := newSketchIterator(payload, origin, h.hostname, h.filterList.GetMetricFilterList())
-		if err != nil {
-			return payloadStats{}, err
+	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
+		if err := requireHistoricColumns(reader); err != nil {
+			return err
 		}
-		err = h.out.SendSketch(it)
+		it := newSketchIterator(reader, origin, h.hostname, h.filterList.GetMetricFilterList())
+		err := h.out.SendSketch(it)
+		it.stats.report(&h.tlm)
 		if err == nil {
 			err = it.err
 		}
-		return it.stats, err
+		return err
+	})
+}
+
+// aggregateHandler receives the payloads of the aggregation endpoint, routed
+// with aggregateURLPattern, and stores them in the spool.
+type aggregateHandler struct {
+	handlerBase
+	spool *spool.Spool
+}
+
+func (h *aggregateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Checked before handle claims the semaphore, as it needs neither a slot nor
+	// the body.
+	id, err := aggregationRequestIDFromURL(r)
+	if err != nil {
+		h.tlm.requestProcessError.Inc()
+		ctx := h.newRequestCtx(w, r)
+		ctx.respond(http.StatusBadRequest, "%v", err)
+		return
+	}
+	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
+		tmp, err := h.spool.CreateTmp(id.client)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := tmp.Abort(); err != nil {
+				h.log.Warnf("dogstatsd http: failed to discard payload: %v", err)
+			}
+		}()
+		if err := intake.Process(reader, origin.getTagsWith, tmp); err != nil {
+			return err
+		}
+		return tmp.Commit(spool.Timestamp(id.timestamp), id.seq)
 	})
 }

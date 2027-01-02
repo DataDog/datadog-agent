@@ -293,10 +293,10 @@ func (ctx *CWSPtracerCtx) trace() (int, error) {
 			children.forget(pid)
 			tracker.Exit(pid)
 
+			ctx.handleHooks(CallbackExitType, ExitNr, pid, 0, regs, &waitStatus)
 			if ctx.pidExited(pid) == 0 {
 				break
 			}
-			ctx.handleHooks(CallbackExitType, ExitNr, pid, 0, regs, &waitStatus)
 			continue
 		}
 
@@ -339,6 +339,7 @@ func (ctx *CWSPtracerCtx) trace() (int, error) {
 			case syscall.PTRACE_EVENT_EXEC:
 				// called at the exit of the syscall
 				ctx.handleHooks(CallbackPostType, ExecveNr, pid, 0, regs, nil)
+				ctx.unsetSpanContextOnExec(pid)
 
 				if state := tracker.PeekState(pid); state != nil {
 					state.Exec = true
@@ -399,10 +400,10 @@ func (ctx *CWSPtracerCtx) traceWithSeccomp() (int, error) {
 
 		if isExited(waitStatus) {
 			children.forget(pid)
+			ctx.handleHooks(CallbackExitType, ExitNr, pid, 0, regs, &waitStatus)
 			if ctx.pidExited(pid) == 0 {
 				break
 			}
-			ctx.handleHooks(CallbackExitType, ExitNr, pid, 0, regs, &waitStatus)
 			continue
 		}
 
@@ -445,6 +446,7 @@ func (ctx *CWSPtracerCtx) traceWithSeccomp() (int, error) {
 			case syscall.PTRACE_EVENT_EXEC:
 				// called at the exit of the syscall
 				ctx.handleHooks(CallbackPostType, ExecveNr, pid, 0, regs, nil)
+				ctx.unsetSpanContextOnExec(pid)
 			case unix.PTRACE_EVENT_SECCOMP:
 				switch nr {
 				case ForkNr, VforkNr, CloneNr, Clone3Nr:

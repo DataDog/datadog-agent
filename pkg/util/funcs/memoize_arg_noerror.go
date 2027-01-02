@@ -31,3 +31,10 @@ func (mf *memoizedArgNoErrorFunc[K, T]) do(arg K) T {
 func MemoizeArgNoError[K comparable, T any](fn func(K) T) func(K) T {
 	return (&memoizedArgNoErrorFunc[K, T]{fn: fn, results: make(map[K]T)}).do
 }
+
+// MemoizeArgValue memoizes the result of a function call based on the argument.
+//
+// fn is only ever called once for each argument
+func MemoizeArgValue[K comparable, T any](fn func(K) T) func(K) T {
+	return (&memoizedArgNoErrorFunc[K, T]{fn: fn, results: make(map[K]T)}).do
+}

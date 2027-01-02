@@ -1,0 +1,26 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+ZSTD_VERSION = "1.5.7"
+
+ZSTD_URL = "https://github.com/facebook/zstd/releases/download/v{0}/zstd-{0}.tar.gz".format(ZSTD_VERSION)
+
+# Read by zstd.BUILD.bazel (package_metadata purl, packaged library version).
+constants_repo(
+    name = "zstd_constants",
+    items = {
+        "URL": ZSTD_URL,
+        "VERSION": ZSTD_VERSION,
+    },
+)
+
+http_archive(
+    name = "zstd",
+    build_file = "//deps/zstd:zstd.BUILD.bazel",
+    sha256 = "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3",
+    strip_prefix = "zstd-{}".format(ZSTD_VERSION),
+    urls = [
+        ZSTD_URL,
+    ],
+)

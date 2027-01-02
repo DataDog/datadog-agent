@@ -85,6 +85,21 @@ go_library(
     }),
 )
 
+filegroup(
+    name = "testdata",
+    srcs = [
+        "testdata/README.md",
+        "testdata/client.properties",
+        "testdata/docker-compose.yml",
+        "testdata/kafka.keystore.jks",
+        "testdata/kafka.truststore.jks",
+    ],
+    visibility = [
+        "//bazel/kmt:__subpackages__",
+        "//pkg/network/usm:__subpackages__",
+    ],
+)
+
 dd_agent_go_test(
     name = "kafka_test",
     srcs = [
@@ -94,10 +109,7 @@ dd_agent_go_test(
         "telemetry_test.go",
         "types_linux_test.go",
     ],
-    data = glob(
-        ["testdata/**"],
-        allow_empty = True,
-    ),
+    data = [":testdata"],
     embed = [":kafka"],
     gotags_sets = [["bpf"]],
     deps = select({

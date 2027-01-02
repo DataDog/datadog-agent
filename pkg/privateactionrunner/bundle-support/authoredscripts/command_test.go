@@ -8,25 +8,11 @@
 package authoredscripts
 
 import (
-	"context"
-	"os/exec"
-	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestConfigureCommand_PreservesProcessAttributes(t *testing.T) {
-	cmd := exec.Command("/bin/echo", "hello")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: "/sandbox"}
-
-	configureCommand(cmd)
-
-	assert.Equal(t, "/sandbox", cmd.SysProcAttr.Chroot)
-	assert.True(t, cmd.SysProcAttr.Setpgid)
-	assert.Zero(t, cmd.SysProcAttr.Pgid)
-}
 
 func TestNewCommand_InjectsParameters(t *testing.T) {
 	session := newTestSession(t)
@@ -40,7 +26,7 @@ func TestNewCommand_InjectsParameters(t *testing.T) {
 		},
 	}
 
-	cmd, err := NewCommand(context.Background(), pkg, session, map[string]interface{}{
+	cmd, err := NewCommand(t.Context(), pkg, session, map[string]interface{}{
 		"targetURL": "https://example.com",
 		"count":     3,
 	})
@@ -62,7 +48,7 @@ func TestNewCommand_RejectsNonObjectParameters(t *testing.T) {
 		Manifest: &Manifest{},
 	}
 
-	_, err := NewCommand(context.Background(), pkg, session, []interface{}{"not", "an", "object"})
+	_, err := NewCommand(t.Context(), pkg, session, []interface{}{"not", "an", "object"})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must be an object")
@@ -79,7 +65,7 @@ func TestNewCommand_RejectsCollisionWithAllowedEnvVar(t *testing.T) {
 		},
 	}
 
-	_, err := NewCommand(context.Background(), pkg, session, map[string]interface{}{"name": "world"})
+	_, err := NewCommand(t.Context(), pkg, session, map[string]interface{}{"name": "world"})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already set")

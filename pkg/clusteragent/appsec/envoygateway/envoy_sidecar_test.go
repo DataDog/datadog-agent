@@ -8,7 +8,6 @@
 package envoygateway
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -17,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -45,17 +45,13 @@ func newTestEnvoyGatewaySidecarPattern(t *testing.T, client dynamic.Interface, l
 	t.Helper()
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Mode: appsecconfig.InjectionModeSidecar,
-			Sidecar: appsecconfig.Sidecar{
-				UDSPath:   "/var/run/datadog/extproc.sock",
-				RunAsUser: 65532,
-			},
+		Mode: appsecconfig.InjectionModeSidecar,
+		Sidecar: appsecconfig.Sidecar{
+			UDSPath:   "/var/run/datadog/extproc.sock",
+			RunAsUser: 65532,
 		},
-		Injection: appsecconfig.Injection{
-			CommonLabels:      map[string]string{"app": "datadog"},
-			CommonAnnotations: map[string]string{"managed-by": "datadog"},
-		},
+		CommonLabels:      map[string]string{"app": "datadog", "app.kubernetes.io/managed-by": appsecconfig.ManagedByLabelValue},
+		CommonAnnotations: map[string]string{"managed-by": "datadog"},
 	}
 
 	pattern, ok := New(client, logger, config, recorder).(appsecconfig.SidecarInjectionPattern)
@@ -63,15 +59,24 @@ func newTestEnvoyGatewaySidecarPattern(t *testing.T, client dynamic.Interface, l
 	return pattern
 }
 
+// seedOwningGateway creates the Gateway named by newEnvoyGatewayDataPlanePod's labels.
+func seedOwningGateway(t *testing.T, client *dynamicfake.FakeDynamicClient) {
+	t.Helper()
+	gw := &unstructured.Unstructured{}
+	gw.SetAPIVersion("gateway.networking.k8s.io/v1")
+	gw.SetKind("Gateway")
+	gw.SetNamespace("eg-ns")
+	gw.SetName("eg")
+	require.NoError(t, client.Tracker().Create(gatewayGVR, gw, "eg-ns"))
+}
+
 func newEnvoyGatewayDataPlanePod(name string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: envoyGatewaySystemNamespace,
-			Labels: map[string]string{
-				owningGatewayNameLabel:      "eg",
-				owningGatewayNamespaceLabel: "eg-ns",
-			},
+		Name:      name,
+		Namespace: envoyGatewaySystemNamespace,
+		Labels: map[string]string{
+			owningGatewayNameLabel:      "eg",
+			owningGatewayNamespaceLabel: "eg-ns",
 		},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: envoyProxyContainerName}},
@@ -109,11 +114,12 @@ func countVolumes(pod *corev1.Pod, name string) int {
 }
 
 func TestEnvoyGatewaySidecarMutatePodHappyPath(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewaySidecarListKinds())
 	recorder := record.NewFakeRecorder(100)
 	pattern := newTestEnvoyGatewaySidecarPattern(t, client, logger, recorder)
+	seedOwningGateway(t, client)
 	pod := newEnvoyGatewayDataPlanePod("envoy-eg")
 
 	require.True(t, pattern.IsPodEligible(pod, envoyGatewaySystemNamespace))
@@ -167,7 +173,7 @@ func TestEnvoyGatewaySidecarMutatePodHappyPath(t *testing.T) {
 }
 
 func TestEnvoyGatewaySidecarAddedIsNoOp(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewaySidecarListKinds())
 	recorder := record.NewFakeRecorder(100)
@@ -182,12 +188,13 @@ func TestEnvoyGatewaySidecarAddedIsNoOp(t *testing.T) {
 }
 
 func TestEnvoyGatewaySidecarMutatePodRecreatesBackendWhenPolicyExists(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	existingPolicy := newTestEnvoyExtensionPolicy("eg-ns")
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewaySidecarListKinds(), existingPolicy)
 	recorder := record.NewFakeRecorder(100)
 	pattern := newTestEnvoyGatewaySidecarPattern(t, client, logger, recorder)
+	seedOwningGateway(t, client)
 	pod := newEnvoyGatewayDataPlanePod("envoy-eg")
 
 	outcome, err := pattern.MutatePod(pod, envoyGatewaySystemNamespace, client)
@@ -204,6 +211,7 @@ func TestEnvoyGatewaySidecarMutatePodIsIdempotent(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewaySidecarListKinds())
 	recorder := record.NewFakeRecorder(100)
 	pattern := newTestEnvoyGatewaySidecarPattern(t, client, logger, recorder)
+	seedOwningGateway(t, client)
 	pod := newEnvoyGatewayDataPlanePod("envoy-eg")
 
 	require.True(t, pattern.IsPodEligible(pod, envoyGatewaySystemNamespace))
@@ -227,6 +235,7 @@ func TestEnvoyGatewaySidecarMutatePodFailOpenWhenEnvoyContainerMissing(t *testin
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewaySidecarListKinds())
 	recorder := record.NewFakeRecorder(100)
 	pattern := newTestEnvoyGatewaySidecarPattern(t, client, logger, recorder)
+	seedOwningGateway(t, client)
 	pod := newEnvoyGatewayDataPlanePod("envoy-eg")
 	pod.Spec.Containers = []corev1.Container{{Name: "shutdown-manager"}}
 
@@ -238,7 +247,7 @@ func TestEnvoyGatewaySidecarMutatePodFailOpenWhenEnvoyContainerMissing(t *testin
 	assert.Nil(t, findContainer(pod, sidecar.SidecarContainerName))
 
 	event := ""
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		select {
 		case evt := <-recorder.Events:
 			if strings.Contains(evt, EventReasonSidecarInjectionSkipped) {
@@ -329,17 +338,17 @@ func TestEnvoyGatewayNewModeSelection(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewaySidecarListKinds())
 	recorder := record.NewFakeRecorder(100)
 
-	sidecarConfig := appsecconfig.Config{Product: appsecconfig.Product{Mode: appsecconfig.InjectionModeSidecar}}
+	sidecarConfig := appsecconfig.Config{Mode: appsecconfig.InjectionModeSidecar}
 	_, ok := New(client, logger, sidecarConfig, recorder).(appsecconfig.SidecarInjectionPattern)
 	assert.True(t, ok)
 
-	externalConfig := appsecconfig.Config{Product: appsecconfig.Product{Mode: appsecconfig.InjectionModeExternal}}
+	externalConfig := appsecconfig.Config{Mode: appsecconfig.InjectionModeExternal}
 	_, ok = New(client, logger, externalConfig, recorder).(appsecconfig.SidecarInjectionPattern)
 	assert.False(t, ok)
 }
 
 func TestEnvoyGatewaySidecarMutatePodHonorsGatewayOptOut(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewaySidecarListKinds())
 	gw := newTestGateway("eg-ns", "eg")
@@ -366,7 +375,7 @@ func TestEnvoyGatewaySidecarMutatePodHonorsGatewayOptOut(t *testing.T) {
 }
 
 func TestEnvoyGatewaySidecarMutatePodInjectsWhenGatewayOptedIn(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewaySidecarListKinds())
 	gw := newTestGateway("eg-ns", "eg")
@@ -387,23 +396,19 @@ func TestEnvoyGatewaySidecarMutatePodInjectsWhenGatewayOptedIn(t *testing.T) {
 }
 
 func TestEnvoyGatewaySidecarMutatePodFailsOpenOnEmptyUDSPath(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	logger := logmock.New(t)
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewaySidecarListKinds())
 	recorder := record.NewFakeRecorder(100)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Mode: appsecconfig.InjectionModeSidecar,
-			Sidecar: appsecconfig.Sidecar{
-				UDSPath:   "",
-				RunAsUser: 65532,
-			},
+		Mode: appsecconfig.InjectionModeSidecar,
+		Sidecar: appsecconfig.Sidecar{
+			UDSPath:   "",
+			RunAsUser: 65532,
 		},
-		Injection: appsecconfig.Injection{
-			CommonLabels:      map[string]string{"app": "datadog"},
-			CommonAnnotations: map[string]string{"managed-by": "datadog"},
-		},
+		CommonLabels:      map[string]string{"app": "datadog"},
+		CommonAnnotations: map[string]string{"managed-by": "datadog"},
 	}
 	pattern, ok := New(client, logger, config, recorder).(appsecconfig.SidecarInjectionPattern)
 	require.True(t, ok)
@@ -433,11 +438,9 @@ func TestEnvoyGatewaySidecarIsPodEligibleHonorsConfiguredNamespace(t *testing.T)
 	assert.False(t, def.IsPodEligible(pod, "custom-eg"))
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Mode:    appsecconfig.InjectionModeSidecar,
-			Sidecar: appsecconfig.Sidecar{UDSPath: "/var/run/datadog/extproc.sock", RunAsUser: 65532},
-		},
-		Injection: appsecconfig.Injection{EnvoyGatewayNamespace: "custom-eg"},
+		Mode:                  appsecconfig.InjectionModeSidecar,
+		Sidecar:               appsecconfig.Sidecar{UDSPath: "/var/run/datadog/extproc.sock", RunAsUser: 65532},
+		EnvoyGatewayNamespace: "custom-eg",
 	}
 	custom, ok := New(client, logger, config, recorder).(appsecconfig.SidecarInjectionPattern)
 	require.True(t, ok)
@@ -481,18 +484,15 @@ func TestEnvoyGatewaySidecarBackendCheckUsesControllerNamespace(t *testing.T) {
 	recorder := record.NewFakeRecorder(100)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Mode:    appsecconfig.InjectionModeSidecar,
-			Sidecar: appsecconfig.Sidecar{UDSPath: "/var/run/datadog/extproc.sock", RunAsUser: 65532},
-		},
-		Injection: appsecconfig.Injection{
-			EnvoyGatewayNamespace:           "custom-dataplane",
-			EnvoyGatewayControllerNamespace: "custom-control",
-			CommonLabels:                    map[string]string{"app": "datadog"},
-			CommonAnnotations:               map[string]string{"managed-by": "datadog"},
-		},
+		Mode:                            appsecconfig.InjectionModeSidecar,
+		Sidecar:                         appsecconfig.Sidecar{UDSPath: "/var/run/datadog/extproc.sock", RunAsUser: 65532},
+		EnvoyGatewayNamespace:           "custom-dataplane",
+		EnvoyGatewayControllerNamespace: "custom-control",
+		CommonLabels:                    map[string]string{"app": "datadog"},
+		CommonAnnotations:               map[string]string{"managed-by": "datadog"},
 	}
 	seedConfigMap(t, client, "custom-control", "extensionApis:\n  enableBackend: true\n")
+	seedOwningGateway(t, client)
 
 	pattern, ok := New(client, logger, config, recorder).(appsecconfig.SidecarInjectionPattern)
 	require.True(t, ok)
@@ -511,4 +511,24 @@ func TestEnvoyGatewaySidecarBackendCheckUsesControllerNamespace(t *testing.T) {
 			draining = false
 		}
 	}
+}
+
+func TestEnvoyGatewaySidecarMutatePodSkipsMissingGateway(t *testing.T) {
+	ctx := t.Context()
+	logger := logmock.New(t)
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), envoyGatewaySidecarListKinds())
+	pattern := newTestEnvoyGatewaySidecarPattern(t, client, logger, record.NewFakeRecorder(100))
+	pod := newEnvoyGatewayDataPlanePod("envoy-eg") // its owning Gateway eg-ns/eg does not exist
+
+	outcome, err := pattern.MutatePod(pod, envoyGatewaySystemNamespace, client)
+
+	assert.Equal(t, appsecconfig.MutationSkipped, outcome)
+	var skipped *appsecconfig.MutationSkippedReason
+	require.ErrorAs(t, err, &skipped)
+	assert.Equal(t, appsecconfig.SkipReasonGatewayNotFound, skipped.Reason)
+	assert.Nil(t, findContainer(pod, sidecar.SidecarContainerName), "pod must not be mutated")
+	_, err = client.Resource(extensionGVR).Namespace("eg-ns").Get(ctx, extProcName, metav1.GetOptions{})
+	assert.True(t, apierrors.IsNotFound(err), "no EnvoyExtensionPolicy may be created for a missing Gateway")
+	_, err = client.Resource(backendGVR).Namespace("eg-ns").Get(ctx, extProcName, metav1.GetOptions{})
+	assert.True(t, apierrors.IsNotFound(err), "no Backend may be created for a missing Gateway")
 }

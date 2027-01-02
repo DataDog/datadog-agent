@@ -13,7 +13,7 @@ import (
 
 	"go.uber.org/atomic"
 
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/ckey"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
@@ -70,15 +70,13 @@ func (e *Entry) Release() {
 type Store struct {
 	tagsByKey map[ckey.TagsKey]*Entry
 	cap       int
-	enabled   bool
 	telemetry storeTelemetry
 }
 
 // NewStore returns new empty Store.
-func NewStore(enabled bool, name string) *Store {
+func NewStore(name string) *Store {
 	return &Store{
 		tagsByKey: map[ckey.TagsKey]*Entry{},
-		enabled:   enabled,
 		telemetry: newStoreTelemetry(name),
 	}
 }
@@ -92,12 +90,6 @@ func NewStore(enabled bool, name string) *Store {
 // Store is generally not thread-safe, except Release may be called
 // concurrently with other methods.
 func (tc *Store) Insert(key ckey.TagsKey, tagsBuffer *tagset.HashingTagsAccumulator) *Entry {
-	if !tc.enabled {
-		return &Entry{
-			tags: tagsBuffer.Copy(),
-		}
-	}
-
 	entry := tc.tagsByKey[key]
 	if entry != nil {
 		// Can happen concurrently with Release().
@@ -146,7 +138,7 @@ func (tc *Store) updateTelemetry(s *entryStats) {
 	tlmMaxEntries.Set(float64(tc.cap), t.name)
 	tlmEntries.Set(float64(len(tc.tagsByKey)), t.name)
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		tlmTagsetRefsCnt.Set(float64(s.refsFreq[i]), t.name, strconv.Itoa(i+1))
 	}
 	for i := 3; i < 8; i++ {

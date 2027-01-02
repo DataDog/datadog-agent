@@ -1,0 +1,14 @@
+diff --git a/toolchain/args/linux/BUILD.bazel b/toolchain/args/linux/BUILD.bazel
+--- a/toolchain/args/linux/BUILD.bazel
++++ b/toolchain/args/linux/BUILD.bazel
+@@ -21,9 +21,7 @@
+         "@rules_cc//cc/toolchains/actions:link_actions",
+     ],
+     args = [
+-        # rustc enables --as-needed before rules_rust passes our flags. Reset it
+-        # so native libraries used only for their constructors are still loaded.
+-        "-Wl,-no-as-needed",
++        "-Wl,--as-needed",
+         "-Wl,-z,relro,-z,now",
+         # Distribution GCC and Clang builds emit a build ID by default. The
+         # content-derived ID is deterministic across identical links.

@@ -22,10 +22,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
 )
 
-func ptrTo[T any](v T) *T {
-	return &v
-}
-
 func TestLoadSpecNotEmpty(t *testing.T) {
 	specs, err := LoadSpecs()
 	require.NoError(t, err)
@@ -37,7 +33,7 @@ func TestLoadSpecNotEmpty(t *testing.T) {
 	}
 	for metricName, metricSpec := range specs.Metrics.Metrics {
 		for deviceMode := range metricSpec.Support.DeviceModes {
-			require.Containsf(t, []string{"physical", "mig", "vgpu"}, string(deviceMode), "metric %s has invalid device mode key %q", metricName, deviceMode)
+			require.Containsf(t, []string{"physical", "mig", "mig_parent", "vgpu"}, string(deviceMode), "metric %s has invalid device mode key %q", metricName, deviceMode)
 		}
 	}
 
@@ -164,7 +160,7 @@ func TestMetricValidatorValidateDefinition(t *testing.T) {
 		},
 		{
 			name:      "tolerance without external source",
-			validator: &MetricValidator{ValueTolerance: &MetricValueTolerance{Absolute: ptrTo(1.0)}},
+			validator: &MetricValidator{ValueTolerance: &MetricValueTolerance{Absolute: new(1.0)}},
 		},
 		{
 			name:      "empty tolerance",
@@ -172,11 +168,11 @@ func TestMetricValidatorValidateDefinition(t *testing.T) {
 		},
 		{
 			name:      "negative absolute tolerance",
-			validator: &MetricValidator{NvidiaSMI: true, ValueTolerance: &MetricValueTolerance{Absolute: ptrTo(-1.0)}},
+			validator: &MetricValidator{NvidiaSMI: true, ValueTolerance: &MetricValueTolerance{Absolute: new(-1.0)}},
 		},
 		{
 			name:      "relative tolerance greater than 100",
-			validator: &MetricValidator{NvidiaSMI: true, ValueTolerance: &MetricValueTolerance{Relative: ptrTo(101.0)}},
+			validator: &MetricValidator{NvidiaSMI: true, ValueTolerance: &MetricValueTolerance{Relative: new(101.0)}},
 		},
 	}
 
@@ -192,8 +188,8 @@ func TestMetricValidatorValidateKnownGood(t *testing.T) {
 	validator := &MetricValidator{
 		NvidiaSMI: true,
 		ValueTolerance: &MetricValueTolerance{
-			Absolute: ptrTo(10.0),
-			Relative: ptrTo(5.0),
+			Absolute: new(10.0),
+			Relative: new(5.0),
 		},
 	}
 	require.NoError(t, validator.validateDefinition())
@@ -205,7 +201,7 @@ func TestMetricValidatorValidateKnownGood(t *testing.T) {
 		zero := 0.0
 		relativeOnly := &MetricValidator{
 			NvidiaSMI:      true,
-			ValueTolerance: &MetricValueTolerance{Relative: ptrTo(5.0)},
+			ValueTolerance: &MetricValueTolerance{Relative: new(5.0)},
 		}
 		require.NoError(t, relativeOnly.validateDefinition())
 		require.NoError(t, relativeOnly.Validate(0, &zero))
@@ -227,6 +223,89 @@ func TestMetricValidatorUnmarshalRejectsNonFiniteValues(t *testing.T) {
 	err := yaml.Unmarshal([]byte("values: [.nan]\n"), &validator)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "metric validator values must be finite")
+}
+
+func TestGPUConfigCanRunWorkloads(t *testing.T) {
+	for _, mode := range AllDeviceModes {
+		config := GPUConfig{DeviceMode: mode}
+		require.Equalf(t, mode != DeviceModeMIGParent, config.CanRunWorkloads(), "mode %s", mode)
+	}
+}
+
+// TestLoadedArchitecturesDoNotConfigureUnsupportedModes checks that the architectures spec has no support entry
+// for a device mode that the architecture does not support, since nothing reads such an entry.
+func TestLoadedArchitecturesDoNotConfigureUnsupportedModes(t *testing.T) {
+	archSpecs, err := LoadArchitecturesSpec()
+	require.NoError(t, err)
+
+	for name, archSpec := range archSpecs.Architectures {
+		for _, support := range archSpec.Support {
+			for _, mode := range support.DeviceModes {
+				require.Truef(t, IsModeSupportedByArchitecture(archSpec, mode), "architecture %s has a support entry for the unsupported device mode %s", name, mode)
+			}
+		}
+	}
+}
+
+func TestArchitecturesSpecValidate(t *testing.T) {
+	supportEntry := func(modes ...DeviceMode) ArchitectureSupportSpec {
+		return ArchitectureSupportSpec{DeviceModes: modes}
+	}
+
+	tests := []struct {
+		name          string
+		archs         map[string]ArchitectureSpec
+		expectedError []string
+	}{
+		{
+			name: "support entries only for supported modes",
+			archs: map[string]ArchitectureSpec{
+				"pascal": {
+					Support:                []ArchitectureSupportSpec{supportEntry(DeviceModePhysical), supportEntry(DeviceModeVGPU)},
+					UnsupportedDeviceModes: []DeviceMode{DeviceModeMIG, DeviceModeMIGParent},
+				},
+				"ampere": {Support: []ArchitectureSupportSpec{supportEntry(DeviceModeMIG, DeviceModeMIGParent, DeviceModeVGPU)}},
+			},
+		},
+		{
+			name: "support entry for an unsupported mode",
+			archs: map[string]ArchitectureSpec{
+				"pascal": {
+					Support:                []ArchitectureSupportSpec{supportEntry(DeviceModeMIG, DeviceModeVGPU)},
+					UnsupportedDeviceModes: []DeviceMode{DeviceModeMIG},
+				},
+			},
+			expectedError: []string{`architecture pascal: device mode "mig"`},
+		},
+		{
+			name: "every inconsistency is reported",
+			archs: map[string]ArchitectureSpec{
+				"pascal": {
+					Support:                []ArchitectureSupportSpec{supportEntry(DeviceModeMIG, DeviceModeMIGParent)},
+					UnsupportedDeviceModes: []DeviceMode{DeviceModeMIG, DeviceModeMIGParent},
+				},
+				"ada": {
+					Support:                []ArchitectureSupportSpec{supportEntry(DeviceModeMIGParent)},
+					UnsupportedDeviceModes: []DeviceMode{DeviceModeMIGParent},
+				},
+			},
+			expectedError: []string{`architecture ada: device mode "mig_parent"`, `architecture pascal: device mode "mig"`, `architecture pascal: device mode "mig_parent"`},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := (&ArchitecturesSpec{Architectures: tt.archs}).validate()
+			if len(tt.expectedError) == 0 {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			for _, expected := range tt.expectedError {
+				require.ErrorContains(t, err, expected)
+			}
+		})
+	}
 }
 
 func TestMetricMetadataSpecUnmarshalYAML(t *testing.T) {
@@ -258,6 +337,14 @@ support:
 	require.Equal(t, "absolute_usage", spec.Metadata.Aggregation)
 }
 
+// count is the type of interval deltas such as monotonic counts, which the
+// metadata generator lists as count rather than rate.
+func TestMetricMetadataSpecUnmarshalYAMLAcceptsCount(t *testing.T) {
+	var metadata MetricMetadataSpec
+	require.NoError(t, yaml.Unmarshal([]byte("metric_type: count\n"), &metadata))
+	require.Equal(t, "count", metadata.MetricType)
+}
+
 func TestMetricMetadataSpecUnmarshalYAMLRejectsInvalidMetricType(t *testing.T) {
 	var spec MetricSpec
 
@@ -277,7 +364,7 @@ support:
 `), &spec)
 
 	require.Error(t, err)
-	require.ErrorContains(t, err, `invalid metric_type "this-will-never-be-a-valid-metric-type": must be one of [gauge, counter, histogram]`)
+	require.ErrorContains(t, err, `invalid metric_type "this-will-never-be-a-valid-metric-type": must be one of [gauge, count, counter, histogram]`)
 }
 
 func TestLoadedMetricsIncludeMetadata(t *testing.T) {
@@ -304,8 +391,8 @@ func TestUnsupportedFieldsForModeIncludesHigherNVLinkGenerations(t *testing.T) {
 			{
 				DeviceModes: []DeviceMode{DeviceModePhysical},
 				Capabilities: ArchitectureCapabilitiesOverride{
-					NVLink: ptrTo(1),
-					C2C:    ptrTo(false),
+					NVLink: new(1),
+					C2C:    new(false),
 				},
 				UnsupportedFields: []string{"FI_DEV_MEMORY_TEMP"},
 			},
@@ -323,8 +410,8 @@ func TestUnsupportedFieldsForModeIncludesHigherNVLinkGenerations(t *testing.T) {
 
 func TestSupportsCapabilitiesNVLinkRange(t *testing.T) {
 	metricSpec := MetricSpec{Support: MetricSupportSpec{CapabilitiesRequired: MetricCapabilitiesRequired{
-		NVLink:    ptrTo(1),
-		MaxNVLink: ptrTo(6),
+		NVLink:    new(1),
+		MaxNVLink: new(6),
 	}}}
 
 	assert.False(t, metricSpec.SupportsCapabilities(ArchitectureCapabilities{NVLink: 0}))
@@ -335,9 +422,9 @@ func TestSupportsCapabilitiesNVLinkRange(t *testing.T) {
 
 func TestValidateCapabilitiesRequired(t *testing.T) {
 	require.NoError(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{}))
-	require.NoError(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{NVLink: ptrTo(1), MaxNVLink: ptrTo(1)}))
-	require.ErrorContains(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{MaxNVLink: ptrTo(6)}), "without capabilities_required.nvlink")
-	require.ErrorContains(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{NVLink: ptrTo(7), MaxNVLink: ptrTo(6)}), "lower than")
+	require.NoError(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{NVLink: new(1), MaxNVLink: new(1)}))
+	require.ErrorContains(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{MaxNVLink: new(6)}), "without capabilities_required.nvlink")
+	require.ErrorContains(t, validateCapabilitiesRequired("m", MetricCapabilitiesRequired{NVLink: new(7), MaxNVLink: new(6)}), "lower than")
 }
 
 // TestMockCapabilitiesMatchArchitectureSpec ensures that for each architecture and supported device mode,
@@ -421,7 +508,7 @@ func TestMockCapabilitiesMatchArchitectureSpec(t *testing.T) {
 }
 
 func TestBuildMockOptionsCreatesCorrectDevices(t *testing.T) {
-	modes := []DeviceMode{DeviceModePhysical, DeviceModeMIG, DeviceModeVGPU}
+	modes := []DeviceMode{DeviceModePhysical, DeviceModeMIG, DeviceModeMIGParent, DeviceModeVGPU}
 	archSpec, err := LoadArchitecturesSpec()
 	require.NoError(t, err)
 	archName := "blackwell"
@@ -444,7 +531,7 @@ func TestBuildMockOptionsCreatesCorrectDevices(t *testing.T) {
 			require.NoError(t, err, "should be able to get device count")
 			assert.Equal(t, 1, count, "should be 1 device for physical and vgpu modes")
 
-			for i := 0; i < count; i++ {
+			for i := range count {
 				dev, err := lib.DeviceGetHandleByIndex(i)
 				require.NoError(t, err, "should be able to get device %d", i)
 
@@ -458,7 +545,7 @@ func TestBuildMockOptionsCreatesCorrectDevices(t *testing.T) {
 				migEnabled, _, err := dev.GetMigMode()
 				require.NoError(t, err, "should be able to get MIG mode")
 
-				if mode != DeviceModeMIG {
+				if mode != DeviceModeMIG && mode != DeviceModeMIGParent {
 					assert.False(t, isMig, "device %d should not be a MIG device", i)
 					if mode == DeviceModeVGPU {
 						assert.Equal(t, nvml.GPU_VIRTUALIZATION_MODE_VGPU, virtMode, "virtualization mode should be vGPU for vgpu mode")
@@ -471,7 +558,7 @@ func TestBuildMockOptionsCreatesCorrectDevices(t *testing.T) {
 					require.NoError(t, err, "should be able to get MIG children count")
 					assert.Equal(t, 1, migChildrenCount, "should have 1 MIG child for mig mode")
 
-					for j := 0; j < migChildrenCount; j++ {
+					for j := range migChildrenCount {
 						migChild, err := dev.GetMigDeviceHandleByIndex(j)
 						require.NoError(t, err, "should be able to get MIG child %d", j)
 

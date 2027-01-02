@@ -24,13 +24,9 @@ type wmsMock struct {
 func (s *wmsMock) ListGPUs() []*workloadmeta.GPU {
 	return []*workloadmeta.GPU{
 		{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindGPU,
-				ID:   "GPU-12345678-1234-5678-1234-111111111111",
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "Tesla T4",
-			},
+			Kind:         workloadmeta.KindGPU,
+			ID:           "GPU-12345678-1234-5678-1234-111111111111",
+			Name:         "Tesla T4",
 			Index:        0,
 			Vendor:       "Nvidia",
 			Device:       "Tesla T4",
@@ -50,13 +46,9 @@ func (s *wmsMock) ListGPUs() []*workloadmeta.GPU {
 			ChildrenGPUUUIDs:   []string{"GPU-87654321-1234-5678-1234-222222222222"},
 		},
 		{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindGPU,
-				ID:   "GPU-87654321-1234-5678-1234-222222222222",
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "H100",
-			},
+			Kind:         workloadmeta.KindGPU,
+			ID:           "GPU-87654321-1234-5678-1234-222222222222",
+			Name:         "H100",
 			Index:        1,
 			Vendor:       "nvidia",
 			Device:       "H100",
@@ -157,4 +149,25 @@ func TestGetEmptyPayload(t *testing.T) {
 func TestFlareProviderFilename(t *testing.T) {
 	gh := getTestInventoryHost(t)
 	assert.Equal(t, flareFileName, gh.FlareFileName)
+}
+
+func TestLegacyHostMetadataEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name                                   string
+		legacy, inventories, metadata, enabled bool
+	}{
+		{"disabled by default", false, true, true, false},
+		{"enabled", true, true, true, true},
+		{"inventories disabled", true, false, true, false},
+		{"metadata disabled", true, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conf := configmock.New(t)
+			conf.SetInTest("gpu.legacy_host_metadata", tc.legacy)
+			conf.SetInTest("inventories_enabled", tc.inventories)
+			conf.SetInTest("enable_metadata_collection", tc.metadata)
+			p := NewComponent(Requires{WMeta: &wmsMock{}, Log: logmock.New(t), Config: conf, Serializer: serializermock.NewMetricSerializer(t), Hostname: hostnameimpl.NewHostnameService()})
+			assert.Equal(t, tc.enabled, p.Comp.(*gpuHost).Enabled)
+		})
+	}
 }

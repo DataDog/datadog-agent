@@ -21,6 +21,7 @@ import (
 	"path"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,7 +31,10 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/DataDog/datadog-go/v5/statsd"
+
 	delegatedauthmock "github.com/DataDog/datadog-agent/comp/core/delegatedauth/mock"
+	schemanoopimpl "github.com/DataDog/datadog-agent/comp/core/schema/noop-impl"
 	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
@@ -39,7 +43,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
 	"github.com/DataDog/datadog-agent/pkg/security/serializers"
 	spconfig "github.com/DataDog/datadog-agent/pkg/system-probe/config"
-	"github.com/DataDog/datadog-go/v5/statsd"
 
 	"github.com/DataDog/datadog-agent/pkg/security/events"
 	"github.com/DataDog/datadog-agent/pkg/security/rules/bundled"
@@ -50,6 +53,20 @@ import (
 
 	"github.com/stretchr/testify/assert"
 )
+
+func formatOptBool(v *bool) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.FormatBool(*v)
+}
+
+func formatOptInt(v *int) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.Itoa(*v)
+}
 
 // ActionMessage is used to send a message from an action function to its callback
 type ActionMessage int
@@ -177,7 +194,7 @@ func (tm *testModule) GetEventDiscarder(tb testing.TB, action func() error, cb o
 
 	message := make(chan ActionMessage, 1)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(tb.Context())
 	defer cancel()
 
 	tm.RegisterDiscarderPushedHandler(func(event eval.Event, field eval.Field, eventType eval.EventType) bool {
@@ -272,7 +289,7 @@ func (tm *testModule) GetSignal(tb testing.TB, action func() error, cb onRuleHan
 func (tm *testModule) getSignalFromRule(tb testing.TB, action func() error, cb func(event *model.Event, rule *rules.Rule) error, ruleID ...string) error {
 	tb.Helper()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(tb.Context())
 	defer cancel()
 
 	message := make(chan ActionMessage, 1)
@@ -336,7 +353,7 @@ func (tm *testModule) RegisterRuleEventHandler(cb onRuleHandler) {
 
 func (tm *testModule) GetCustomEventSent(tb testing.TB, action func() error, cb func(rule *rules.Rule, event *events.CustomEvent) bool, timeout time.Duration, eventType model.EventType, ruleID string) error {
 	tb.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(tb.Context())
 	defer cancel()
 
 	message := make(chan ActionMessage, 1)
@@ -380,7 +397,7 @@ func (tm *testModule) GetCustomEventSent(tb testing.TB, action func() error, cb 
 
 func (tm *testModule) GetEventSent(tb testing.TB, action func() error, cb func(rule *rules.Rule, event *model.Event) bool, timeout time.Duration, ruleID eval.RuleID) error {
 	tb.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(tb.Context())
 	defer cancel()
 
 	message := make(chan ActionMessage, 1)
@@ -470,8 +487,8 @@ func (tm *testModule) DrainProbeEvents() {
 	}
 }
 
-func (tm *testModule) GetProbeEvent(action func() error, cb func(event *model.Event) bool, timeout time.Duration, eventTypes ...model.EventType) error {
-	ctx, cancel := context.WithCancel(context.Background())
+func (tm *testModule) GetProbeEvent(ctx context.Context, action func() error, cb func(event *model.Event) bool, timeout time.Duration, eventTypes ...model.EventType) error {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	message := make(chan ActionMessage, 1)
@@ -791,23 +808,52 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		runtimeSecurityEnabled = false
 	}
 
+	workloadProfileStorageDir := opts.workloadProfileStorageDir
+	if workloadProfileStorageDir == "" {
+		var err error
+		workloadProfileStorageDir, err = os.MkdirTemp(cfgDir, "profiles-*")
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	hasEventSamplingOverrides := opts.eventSamplingOpenRateUnlimited ||
+		opts.eventSamplingOpenEnabled != nil ||
+		opts.eventSamplingConnectEnabled != nil ||
+		opts.eventSamplingBindEnabled != nil ||
+		opts.eventSamplingBindRate != nil ||
+		opts.eventSamplingBindThreshold != nil ||
+		opts.eventSamplingDynamicEnabled != nil
+
 	buffer := new(bytes.Buffer)
 	if err := tmpl.Execute(buffer, map[string]interface{}{
 		"TestPoliciesDir":                         cfgDir,
+		"DisableFilters":                          opts.disableFilters,
 		"DisableApprovers":                        opts.disableApprovers,
 		"DisableDiscarders":                       opts.disableDiscarders,
 		"EnableSecurityProfile":                   opts.enableSecurityProfile,
-		"EnableSecurityProfileV2":                 true,
 		"SecurityProfileNodeEvictionTimeout":      opts.securityProfileNodeEvictionTimeout,
 		"SecurityProfileSampleRefreshPeriod":      opts.securityProfileSampleRefreshPeriod,
+		"SecurityProfileMaxImageTags":             opts.securityProfileMaxImageTags,
 		"EnableAnomalyDetection":                  opts.enableAnomalyDetection,
-		"WorkloadProfileStorageDir":               opts.workloadProfileStorageDir,
+		"AnomalyDetectionEventCooldown":           opts.anomalyDetectionEventCooldown,
+		"AnomalyDetectionPerImageTag":             opts.anomalyDetectionPerImageTag,
+		"WorkloadProfileStorageDir":               workloadProfileStorageDir,
 		"WorkloadProfilePersistencePeriod":        opts.workloadProfilePersistencePeriod,
 		"WorkloadProfileEventTypes":               opts.workloadProfileEventTypes,
 		"WorkloadProfileDifferentiateArgs":        opts.workloadProfileDifferentiateArgs,
 		"ProfilingStartupDelay":                   opts.profilingStartupDelay,
 		"ProfileReportingWaitPersistence":         opts.profileReportingWaitPersistence,
 		"EventSamplingOpenRateUnlimited":          opts.eventSamplingOpenRateUnlimited,
+		"EventSamplingOpenEnabled":                formatOptBool(opts.eventSamplingOpenEnabled),
+		"EventSamplingConnectEnabled":             formatOptBool(opts.eventSamplingConnectEnabled),
+		"EventSamplingBindEnabled":                formatOptBool(opts.eventSamplingBindEnabled),
+		"EventSamplingBindRate":                   formatOptInt(opts.eventSamplingBindRate),
+		"EventSamplingBindThreshold":              formatOptInt(opts.eventSamplingBindThreshold),
+		"EventSamplingDynamicEnabled":             formatOptBool(opts.eventSamplingDynamicEnabled),
+		"HasEventSamplingOverrides":               hasEventSamplingOverrides,
+		"EventStreamBufferSize":                   opts.eventStreamBufferSize,
+		"DisableEventSampling":                    opts.disableEventSampling,
 		"ErpcDentryResolutionEnabled":             erpcDentryResolutionEnabled,
 		"MapDentryResolutionEnabled":              mapDentryResolutionEnabled,
 		"LogPatterns":                             logPatterns,
@@ -820,6 +866,7 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		"FIMEnabled":                              opts.enableFIM, // should only be enabled/disabled on windows
 		"NetworkIngressEnabled":                   opts.networkIngressEnabled,
 		"NetworkRawPacketEnabled":                 opts.networkRawPacketEnabled,
+		"NetworkTCXEnabled":                       opts.networkTCXEnabled,
 		"OnDemandRateLimiterEnabled":              !opts.disableOnDemandRateLimiter,
 		"EnforcementExcludeBinary":                opts.enforcementExcludeBinary,
 		"EnforcementDisarmerContainerEnabled":     opts.enforcementDisarmerContainerEnabled,
@@ -866,7 +913,7 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		return nil, nil, fmt.Errorf("unable to set up datadog.yaml configuration: %s", err)
 	}
 
-	_, err = spconfig.New(sysprobeConfigName, "")
+	_, err = spconfig.New(sysprobeConfigName, "", &schemanoopimpl.SchemaNoop{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to load config: %w", err)
 	}
@@ -880,6 +927,8 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 
 	secconfig.Probe.ERPCDentryResolutionEnabled = !opts.disableERPCDentryResolution
 	secconfig.Probe.MapDentryResolutionEnabled = !opts.disableMapDentryResolution
+	secconfig.RuntimeSecurity.SBOMResolverUsageEnabled = opts.enableSBOMUsage
+	secconfig.RuntimeSecurity.SBOMUsageHostEnabled = opts.enableSBOMUsage
 
 	return emconfig, secconfig, nil
 }
@@ -893,7 +942,7 @@ func setupOptionalDatadogConfigWithDir(t testing.TB, configDir, configFile strin
 		cfg.SetConfigFile(configFile)
 	}
 	// load the configuration
-	err := pkgconfigsetup.LoadDatadog(cfg, secretsmock.New(t), delegatedauthmock.New(t))
+	err := pkgconfigsetup.LoadDatadog(cfg, secretsmock.New(t), delegatedauthmock.New(t), &schemanoopimpl.SchemaNoop{}, false)
 	// If `!failOnMissingFile`, do not issue an error if we cannot find the default config file.
 	if err != nil && !errors.Is(err, pkgconfigmodel.ErrConfigFileNotFound) {
 		// special-case permission-denied with a clearer error message
@@ -904,7 +953,7 @@ func setupOptionalDatadogConfigWithDir(t testing.TB, configDir, configFile strin
 				err = fmt.Errorf("cannot access the Datadog config file (%w); try running the command under the same user as the Datadog Agent", err)
 			}
 		} else {
-			err = fmt.Errorf("unable to load Datadog config file: %w", err)
+			err = fmt.Errorf("unable to load Datadog config: %w", err)
 		}
 		return err
 	}

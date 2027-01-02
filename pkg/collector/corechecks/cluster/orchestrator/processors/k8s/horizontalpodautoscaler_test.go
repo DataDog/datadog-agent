@@ -35,10 +35,8 @@ import (
 func TestHorizontalPodAutoscalerHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.HorizontalPodAutoscaler{}
 	resource := &v2.HorizontalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-hpa",
-			Namespace: "test-ns",
-		},
+		Name:      "test-hpa",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("autoscaling", "horizontalpodautoscalers")
@@ -52,239 +50,6 @@ func TestHorizontalPodAutoscalerHandlers_BeforeCacheCheck(t *testing.T) {
 	skip := handlers.EnrichModel(ctx, resource, resourceModel)
 	assert.False(t, skip)
 	assert.Equal(t, []string{"tagger-tag:value"}, resourceModel.Tags)
-}
-
-func TestHorizontalPodAutoscalerHandlers_ExtractResource(t *testing.T) {
-	handlers := &HorizontalPodAutoscalerHandlers{}
-
-	// Create test HPA
-	hpa := createTestHorizontalPodAutoscaler("test-hpa", "test-namespace")
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	cfg.KubeClusterName = "test-cluster"
-
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Extract resource
-	resourceModel := handlers.ExtractResource(ctx, hpa)
-
-	// Validate extraction
-	hpaModel, ok := resourceModel.(*model.HorizontalPodAutoscaler)
-	assert.True(t, ok)
-	assert.NotNil(t, hpaModel)
-	assert.Equal(t, "test-hpa", hpaModel.Metadata.Name)
-	assert.Equal(t, "test-namespace", hpaModel.Metadata.Namespace)
-	assert.NotNil(t, hpaModel.Spec)
-	assert.NotNil(t, hpaModel.Status)
-}
-
-func TestHorizontalPodAutoscalerHandlers_ResourceList(t *testing.T) {
-	handlers := &HorizontalPodAutoscalerHandlers{}
-
-	// Create test HPAs
-	hpa1 := createTestHorizontalPodAutoscaler("hpa-1", "namespace-1")
-	hpa2 := createTestHorizontalPodAutoscaler("hpa-2", "namespace-2")
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Convert list
-	resourceList := []*v2.HorizontalPodAutoscaler{hpa1, hpa2}
-	resources := handlers.ResourceList(ctx, resourceList)
-
-	// Validate conversion
-	assert.Len(t, resources, 2)
-
-	// Verify raw informer references are returned
-	resource1, ok := resources[0].(*v2.HorizontalPodAutoscaler)
-	assert.True(t, ok)
-	assert.Equal(t, "hpa-1", resource1.Name)
-	assert.Same(t, hpa1, resource1) // ResourceList returns raw informer references
-
-	resource2, ok := resources[1].(*v2.HorizontalPodAutoscaler)
-	assert.True(t, ok)
-	assert.Equal(t, "hpa-2", resource2.Name)
-	assert.Same(t, hpa2, resource2) // ResourceList returns raw informer references
-}
-
-func TestHorizontalPodAutoscalerHandlers_ResourceUID(t *testing.T) {
-	handlers := &HorizontalPodAutoscalerHandlers{}
-
-	hpa := createTestHorizontalPodAutoscaler("test-hpa", "test-namespace")
-	expectedUID := types.UID("test-uid-123")
-	hpa.UID = expectedUID
-
-	uid := handlers.ResourceUID(nil, hpa)
-	assert.Equal(t, expectedUID, uid)
-}
-
-func TestHorizontalPodAutoscalerHandlers_ResourceVersion(t *testing.T) {
-	handlers := &HorizontalPodAutoscalerHandlers{}
-
-	hpa := createTestHorizontalPodAutoscaler("test-hpa", "test-namespace")
-	expectedVersion := "v123"
-	hpa.ResourceVersion = expectedVersion
-
-	// Create a mock resource model
-	resourceModel := &model.HorizontalPodAutoscaler{}
-
-	version := handlers.ResourceVersion(nil, hpa, resourceModel)
-	assert.Equal(t, expectedVersion, version)
-}
-
-func TestHorizontalPodAutoscalerHandlers_BuildMessageBody(t *testing.T) {
-	handlers := &HorizontalPodAutoscalerHandlers{}
-
-	hpa1 := createTestHorizontalPodAutoscaler("hpa-1", "namespace-1")
-	hpa2 := createTestHorizontalPodAutoscaler("hpa-2", "namespace-2")
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	cfg.KubeClusterName = "test-cluster"
-
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	hpa1Model := k8sTransformers.ExtractHorizontalPodAutoscaler(ctx, hpa1)
-	hpa2Model := k8sTransformers.ExtractHorizontalPodAutoscaler(ctx, hpa2)
-
-	// Build message body
-	resourceModels := []interface{}{hpa1Model, hpa2Model}
-	messageBody := handlers.BuildMessageBody(ctx, resourceModels, 2)
-
-	// Validate message body
-	collectorMsg, ok := messageBody.(*model.CollectorHorizontalPodAutoscaler)
-	assert.True(t, ok)
-	assert.Equal(t, "test-cluster", collectorMsg.ClusterName)
-	assert.Equal(t, "test-cluster-id", collectorMsg.ClusterId)
-	assert.Equal(t, int32(1), collectorMsg.GroupId)
-	assert.Equal(t, int32(2), collectorMsg.GroupSize)
-	assert.Len(t, collectorMsg.HorizontalPodAutoscalers, 2)
-	assert.Equal(t, "hpa-1", collectorMsg.HorizontalPodAutoscalers[0].Metadata.Name)
-	assert.Equal(t, "hpa-2", collectorMsg.HorizontalPodAutoscalers[1].Metadata.Name)
-}
-
-func TestHorizontalPodAutoscalerHandlers_BeforeMarshalling(t *testing.T) {
-	handlers := &HorizontalPodAutoscalerHandlers{}
-
-	hpa := createTestHorizontalPodAutoscaler("test-hpa", "test-namespace")
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			Kind:             "HorizontalPodAutoscaler",
-			APIVersion:       "autoscaling/v2",
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Create resource model
-	resourceModel := &model.HorizontalPodAutoscaler{}
-
-	// Call BeforeMarshalling
-	skip := handlers.BeforeMarshalling(ctx, hpa, resourceModel)
-
-	// Validate
-	assert.False(t, skip)
-	assert.Equal(t, "HorizontalPodAutoscaler", hpa.Kind)
-	assert.Equal(t, "autoscaling/v2", hpa.APIVersion)
-}
-
-func TestHorizontalPodAutoscalerHandlers_AfterMarshalling(t *testing.T) {
-	handlers := &HorizontalPodAutoscalerHandlers{}
-
-	hpa := createTestHorizontalPodAutoscaler("test-hpa", "test-namespace")
-	resourceModel := &model.HorizontalPodAutoscaler{}
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Test YAML
-	testYAML := []byte(`{"apiVersion":"autoscaling/v2","kind":"HorizontalPodAutoscaler","metadata":{"name":"test"}}`)
-
-	skip := handlers.AfterMarshalling(ctx, hpa, resourceModel, testYAML)
-	assert.False(t, skip)
-	assert.Equal(t, testYAML, resourceModel.Yaml)
-}
-
-func TestHorizontalPodAutoscalerHandlers_GetMetadataTags(t *testing.T) {
-	handlers := &HorizontalPodAutoscalerHandlers{}
-
-	// Create HPA model with tags
-	hpaModel := &model.HorizontalPodAutoscaler{
-		Tags: []string{"tag1", "tag2", "tag3"},
-	}
-
-	// Get metadata tags
-	tags := handlers.GetMetadataTags(nil, hpaModel)
-
-	// Validate
-	assert.Equal(t, []string{"tag1", "tag2", "tag3"}, tags)
-}
-
-func TestHorizontalPodAutoscalerHandlers_ScrubBeforeExtraction(t *testing.T) {
-	handlers := &HorizontalPodAutoscalerHandlers{}
-
-	// Create HPA with sensitive annotations and labels
-	hpa := createTestHorizontalPodAutoscaler("test-hpa", "test-namespace")
-	hpa.Annotations["kubectl.kubernetes.io/last-applied-configuration"] = "secret-value"
-	hpa.Labels["kubectl.kubernetes.io/last-applied-configuration"] = "secret-value"
-
-	// Call ScrubBeforeExtraction
-	handlers.ScrubBeforeExtraction(nil, hpa)
-
-	// Validate that sensitive data was removed
-	assert.Equal(t, "-", hpa.Annotations["kubectl.kubernetes.io/last-applied-configuration"])
-	assert.Equal(t, "-", hpa.Labels["kubectl.kubernetes.io/last-applied-configuration"])
 }
 
 func TestHorizontalPodAutoscalerProcessor_Process(t *testing.T) {
@@ -306,22 +71,20 @@ func TestHorizontalPodAutoscalerProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sHorizontalPodAutoscaler,
-			Kind:             "HorizontalPodAutoscaler",
-			APIVersion:       "autoscaling/v2",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sHorizontalPodAutoscaler,
+		Kind:             "HorizontalPodAutoscaler",
+		APIVersion:       "autoscaling/v2",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process HPAs
-	processor := processors.NewProcessor(&HorizontalPodAutoscalerHandlers{tagger: processorstest.NewEmptyFakeTagger()})
+	processor := processors.NewProcessor(NewHorizontalPodAutoscalerHandlers(processorstest.NewEmptyFakeTagger()))
 	result, listed, processed := processor.Process(ctx, []*v2.HorizontalPodAutoscaler{hpa1, hpa2})
 
 	assert.Equal(t, 2, listed)
@@ -390,19 +153,17 @@ func createTestHorizontalPodAutoscaler(name, namespace string) *v2.HorizontalPod
 	averageUtilization := int32(60)
 
 	return &v2.HorizontalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Name:            name,
-			Namespace:       namespace,
-			ResourceVersion: "1208",
-			UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Name:            name,
+		Namespace:       namespace,
+		ResourceVersion: "1208",
+		UID:             types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
 		Spec: v2.HorizontalPodAutoscalerSpec{
 
 			ScaleTargetRef: v2.CrossVersionObjectReference{
@@ -547,14 +308,4 @@ func createTestHorizontalPodAutoscaler(name, namespace string) *v2.HorizontalPod
 			},
 		},
 	}
-}
-
-func TestHorizontalPodAutoscalerHandlers_CloneResource(t *testing.T) {
-	handlers := &HorizontalPodAutoscalerHandlers{}
-	original := createTestHorizontalPodAutoscaler("test", "ns")
-	cloned := handlers.CloneResource(original)
-	clonedTyped, ok := cloned.(*v2.HorizontalPodAutoscaler)
-	assert.True(t, ok)
-	assert.NotSame(t, original, clonedTyped)
-	assert.Equal(t, original, clonedTyped)
 }

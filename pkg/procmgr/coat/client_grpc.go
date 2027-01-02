@@ -14,10 +14,10 @@ import (
 )
 
 type grpcClient struct {
-	socketPath string
+	socketPath func() string
 }
 
-func newGRPCClient(socketPath string) Client {
+func newGRPCClient(socketPath func() string) Client {
 	return &grpcClient{socketPath: socketPath}
 }
 
@@ -127,7 +127,7 @@ func processesFromListResponse(resp *pb.ListResponse) map[string]ProcessSnapshot
 }
 
 func (c *grpcClient) connect() (pb.ProcessManagerClient, func(), error) {
-	conn, err := dialProcmgrGRPC(c.socketPath)
+	conn, err := dialProcmgrGRPC(c.socketPath())
 	if err != nil {
 		return nil, nil, err
 	}

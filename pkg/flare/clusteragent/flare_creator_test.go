@@ -69,7 +69,7 @@ func TestCreatorSend(t *testing.T) {
 
 	var capturedPath, capturedCaseID, capturedEmail, capturedAPIKey string
 	var capturedSource flarehelpers.FlareSource
-	sendFlareFunc = func(_ pkgconfigmodel.Reader, archivePath, caseID, email, apiKey, _ string, source flarehelpers.FlareSource) (string, error) {
+	sendFlareFunc = func(_ pkgconfigmodel.Reader, archivePath, caseID, email, apiKey, _, _ string, source flarehelpers.FlareSource) (string, error) {
 		capturedPath = archivePath
 		capturedCaseID = caseID
 		capturedEmail = email
@@ -100,7 +100,7 @@ func TestCreatorSendErrorKeepsArchive(t *testing.T) {
 	flarePath := filepath.Join(t.TempDir(), "flare.zip")
 	require.NoError(t, os.WriteFile(flarePath, nil, 0600))
 
-	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _ string, _ flarehelpers.FlareSource) (string, error) {
+	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _, _ string, _ flarehelpers.FlareSource) (string, error) {
 		return "bad request", errors.New("HTTP 400")
 	}
 

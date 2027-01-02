@@ -47,6 +47,10 @@ const (
 	darwinPacketBufferSizeDefault = 16 * 1024 * 1024
 )
 
+// defaultNetNSContainerAttributionPorts is Istio ambient's HBONE port, the schema default for
+// network_config.netns_container_attribution_ports
+var defaultNetNSContainerAttributionPorts = []int{15008}
+
 // Config stores all flags used by the network eBPF tracer
 type Config struct {
 	ebpf.Config
@@ -166,6 +170,10 @@ type Config struct {
 	// EnableCiliumLBConntracker enables the cilium load balancer conntracker
 	EnableCiliumLBConntracker bool
 
+	// ShareConntrackNATMap lets the connection tracer read NAT'd packet tuples from the eBPF conntracker's map,
+	// instead of recording them with the net_dev_queue probe (default true)
+	ShareConntrackNATMap bool
+
 	// ClosedChannelSize specifies the size for closed channel for the tracer
 	ClosedChannelSize int
 
@@ -206,6 +214,25 @@ type Config struct {
 	// for things like creating netlink sockets for conntrack updates, etc.
 	EnableRootNetNs bool
 
+	// EnableNetNSContainerAttribution attributes a socket to the container that owns its network
+	// namespace, rather than the container of its owning process, when the owner is a proxy that
+	// creates sockets inside other pods (for example Istio ambient's ztunnel). Requires EnableProcessEventMonitoring.
+	EnableNetNSContainerAttribution bool
+
+	// NetNSContainerAttributionOwnerImages lists the short image names of the owning containers
+	// whose sockets may be reattributed.
+	NetNSContainerAttributionOwnerImages []string
+
+	// NetNSContainerAttributionIgnoredContainers lists container names of helpers (for example
+	// vault-agent or cloud-sql-proxy) that don't count toward a pod's containers when choosing the
+	// reattribution target, because any traffic they carry belongs to the pod's application.
+	NetNSContainerAttributionIgnoredContainers []string
+
+	// NetNSContainerAttributionPorts limits reattribution to sockets with one of these local or remote ports, the
+	// mesh tunnel (Istio ambient's HBONE, 15008). A proxy's other legs inside the pod, such as capturing the app's
+	// outbound traffic or delivering inbound traffic to it, duplicate the app's own sockets and stay on the proxy.
+	NetNSContainerAttributionPorts []int
+
 	// ProtocolClassificationEnabled specifies whether the tracer should enhance connection data with protocols names by
 	// classifying the L7 protocols being used.
 	ProtocolClassificationEnabled bool
@@ -234,6 +261,11 @@ type Config struct {
 	// EnableFentry enables the experimental fentry tracer (disabled by default)
 	EnableFentry bool
 
+	// AllowKprobeFallback indicates whether we are allowed to fall back to the kprobe tracer
+	// if the fentry tracer is enabled but fails to load (default true). It has no effect when
+	// EnableFentry is false, since the kprobe tracer is then loaded directly.
+	AllowKprobeFallback bool
+
 	// EnableCORETracer enables the CO-RE version of the tracer
 	EnableCORETracer bool
 
@@ -246,6 +278,13 @@ type Config struct {
 
 	// CertCollectionMapCleanerInterval is the interval between eBPF map cleaning for TLS cert collection
 	CertCollectionMapCleanerInterval time.Duration
+
+	// CertCollectionMaxTrackedCerts is the maximum number of distinct TLS certificates tracked at once
+	CertCollectionMaxTrackedCerts uint32
+
+	// EnableQUICTLSTags tags QUIC flows with the TLS version, cipher suite, and key exchange group by decrypting
+	// their Initial packets
+	EnableQUICTLSTags bool
 
 	// DirectSend controls whether we send payloads directly from system-probe or they are queried from process-agent.
 	// Not supported on Windows
@@ -312,6 +351,7 @@ func New() *Config {
 		ConntrackInitTimeout:         cfg.GetDuration(sysconfig.FullKeyPath(netNS, "conntrack_init_timeout")),
 		EnableEbpfConntracker:        cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_ebpf_conntracker")),
 		EnableCiliumLBConntracker:    cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cilium_lb_conntracker")),
+		ShareConntrackNATMap:         cfg.GetBool(sysconfig.FullKeyPath(netNS, "share_conntrack_nat_map")),
 
 		EnableGatewayLookup: cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_gateway_lookup")),
 
@@ -327,12 +367,17 @@ func New() *Config {
 
 		EnableRootNetNs: cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_root_netns")),
 
+		EnableNetNSContainerAttribution:            cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_netns_container_attribution")),
+		NetNSContainerAttributionOwnerImages:       cfg.GetStringSlice(sysconfig.FullKeyPath(netNS, "netns_container_attribution_owner_images")),
+		NetNSContainerAttributionIgnoredContainers: cfg.GetStringSlice(sysconfig.FullKeyPath(netNS, "netns_container_attribution_ignored_containers")),
+
 		EnableNPMConnectionRollup: cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_connection_rollup")),
 
-		EnableCORETracer: cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_co_re")),
-		EnableEbpfless:   cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_ebpfless")),
-		EnableFentry:     cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_fentry")),
-		EnableSKTracer:   cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_sk_tracer")),
+		EnableCORETracer:    cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_co_re")),
+		EnableEbpfless:      cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_ebpfless")),
+		EnableFentry:        cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_fentry")),
+		AllowKprobeFallback: cfg.GetBool(sysconfig.FullKeyPath(netNS, "allow_kprobe_fallback")),
+		EnableSKTracer:      cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_sk_tracer")),
 
 		DarwinConnectionTracerBackend:          cfg.GetString(sysconfig.FullKeyPath(netNS, "darwin_connection_tracer_backend")),
 		DarwinConnectionTracerPacketEnabled:    cfg.GetBool(sysconfig.FullKeyPath(netNS, "darwin_connection_tracer_packet_enabled")),
@@ -343,6 +388,7 @@ func New() *Config {
 
 		EnableCertCollection:             cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cert_collection")),
 		CertCollectionMapCleanerInterval: cfg.GetDuration(sysconfig.FullKeyPath(netNS, "cert_collection_map_cleaner_interval")),
+		EnableQUICTLSTags:                cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_quic_tls_tags")),
 
 		DirectSend: cfg.GetBool(sysconfig.FullKeyPath(netNS, "direct_send")),
 	}
@@ -362,6 +408,26 @@ func New() *Config {
 	}
 	if !c.DNSInspection {
 		log.Info("network tracer DNS inspection disabled by configuration")
+	}
+
+	tunnelPortsKey := sysconfig.FullKeyPath(netNS, "netns_container_attribution_ports")
+	if err := structure.UnmarshalKey(cfg, tunnelPortsKey, &c.NetNSContainerAttributionPorts); err != nil {
+		log.Warnf("failed to parse %s: %v", tunnelPortsKey, err)
+		c.NetNSContainerAttributionPorts = nil
+	}
+	c.NetNSContainerAttributionPorts = slices.DeleteFunc(c.NetNSContainerAttributionPorts, func(port int) bool {
+		if port < 1 || port > 65535 {
+			log.Warnf("CNM detected and removed invalid port %d from %s (must be 1-65535)", port, tunnelPortsKey)
+			return true
+		}
+		return false
+	})
+	// an empty list would leave nothing to reattribute, so a broken setting falls back to the mesh tunnel's port
+	if len(c.NetNSContainerAttributionPorts) == 0 {
+		if c.EnableNetNSContainerAttribution {
+			log.Warnf("%s has no valid ports, using the default %v", tunnelPortsKey, defaultNetNSContainerAttributionPorts)
+		}
+		c.NetNSContainerAttributionPorts = slices.Clone(defaultNetNSContainerAttributionPorts)
 	}
 
 	if err := structure.UnmarshalKey(cfg, sysconfig.FullKeyPath(netNS, "dns_monitoring_ports"), &c.DNSMonitoringPortList); err != nil {
@@ -402,6 +468,9 @@ func New() *Config {
 		log.Info("network process event monitoring disabled")
 	}
 
+	certsKey := sysconfig.FullKeyPath(netNS, "cert_collection_max_tracked_certs")
+	c.CertCollectionMaxTrackedCerts = certCollectionMaxTrackedCerts(cfg.IsConfigured(certsKey), cfg.GetInt64(certsKey), c.MaxTrackedConnections)
+
 	return c
 }
 
@@ -436,4 +505,36 @@ func (c *Config) FailedConnectionsSupported() bool {
 		return false
 	}
 	return true
+}
+
+const (
+	defaultCertCollectionMaxTrackedCerts = 4096
+	// each tracked cert preallocates about 0.6 KB of kernel memory, counting each map entry's
+	// header: its cert item and two last-seen entries. The maps load with the tracer, so failing
+	// to create them stops it. Explicit values are capped at this, about 40 MB, or at the size
+	// max_tracked_connections gives, whichever is larger.
+	maxCertCollectionMaxTrackedCerts = 1 << 16
+)
+
+// certCollectionMaxTrackedCerts sizes the cert map. The map used to be sized from
+// max_tracked_connections, which an unset or invalid value keeps when it's larger than the default,
+// so an upgrade never shrinks it; an explicit value is capped so it never gives less than that size.
+// At 4M tracked connections that is about 148 MB of cert maps, with the handshake state map, against
+// about 74 MB before the cert items grew; setting 4096 gives about 70 MB.
+func certCollectionMaxTrackedCerts(configured bool, value int64, maxTrackedConnections uint32) uint32 {
+	scaled := maxTrackedConnections / 32
+	unset := max(uint32(defaultCertCollectionMaxTrackedCerts), scaled)
+	if !configured {
+		return unset
+	}
+	if value <= 0 {
+		log.Warnf("network_config.cert_collection_max_tracked_certs must be positive, using %d", unset)
+		return unset
+	}
+	limit := max(uint32(maxCertCollectionMaxTrackedCerts), scaled)
+	if value > int64(limit) {
+		log.Warnf("network_config.cert_collection_max_tracked_certs is capped at %d", limit)
+		return limit
+	}
+	return uint32(value)
 }

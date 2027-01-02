@@ -1,0 +1,6 @@
+---
+other:
+  - |
+    The unused ``embedded3\bin\openssl.exe`` binary is no longer shipped in
+    non-FIPS Windows Datadog Agent packages. Windows FIPS builds continue to
+    include it.

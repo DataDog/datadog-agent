@@ -82,6 +82,8 @@ namespace WixSetup.Datadog_Agent
 
         public ManagedAction ConfigureServicesRollback { get; }
 
+        public ManagedAction StopDDServicesRollback { get; }
+
         public ManagedAction StopDDServices { get; }
 
         public ManagedAction StartDDServices { get; }
@@ -537,6 +539,7 @@ namespace WixSetup.Datadog_Agent
                 Sequence = Sequence.NotInSequence
             };
 
+            // Custom-action data carrying secrets must use HideTarget or the values are written to the MSI log.
             InstallOciPackages = new CustomAction<CustomActions>(
                     new Id(nameof(InstallOciPackages)),
                     CustomActions.InstallOciPackages,
@@ -550,6 +553,7 @@ namespace WixSetup.Datadog_Agent
                 Impersonate = false
             }
             .SetProperties("PROJECTLOCATION=[PROJECTLOCATION]," +
+                           "APIKEY_FROM_CONFIG=[APIKEY_FROM_CONFIG]," +
                            "APIKEY=[APIKEY]," +
                            "SITE=[SITE]," +
                            "DD_LOG_LEVEL=[DD_LOG_LEVEL]," +
@@ -566,7 +570,8 @@ namespace WixSetup.Datadog_Agent
                            "DD_PRIVATE_ACTION_RUNNER_ACTIONS_ALLOWLIST=[DD_PRIVATE_ACTION_RUNNER_ACTIONS_ALLOWLIST]," +
                            "DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED=[DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED]," +
                            "FLEET_INSTALL=[FLEET_INSTALL]," +
-                           "DD_OTELCOLLECTOR_ENABLED=[DD_OTELCOLLECTOR_ENABLED]");
+                           "DD_OTELCOLLECTOR_ENABLED=[DD_OTELCOLLECTOR_ENABLED]")
+                .HideTarget(true);
 
             RollbackOciPackages = new CustomAction<CustomActions>(
                     new Id(nameof(RollbackOciPackages)),
@@ -585,7 +590,8 @@ namespace WixSetup.Datadog_Agent
                 Execute = Execute.rollback,
                 Impersonate = false
             }
-                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION],SITE=[SITE],APIKEY=[APIKEY]");
+                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION],SITE=[SITE],APIKEY=[APIKEY]")
+                .HideTarget(true);
 
             PurgeOciPackages = new CustomAction<CustomActions>(
                     new Id(nameof(PurgeOciPackages)),
@@ -602,7 +608,8 @@ namespace WixSetup.Datadog_Agent
                 Execute = Execute.deferred,
                 Impersonate = false
             }
-                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION],SITE=[SITE],APIKEY=[APIKEY],KEEP_INSTALLED_PACKAGES=[KEEP_INSTALLED_PACKAGES],FLEET_INSTALL=[FLEET_INSTALL]");
+                .SetProperties("PROJECTLOCATION=[PROJECTLOCATION],SITE=[SITE],APIKEY=[APIKEY],KEEP_INSTALLED_PACKAGES=[KEEP_INSTALLED_PACKAGES],FLEET_INSTALL=[FLEET_INSTALL]")
+                .HideTarget(true);
 
             WriteInstallInfo = new CustomAction<CustomActions>(
                     new Id(nameof(WriteInstallInfo)),
@@ -659,15 +666,33 @@ namespace WixSetup.Datadog_Agent
             // WiX built-in StopServices only stops services if the component is changing.
             // This means that the services associated with MainApplication won't be restarted
             // during change operations.
+            // Only removal disables services; incoming installs/repairs still stop them.
             StopDDServices = new CustomAction<CustomActions>(
                 new Id(nameof(StopDDServices)),
                 CustomActions.StopDDServices,
                 Return.check,
                 When.Before,
-                Step.StopServices
+                Step.StopServices,
+                Condition.Always
             )
             {
                 Execute = Execute.deferred,
+                Impersonate = false
+            }
+                .SetProperties("REMOVE=[REMOVE], RollbackDisabled=[RollbackDisabled]");
+
+            // Removal rollback re-enables this package's active services after
+            // its service, file and user rollback actions have completed.
+            StopDDServicesRollback = new CustomAction<CustomActions>(
+                new Id(nameof(StopDDServicesRollback)),
+                CustomActions.StopDDServicesRollback,
+                Return.ignore,
+                When.Before,
+                new Step(StopDDServices.Id),
+                Conditions.Uninstalling | Conditions.RemovingForUpgrade
+            )
+            {
+                Execute = Execute.rollback,
                 Impersonate = false
             };
 
@@ -688,7 +713,7 @@ namespace WixSetup.Datadog_Agent
             }
                 .SetProperties("DD_INSTALL_ONLY=[DD_INSTALL_ONLY]");
 
-            // Rollback StartDDServices stops the the services so that any file locks are released.
+            // Rollback StartDDServices stops services so that any file locks are released.
             StartDDServicesRollback = new CustomAction<CustomActions>(
                 new Id(nameof(StartDDServicesRollback)),
                 CustomActions.StartDDServicesRollback,

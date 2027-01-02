@@ -34,11 +34,10 @@ func runScript(t *testing.T, script string) (stdout, stderr string, code int) {
 		t.Fatal(err)
 	}
 	defer runner.Close()
-	runErr := runner.Run(context.Background(), prog)
+	runErr := runner.Run(t.Context(), prog)
 	exitCode := 0
 	if runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			exitCode = int(es)
 		} else {
 			t.Fatalf("unexpected runner error: %v", runErr)
@@ -257,7 +256,7 @@ func TestPSCustomFormat(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("custom ps format exited %d; stderr: %s", code, stderr)
 	}
-	header := strings.SplitN(stdout, "\n", 2)[0]
+	header, _, _ := strings.Cut(stdout, "\n")
 	for _, expected := range []string{"PID", "PPID", "UID", "S", "TTY", "COMMAND"} {
 		if !strings.Contains(header, expected) {
 			t.Errorf("expected %q in custom header, got %q", expected, header)
@@ -319,7 +318,7 @@ func TestPSPentestLargePIDListDoesNotHang(t *testing.T) {
 		b.WriteString(strconv.Itoa(pid))
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	parser := syntax.NewParser()

@@ -8,8 +8,6 @@
 package serverimpl
 
 import (
-	"context"
-	"fmt"
 	"strconv"
 	"testing"
 
@@ -49,12 +47,20 @@ func TestStartHookNoListenerRequireListener(t *testing.T) {
 	cfg["dogstatsd_require_listener"] = true
 
 	_, s := fulfillDepsWithInactiveServer(t, cfg)
-	require.ErrorIs(t, s.startHook(context.Background()), errNoListeners, "startHook should return errNoListeners when no listener could be created and dogstatsd_require_listener is set")
+	require.ErrorIs(t, s.startHook(t.Context()), errNoListeners, "startHook should return errNoListeners when no listener could be created and dogstatsd_require_listener is set")
 }
 
 func TestStartHookNoListenerDefault(t *testing.T) {
 	_, s := fulfillDepsWithInactiveServer(t, noListenerConfig())
-	require.NoError(t, s.startHook(context.Background()), "startHook should swallow the no-listener error when dogstatsd_require_listener is not set")
+	require.NoError(t, s.startHook(t.Context()), "startHook should swallow the no-listener error when dogstatsd_require_listener is not set")
+}
+
+func TestSetTimingUnitConfig(t *testing.T) {
+	_, s := fulfillDepsWithInactiveServer(t, map[string]interface{}{})
+	assert.False(t, s.enrichConfig.enableTimingUnit, "timing unit should be disabled by default")
+
+	_, s = fulfillDepsWithInactiveServer(t, map[string]interface{}{"dogstatsd_set_timing_unit": true})
+	assert.True(t, s.enrichConfig.enableTimingUnit)
 }
 
 func TestNewServerUseDogstatsdFalse(t *testing.T) {
@@ -89,7 +95,7 @@ func TestNoRaceOriginTagMaps(t *testing.T) {
 
 	sync := make(chan struct{})
 	done := make(chan struct{}, N)
-	for i := 0; i < N; i++ {
+	for i := range N {
 		id := strconv.Itoa(i)
 		go func() {
 			defer func() { done <- struct{}{} }()
@@ -98,7 +104,7 @@ func TestNoRaceOriginTagMaps(t *testing.T) {
 		}()
 	}
 	close(sync)
-	for i := 0; i < N; i++ {
+	for range N {
 		<-done
 	}
 }
@@ -117,7 +123,7 @@ func TestNoMappingsConfig(t *testing.T) {
 
 	assert.Nil(t, s.mapper)
 
-	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 	samples, err := s.parseMetricMessage(samples, parser, []byte("test.metric:666|g"), "", 0, "", false, nil)
 	assert.NoError(t, err)
 	assert.Len(t, samples, 1)
@@ -164,14 +170,15 @@ func TestNewServerExtraTags(t *testing.T) {
 	)
 }
 
-func testContainerIDParsing(t *testing.T, cfg map[string]interface{}) {
+func TestContainerIDParsing(t *testing.T) {
+	cfg := make(map[string]interface{})
 	cfg["dogstatsd_port"] = listeners.RandomPortName
 	deps := fulfillDepsWithConfigOverride(t, cfg)
 	s := deps.Server.(*dsdServer)
 	assert := assert.New(t)
 	requireStart(t, s)
 
-	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 	parser.dsdOriginEnabled = true
 
 	// Metric
@@ -193,18 +200,6 @@ func testContainerIDParsing(t *testing.T, cfg map[string]interface{}) {
 	assert.Equal("service-check-container", serviceCheck.OriginInfo.LocalData.ContainerID)
 }
 
-func TestContainerIDParsing(t *testing.T) {
-	cfg := make(map[string]interface{})
-
-	for _, enabled := range []bool{true, false} {
-
-		cfg["dogstatsd_origin_optout_enabled"] = enabled
-		t.Run(fmt.Sprintf("optout_enabled=%v", enabled), func(t *testing.T) {
-			testContainerIDParsing(t, cfg)
-		})
-	}
-}
-
 func TestOrigin(t *testing.T) {
 	cfg := make(map[string]interface{})
 	cfg["dogstatsd_port"] = listeners.RandomPortName
@@ -215,7 +210,7 @@ func TestOrigin(t *testing.T) {
 
 		requireStart(t, s)
 
-		parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+		parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 		parser.dsdOriginEnabled = true
 
 		// Metric

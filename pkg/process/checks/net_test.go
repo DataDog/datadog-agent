@@ -10,32 +10,49 @@ import (
 	"iter"
 	"os"
 	"runtime"
-	"slices"
 	"strconv"
 	"testing"
+	"time"
 
+	"github.com/benbjohnson/clock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 
+	"github.com/DataDog/datadog-agent/comp/core"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
+	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	npmodel "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/model"
+	"github.com/DataDog/datadog-agent/pkg/config/env"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/hosttags"
 	"github.com/DataDog/datadog-agent/pkg/network/dns"
 	"github.com/DataDog/datadog-agent/pkg/network/remoteservice"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/parser"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
+	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
 type capturingNPCollector struct {
-	conns []npmodel.NetworkPathConnection
+	conns   []npmodel.NetworkPathConnection
+	results []model.NetworkPath
 }
 
-func (c *capturingNPCollector) ScheduleNetworkPathTests(conns iter.Seq[npmodel.NetworkPathConnection]) {
-	c.conns = slices.Collect(conns)
+func (c *capturingNPCollector) NetworkPathFor(_ string, conn npmodel.NetworkPathConnection) (model.NetworkPath, bool) {
+	c.conns = append(c.conns, conn)
+	if c.results != nil {
+		if len(c.conns) > len(c.results) {
+			return model.NetworkPath{}, false
+		}
+		return c.results[len(c.conns)-1], true
+	}
+	return model.NetworkPath{TestEligible: true}, true
 }
 
 func (*capturingNPCollector) ScheduleNetflowPathTests(iter.Seq[npmodel.NetworkPathConnection]) {}
@@ -80,8 +97,7 @@ func TestDNSNameEncoding(t *testing.T) {
 	useImprovedAlgorithm := false
 	ex := parser.NewServiceExtractor(serviceExtractorEnabled, useWindowsServiceName, useImprovedAlgorithm)
 	maxConnsPerMessage := 10
-	hostTagsProvider := hosttags.NewHostTagProvider()
-	chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, maxConnsPerMessage, 0, p, dns, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil)
+	chunks := batchConnections(&HostInfo{}, nil, nil, nil, maxConnsPerMessage, 0, p, dns, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil, nil)
 	assert.Equal(t, len(chunks), 1)
 
 	chunk := chunks[0]
@@ -149,8 +165,7 @@ func TestNetworkConnectionBatching(t *testing.T) {
 		useWindowsServiceName := false
 		useImprovedAlgorithm := false
 		ex := parser.NewServiceExtractor(serviceExtractorEnabled, useWindowsServiceName, useImprovedAlgorithm)
-		hostTagsProvider := hosttags.NewHostTagProvider()
-		chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, tc.maxSize, 0, tc.cur, map[string]*model.DNSEntry{}, "nid", ctm, rctm, khfr, coretm, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil)
+		chunks := batchConnections(&HostInfo{}, nil, nil, nil, tc.maxSize, 0, tc.cur, map[string]*model.DNSEntry{}, "nid", ctm, rctm, khfr, coretm, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil, nil)
 
 		assert.Len(t, chunks, tc.expectedChunks, "len %d", i)
 		total := 0
@@ -209,8 +224,7 @@ func TestNetworkConnectionBatchingWithDNS(t *testing.T) {
 	useWindowsServiceName := false
 	useImprovedAlgorithm := false
 	ex := parser.NewServiceExtractor(serviceExtractorEnabled, useWindowsServiceName, useImprovedAlgorithm)
-	hostTagsProvider := hosttags.NewHostTagProvider()
-	chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, maxConnsPerMessage, 0, p, dns, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil)
+	chunks := batchConnections(&HostInfo{}, nil, nil, nil, maxConnsPerMessage, 0, p, dns, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil, nil)
 
 	assert.Len(t, chunks, 4)
 	total := 0
@@ -253,8 +267,7 @@ func TestBatchSimilarConnectionsTogether(t *testing.T) {
 	useWindowsServiceName := false
 	useImprovedAlgorithm := false
 	ex := parser.NewServiceExtractor(serviceExtractorEnabled, useWindowsServiceName, useImprovedAlgorithm)
-	hostTagsProvider := hosttags.NewHostTagProvider()
-	chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, maxConnsPerMessage, 0, p, map[string]*model.DNSEntry{}, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil)
+	chunks := batchConnections(&HostInfo{}, nil, nil, nil, maxConnsPerMessage, 0, p, map[string]*model.DNSEntry{}, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil, nil)
 
 	assert.Len(t, chunks, 3)
 	total := 0
@@ -341,8 +354,7 @@ func TestNetworkConnectionBatchingWithDomainsByQueryType(t *testing.T) {
 	useWindowsServiceName := false
 	useImprovedAlgorithm := false
 	ex := parser.NewServiceExtractor(serviceExtractorEnabled, useWindowsServiceName, useImprovedAlgorithm)
-	hostTagsProvider := hosttags.NewHostTagProvider()
-	chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, maxConnsPerMessage, 0, conns, dnsmap, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, domains, nil, nil, nil, ex, nil, nil, nil, nil, nil)
+	chunks := batchConnections(&HostInfo{}, nil, nil, nil, maxConnsPerMessage, 0, conns, dnsmap, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, domains, nil, nil, nil, ex, nil, nil, nil, nil, nil, nil)
 
 	assert.Len(t, chunks, 4)
 	total := 0
@@ -463,8 +475,7 @@ func TestNetworkConnectionBatchingWithDomains(t *testing.T) {
 	useWindowsServiceName := false
 	useImprovedAlgorithm := false
 	ex := parser.NewServiceExtractor(serviceExtractorEnabled, useWindowsServiceName, useImprovedAlgorithm)
-	hostTagsProvider := hosttags.NewHostTagProvider()
-	chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, maxConnsPerMessage, 0, conns, dnsmap, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, domains, nil, nil, nil, ex, nil, nil, nil, nil, nil)
+	chunks := batchConnections(&HostInfo{}, nil, nil, nil, maxConnsPerMessage, 0, conns, dnsmap, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, domains, nil, nil, nil, ex, nil, nil, nil, nil, nil, nil)
 
 	assert.Len(t, chunks, 4)
 	total := 0
@@ -576,8 +587,7 @@ func TestNetworkConnectionBatchingWithRoutes(t *testing.T) {
 	useWindowsServiceName := false
 	useImprovedAlgorithm := false
 	ex := parser.NewServiceExtractor(serviceExtractorEnabled, useWindowsServiceName, useImprovedAlgorithm)
-	hostTagsProvider := hosttags.NewHostTagProvider()
-	chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, maxConnsPerMessage, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, routes, nil, nil, ex, nil, nil, nil, nil, nil)
+	chunks := batchConnections(&HostInfo{}, nil, nil, nil, maxConnsPerMessage, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, routes, nil, nil, ex, nil, nil, nil, nil, nil, nil)
 
 	assert.Len(t, chunks, 2)
 	total := 0
@@ -648,8 +658,7 @@ func TestNetworkConnectionTags(t *testing.T) {
 	useWindowsServiceName := false
 	useImprovedAlgorithm := false
 	ex := parser.NewServiceExtractor(serviceExtractorEnabled, useWindowsServiceName, useImprovedAlgorithm)
-	hostTagsProvider := hosttags.NewHostTagProvider()
-	chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, maxConnsPerMessage, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, tags, nil, ex, nil, nil, nil, nil, nil)
+	chunks := batchConnections(&HostInfo{}, nil, nil, nil, maxConnsPerMessage, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, tags, nil, ex, nil, nil, nil, nil, nil, nil)
 
 	assert.Len(t, chunks, 2)
 	total := 0
@@ -692,8 +701,7 @@ func TestNetworkConnectionTagsWithService(t *testing.T) {
 	ex := parser.NewServiceExtractor(serviceExtractorEnabled, useWindowsServiceName, useImprovedAlgorithm)
 	ex.Extract(procsByPid)
 
-	hostTagsProvider := hosttags.NewHostTagProvider()
-	chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, maxConnsPerMessage, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, tags, nil, ex, nil, nil, nil, nil, nil)
+	chunks := batchConnections(&HostInfo{}, nil, nil, nil, maxConnsPerMessage, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, tags, nil, ex, nil, nil, nil, nil, nil, nil)
 
 	assert.Len(t, chunks, 1)
 	connections := chunks[0].(*model.CollectorConnections)
@@ -713,8 +721,7 @@ func TestNetworkConnectionTagsWithProcessName(t *testing.T) {
 	pne.Extract(procsByPid)
 
 	ex := parser.NewServiceExtractor(false, false, false)
-	hostTagsProvider := hosttags.NewHostTagProvider()
-	chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, 10, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, pne, nil, nil, nil, nil)
+	chunks := batchConnections(&HostInfo{}, nil, nil, nil, 10, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, pne, nil, nil, nil, nil, nil)
 
 	require.Len(t, chunks, 1)
 	connections := chunks[0].(*model.CollectorConnections)
@@ -795,8 +802,7 @@ func TestNetworkConnectionProcessTags(t *testing.T) {
 	useWindowsServiceName := false
 	useImprovedAlgorithm := false
 	ex := parser.NewServiceExtractor(serviceExtractorEnabled, useWindowsServiceName, useImprovedAlgorithm)
-	hostTagsProvider := hosttags.NewHostTagProvider()
-	chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, processTagProvider, maxConnsPerMessage, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil)
+	chunks := batchConnections(&HostInfo{}, nil, nil, processTagProvider, maxConnsPerMessage, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil, nil)
 
 	assert.Len(t, chunks, 2)
 
@@ -955,11 +961,10 @@ func TestRemoteServiceTags(t *testing.T) {
 		// Provide a port-to-PID map directly instead of relying on the OS Poller
 		listeners := map[remoteservice.ListenKey]int32{{IP: "127.0.0.1", Port: serverPort}: testPID}
 
-		hostTagsProvider := hosttags.NewHostTagProvider()
-		chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, 10, 0,
+		chunks := batchConnections(&HostInfo{}, nil, nil, nil, 10, 0,
 			[]*model.Connection{conn}, nil, "nid", nil, nil,
 			model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil,
-			ex, nil, nil, nil, nil, listeners)
+			ex, nil, nil, nil, nil, listeners, nil)
 
 		require.Len(t, chunks, 1)
 		cc := chunks[0].(*model.CollectorConnections)
@@ -989,11 +994,10 @@ func TestRemoteServiceTags(t *testing.T) {
 
 		listeners := map[remoteservice.ListenKey]int32{{IP: "127.0.0.1", Port: serverPort}: testPID}
 
-		hostTagsProvider := hosttags.NewHostTagProvider()
-		chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, 10, 0,
+		chunks := batchConnections(&HostInfo{}, nil, nil, nil, 10, 0,
 			[]*model.Connection{conn}, nil, "nid", nil, nil,
 			model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil,
-			ex, nil, nil, nil, nil, listeners)
+			ex, nil, nil, nil, nil, listeners, nil)
 
 		require.Len(t, chunks, 1)
 		cc := chunks[0].(*model.CollectorConnections)
@@ -1023,11 +1027,10 @@ func TestRemoteServiceTags(t *testing.T) {
 
 		listeners := map[remoteservice.ListenKey]int32{{IP: "127.0.0.1", Port: serverPort}: testPID}
 
-		hostTagsProvider := hosttags.NewHostTagProvider()
-		chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, 10, 0,
+		chunks := batchConnections(&HostInfo{}, nil, nil, nil, 10, 0,
 			[]*model.Connection{conn}, nil, "nid", nil, nil,
 			model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil,
-			ex, nil, nil, nil, nil, listeners)
+			ex, nil, nil, nil, nil, listeners, nil)
 
 		require.Len(t, chunks, 1)
 		cc := chunks[0].(*model.CollectorConnections)
@@ -1052,11 +1055,10 @@ func TestRemoteServiceTags(t *testing.T) {
 
 		listeners := map[remoteservice.ListenKey]int32{{IP: "127.0.0.1", Port: serverPort}: testPID}
 
-		hostTagsProvider := hosttags.NewHostTagProvider()
-		chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, 10, 0,
+		chunks := batchConnections(&HostInfo{}, nil, nil, nil, 10, 0,
 			[]*model.Connection{conn}, nil, "nid", nil, nil,
 			model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil,
-			ex, nil, nil, nil, nil, listeners)
+			ex, nil, nil, nil, nil, listeners, nil)
 
 		require.Len(t, chunks, 1)
 		cc := chunks[0].(*model.CollectorConnections)
@@ -1073,8 +1075,7 @@ func TestNetworkConnectionBatchingWithResolvConf(t *testing.T) {
 
 	maxConnsPerMessage := 10
 	ex := parser.NewServiceExtractor(false, false, false)
-	hostTagsProvider := hosttags.NewHostTagProvider()
-	chunks := batchConnections(&HostInfo{}, hostTagsProvider, nil, nil, maxConnsPerMessage, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, nil, resolvConfs, nil, nil, nil)
+	chunks := batchConnections(&HostInfo{}, nil, nil, nil, maxConnsPerMessage, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, nil, resolvConfs, nil, nil, nil, nil)
 
 	require.Len(t, chunks, 1)
 	cc := chunks[0].(*model.CollectorConnections)
@@ -1087,4 +1088,172 @@ func TestNetworkConnectionBatchingWithResolvConf(t *testing.T) {
 
 	connMissing := cc.Connections[1]
 	require.Equal(t, int32(-1), connMissing.ResolvConfIdx, "connection without resolv.conf should have idx=-1")
+}
+
+func TestNetworkConnectionNetNSReattributed(t *testing.T) {
+	// two sockets owned by the same proxy process: one in its own container, one that
+	// system-probe attributed to the pod owning the socket's network namespace
+	const proxyPid = int32(7)
+	own := makeConnection(proxyPid)
+	own.Laddr = &model.Addr{ContainerId: "proxy-container"}
+	own.RouteIdx = -1
+	moved := makeConnection(proxyPid)
+	moved.Laddr = &model.Addr{ContainerId: "app-container"}
+	moved.RouteIdx = -1
+
+	processTagProvider := func(int32) ([]string, error) { return []string{"service:ztunnel"}, nil }
+	reattributed := map[*model.Connection]string{moved: "proxy-container"}
+
+	ex := parser.NewServiceExtractor(false, false, false)
+	chunks := batchConnections(&HostInfo{}, nil, nil, processTagProvider, 10, 0, []*model.Connection{own, moved}, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil, reattributed)
+	require.Len(t, chunks, 1)
+	cc := chunks[0].(*model.CollectorConnections)
+
+	assert.Equal(t, "proxy-container", cc.ContainerForPid[proxyPid], "the PID must keep mapping to the process's own container")
+	for _, c := range cc.Connections {
+		tags := cc.GetConnectionsTags(c.TagsIdx)
+		switch c.Laddr.ContainerId {
+		case "proxy-container":
+			assert.Contains(t, tags, "service:ztunnel")
+		case "app-container":
+			assert.NotContains(t, tags, "service:ztunnel", "the proxy's process tags must not move onto the pod")
+		default:
+			t.Fatalf("unexpected container %q", c.Laddr.ContainerId)
+		}
+	}
+}
+
+func TestAddConnectionListenersSkipsNetNSReattributed(t *testing.T) {
+	// the proxy's inbound socket on the pod's address, attributed to the pod
+	proxied := &model.Connection{Pid: 7, Type: model.ConnectionType_tcp, IntraHost: true, Laddr: &model.Addr{Ip: "10.0.0.5", Port: 8080, ContainerId: "app-container"}, Raddr: &model.Addr{Ip: "10.0.0.9", Port: 41000}}
+	// a normal listener
+	direct := &model.Connection{Pid: 8, Type: model.ConnectionType_tcp, IntraHost: true, Laddr: &model.Addr{Ip: "10.0.0.6", Port: 9090}, Raddr: &model.Addr{Ip: "10.0.0.9", Port: 41001}}
+
+	listeners := make(map[remoteservice.ListenKey]int32)
+	addConnectionListeners(listeners, []*model.Connection{proxied, direct}, map[*model.Connection]string{proxied: "proxy-container"})
+
+	assert.NotContains(t, listeners, remoteservice.ListenKey{IP: "10.0.0.5", Port: 8080}, "the proxy's PID must not name the pod's listener")
+	assert.Equal(t, int32(8), listeners[remoteservice.ListenKey{IP: "10.0.0.6", Port: 9090}])
+}
+
+func TestBatchConnectionsIncludesHostTags(t *testing.T) {
+	const taskARNTag = "task_arn:arn:aws:ecs:us-east-1:123456789012:task/cluster/0123456789abcdef"
+	conns := []*model.Connection{makeConnection(1), makeConnection(2)}
+	for _, c := range conns {
+		c.RouteIdx = -1
+	}
+	ex := parser.NewServiceExtractor(false, false, false)
+
+	chunks := batchConnections(&HostInfo{HostName: "fargate_task:arn"}, []string{taskARNTag}, nil, nil, 1, 0, conns, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil, nil)
+	require.Len(t, chunks, 2)
+	for _, chunk := range chunks {
+		cc := chunk.(*model.CollectorConnections)
+		require.GreaterOrEqual(t, cc.HostTagsIndex, int32(0))
+		assert.Contains(t, cc.GetTags(int(cc.HostTagsIndex)), taskARNTag)
+	}
+}
+
+func TestConnectionsCheckHostTags(t *testing.T) {
+	const taskARNTag = "task_arn:arn:aws:ecs:us-east-1:123456789012:task/cluster/0123456789abcdef"
+	fakeTagger := taggerfxmock.SetupFakeTagger(t)
+	fakeTagger.SetGlobalTags(nil, []string{"cluster_name:cluster", taskARNTag}, nil, nil)
+	c := &ConnectionsCheck{hostTagProvider: hosttags.NewHostTagProvider(), tagger: fakeTagger}
+
+	assert.Empty(t, c.hostTags(), "no ECS task tags outside of ECS Fargate")
+
+	env.SetFeatures(t, env.ECSFargate)
+	assert.Equal(t, []string{"cluster_name:cluster", taskARNTag}, c.hostTags())
+}
+
+func TestNetworkPathResultsSkipUnparseableConnections(t *testing.T) {
+	first := makeConnection(1)
+	first.Laddr.Ip = "10.0.0.1"
+	first.Raddr.Ip = "10.0.0.2"
+
+	unparseable := makeConnection(2)
+	unparseable.Laddr.Ip = "not-an-ip"
+	unparseable.Raddr.Ip = "10.0.0.3"
+
+	last := makeConnection(3)
+	last.Laddr.Ip = "10.0.0.4"
+	last.Raddr.Ip = "10.0.0.5"
+
+	collector := &capturingNPCollector{results: []model.NetworkPath{
+		{TestEligible: true, CorrelationKey: "key-for-first"},
+		{TestEligible: true, CorrelationKey: "key-for-last"},
+	}}
+	check := &ConnectionsCheck{npCollector: collector}
+	check.scheduleNetworkPath(&model.Connections{
+		Conns: []*model.Connection{first, unparseable, last},
+	})
+
+	require.Len(t, collector.conns, 2, "the unparseable connection must not be yielded")
+
+	require.NotNil(t, first.NetworkPath)
+	assert.Equal(t, "key-for-first", first.NetworkPath.CorrelationKey)
+
+	assert.Nil(t, unparseable.NetworkPath, "a connection never evaluated must carry no metadata")
+
+	require.NotNil(t, last.NetworkPath)
+	assert.Equal(t, "key-for-last", last.NetworkPath.CorrelationKey,
+		"the second result belongs to the last connection, not to conns.Conns[1]")
+}
+
+func TestNetworkPathAbsentWhenEvaluationDeclined(t *testing.T) {
+	conn := makeConnection(1)
+	conn.Laddr.Ip = "10.0.0.1"
+	conn.Raddr.Ip = "10.0.0.2"
+
+	collector := &capturingNPCollector{results: []model.NetworkPath{}}
+	check := &ConnectionsCheck{npCollector: collector}
+	check.scheduleNetworkPath(&model.Connections{Conns: []*model.Connection{conn}})
+
+	require.Len(t, collector.conns, 1, "a parseable connection must still be offered")
+	assert.Nil(t, conn.NetworkPath, "a connection the collector declined must carry no metadata")
+}
+
+// TestGetContainersForExplicitTaggingFallbacks verifies that a container
+// qualifies for the explicit tagging window with a start time or only a
+// creation time, and does not with neither.
+func TestGetContainersForExplicitTaggingFallbacks(t *testing.T) {
+	// Push the agent start time outside the tag window so only the
+	// containers' own timestamps can qualify them.
+	pkgconfigsetup.StartTime = time.Now().Add(-2 * time.Hour)
+	t.Cleanup(func() { pkgconfigsetup.StartTime = time.Now() })
+
+	wmeta := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+		core.MockBundle(),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+	))
+	wmeta.Set(&workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "recent",
+		State: workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, StartedAt: time.Now().Add(-time.Minute)},
+	})
+	wmeta.Set(&workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "creation-only",
+		State: workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning, CreatedAt: time.Now().Add(-time.Minute)},
+	})
+	wmeta.Set(&workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "unknown",
+		State: workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning},
+	})
+
+	sysprobeConfig := configmock.NewSystemProbe(t)
+	sysprobeConfig.SetInTest("system_probe_config.expected_tags_duration", "1h")
+
+	c := &ConnectionsCheck{
+		sysprobeYamlConfig: sysprobeConfig,
+		wmeta:              wmeta,
+		clock:              clock.New(),
+	}
+
+	res := c.getContainersForExplicitTagging([]*model.Connection{
+		{Laddr: &model.Addr{ContainerId: "recent"}},
+		{Laddr: &model.Addr{ContainerId: "creation-only"}},
+		{Laddr: &model.Addr{ContainerId: "unknown"}},
+	})
+
+	assert.Contains(t, res, "recent")
+	assert.Contains(t, res, "creation-only", "a container with only a creation time qualifies through the fallback")
+	assert.NotContains(t, res, "unknown", "a container with neither timestamp must not enter the tag window")
 }

@@ -1,6 +1,8 @@
 load("@rules_go//go:def.bzl", "go_library")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
+package(default_package_metadata = ["//internal/third_party/kubernetes:package_metadata"])
+
 go_library(
     name = "types",
     srcs = ["pod_update.go"],
@@ -16,6 +18,5 @@ dd_agent_go_test(
     deps = [
         "@com_github_stretchr_testify//assert",
         "@io_k8s_api//core/v1:core",
-        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
     ],
 )

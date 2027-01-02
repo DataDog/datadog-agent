@@ -6,9 +6,11 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"testing"
 
@@ -17,16 +19,18 @@ import (
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace/idx"
 	"github.com/DataDog/datadog-agent/pkg/trace/config"
+	"github.com/DataDog/datadog-agent/pkg/trace/log"
 	"github.com/DataDog/datadog-agent/pkg/trace/telemetry"
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
 )
 
 func TestNewCreditCardsObfuscator(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cfg := config.New()
 	cfg.Endpoints[0].APIKey = "test"
@@ -42,7 +46,7 @@ func TestObfuscateStatsGroup(t *testing.T) {
 			Resource: resource,
 		}
 	}
-	agnt, stop := agentWithDefaults()
+	agnt, stop := agentWithDefaults(t.Context())
 	defer stop()
 	for _, tt := range []struct {
 		in  *pb.ClientGroupedStats // input stats
@@ -59,6 +63,31 @@ func TestObfuscateStatsGroup(t *testing.T) {
 	}
 }
 
+// TestObfuscateStatsGroupNeverLogsRawSQL checks that a stats group resource that
+// cannot be obfuscated is not written to the logs at any level, because the raw
+// query can contain sensitive values.
+func TestObfuscateStatsGroupNeverLogsRawSQL(t *testing.T) {
+	var b bytes.Buffer
+	// The buffer logger records every level, DEBUG included.
+	oldLogger := log.SetLogger(log.NewBufferLogger(&b))
+	defer log.SetLogger(oldLogger)
+
+	agnt, stop := agentWithDefaults(t.Context())
+	defer stop()
+
+	const secret = "s3cr3t-token-9f3c"
+	in := &pb.ClientGroupedStats{
+		Type:     "sql",
+		Resource: "SELECT 1\nFROM users AS [b\nWHERE token = '" + secret + "'",
+	}
+	agnt.obfuscateStatsGroup(in)
+
+	assert.Equal(t, textNonParsable, in.Resource)
+	assert.Contains(t, b.String(), "[DEBUG] Error obfuscating stats group resource", "the obfuscation failure should still be logged")
+	assert.NotContains(t, b.String(), secret)
+	assert.NotContains(t, b.String(), "FROM users")
+}
+
 // TestObfuscateDefaults ensures that running the obfuscator with no config continues to obfuscate/quantize
 // SQL queries and Redis commands in span resources.
 func TestObfuscateDefaults(t *testing.T) {
@@ -69,7 +98,7 @@ func TestObfuscateDefaults(t *testing.T) {
 			Resource: cmd,
 			Meta:     map[string]string{"redis.raw_command": cmd},
 		}
-		agnt, stop := agentWithDefaults()
+		agnt, stop := agentWithDefaults(t.Context())
 		defer stop()
 		agnt.ObfuscateSpan(span)
 		assert.Equal(t, cmd, span.Meta["redis.raw_command"])
@@ -83,7 +112,7 @@ func TestObfuscateDefaults(t *testing.T) {
 			Resource: cmd,
 			Meta:     map[string]string{"valkey.raw_command": cmd},
 		}
-		agnt, stop := agentWithDefaults()
+		agnt, stop := agentWithDefaults(t.Context())
 		defer stop()
 		agnt.ObfuscateSpan(span)
 		assert.Equal(t, cmd, span.Meta["valkey.raw_command"])
@@ -97,7 +126,7 @@ func TestObfuscateDefaults(t *testing.T) {
 			Resource: query,
 			Meta:     map[string]string{"sql.query": query},
 		}
-		agnt, stop := agentWithDefaults()
+		agnt, stop := agentWithDefaults(t.Context())
 		defer stop()
 		agnt.ObfuscateSpan(span)
 		assert.Equal(t, "UPDATE users ( name ) SET ( ? )", span.Meta["sql.query"])
@@ -105,8 +134,8 @@ func TestObfuscateDefaults(t *testing.T) {
 	})
 }
 
-func agentWithDefaults(features ...string) (agnt *Agent, stop func()) {
-	ctx, cancelFunc := context.WithCancel(context.Background())
+func agentWithDefaults(ctx context.Context, features ...string) (agnt *Agent, stop func()) {
+	ctx, cancelFunc := context.WithCancel(ctx)
 	cfg := config.New()
 	for _, f := range features {
 		cfg.Features[f] = struct{}{}
@@ -124,7 +153,7 @@ func TestObfuscateConfig(t *testing.T) {
 		ocfg *config.ObfuscationConfig,
 	) func(*testing.T) {
 		return func(t *testing.T) {
-			ctx, cancelFunc := context.WithCancel(context.Background())
+			ctx, cancelFunc := context.WithCancel(t.Context())
 			cfg := config.New()
 			cfg.Endpoints[0].APIKey = "test"
 			cfg.Obfuscation = ocfg
@@ -331,7 +360,7 @@ func TestObfuscateConfig(t *testing.T) {
 // obfuscateSpanInternal: when both elasticsearch and opensearch JSON obfuscation are enabled,
 // the code returns early if elasticsearch.body is missing and never obfuscates opensearch.body.
 func TestObfuscateSpan_openSearchWhenElasticEnabledWithoutElasticBody(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cfg := config.New()
 	cfg.Endpoints[0].APIKey = "test"
@@ -398,7 +427,7 @@ func TestSQLResourceQuery(t *testing.T) {
 		},
 	}
 
-	agnt, stop := agentWithDefaults()
+	agnt, stop := agentWithDefaults(t.Context())
 	defer stop()
 	for _, tc := range testCases {
 		_, hadSQLQuery := tc.span.Meta["sql.query"]
@@ -454,7 +483,7 @@ ORDER BY [b].[Name]`,
 		},
 	}
 
-	agnt, stop := agentWithDefaults()
+	agnt, stop := agentWithDefaults(t.Context())
 	defer stop()
 	for _, tc := range testCases {
 		_, hadSQLQuery := tc.span.Meta["sql.query"]
@@ -607,7 +636,7 @@ func TestObfuscateSQLSpanDBAttributes(t *testing.T) {
 			wantMeta:     map[string]string{"db.statement": rawQuery, "sql.query": rawQuery},
 		},
 	} {
-		agnt, stop := agentWithDefaults()
+		agnt, stop := agentWithDefaults(t.Context())
 		assertSpan := func(t *testing.T, span obfuscateSpan) {
 			assert.Equal(t, tt.wantResource, span.Resource())
 			for k, want := range tt.wantMeta {
@@ -621,9 +650,7 @@ func TestObfuscateSQLSpanDBAttributes(t *testing.T) {
 		}
 		t.Run(tt.name+"/v0", func(t *testing.T) {
 			meta := make(map[string]string, len(tt.meta))
-			for k, v := range tt.meta {
-				meta[k] = v
-			}
+			maps.Copy(meta, tt.meta)
 			span := &pb.Span{Type: tt.spanType, Resource: tt.resource, Meta: meta}
 			agnt.ObfuscateSpan(span)
 			assertSpan(t, &obfuscateSpanV0{span: span})
@@ -635,7 +662,7 @@ func TestObfuscateSQLSpanDBAttributes(t *testing.T) {
 			for k, v := range tt.meta {
 				span.SetStringAttribute(k, v)
 			}
-			agnt.obfuscateSpanInternal(span)
+			agnt.obfuscateSpanInternal(agnt.lazyInitObfuscator(), span)
 			assertSpan(t, span)
 		})
 		stop()
@@ -648,7 +675,7 @@ func TestSQLTableNames(t *testing.T) {
 			Resource: "SELECT * FROM users WHERE id = 42",
 			Type:     "sql",
 		}
-		agnt, stop := agentWithDefaults("table_names")
+		agnt, stop := agentWithDefaults(t.Context(), "table_names")
 		defer stop()
 		agnt.ObfuscateSpan(span)
 		assert.Equal(t, "users", span.Meta["sql.tables"])
@@ -659,7 +686,7 @@ func TestSQLTableNames(t *testing.T) {
 			Resource: "SELECT * FROM users WHERE id = 42",
 			Type:     "sql",
 		}
-		agnt, stop := agentWithDefaults()
+		agnt, stop := agentWithDefaults(t.Context())
 		defer stop()
 		agnt.ObfuscateSpan(span)
 		assert.Empty(t, span.Meta["sql.tables"])
@@ -667,7 +694,7 @@ func TestSQLTableNames(t *testing.T) {
 }
 
 func BenchmarkCCObfuscation(b *testing.B) {
-	ctx, cancelFunc := context.WithCancel(context.Background())
+	ctx, cancelFunc := context.WithCancel(b.Context())
 	cfg := config.New()
 	cfg.Endpoints[0].APIKey = "test"
 	cfg.Obfuscation = &config.ObfuscationConfig{
@@ -691,7 +718,7 @@ func BenchmarkCCObfuscation(b *testing.B) {
 
 func TestObfuscateSpanEvent(t *testing.T) {
 	assert := assert.New(t)
-	ctx, cancelFunc := context.WithCancel(context.Background())
+	ctx, cancelFunc := context.WithCancel(t.Context())
 	cfg := config.New()
 	cfg.Endpoints[0].APIKey = "test"
 	cfg.Obfuscation = &config.ObfuscationConfig{
@@ -762,8 +789,118 @@ func TestObfuscateSpanEvent(t *testing.T) {
 	}
 }
 
+func TestObfuscateSpanV1CreditCards(t *testing.T) {
+	const card = "5105-1051-0510-5100"
+	newAgent := func(t *testing.T, enabled bool) *Agent {
+		ctx, cancelFunc := context.WithCancel(t.Context())
+		t.Cleanup(cancelFunc)
+		cfg := config.New()
+		cfg.Endpoints[0].APIKey = "test"
+		cfg.Obfuscation = &config.ObfuscationConfig{
+			CreditCards: obfuscate.CreditCardsConfig{Enabled: enabled},
+		}
+		return NewAgent(ctx, cfg, telemetry.NewNoopCollector(), &statsd.NoOpClient{}, gzip.NewComponent())
+	}
+	newSpan := func() *idx.InternalSpan {
+		st := idx.NewStringTable()
+		str := func(s string) *idx.AnyValue {
+			return &idx.AnyValue{Value: &idx.AnyValue_StringValueRef{StringValueRef: st.Add(s)}}
+		}
+		span := idx.NewInternalSpan(st, &idx.Span{
+			Events: []*idx.SpanEvent{{
+				NameRef: st.Add("evt"),
+				Attributes: map[uint32]*idx.AnyValue{
+					st.Add("str"):      str(card),
+					st.Add("int"):      {Value: &idx.AnyValue_IntValue{IntValue: 5105105105105100}},
+					st.Add("double"):   {Value: &idx.AnyValue_DoubleValue{DoubleValue: 5105105105105100}},
+					st.Add("bytes"):    {Value: &idx.AnyValue_BytesValue{BytesValue: []byte(card)}},
+					st.Add("bool"):     {Value: &idx.AnyValue_BoolValue{BoolValue: true}},
+					st.Add("plain"):    str("hello"),
+					st.Add("error"):    str(card), // excluded by ShouldObfuscateCCKey
+					st.Add("nil-attr"): nil,
+					st.Add("array"): {Value: &idx.AnyValue_ArrayValue{ArrayValue: &idx.ArrayValue{Values: []*idx.AnyValue{
+						str(card),
+						{Value: &idx.AnyValue_IntValue{IntValue: 5105105105105100}},
+						{Value: &idx.AnyValue_DoubleValue{DoubleValue: 5105105105105100}},
+						{Value: &idx.AnyValue_BoolValue{BoolValue: false}},
+						str("hello"),
+						nil,
+						{Value: &idx.AnyValue_ArrayValue{ArrayValue: &idx.ArrayValue{Values: []*idx.AnyValue{str(card)}}}},
+					}}}},
+					st.Add("kvlist"): {Value: &idx.AnyValue_KeyValueList{KeyValueList: &idx.KeyValueList{KeyValues: []*idx.KeyValue{
+						{Key: st.Add("card"), Value: str(card)},
+						{Key: st.Add("error"), Value: str(card)}, // excluded by ShouldObfuscateCCKey
+					}}}},
+					st.Add("nil-array"): {Value: &idx.AnyValue_ArrayValue{}},
+				},
+			}},
+		})
+		span.SetStringAttribute("card.number", card)
+		return span
+	}
+	get := func(t *testing.T, span *idx.InternalSpan, key string) *idx.AnyValue {
+		v, ok := span.Events()[0].GetAttribute(key)
+		require.True(t, ok, key)
+		require.NotNil(t, v, key)
+		return v
+	}
+	asString := func(span *idx.InternalSpan, v *idx.AnyValue) string { return v.AsString(span.Strings) }
+
+	t.Run("enabled", func(t *testing.T) {
+		span := newSpan()
+		origArr := get(t, span, "array").GetArrayValue()
+		origElem0 := origArr.Values[0]
+		newAgent(t, true).obfuscateSpanV1(span)
+
+		cc, _ := span.GetAttributeAsString("card.number")
+		assert.Equal(t, "?", cc)
+		for _, k := range []string{"str", "int", "double", "bytes"} {
+			v := get(t, span, k)
+			assert.IsType(t, &idx.AnyValue_StringValueRef{}, v.Value, k)
+			assert.Equal(t, "?", asString(span, v), k)
+		}
+		assert.Equal(t, &idx.AnyValue_BoolValue{BoolValue: true}, get(t, span, "bool").Value)
+		assert.Equal(t, "hello", asString(span, get(t, span, "plain")))
+		assert.Equal(t, card, asString(span, get(t, span, "error")))
+		arr := get(t, span, "array").GetArrayValue()
+		require.NotNil(t, arr)
+		require.Len(t, arr.Values, 7)
+		assert.Equal(t, "?", asString(span, arr.Values[0]))
+		assert.Equal(t, "?", asString(span, arr.Values[1]))
+		assert.Equal(t, "?", asString(span, arr.Values[2]))
+		assert.Equal(t, &idx.AnyValue_BoolValue{BoolValue: false}, arr.Values[3].Value)
+		assert.Equal(t, "hello", asString(span, arr.Values[4]))
+		assert.Nil(t, arr.Values[5])
+		assert.Equal(t, "[?]", asString(span, arr.Values[6]))
+		// Copy-on-write: the original shared ArrayValue slice must not be mutated.
+		assert.Equal(t, origElem0, origArr.Values[0])
+		kvl := get(t, span, "kvlist").GetKeyValueList()
+		require.NotNil(t, kvl)
+		require.Len(t, kvl.KeyValues, 2)
+		assert.Equal(t, "?", asString(span, kvl.KeyValues[0].Value))
+		assert.Equal(t, card, asString(span, kvl.KeyValues[1].Value))
+		assert.Nil(t, get(t, span, "nil-array").GetArrayValue())
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		span := newSpan()
+		newAgent(t, false).obfuscateSpanV1(span)
+
+		assert.Equal(t, card, asString(span, get(t, span, "str")))
+		assert.Equal(t, &idx.AnyValue_IntValue{IntValue: 5105105105105100}, get(t, span, "int").Value)
+		arr := get(t, span, "array").GetArrayValue()
+		require.NotNil(t, arr)
+		require.Len(t, arr.Values, 7)
+		assert.Equal(t, card, asString(span, arr.Values[0]))
+		assert.Equal(t, &idx.AnyValue_IntValue{IntValue: 5105105105105100}, arr.Values[1].Value)
+		assert.Equal(t, &idx.AnyValue_DoubleValue{DoubleValue: 5105105105105100}, arr.Values[2].Value)
+		assert.Nil(t, arr.Values[5])
+		assert.Equal(t, "["+card+"]", asString(span, arr.Values[6]))
+	})
+}
+
 func TestLexerObfuscation(t *testing.T) {
-	ctx, cancelFunc := context.WithCancel(context.Background())
+	ctx, cancelFunc := context.WithCancel(t.Context())
 	cfg := config.New()
 	cfg.Endpoints[0].APIKey = "test"
 	cfg.Features["sqllexer"] = struct{}{}
@@ -806,7 +943,7 @@ func TestObfuscateSpanParameterized(t *testing.T) {
 			assert.NoError(t, err)
 			assert.NoError(t, decoder.Decode(raw.Config))
 
-			ctx, cancelFunc := context.WithCancel(context.Background())
+			ctx, cancelFunc := context.WithCancel(t.Context())
 			defer cancelFunc()
 			cfg := config.New()
 			cfg.Endpoints[0].APIKey = "test"
@@ -841,7 +978,7 @@ func assertSpanEqual(t *testing.T, expected *pb.Span, actual *pb.Span) {
 // span whose event attribute declares Type=ARRAY_VALUE but has a nil ArrayValue
 // does not panic; the credit-card obfuscator skips the nil array.
 func TestObfuscateSpanEventNilArrayValueDoesNotPanic(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cfg := config.New()
 	cfg.Endpoints[0].APIKey = "test"

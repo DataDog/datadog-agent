@@ -20,14 +20,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/DataDog/agent-payload/v5/agentdiscovery"
 	"github.com/DataDog/agent-payload/v5/healthplatform"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/genresources"
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/sds"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
 	"github.com/DataDog/datadog-agent/test/fakeintake/api"
 	"github.com/DataDog/datadog-agent/test/fakeintake/fixtures"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 //go:embed fixtures/api_v2_series_response
@@ -108,17 +107,6 @@ func newRawPayloadsResponse(t *testing.T, contentType string, data []byte) []byt
 	})
 	require.NoError(t, err)
 	return response
-}
-
-func newAgentDiscoveryPayloadData(t *testing.T, payloads ...*agentdiscovery.AgentDiscoveryPayload) []byte {
-	t.Helper()
-
-	data, err := proto.Marshal(&agentdiscovery.AgentDiscoveryPayloadBatch{
-		Payloads: payloads,
-		HostId:   "test-host",
-	})
-	require.NoError(t, err)
-	return data
 }
 
 func TestClient(t *testing.T) {
@@ -639,84 +627,6 @@ func TestClient(t *testing.T) {
 		assert.Empty(t, ndmPayload.Subnet)
 	})
 
-	t.Run("getAgentDiscoveryPayloads", func(t *testing.T) {
-		ts := NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			payloads := []api.Payload{
-				{
-					Data: newAgentDiscoveryPayloadData(t, &agentdiscovery.AgentDiscoveryPayload{
-						Integration: "redisdb",
-						Runtime:     "docker",
-						RuntimeId:   "abc123",
-						ConfigFiles: []*agentdiscovery.AgentDiscoveryConfigFile{
-							{
-								Path:          "/usr/local/etc/redis/redis.conf",
-								Content:       []byte("port 6379\n"),
-								PayloadFormat: agentdiscovery.AgentDiscoveryConfigFilePayloadFormat_PAYLOAD_FORMAT_REDIS_CONF,
-							},
-						},
-					}),
-				},
-			}
-			resp, err := json.Marshal(api.APIFakeIntakePayloadsRawGETResponse{
-				Payloads: payloads,
-			})
-			require.NoError(t, err)
-			w.Write(resp)
-		}))
-		defer ts.Close()
-
-		client := NewClient(ts.URL)
-		err := client.getAgentDiscoveryPayloads()
-		require.NoError(t, err)
-		assert.True(t, client.agentDiscoveryAggregator.ContainsPayloadName("redisdb:docker:abc123"))
-	})
-
-	t.Run("GetAgentDiscoveryPayloads", func(t *testing.T) {
-		ingestionTime := time.Unix(1_723_456_789, 123_000_000).UTC()
-		ts := NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			payloads := []api.Payload{
-				{
-					Data:        []byte("{}"),
-					Encoding:    "application/json",
-					ContentType: "application/json",
-				},
-				{
-					Data: newAgentDiscoveryPayloadData(t, &agentdiscovery.AgentDiscoveryPayload{
-						Integration:        "redisdb",
-						Runtime:            "docker",
-						RuntimeId:          "abc123",
-						IngestionTimestamp: timestamppb.New(ingestionTime),
-						ConfigFiles: []*agentdiscovery.AgentDiscoveryConfigFile{
-							{
-								Path:          "/usr/local/etc/redis/redis.conf",
-								Content:       []byte("port 6379\n"),
-								PayloadFormat: agentdiscovery.AgentDiscoveryConfigFilePayloadFormat_PAYLOAD_FORMAT_REDIS_CONF,
-							},
-						},
-					}),
-				},
-			}
-			resp, err := json.Marshal(api.APIFakeIntakePayloadsRawGETResponse{
-				Payloads: payloads,
-			})
-			require.NoError(t, err)
-			w.Write(resp)
-		}))
-		defer ts.Close()
-
-		client := NewClient(ts.URL)
-		payloads, err := client.GetAgentDiscoveryPayloads()
-		require.NoError(t, err)
-		require.Len(t, payloads, 1)
-		assert.Equal(t, "redisdb", payloads[0].Integration)
-		assert.Equal(t, "test-host", payloads[0].HostID)
-		assert.Equal(t, "abc123", payloads[0].RuntimeID)
-		assert.Equal(t, ingestionTime, payloads[0].IngestionTimestamp)
-		require.Len(t, payloads[0].ConfigFiles, 1)
-		assert.Equal(t, "/usr/local/etc/redis/redis.conf", payloads[0].ConfigFiles[0].Path)
-		assert.Equal(t, agentdiscovery.AgentDiscoveryConfigFilePayloadFormat_PAYLOAD_FORMAT_REDIS_CONF, payloads[0].ConfigFiles[0].PayloadFormat)
-	})
-
 	t.Run("GetSDSResults", func(t *testing.T) {
 		collectedTime := time.Unix(1_700_000_000, 0).UTC()
 		msg := &sds.SdsResultPayload{
@@ -988,4 +898,42 @@ func TestClient(t *testing.T) {
 		assert.Empty(t, logs[0].Message)
 	})
 
+}
+
+func TestGenResources(t *testing.T) {
+	var raw []api.Payload
+	for _, resource := range []*genresources.GenericResource{
+		{Type: "gpu_device", Key: "one"},
+		{Type: "gpu_device", Key: "two"},
+		{Type: "other", Key: "one"},
+	} {
+		data, err := proto.Marshal(&genresources.GenericResourceEvent{Resource: resource})
+		require.NoError(t, err)
+		raw = append(raw, api.Payload{Data: data})
+	}
+
+	ts := NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fakeintake/flushPayloads" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		assert.Equal(t, "/api/v2/genresources", r.URL.Query().Get("endpoint"))
+		assert.NoError(t, json.NewEncoder(w).Encode(api.APIFakeIntakePayloadsRawGETResponse{Payloads: raw}))
+	}))
+	defer ts.Close()
+
+	cl := NewClient(ts.URL)
+	resources, err := cl.GetGenResources()
+	require.NoError(t, err)
+	require.Len(t, resources, 3)
+
+	filtered, err := cl.FilterGenResources("gpu_device", func(payload *aggregator.GenResourcePayload) (bool, error) {
+		return payload.GetResource().GetKey() == "one", nil
+	})
+	require.NoError(t, err)
+	require.Len(t, filtered, 1)
+	assert.Equal(t, "gpu_device", filtered[0].GetResource().GetType())
+	assert.Equal(t, "one", filtered[0].GetResource().GetKey())
+	require.NoError(t, cl.FlushServerAndResetAggregators())
+	assert.Empty(t, cl.genResourcesAggregator.GetNames())
 }

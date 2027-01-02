@@ -10,7 +10,7 @@ Integration tests for the cluster-agent spot scheduler using a local kind cluste
 ## Build the cluster-agent image
 
 The cluster-agent must be built for Linux (macOS binaries won't run in kind), so run the build
-inside the [developer environment](../../../../../doc/tutorials/dev/env.md):
+inside the [developer environment](../../../../../doc/dev/env/dev/usage.md):
 
 ```bash
 dda env dev start
@@ -21,7 +21,7 @@ dda env dev run -- dda inv cluster-agent.hacky-dev-image-build --target-image ${
 This builds the cluster-agent from your working tree (including uncommitted changes), layers it on top of
 the latest released cluster-agent image and produces `${USER}/cluster-agent:test` in the Docker daemon
 shared with the host. Use `--base-image` to pin the base image.
-See [Test with Local Agent Image](../../../../../doc/how-to/test/e2e/running.md#test-with-local-agent-image)
+See [Test with Local Agent Image](../../../../../doc/dev/test/e2e/run.md#test-with-local-agent-image)
 for details.
 
 ## Run the tests
@@ -77,6 +77,6 @@ After inspecting, destroy the stack — this deletes the kind cluster and remove
 $TMPDIR/pulumi-workspace/*/*spotschedulingsuite*
 
 # 2. Destroy resources (deletes the kind cluster) and remove the stack
-PULUMI_CONFIG_PASSPHRASE=dummy pulumi destroy --cwd <workspace> --yes
-PULUMI_CONFIG_PASSPHRASE=dummy pulumi stack rm  --cwd <workspace> --yes
+PULUMI_CONFIG_PASSPHRASE=dummy bazel run @pulumi -- destroy --cwd <workspace> --yes
+PULUMI_CONFIG_PASSPHRASE=dummy bazel run @pulumi -- stack rm  --cwd <workspace> --yes
 ```

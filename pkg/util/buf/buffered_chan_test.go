@@ -7,20 +7,19 @@ package buf
 
 import (
 	"context"
-	"math/rand"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestBufferedChan(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	c := NewBufferedChan(ctx, 10, 3)
 	go func() {
-		for n := 0; n < 10000; n++ {
+		for n := range 10000 {
 			require.True(t, c.Put(n))
 		}
 		c.Close()
@@ -36,7 +35,7 @@ func TestBufferedChan(t *testing.T) {
 }
 
 func TestBufferedChanContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	c := NewBufferedChan(ctx, 1, 1)
 	go func() {
 		cancel()
@@ -55,32 +54,38 @@ func TestBufferedChanContext(t *testing.T) {
 }
 
 func TestBufferedChanThreadSafety(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	c := NewBufferedChan(ctx, 10, 3)
-	go func() {
-		random := rand.New(rand.NewSource(42))
-		for n := 0; n < 3000; n++ {
-			require.True(t, c.Put(n))
-			time.Sleep(time.Microsecond * time.Duration(random.Int31n(1000)))
-		}
-		c.Close()
-	}()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		// cancel unblocks a producer stuck on a full channel if an assertion fails
+		defer cancel()
+		c := NewBufferedChan(ctx, 10, 3)
+		go func() {
+			// sleep-less producer: fills the channel and blocks in Put until the
+			// consumer drains, so the backpressure path runs on every execution
+			for n := range 3000 {
+				if !c.Put(n) {
+					return
+				}
+			}
+			c.Close()
+		}()
 
-	r := require.New(t)
-	n := 0
-	random := rand.New(rand.NewSource(42))
-	for v, ok := c.Get(); ok; v, ok = c.Get() {
-		r.Equal(n, v)
-		time.Sleep(time.Microsecond * time.Duration(random.Int31n(1000)))
-		n++
-	}
-	r.Equal(3000, n)
+		r := require.New(t)
+		for n := range 3000 {
+			v, ok := c.Get()
+			r.True(ok)
+			r.Equal(n, v)
+		}
+		v, ok := c.Get()
+		r.False(ok)
+		r.Nil(v)
+
+	})
 }
 
 func TestBufferedChanWaitForValueTrue(t *testing.T) {
 	bufferSize := 3
-	c := NewBufferedChan(context.Background(), 10, bufferSize)
+	c := NewBufferedChan(t.Context(), 10, bufferSize)
 
 	go func() {
 		for i := 0; i <= bufferSize; i++ {
@@ -91,7 +96,7 @@ func TestBufferedChanWaitForValueTrue(t *testing.T) {
 }
 
 func TestBufferedChanWaitForValueFalse(t *testing.T) {
-	c := NewBufferedChan(context.Background(), 10, 3)
+	c := NewBufferedChan(t.Context(), 10, 3)
 
 	go func() {
 		c.Close()

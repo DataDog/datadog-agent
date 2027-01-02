@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 )
 
 // sealForContext seals plaintext for a fresh key pair stored under encryptionContextID.
@@ -141,4 +143,45 @@ func TestDecryptInto(t *testing.T) {
 			require.Equal(t, testCase.want, got)
 		})
 	}
+}
+
+func TestDecryptWithRunnerKey(t *testing.T) {
+	key, err := runnerkey.Generate()
+	require.NoError(t, err)
+	publicKey := key.HPKEPrivateKey().PublicKey()
+	seal := func(info []byte) string {
+		sealed, err := hpke.Seal(publicKey, hpke.HKDFSHA256(), hpke.AES256GCM(), info, []byte("token"))
+		require.NoError(t, err)
+		return base64.StdEncoding.EncodeToString(sealed)
+	}
+	runnerKeyContext := EncryptionContext{KeyType: runnerkey.KeyType, EncryptionContextID: key.ID()}
+
+	t.Run("opens and keeps the key", func(t *testing.T) {
+		store := NewStore()
+		store.SetRunnerKeyring(runnerkey.NewKeyring(key, nil))
+		for range 2 {
+			plaintext, err := Decrypt(store, runnerKeyContext, seal(runnerkey.HPKEInfo))
+			require.NoError(t, err)
+			require.Equal(t, "token", plaintext)
+		}
+	})
+
+	t.Run("no keyring", func(t *testing.T) {
+		_, err := Decrypt(NewStore(), runnerKeyContext, seal(runnerkey.HPKEInfo))
+		require.ErrorContains(t, err, "has no encryption key")
+	})
+
+	t.Run("unknown key ID", func(t *testing.T) {
+		store := NewStore()
+		store.SetRunnerKeyring(runnerkey.NewKeyring(key, nil))
+		_, err := Decrypt(store, EncryptionContext{KeyType: runnerkey.KeyType, EncryptionContextID: "other"}, seal(runnerkey.HPKEInfo))
+		require.ErrorContains(t, err, `"other"`)
+	})
+
+	t.Run("per-task info is rejected", func(t *testing.T) {
+		store := NewStore()
+		store.SetRunnerKeyring(runnerkey.NewKeyring(key, nil))
+		_, err := Decrypt(store, runnerKeyContext, seal(hpkeInfo))
+		require.ErrorContains(t, err, "failed to open sealed input")
+	})
 }

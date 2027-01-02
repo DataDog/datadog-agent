@@ -6,7 +6,6 @@
 package com_datadoghq_http
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,12 +14,12 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/credentials/resolver"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
@@ -80,7 +79,7 @@ private_action_runner:
         allowed_actions: %s
         allowed_http_domains: %s
 `, actions, domains, actions, domains))
-			credentialResolver, err := resolver.NewPrivateCredentialResolver(catalog)
+			credentialResolver, err := resolver.NewPrivateCredentialResolver(catalog, nil)
 			require.NoError(t, err)
 
 			plainToken := func(segments []string, value string) *privateactionspb.ConnectionTokenV2 {
@@ -127,7 +126,7 @@ private_action_runner:
 				Inputs:         map[string]interface{}{"verb": "GET", "url": server.URL + "/basic-auth"},
 				ConnectionInfo: conn,
 			}
-			credentials, err := credentialResolver.ResolveCredentials(context.Background(), task)
+			credentials, err := credentialResolver.ResolveCredentials(t.Context(), task)
 			if test.wantError != "" {
 				require.ErrorContains(t, err, test.wantError)
 				require.Nil(t, credentials)
@@ -136,8 +135,9 @@ private_action_runner:
 			}
 			require.NoError(t, err)
 			require.Equal(t, privateconnection.BasicAuthType, credentials.Type)
-			handler := NewHttpRequestAction(&config.Config{HTTPTimeout: 5 * time.Second, Allowlist: []string{target.Hostname()}})
-			output, err := handler.Run(context.Background(), task, credentials)
+			handler := NewHttpRequestAction(config.New(parconfigmock.New(map[string]any{"private_action_runner.http_timeout_seconds": 5,
+				"private_action_runner.http_allowlist": []string{target.Hostname()}})))
+			output, err := handler.Run(t.Context(), task, credentials)
 			require.NoError(t, err)
 			response, ok := output.(*RequestOutputs)
 			require.True(t, ok)

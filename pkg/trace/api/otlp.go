@@ -7,6 +7,7 @@ package api
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"math"
@@ -24,6 +25,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/otlp/attributes"
 	"github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/otlp/attributes/source"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace/idx"
 	"github.com/DataDog/datadog-agent/pkg/trace/api/internal/header"
 	"github.com/DataDog/datadog-agent/pkg/trace/api/loader"
 	"github.com/DataDog/datadog-agent/pkg/trace/config"
@@ -130,7 +132,9 @@ func NewOTLPReceiver(out chan<- *Payload, cfg *config.AgentConfig, statsd statsd
 // Start starts the OTLPReceiver, if any of the servers were configured as active.
 func (o *OTLPReceiver) Start() {
 	cfg := o.conf.OTLPReceiver
-	if cfg.GRPCPort != 0 {
+	if cfg.GRPCPort == 0 {
+		closeInheritedOTLPListener()
+	} else {
 		var ln net.Listener
 		var err error
 		// When using the trace-loader, the OTLP listener might be provided as an already opened file descriptor
@@ -161,16 +165,30 @@ func (o *OTLPReceiver) Start() {
 
 			o.grpcsrv = grpc.NewServer(opts...)
 			ptraceotlp.RegisterGRPCServer(o.grpcsrv, o)
-			o.wg.Add(1)
-			go func() {
-				defer o.wg.Done()
+			o.wg.Go(func() {
 				if err := o.grpcsrv.Serve(ln); err != nil {
 					log.Criticalf("Error starting OpenTelemetry gRPC server: %v", err)
 				}
-			}()
+			})
 			log.Debugf("Listening to core Agent for OTLP traces on internal gRPC port (http://%s:%d, internal use only). Check core Agent logs for information on the OTLP ingest status.", cfg.BindHost, cfg.GRPCPort)
 		}
 	}
+}
+
+// closeInheritedOTLPListener closes a listener inherited from the trace-loader so clients are refused rather than
+// left waiting. The loader may read a different configuration and open the port when this receiver is disabled.
+func closeInheritedOTLPListener() {
+	grpcFDStr, ok := os.LookupEnv("DD_OTLP_CONFIG_GRPC_FD")
+	if !ok {
+		return
+	}
+	ln, err := loader.GetListenerFromFD(grpcFDStr, "otlp_conn")
+	if err != nil {
+		log.Errorf("Error closing unused OTLP listener from file descriptor %s: %v", grpcFDStr, err)
+		return
+	}
+	ln.Close()
+	log.Debugf("Closed unused OTLP listener from file descriptor %s", grpcFDStr)
 }
 
 // Stop stops any running server.
@@ -287,12 +305,29 @@ func (o *OTLPReceiver) ReceiveResourceSpans(ctx context.Context, rspans ptrace.R
 		return source.Source{}, errors.New("OTLPReceiver in trace agent is already stopped")
 	}
 	if o.conf.HasFeature("disable_receive_resource_spans_v2") {
-		return o.receiveResourceSpansV1(ctx, rspans, httpHeader, hostFromAttributesHandler), nil
+		p, src := o.receiveResourceSpansV1(ctx, rspans, httpHeader, hostFromAttributesHandler)
+		o.out <- p
+		return src, nil
 	}
-	return o.receiveResourceSpansV2(ctx, rspans, isHeaderTrue(header.ComputedStats, httpHeader.Get(header.ComputedStats)), hostFromAttributesHandler), nil
+	p, src := o.receiveResourceSpansV2(ctx, rspans, isHeaderTrue(header.ComputedStats, httpHeader.Get(header.ComputedStats)), hostFromAttributesHandler)
+	o.out <- p
+	return src, nil
 }
 
-func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace.ResourceSpans, clientComputedStats bool, hostFromAttributesHandler attributes.HostFromAttributesHandler) source.Source {
+// otlpResourceV2 holds the resource-level values that receiveResourceSpansV2 and
+// receiveResourceSpansV2Idx compute from the resource of the received spans.
+type otlpResourceV2 struct {
+	src           source.Source
+	otelres       pcommon.Resource // the resource, with its container attributes removed (in a copy if it is read-only), unless disable_otlp_container_tags_v2 is set
+	hostname      string
+	containerID   string
+	env           string
+	containerTags string
+	tagstats      *info.TagStats
+}
+
+// resourceV2 computes the resource-level values of rspans for the V2 receivers.
+func (o *OTLPReceiver) resourceV2(ctx context.Context, rspans ptrace.ResourceSpans, hostFromAttributesHandler attributes.HostFromAttributesHandler) otlpResourceV2 {
 	otelres := rspans.Resource()
 
 	// Get the hostname or set to empty if source is empty
@@ -301,7 +336,7 @@ func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace
 	if srcok {
 		switch src.Kind {
 		case source.HostnameKind:
-			hostname = src.Identifier //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
+			hostname = src.SourceIdentifier.Primary
 		default:
 			// We are not on a hostname (serverless), hence the hostname is empty
 			hostname = ""
@@ -311,7 +346,6 @@ func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace
 		hostname = o.conf.Hostname
 		src = source.Source{
 			Kind:             source.HostnameKind,
-			Identifier:       hostname, //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
 			SourceIdentifier: source.SourceIdentifier{Primary: hostname},
 		}
 	}
@@ -330,11 +364,11 @@ func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace
 	env := transform.LookupSemanticStringWithAccessor(resAccessor, semantics.ConceptDeploymentEnv, true)
 
 	// Get container tags from OTel semantic conventions
-	var containerTags string
 	var builder *strings.Builder
 	if !o.conf.HasFeature("disable_otlp_container_tags_v2") {
 		// As part of extracting container tags, we remove some of the corresponding resource attributes
-		// from otelres so that OtelSpanToDDSpan does not duplicate them as span attributes.
+		// from otelres so that span conversion (OtelSpanToIdxSpanWithConvertedFields / OtelSpanToDDSpan)
+		// does not duplicate them as span attributes.
 		// Because otelres is immutable when this function is called from the Datadog exporter,
 		// ConsumeContainerTagsFromResource will make a copy instead of modifying it in-place.
 		var containerTagsMap map[string]string
@@ -354,7 +388,38 @@ func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace
 			}
 		}
 	}
-	containerTags = builder.String()
+
+	lang := transform.GetOTelAttrVal(otelres.Attributes(), true, string(semconv.TelemetrySDKLanguageKey))
+	tagstats := &info.TagStats{
+		Tags: info.Tags{
+			Lang:            lang,
+			TracerVersion:   "otlp-" + transform.GetOTelAttrVal(otelres.Attributes(), true, string(semconv.TelemetrySDKVersionKey)),
+			EndpointVersion: "opentelemetry_grpc_v1",
+		},
+		Stats: info.NewStats(),
+	}
+	return otlpResourceV2{
+		src:           src,
+		otelres:       otelres,
+		hostname:      hostname,
+		containerID:   containerID,
+		env:           env,
+		containerTags: builder.String(),
+		tagstats:      tagstats,
+	}
+}
+
+// countSpansAndTraces reports the number of received spans and traces.
+func (o *OTLPReceiver) countSpansAndTraces(tagstats *info.TagStats, spancount int64, tracecount int) {
+	tags := tagstats.AsTags()
+	_ = o.statsd.Count("datadog.trace_agent.otlp.spans", spancount, tags, 1)
+	_ = o.statsd.Count("datadog.trace_agent.otlp.traces", int64(tracecount), tags, 1)
+}
+
+// receiveResourceSpansV2 converts rspans into a payload.
+func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace.ResourceSpans, clientComputedStats bool, hostFromAttributesHandler attributes.HostFromAttributesHandler) (*Payload, source.Source) {
+	res := o.resourceV2(ctx, rspans, hostFromAttributesHandler)
+	otelres := res.otelres
 
 	tracesByID := make(map[uint64]pb.Trace)
 	priorityByID := make(map[uint64]sampler.SamplingPriority)
@@ -377,44 +442,246 @@ func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace
 		}
 	}
 
-	lang := transform.GetOTelAttrVal(otelres.Attributes(), true, string(semconv.TelemetrySDKLanguageKey))
-	tagstats := &info.TagStats{
-		Tags: info.Tags{
-			Lang:            lang,
-			TracerVersion:   "otlp-" + transform.GetOTelAttrVal(otelres.Attributes(), true, string(semconv.TelemetrySDKVersionKey)),
-			EndpointVersion: "opentelemetry_grpc_v1",
-		},
-		Stats: info.NewStats(),
-	}
-
-	tags := tagstats.AsTags()
-	_ = o.statsd.Count("datadog.trace_agent.otlp.spans", spancount, tags, 1)
-	_ = o.statsd.Count("datadog.trace_agent.otlp.traces", int64(len(tracesByID)), tags, 1)
+	o.countSpansAndTraces(res.tagstats, spancount, len(tracesByID))
 	p := Payload{
-		Source:                 tagstats,
+		Source:                 res.tagstats,
 		ClientComputedStats:    resolveClientComputedStats(otelres.Attributes(), clientComputedStats),
 		ClientComputedTopLevel: o.conf.HasFeature("enable_otlp_compute_top_level_by_span_kind"),
 		TracerPayload: &pb.TracerPayload{
-			Hostname:      hostname,
+			Hostname:      res.hostname,
 			Chunks:        o.createChunks(tracesByID, priorityByID),
-			Env:           env,
-			ContainerID:   containerID,
-			LanguageName:  tagstats.Lang,
-			TracerVersion: tagstats.TracerVersion,
+			Env:           res.env,
+			ContainerID:   res.containerID,
+			LanguageName:  res.tagstats.Lang,
+			TracerVersion: res.tagstats.TracerVersion,
 		},
 	}
 
-	if len(containerTags) > 0 {
+	if len(res.containerTags) > 0 {
 		p.TracerPayload.Tags = map[string]string{
-			tagContainersTags: containerTags,
+			tagContainersTags: res.containerTags,
+		}
+	}
+	return &p, res.src
+}
+
+// idxChunkBuilder collects the spans of one trace for receiveResourceSpansV2Idx.
+type idxChunkBuilder struct {
+	spans []*idx.InternalSpan
+	// tracerDM is the first valid _dd.p.dm tag of the spans of the trace with a non-zero
+	// sampling mechanism, if hasTracerDM.
+	tracerDM    string
+	hasTracerDM bool
+	// fallbackDM is the first valid _dd.p.dm tag of the spans of the trace with sampling
+	// mechanism 0 ("-0", the tracer's startup fallback), if hasFallbackDM. It is used only when
+	// no other decision maker is found, as in tracerDecisionMaker.
+	fallbackDM    string
+	hasFallbackDM bool
+	// tracestates are the non-empty w3c.tracestate tags of the spans of the trace, in order.
+	// They are only parsed when the trace needs a decision maker and no span has a non-zero one.
+	tracestates []string
+	// traceIDHex is the hex encoding of the 128-bit trace ID of the first span of the trace,
+	// otelTraceID. Spans are grouped by the lower 64 bits of their trace ID, so the spans of the
+	// trace whose upper 64 bits differ encode their own.
+	otelTraceID  pcommon.TraceID
+	traceIDHex   string
+	fields       idx.SpanConvertedFields
+	rootSampling idx.RootSamplingMergeState
+	// hasPriority reports whether any span in the trace carried a sampling priority metric.
+	hasPriority bool
+	// tailSamplingMechanism is the first non-zero sampling mechanism from spans after spans[0],
+	// used if createChunksIdx overwrites spans[0]'s _dd.p.dm with "-0".
+	tailSamplingMechanism uint32
+}
+
+// receiveResourceSpansV2Idx converts rspans into a V1 payload, converting the OTel spans directly
+// into idx spans. Its output is equivalent to converting the output of receiveResourceSpansV2 with
+// ConvertToIdx.
+func (o *OTLPReceiver) receiveResourceSpansV2Idx(ctx context.Context, rspans ptrace.ResourceSpans, clientComputedStats bool, hostFromAttributesHandler attributes.HostFromAttributesHandler) (*PayloadV1, source.Source) {
+	res := o.resourceV2(ctx, rspans, hostFromAttributesHandler)
+	otelres := res.otelres
+
+	// Size the string table for the strings shared by every span (the resource attribute
+	// keys and values, and the keys the conversion adds) plus a few unique strings per span,
+	// rather than growing it from a single entry. Spans of a payload share most of their
+	// strings, and the writer keeps the table until it flushes, so don't oversize it: growing
+	// a slightly undersized table is cheap.
+	numSpans := 0
+	for i := 0; i < rspans.ScopeSpans().Len(); i++ {
+		numSpans += rspans.ScopeSpans().At(i).Spans().Len()
+	}
+	numResourceAttrs := rspans.Resource().Attributes().Len()
+	strs := idx.NewStringTableWithCapacity(min(48+2*numResourceAttrs+4*numSpans, 1024))
+	builderByID := make(map[uint64]*idxChunkBuilder)
+	var builders []*idxChunkBuilder // in the order the traces are first seen
+	var spancount int64
+	for i := 0; i < rspans.ScopeSpans().Len(); i++ {
+		libspans := rspans.ScopeSpans().At(i)
+		for j := 0; j < libspans.Spans().Len(); j++ {
+			otelspan := libspans.Spans().At(j)
+			spancount++
+			otelTraceID := otelspan.TraceID()
+			traceID := transform.OTelTraceIDToUint64(otelTraceID)
+			b := builderByID[traceID]
+			if b == nil {
+				// As with ConvertToIdx, the trace ID of the chunk is the one of its first span.
+				b = &idxChunkBuilder{fields: *idx.NewSpanConvertedFields()}
+				b.fields.TraceIDUpper = binary.BigEndian.Uint64(otelTraceID[:8])
+				b.fields.TraceIDLower = traceID
+				b.otelTraceID = otelTraceID
+				b.traceIDHex = hex.EncodeToString(otelTraceID[:])
+				builderByID[traceID] = b
+				builders = append(builders, b)
+			}
+			traceIDHex := "" // computed by the conversion
+			if otelTraceID == b.otelTraceID {
+				traceIDHex = b.traceIDHex
+			}
+			span, samplingTags := transform.OtelSpanToIdxSpanWithConvertedFields(otelspan, otelres, libspans.Scope(), o.conf, strs, &b.fields, traceIDHex)
+			b.rootSampling.ReconcileSamplingPriorityAfterChunkSpan(&b.fields, span.ParentID())
+			if _, ok := idxDoubleAttribute(span, string(semantics.ConceptSamplingPriority)); ok {
+				b.hasPriority = true
+			}
+			if len(b.spans) > 0 && b.tailSamplingMechanism == 0 && samplingTags.DecisionMaker != "" {
+				dm, _ := strings.CutPrefix(samplingTags.DecisionMaker, "-")
+				if m, err := strconv.ParseUint(dm, 10, 32); err == nil && m != 0 {
+					b.tailSamplingMechanism = uint32(m)
+				}
+			}
+			b.spans = append(b.spans, span)
+			if !b.hasTracerDM {
+				if mechanism, ok := decisionMakerMechanism(samplingTags.DecisionMaker); ok {
+					if mechanism != 0 {
+						b.tracerDM, b.hasTracerDM = samplingTags.DecisionMaker, true
+					} else if !b.hasFallbackDM {
+						b.fallbackDM, b.hasFallbackDM = samplingTags.DecisionMaker, true
+					}
+				}
+			}
+			if samplingTags.Tracestate != "" {
+				b.tracestates = append(b.tracestates, samplingTags.Tracestate)
+			}
 		}
 	}
 
-	o.out <- &p
-	return src
+	o.countSpansAndTraces(res.tagstats, spancount, len(builders))
+	tp := &idx.InternalTracerPayload{
+		Strings:    strs,
+		Attributes: make(map[uint32]*idx.AnyValue, 1),
+	}
+	var chunkConvertedFields idx.ChunkConvertedFields
+	tp.Chunks = o.createChunksIdx(builders, strs, &chunkConvertedFields)
+	if len(res.containerTags) > 0 {
+		tp.SetStringAttribute(tagContainersTags, res.containerTags)
+	}
+	tp.SetEnv(res.env)
+	tp.SetHostname(res.hostname)
+	tp.SetContainerID(res.containerID)
+	tp.SetLanguageName(res.tagstats.Lang)
+	tp.SetTracerVersion(res.tagstats.TracerVersion)
+	tp.ApplyPromotedFields(&chunkConvertedFields)
+	return &PayloadV1{
+		Source:                 res.tagstats,
+		ClientComputedStats:    resolveClientComputedStats(otelres.Attributes(), clientComputedStats),
+		ClientComputedTopLevel: o.conf.HasFeature("enable_otlp_compute_top_level_by_span_kind"),
+		TracerPayload:          tp,
+	}, res.src
 }
 
-func (o *OTLPReceiver) receiveResourceSpansV1(ctx context.Context, rspans ptrace.ResourceSpans, httpHeader http.Header, hostFromAttributesHandler attributes.HostFromAttributesHandler) source.Source {
+// createChunksIdx creates the idx trace chunks of the given traces, applying the same sampling
+// decisions as createChunks, and the chunk fields promoted from the spans the same way as
+// ConvertToIdx. The fields promoted from the chunks to the payload are set in chunkConvertedFields.
+func (o *OTLPReceiver) createChunksIdx(builders []*idxChunkBuilder, strs *idx.StringTable, chunkConvertedFields *idx.ChunkConvertedFields) []*idx.InternalTraceChunk {
+	chunks := make([]*idx.InternalTraceChunk, 0, len(builders))
+	rateRef := strs.Add(strconv.FormatFloat(o.samplingRate(), 'f', 2, 64))
+	srKeyRef := strs.Add("_dd.otlp_sr")
+	for _, b := range builders {
+		chunk := &idx.InternalTraceChunk{
+			Strings:    strs,
+			Attributes: map[uint32]*idx.AnyValue{srKeyRef: {Value: &idx.AnyValue_StringValueRef{StringValueRef: rateRef}}},
+			Spans:      b.spans,
+		}
+		decided := int32(sampler.PriorityNone)
+		if !o.conf.ProbabilisticSamplerEnabled {
+			// Otherwise SamplingPriority is not related to the decision of ProbabilisticSampler and
+			// ErrorsSampler, and making a sampling decision is skipped at this point: either
+			// ProbabilisticSampler enabled by this config or ErrorsSampler will decide.
+			var decisionMaker string
+			decided, decisionMaker = o.decideChunkSampling(b.fields.TraceIDLower, b.hasPriority, b.fields.SamplingPriority, b.tracerDecisionMaker)
+			// `_dd.p.dm` must not be set even if a drop decision is applied to the trace here.
+			// Traces with a drop decision by the OTLPReceiver's probabilistic sampler are re-evaluated by ErrorsSampler later.
+			if isKeepPriority(decided) {
+				setIdxDecisionMaker(b.spans[0], decisionMaker)
+				// The first span of the chunk now has a decision maker, so it is the one promoted to
+				// the chunk sampling mechanism, unless it is the "-0" fallback (indistinguishable from unset).
+				if samplingMechanism, ok := decisionMakerMechanism(decisionMaker); ok {
+					if samplingMechanism != 0 {
+						b.fields.SamplingMechanism = uint32(samplingMechanism)
+					} else {
+						b.fields.SamplingMechanism = b.tailSamplingMechanism
+					}
+				}
+			}
+		}
+		chunk.ApplyPromotedFields(&b.fields, chunkConvertedFields)
+		if decided != int32(sampler.PriorityNone) && chunk.Priority == int32(sampler.PriorityNone) {
+			// If no span has a sampling priority, the priority decided here applies.
+			chunk.Priority = decided
+		}
+		chunks = append(chunks, chunk)
+	}
+	return chunks
+}
+
+// idxDoubleAttribute returns the value of the double attribute key of the span.
+func idxDoubleAttribute(span *idx.InternalSpan, key string) (float64, bool) {
+	// GetAttribute reports a nil value as found when key is in the string table
+	// shared with other spans but not set on this one.
+	v, ok := span.GetAttribute(key)
+	if !ok || v == nil {
+		return 0, false
+	}
+	d, ok := v.Value.(*idx.AnyValue_DoubleValue)
+	if !ok {
+		return 0, false
+	}
+	return d.DoubleValue, true
+}
+
+// setIdxDecisionMaker sets the `_dd.p.dm` tag of the span to dm, unless the span has a numeric
+// `_dd.p.dm` attribute, which takes precedence over the tag as with ConvertToIdx.
+func setIdxDecisionMaker(span *idx.InternalSpan, dm string) {
+	if _, ok := idxDoubleAttribute(span, "_dd.p.dm"); ok {
+		return
+	}
+	span.SetStringAttribute("_dd.p.dm", dm)
+}
+
+// tracerDecisionMaker returns the upstream sampling decision maker for the idx spans of the trace:
+// the first valid _dd.p.dm tag of its spans with a non-zero mechanism, else the first such
+// decision maker found in their w3c.tracestate tags. "-0", the tracer's startup fallback, is
+// returned only when no other decision maker is present, preferring a _dd.p.dm tag.
+func (b *idxChunkBuilder) tracerDecisionMaker() (string, bool) {
+	if b.hasTracerDM {
+		return b.tracerDM, true
+	}
+	fallback, hasFallback := b.fallbackDM, b.hasFallbackDM
+	for _, ts := range b.tracestates {
+		if dm, mechanism, ok := decisionMakerFromTracestate(ts); ok {
+			if mechanism != 0 {
+				return dm, true
+			}
+			if !hasFallback {
+				fallback, hasFallback = dm, true
+			}
+		}
+	}
+	return fallback, hasFallback
+}
+
+// receiveResourceSpansV1 converts rspans into a payload with the legacy OTLP receiver, which is used
+// when the disable_receive_resource_spans_v2 feature is set.
+func (o *OTLPReceiver) receiveResourceSpansV1(ctx context.Context, rspans ptrace.ResourceSpans, httpHeader http.Header, hostFromAttributesHandler attributes.HostFromAttributesHandler) (*Payload, source.Source) {
 	// each rspans is coming from a different resource and should be considered
 	// a separate payload; typically there is only one item in this slice
 	src, srcok := o.conf.OTLPReceiver.AttributesTranslator.ResourceToSource(ctx, rspans.Resource(), transform.SignalTypeSet, hostFromAttributesHandler)
@@ -423,7 +690,6 @@ func (o *OTLPReceiver) receiveResourceSpansV1(ctx context.Context, rspans ptrace
 		if v, ok := m[key]; ok {
 			src = source.Source{
 				Kind:             source.HostnameKind,
-				Identifier:       v, //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
 				SourceIdentifier: source.SourceIdentifier{Primary: v},
 			}
 			srcok = true
@@ -511,7 +777,7 @@ func (o *OTLPReceiver) receiveResourceSpansV1(ctx context.Context, rspans ptrace
 	if srcok {
 		switch src.Kind {
 		case source.HostnameKind:
-			hostname = src.Identifier //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
+			hostname = src.SourceIdentifier.Primary
 		default:
 			// We are not on a hostname (serverless), hence the hostname is empty
 			hostname = ""
@@ -521,7 +787,6 @@ func (o *OTLPReceiver) receiveResourceSpansV1(ctx context.Context, rspans ptrace
 		hostname = o.conf.Hostname
 		src = source.Source{
 			Kind:             source.HostnameKind,
-			Identifier:       hostname, //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
 			SourceIdentifier: source.SourceIdentifier{Primary: hostname},
 		}
 	}
@@ -551,8 +816,7 @@ func (o *OTLPReceiver) receiveResourceSpansV1(ctx context.Context, rspans ptrace
 		}
 	}
 
-	o.out <- &p
-	return src
+	return &p, src
 }
 
 func appendTags(str *strings.Builder, tags string) {
@@ -597,54 +861,79 @@ func (o *OTLPReceiver) createChunks(tracesByID map[uint64]pb.Trace, prioritiesBy
 			traceChunks = append(traceChunks, chunk)
 			continue
 		}
-		var samplingPriorty sampler.SamplingPriority
-		var decisionMaker string
-		if p, ok := prioritiesByID[k]; ok {
-			samplingPriorty = p
-			if dm, ok := tracerDecisionMaker(spans); ok {
-				// the sampling decision was made upstream by a Datadog SDK exporting OTLP
-				// (e.g. remote or adaptive sampling rules); preserve its decision maker.
-				decisionMaker = dm
-			} else {
-				// a manual decision has been made by the user
-				decisionMaker = "-4"
-			}
-		} else {
-			// we use the probabilistic sampler to decide
-			samplingPriorty = o.sample(k)
-			decisionMaker = "-9"
-		}
+		p, hasPriority := prioritiesByID[k]
+		decided, decisionMaker := o.decideChunkSampling(k, hasPriority, int32(p), func() (string, bool) {
+			return tracerDecisionMaker(spans)
+		})
 		// `_dd.p.dm` must not be set even if a drop decision is applied to the trace here.
 		// Traces with a drop decision by the OTLPReceiver's probabilistic sampler are re-evaluated by ErrorsSampler later.
-		if samplingPriorty.IsKeep() {
-			traceutil.SetMeta(spans[0], "_dd.p.dm", decisionMaker)
+		if isKeepPriority(decided) {
+			traceutil.SetMeta(spans[0], string(semantics.ConceptDDDecisionMaker), decisionMaker)
 		}
-		chunk.Priority = int32(samplingPriorty)
+		chunk.Priority = decided
 		traceChunks = append(traceChunks, chunk)
 	}
 	return traceChunks
 }
 
+// isKeepPriority reports whether the sampling priority p keeps the trace. It narrows p to a
+// sampler.SamplingPriority as the V1 samplers do (sampler.GetSamplingPriorityV1), so that the
+// receiver sets a decision maker on every chunk they keep, e.g. one with priority 257 (int8 1).
+func isKeepPriority(p int32) bool {
+	return sampler.SamplingPriority(p).IsKeep()
+}
+
+// decideChunkSampling determines the sampling priority and decision maker for an OTLP trace chunk
+// when ProbabilisticSamplerEnabled is false.
+func (o *OTLPReceiver) decideChunkSampling(traceID uint64, hasPriority bool, priority int32, tracerDM func() (string, bool)) (int32, string) {
+	if hasPriority {
+		if dm, ok := tracerDM(); ok {
+			// the sampling decision was made upstream by a Datadog SDK exporting OTLP
+			// (e.g. remote or adaptive sampling rules); preserve its decision maker.
+			return priority, dm
+		}
+		// a manual decision has been made by the user
+		return priority, "-4"
+	}
+	// we use the probabilistic sampler to decide
+	return int32(o.sample(traceID)), "-9"
+}
+
 // tracerDecisionMaker returns the sampling decision maker set upstream by the tracer on
 // any span of the chunk, either as a `_dd.p.dm` attribute or, failing that, as the `t.dm`
 // field of the `dd` member of the W3C tracestate. Only well-formed values are returned.
+// Any decision maker is preferred over "-0", the tracer's startup fallback, which is returned
+// only when no other decision maker is present.
 func tracerDecisionMaker(spans pb.Trace) (string, bool) {
+	fallback, hasFallback := "", false
+	// consider reports whether dm is a real decision, remembering the first mechanism 0 one as the fallback.
+	consider := func(dm string, mechanism uint64) bool {
+		if mechanism != 0 {
+			return true
+		}
+		if !hasFallback {
+			fallback, hasFallback = dm, true
+		}
+		return false
+	}
 	for _, s := range spans {
-		if dm, ok := s.Meta["_dd.p.dm"]; ok && isValidDecisionMaker(dm) {
-			return dm, true
+		if dm, ok := s.Meta[string(semantics.ConceptDDDecisionMaker)]; ok {
+			if mechanism, ok := decisionMakerMechanism(dm); ok && consider(dm, mechanism) {
+				return dm, true
+			}
 		}
 	}
 	for _, s := range spans {
-		if dm, ok := decisionMakerFromTracestate(s.Meta["w3c.tracestate"]); ok {
+		if dm, mechanism, ok := decisionMakerFromTracestate(s.Meta["w3c.tracestate"]); ok && consider(dm, mechanism) {
 			return dm, true
 		}
 	}
-	return "", false
+	return fallback, hasFallback
 }
 
-// decisionMakerFromTracestate extracts `t.dm` from the `dd` member of a W3C tracestate,
-// e.g. "dd=s:2;t.dm:-12,other=value" yields "-12".
-func decisionMakerFromTracestate(ts string) (string, bool) {
+// decisionMakerFromTracestate extracts `t.dm` and its sampling mechanism from the `dd` member of a
+// W3C tracestate, e.g. "dd=s:2;t.dm:-12,other=value" yields "-12" and 12.
+func decisionMakerFromTracestate(ts string) (string, uint64, bool) {
 	for ts != "" {
 		var member string
 		member, ts, _ = strings.Cut(ts, ",")
@@ -655,26 +944,27 @@ func decisionMakerFromTracestate(ts string) (string, bool) {
 		for value != "" {
 			var field string
 			field, value, _ = strings.Cut(value, ";")
-			if dm, ok := strings.CutPrefix(field, "t.dm:"); ok && isValidDecisionMaker(dm) {
-				return dm, true
+			if dm, ok := strings.CutPrefix(field, "t.dm:"); ok {
+				if mechanism, ok := decisionMakerMechanism(dm); ok {
+					return dm, mechanism, true
+				}
 			}
 		}
-		return "", false
+		return "", 0, false
 	}
-	return "", false
+	return "", 0, false
 }
 
-// isValidDecisionMaker reports whether dm looks like a sampling decision maker: "-" followed by digits.
-func isValidDecisionMaker(dm string) bool {
-	if len(dm) < 2 || dm[0] != '-' {
-		return false
+// decisionMakerMechanism parses a sampling decision maker, "-" followed by digits, into its sampling
+// mechanism. It reports false when dm isn't well-formed or its mechanism doesn't fit in a uint32, as
+// the V1 conversion paths require. Mechanism 0 ("-0") is the tracer's startup fallback.
+func decisionMakerMechanism(dm string) (uint64, bool) {
+	digits, ok := strings.CutPrefix(dm, "-")
+	if !ok {
+		return 0, false
 	}
-	for i := 1; i < len(dm); i++ {
-		if dm[i] < '0' || dm[i] > '9' {
-			return false
-		}
-	}
-	return true
+	mechanism, err := strconv.ParseUint(digits, 10, 32)
+	return mechanism, err == nil
 }
 
 // convertSpan converts the span in to a Datadog span, and uses the res resource and the lib instrumentation
@@ -708,7 +998,7 @@ func (o *OTLPReceiver) convertSpan(res pcommon.Resource, lib pcommon.Instrumenta
 		}
 	}
 	if in.Events().Len() > 0 {
-		transform.SetMetaOTLP(span, "events", transform.MarshalEvents(in.Events()))
+		span.SpanEvents = transform.OTelSpanEventsToDD(in.Events())
 	}
 	transform.TagSpanIfContainsExceptionEvent(in, span)
 	if in.Links().Len() > 0 {
@@ -727,6 +1017,9 @@ func (o *OTLPReceiver) convertSpan(res pcommon.Resource, lib pcommon.Instrumenta
 			transform.SetMetricOTLP(span, k, float64(v.Int()))
 			dropResourceMetaOverriddenBySpanMetric(span, res, k)
 		default:
+			if v.Type() == pcommon.ValueTypeBytes && transform.SetMetaStructOTLP(span, k, v) {
+				break
+			}
 			// Exclude Datadog APM conventions.
 			// These are handled below explicitly.
 			if k != "http.method" && k != "http.status_code" {

@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build !e2eunit
-
 package installer
 
 import (
@@ -14,7 +12,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
-	installer "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 )
 
@@ -58,9 +56,9 @@ func (s *testEUDMExtensionMSI) TestInstallAndUninstallEUDMExtension() {
 	s.Require().NoError(s.Installer().Install(
 		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("install-eudm-extension.log"),
-		WithMSIArg("APIKEY="+installer.GetAPIKey()),
+		WithMSIArg("APIKEY="+packages.APIKey()),
 		WithMSIArg("SITE=datadoghq.com"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 		WithMSIArg("DD_INFRASTRUCTURE_MODE=end_user_device"),
 	))
 
@@ -100,7 +98,7 @@ func (s *testEUDMExtensionMSI) TestUpgradeEnablesEUDMExtension() {
 	s.Require().NoError(s.Installer().Install(
 		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("upgrade-enable-eudm.log"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 		WithMSIArg("DD_INFRASTRUCTURE_MODE=end_user_device"),
 	))
 
@@ -116,9 +114,9 @@ func (s *testEUDMExtensionMSI) TestInstallWithoutEUDMSkipsExtension() {
 	s.Require().NoError(s.Installer().Install(
 		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("install-no-eudm.log"),
-		WithMSIArg("APIKEY="+installer.GetAPIKey()),
+		WithMSIArg("APIKEY="+packages.APIKey()),
 		WithMSIArg("SITE=datadoghq.com"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 	))
 
 	// Assert: no eudm extension, no Chrome registration, no scheduled task
@@ -166,7 +164,7 @@ func (s *testEUDMExtensionMSI) installPreviousAgentVersion(opts ...MsiOption) {
 	options := []MsiOption{
 		WithOption(WithInstallerURL(s.StableAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("install-previous-version.log"),
-		WithMSIArg("APIKEY=" + installer.GetAPIKey()),
+		WithMSIArg("APIKEY=" + packages.APIKey()),
 		WithMSIArg("SITE=datadoghq.com"),
 	}
 	options = append(options, opts...)

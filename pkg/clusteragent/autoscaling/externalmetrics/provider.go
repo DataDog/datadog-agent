@@ -161,8 +161,7 @@ func (p *datadogMetricProvider) GetExternalMetric(_ context.Context, namespace s
 }
 
 func isNoDataError(err error) bool {
-	var queryErr *queryError
-	if errors.As(err, &queryErr) {
+	if queryErr, ok := errors.AsType[*queryError](err); ok {
 		return isNoDataReason(queryErr.reason)
 	}
 

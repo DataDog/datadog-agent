@@ -10,8 +10,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,10 +25,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
-	app "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/constants"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 	actionsclientpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient"
+	aperrorpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -44,30 +50,17 @@ func newTestKey(t *testing.T) *ecdsa.PrivateKey {
 // newTestClient builds a client wired to the given httptest server.
 func newTestClient(t *testing.T, srv *httptest.Server) *client {
 	t.Helper()
-	t.Setenv(app.InternalUseDDURLForOPMSEnvVar, "true")
 	return &client{
-		httpClient: &http.Client{Timeout: 5 * time.Second},
-		config: &config.Config{
-			DDHost:             srv.URL,
-			OpmsRequestTimeout: 5000,
-			OrgId:              1,
-			RunnerId:           "test-runner",
-			PrivateKey:         newTestKey(t),
-		},
+		httpClient:      &http.Client{Timeout: 5 * time.Second},
+		config:          config.New(parconfigmock.New(map[string]any{par.RunnerURL: srv.URL})),
+		orgID:           1,
+		runnerID:        "test-runner",
+		privateKey:      newTestKey(t),
 		runnerStartedAt: time.Now().UTC(),
 	}
 }
 
 func TestEndpointURL(t *testing.T) {
-	cfg := &config.Config{
-		DDHost:    "http://fakeintake.test:8080",
-		DDApiHost: "api.datadoghq.com",
-	}
-	client := &client{config: cfg}
-
-	assert.Equal(t, "https://api.datadoghq.com/task", client.endpointURL("/task"))
-
-	t.Setenv(app.InternalUseDDURLForOPMSEnvVar, "true")
 	for _, test := range []struct {
 		name     string
 		ddHost   string
@@ -84,19 +77,19 @@ func TestEndpointURL(t *testing.T) {
 			expected: "https://fakeintake.test:8443/task",
 		},
 		{
-			name:     "normalized HTTPS URL",
-			ddHost:   "fakeintake.test:8443",
+			name:     "trailing slash",
+			ddHost:   "https://fakeintake.test:8443/",
 			expected: "https://fakeintake.test:8443/task",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client.config.DDHost = test.ddHost
-			assert.Equal(t, test.expected, client.endpointURL("/task"))
+			client := &client{config: config.New(parconfigmock.New(map[string]any{par.RunnerURL: test.ddHost}))}
+			endpoint, err := client.endpointURL("/task")
+			require.NoError(t, err)
+			assert.Equal(t, test.expected, endpoint)
 		})
 	}
 }
-
-// ---------- parseRetryAfterMs ----------
 
 func TestParseRetryAfterMs(t *testing.T) {
 	tests := []struct {
@@ -133,7 +126,7 @@ func TestDequeueTask_RetryAfterMs_EmptyResponse(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv)
-	task, retryAfter, err := c.DequeueTask(context.Background())
+	task, retryAfter, err := c.DequeueTask(t.Context())
 
 	require.NoError(t, err)
 	assert.Nil(t, task, "empty body should produce a nil task")
@@ -149,7 +142,7 @@ func TestDequeueTask_RetryAfterMs_ZeroMeansDefault(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv)
-	_, retryAfter, err := c.DequeueTask(context.Background())
+	_, retryAfter, err := c.DequeueTask(t.Context())
 
 	require.NoError(t, err)
 	assert.Equal(t, time.Duration(0), retryAfter, "zero value should signal 'use default'")
@@ -163,7 +156,7 @@ func TestDequeueTask_RetryAfterMs_AbsentHeader(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv)
-	_, retryAfter, err := c.DequeueTask(context.Background())
+	_, retryAfter, err := c.DequeueTask(t.Context())
 
 	require.NoError(t, err)
 	assert.Equal(t, time.Duration(0), retryAfter)
@@ -214,7 +207,7 @@ func TestDequeueTask_RequestBody(t *testing.T) {
 	runnerStartedAt := c.runnerStartedAt.Format(time.RFC3339)
 
 	for _, s := range steps {
-		_, _, err := c.DequeueTask(context.Background())
+		_, _, err := c.DequeueTask(t.Context())
 		if s.wantErr {
 			require.Error(t, err, s.name)
 		} else {
@@ -246,13 +239,31 @@ func TestDequeueTask_RetryAfterMs_OnErrorResponse(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv)
-	_, retryAfter, err := c.DequeueTask(context.Background())
+	_, retryAfter, err := c.DequeueTask(t.Context())
 
 	require.Error(t, err)
 	assert.Equal(t, 5000*time.Millisecond, retryAfter, "retry-after should still be parsed on error response")
 }
 
 // ---------- HealthCheck ----------
+
+func TestHealthCheckUsesPAROverride(t *testing.T) {
+	t.Setenv("DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS", "false")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/prefix"+healthCheckPath, r.URL.Path)
+		assert.NotEmpty(t, r.Header.Get("X-Datadog-OnPrem-JWT"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	cfg := coreconfig.NewMockWithOverrides(t, map[string]interface{}{
+		"site":                             "datadoghq.eu",
+		"private_action_runner.par_dd_url": srv.URL + "/prefix/",
+		"private_action_runner.enabled":    true,
+		"remote_configuration.rc_dd_url":   "https://rc-proxy.example.com",
+	})
+	_, err := NewClient(cfg, config.New(cfg), 1, "test-runner", newTestKey(t)).HealthCheck(t.Context())
+	require.NoError(t, err)
+}
 
 func TestHealthCheck_RetryAfterMs(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -263,7 +274,7 @@ func TestHealthCheck_RetryAfterMs(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv)
-	data, err := c.HealthCheck(context.Background())
+	data, err := c.HealthCheck(t.Context())
 
 	require.NoError(t, err)
 	require.NotNil(t, data)
@@ -279,7 +290,7 @@ func TestHealthCheck_RetryAfterMs_ZeroMeansDefault(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv)
-	data, err := c.HealthCheck(context.Background())
+	data, err := c.HealthCheck(t.Context())
 
 	require.NoError(t, err)
 	assert.Equal(t, time.Duration(0), data.RetryAfter)
@@ -294,7 +305,7 @@ func TestHealthCheck_RetryAfterMs_PopulatedOnError(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv)
-	data, err := c.HealthCheck(context.Background())
+	data, err := c.HealthCheck(t.Context())
 
 	require.Error(t, err)
 	require.NotNil(t, data)
@@ -306,9 +317,9 @@ func TestHealthCheck_RetryAfterMs_PopulatedOnError(t *testing.T) {
 func TestNewClientHonorsProxyConfig(t *testing.T) {
 	cfg := configmock.New(t)
 	cfg.SetInTest("proxy.https", "https://proxy.example.com:3128")
-	parCfg := &config.Config{OpmsRequestTimeout: 5000}
+	parCfg := config.New(parconfigmock.New(nil))
 
-	c := NewClient(cfg, parCfg).(*client)
+	c := NewClient(cfg, parCfg, 0, "", nil).(*client)
 
 	transport, ok := c.httpClient.Transport.(*http.Transport)
 	require.True(t, ok)
@@ -356,7 +367,7 @@ func TestDoEnrollRequestUsesOwnHttpClient(t *testing.T) {
 		},
 	}
 
-	_, _, err := p.doEnrollRequest(context.Background(), "https://app.datadoghq.com/enroll", []byte("{}"), "apikey", "")
+	_, _, err := p.doEnrollRequest(t.Context(), "https://app.datadoghq.com/enroll", []byte("{}"), "apikey", "")
 
 	require.NoError(t, err)
 	assert.True(t, transportCalled, "doEnrollRequest must use p.httpClient, not http.DefaultClient")
@@ -374,7 +385,7 @@ func TestEnrollmentCredentialRejectionStopsRetrying(t *testing.T) {
 			defer srv.Close()
 
 			p := &publicClient{httpClient: srv.Client()}
-			_, err := p.doEnrollRequestWithRetry(context.Background(), srv.URL, []byte("{}"), "api-key", "app-key")
+			_, err := p.doEnrollRequestWithRetry(t.Context(), srv.URL, []byte("{}"), "api-key", "app-key")
 			require.Error(t, err)
 			assert.Equal(t, 1, calls)
 			assert.ErrorIs(t, err, ErrEnrollmentRejected)
@@ -401,7 +412,7 @@ func TestEnrollmentRejectionWithUnreadableBodyStopsRetrying(t *testing.T) {
 		},
 	}
 
-	_, err := p.doEnrollRequestWithRetry(context.Background(), "https://app.datadoghq.com/enroll", []byte("{}"), "api-key", "app-key")
+	_, err := p.doEnrollRequestWithRetry(t.Context(), "https://app.datadoghq.com/enroll", []byte("{}"), "api-key", "app-key")
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrEnrollmentRejected)
 	assert.Equal(t, 1, calls)
@@ -422,7 +433,7 @@ func TestEnrollmentTransientStatusIsRetried(t *testing.T) {
 			defer srv.Close()
 
 			p := &publicClient{httpClient: srv.Client()}
-			body, err := p.doEnrollRequestWithRetry(context.Background(), srv.URL, []byte("{}"), "api-key", "app-key")
+			body, err := p.doEnrollRequestWithRetry(t.Context(), srv.URL, []byte("{}"), "api-key", "app-key")
 			require.NoError(t, err)
 			assert.Equal(t, "{}", string(body))
 			assert.Equal(t, 2, calls)
@@ -438,7 +449,7 @@ func TestHeartbeat_NotFoundReturnsErrJobNotFound(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv)
-	err := c.Heartbeat(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "com.datadoghq.test.action", "job-id")
+	err := c.Heartbeat(t.Context(), actionsclientpb.Client_WORKFLOWS, "task-id", "com.datadoghq.test.action", "job-id")
 
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, ErrJobNotFound), "expected ErrJobNotFound, got %v", err)
@@ -451,8 +462,72 @@ func TestHeartbeat_OtherErrorIsNotJobNotFound(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv)
-	err := c.Heartbeat(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "com.datadoghq.test.action", "job-id")
+	err := c.Heartbeat(t.Context(), actionsclientpb.Client_WORKFLOWS, "task-id", "com.datadoghq.test.action", "job-id")
 
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, ErrJobNotFound), "500 must not be treated as job-not-found")
+}
+
+func TestPublishTaskUpdateSendsSealedOAuth2Tokens(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		publish     func(c *client, sealed []byte) error
+		wantID      string
+		wantPayload map[string]any
+	}{
+		{
+			name: "success",
+			publish: func(c *client, sealed []byte) error {
+				return c.PublishSuccess(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", map[string]any{"status": 200}, "", &types.SystemsOutput{SealedOAuth2Tokens: sealed})
+			},
+			wantID:      "succeed_task",
+			wantPayload: map[string]any{"branch": "main", "outputs": map[string]any{"status": float64(200)}},
+		},
+		{
+			name: "failure",
+			publish: func(c *client, sealed []byte) error {
+				return c.PublishFailure(context.Background(), actionsclientpb.Client_WORKFLOWS, "task-id", "job-id", "com.datadoghq.http.request", aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, "details", "display", &types.SystemsOutput{SealedOAuth2Tokens: sealed})
+			},
+			wantID: "fail_task",
+			wantPayload: map[string]any{
+				"error_code":    float64(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR),
+				"error_details": "details",
+			},
+		},
+	} {
+		for _, sealed := range []struct {
+			name  string
+			value []byte
+		}{{name: "none"}, {name: "sealed", value: []byte("sealed")}} {
+			t.Run(test.name+"/"+sealed.name, func(t *testing.T) {
+				bodies := make(chan []byte, 1)
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, err := io.ReadAll(r.Body)
+					require.NoError(t, err)
+					bodies <- raw
+					w.WriteHeader(http.StatusOK)
+				}))
+				defer srv.Close()
+
+				require.NoError(t, test.publish(newTestClient(t, srv), sealed.value))
+
+				var request struct {
+					Data struct {
+						ID         string `json:"id"`
+						Attributes struct {
+							Payload map[string]any `json:"payload"`
+						} `json:"attributes"`
+					} `json:"data"`
+				}
+				require.NoError(t, json.Unmarshal(<-bodies, &request))
+				assert.Equal(t, test.wantID, request.Data.ID)
+				want := map[string]any{}
+				maps.Copy(want, test.wantPayload)
+				if sealed.value != nil {
+					want["systems_output"] = map[string]any{"sealed_oauth2_tokens": "c2VhbGVk"}
+				}
+				assert.Equal(t, want, request.Data.Attributes.Payload)
+			})
+		}
+	}
 }

@@ -18,12 +18,11 @@ import (
 
 func TestWithKey(t *testing.T) {
 	t.Run("without NAT", func(t *testing.T) {
-		c := ConnectionStats{ConnectionTuple: ConnectionTuple{
+		c := ConnectionStats{
 			Source: util.AddressFromString("10.1.1.1"),
 			Dest:   util.AddressFromString("10.2.2.2"),
 			SPort:  60000,
-			DPort:  80,
-		}}
+			DPort:  80}
 
 		shouldGenerateKeys(t, c,
 			types.NewConnectionKey(c.Source, c.Dest, c.SPort, c.DPort),
@@ -32,12 +31,11 @@ func TestWithKey(t *testing.T) {
 	})
 
 	t.Run("with NAT", func(t *testing.T) {
-		c := ConnectionStats{ConnectionTuple: ConnectionTuple{
+		c := ConnectionStats{
 			Source: util.AddressFromString("10.1.1.1"),
 			Dest:   util.AddressFromString("10.2.2.2"),
 			SPort:  60000,
 			DPort:  80,
-		},
 			IPTranslation: &IPTranslation{
 				ReplSrcIP:   util.AddressFromString("3.3.3.3"),
 				ReplDstIP:   util.AddressFromString("4.4.4.4"),
@@ -58,7 +56,7 @@ func TestWithKey(t *testing.T) {
 func shouldGenerateKeys(t *testing.T, c ConnectionStats, expectedKeys ...types.ConnectionKey) {
 	var generatedKeys []types.ConnectionKey
 
-	WithKey(c, func(key types.ConnectionKey) bool {
+	WithKey(&c, func(key types.ConnectionKey) bool {
 		generatedKeys = append(generatedKeys, key)
 		return false
 	})

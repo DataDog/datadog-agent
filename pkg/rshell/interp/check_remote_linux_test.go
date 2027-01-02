@@ -10,10 +10,12 @@ package interp
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"testing"
 	"time"
@@ -29,12 +31,12 @@ import (
 func TestCheckRemoteNoHostIO(t *testing.T) {
 	const helperEnv = "RSHELL_REMOTE_NO_IO_HELPER"
 	if mode := os.Getenv(helperEnv); mode != "" {
-		runRemoteNoIOHelper(mode)
+		runRemoteNoIOHelper(t.Context(), mode)
 		os.Exit(0)
 	}
 	for _, mode := range []string{"check", "timer-wakeup", "stat-canary", "read-canary", "write-canary"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCheckRemoteNoHostIO$", "-test.timeout=5m")
 			cmd.Env = append(os.Environ(), helperEnv+"="+mode)
@@ -54,7 +56,7 @@ func TestCheckRemoteNoHostIO(t *testing.T) {
 	}
 }
 
-func runRemoteNoIOHelper(mode string) {
+func runRemoteNoIOHelper(ctx context.Context, mode string) {
 	if !seccomp.Supported() {
 		os.Exit(77)
 	}
@@ -95,6 +97,10 @@ func runRemoteNoIOHelper(mode string) {
 		fmt.Fprintln(os.Stderr, "runtime eventfd not found")
 		os.Exit(1)
 	}
+	// A GC under the filters starts runtime threads; in a cgo build glibc's malloc then opens
+	// /sys/devices/system/cpu/online and the seccomp filter kills the helper. Disable GC and the memory limit.
+	debug.SetGCPercent(-1)
+	debug.SetMemoryLimit(math.MaxInt64)
 	// Keep each argument-filtered syscall in its own filter: the assembler does
 	// not restore the syscall-number accumulator after inspecting arguments.
 	for _, name := range []string{"read", "write"} {
@@ -171,7 +177,7 @@ func runRemoteNoIOHelper(mode string) {
 		{"sudo echo hi; sudo systemctl restart app.service; journalctl -u app.service", CheckAllowed},
 		{"cat ~root/file", CheckDenied},
 	} {
-		result, err := CheckRemote(context.Background(), test.script, policy)
+		result, err := CheckRemote(ctx, test.script, policy)
 		if err != nil || result == nil || result.Status != test.status || result.Allowed != (test.status == CheckAllowed) {
 			os.Exit(10 + i)
 		}

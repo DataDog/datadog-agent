@@ -15,16 +15,22 @@ use nix::sys::signal::{self, Signal};
 use nix::unistd::Pid;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_PROCESS_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_STABLE_RUNNING: Duration = Duration::from_secs(5);
+/// Limit for one read-only query. Wait loops check their own deadline between queries, so a wait
+/// can overrun it by at most this long.
+const CLI_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+/// Limit for any other CLI command. Longer than the daemon's default 90s `stop_timeout`, which
+/// `stop` can wait out.
+const CLI_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const START_TIMEOUT_ENV: &str = "PROCMGR_TEST_START_TIMEOUT_SECS";
 const PROCESS_WAIT_TIMEOUT_ENV: &str = "PROCMGR_TEST_PROCESS_WAIT_TIMEOUT_SECS";
 const STABLE_RUNNING_ENV: &str = "PROCMGR_TEST_STABLE_RUNNING_SECS";
@@ -622,7 +628,7 @@ impl StatusClient {
     }
 
     fn status(&self) -> Result<DaemonStatus, String> {
-        let out = self.runner.run(&["status", "--json"]);
+        let out = self.runner.run(&["status", "--json"], CLI_QUERY_TIMEOUT)?;
         if !out.status.success() {
             return Err(format!(
                 "status --json failed (exit {:?})\nstdout: {}\nstderr: {}",
@@ -648,7 +654,7 @@ impl ListClient {
     }
 
     fn list(&self) -> Result<Vec<ProcessSnapshot>, String> {
-        let out = self.runner.run(&["list", "--json"]);
+        let out = self.runner.run(&["list", "--json"], CLI_QUERY_TIMEOUT)?;
         if !out.status.success() {
             return Err(format!(
                 "list --json failed (exit {:?})\nstdout: {}\nstderr: {}",
@@ -674,7 +680,9 @@ impl DescribeClient {
     }
 
     fn describe(&self, name_or_uuid: &str) -> Result<DescribeSnapshot, String> {
-        let out = self.runner.run(&["describe", "--json", name_or_uuid]);
+        let out = self
+            .runner
+            .run(&["describe", "--json", name_or_uuid], CLI_QUERY_TIMEOUT)?;
         if !out.status.success() {
             return Err(format!(
                 "describe --json {name_or_uuid} failed (exit {:?})\nstdout: {}\nstderr: {}",
@@ -696,8 +704,11 @@ impl DescribeClient {
 pub struct DaemonHandle {
     child: Child,
     log_lines: Arc<Mutex<Vec<String>>>,
-    _reader_thread: std::thread::JoinHandle<()>,
-    _stderr_thread: std::thread::JoinHandle<()>,
+    stdout_reader: Option<std::thread::JoinHandle<()>>,
+    stderr_reader: Option<std::thread::JoinHandle<()>>,
+    /// Directory `DD_CONF_DIR` and `DD_FLEET_POLICIES_DIR` point at, empty but for the
+    /// daemon's own log file, kept for the life of the daemon.
+    _isolated_dir: tempfile::TempDir,
 }
 
 impl DaemonHandle {
@@ -720,7 +731,9 @@ impl DaemonHandle {
         socket_path: &Path,
         extra_env: &[(&str, &str)],
     ) -> Self {
-        let bin = env!("CARGO_BIN_EXE_dd-procmgrd");
+        // Read at run time: some envs (e.g. AIX) drop names with '-' at compile time.
+        let bin =
+            std::env::var("CARGO_BIN_EXE_dd-procmgrd").expect("CARGO_BIN_EXE_dd-procmgrd not set");
 
         let mut cmd = Command::new(bin);
         cmd.env("DD_PM_CONFIG_DIR", config_dir)
@@ -730,6 +743,24 @@ impl DaemonHandle {
         for name in dd_procmgrd::config_gate::gate_env_var_names() {
             cmd.env_remove(name);
         }
+        // The daemon reads `log_level` from `datadog.yaml` and from a fleet policy, and tests
+        // wait on INFO lines. A fleet policy outranks `DD_LOG_LEVEL`, which outranks the file.
+        // So both locations point at an empty directory, and `DD_LOG_LEVEL` is pinned for what
+        // is left. On Windows the service environment and the registry still outrank the
+        // process environment, so this narrows the host's influence there without removing it.
+        // The daemon's child processes inherit all three variables. A test that needs a
+        // `fleet_policies_dir` of its own sets `DD_FLEET_POLICIES_DIR` in `extra_env`, because
+        // the environment outranks the file key.
+        let isolated_dir = tempfile::tempdir().expect("failed to create temp dir");
+        cmd.env("DD_CONF_DIR", isolated_dir.path())
+            .env("DD_FLEET_POLICIES_DIR", isolated_dir.path());
+        cmd.env("DD_LOG_LEVEL", "info");
+        // The cleanup variables are per-test opt-ins. Drop any inherited from the runner's shell,
+        // so a developer environment cannot make a test daemon remove a real directory.
+        cmd.env_remove("DD_PM_CLEANUP_DIR")
+            .env_remove("DD_PM_CLEANUP_TOKEN");
+        // Isolate the Linux log file from `/var/log/datadog` (ignored on macOS and Windows).
+        cmd.env("DD_PM_LOG_FILE", isolated_dir.path().join("dd-procmgr.log"));
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
@@ -745,22 +776,33 @@ impl DaemonHandle {
         let stderr = child.stderr.take().expect("failed to capture stderr");
         let log_lines = Arc::new(Mutex::new(Vec::<String>::new()));
 
-        let _reader_thread = spawn_log_reader(stdout, "daemon", Arc::clone(&log_lines));
-        let _stderr_thread = spawn_log_reader(stderr, "daemon:err", Arc::clone(&log_lines));
+        let stdout_reader = spawn_log_reader(stdout, "daemon", Arc::clone(&log_lines));
+        let stderr_reader = spawn_log_reader(stderr, "daemon:err", Arc::clone(&log_lines));
 
         Self {
             child,
             log_lines,
-            _reader_thread,
-            _stderr_thread,
+            stdout_reader: Some(stdout_reader),
+            stderr_reader: Some(stderr_reader),
+            _isolated_dir: isolated_dir,
         }
     }
 
+    /// The path `DD_PM_LOG_FILE` is set to on Linux and macOS. macOS ignores the variable and
+    /// writes no file, so there this path is only checked for absence. Windows ignores it.
+    #[cfg(not(windows))]
+    fn isolated_log_file(&self) -> std::path::PathBuf {
+        self._isolated_dir.path().join("dd-procmgr.log")
+    }
+
+    /// Only the Linux reaper tests read the daemon's PID.
+    #[cfg(target_os = "linux")]
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
 
     /// Wait until a captured log line contains all `patterns`, or timeout.
+    #[must_use]
     pub fn wait_for_log_line_contains(&self, patterns: &[&str], timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         loop {
@@ -781,6 +823,8 @@ impl DaemonHandle {
     }
 
     /// Wait until a log line containing `pattern` appears, or timeout.
+    #[cfg(unix)]
+    #[must_use]
     pub fn wait_for_log(&self, pattern: &str, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         loop {
@@ -798,11 +842,32 @@ impl DaemonHandle {
     }
 
     /// Wait until a log line containing `pattern` appears using the default timeout.
+    #[cfg(unix)]
+    #[must_use]
     pub fn wait_for_log_default(&self, pattern: &str) -> bool {
         self.wait_for_log(pattern, DEFAULT_TIMEOUT)
     }
 
+    /// Wait until `path` contains `pattern`, or `DEFAULT_TIMEOUT`. On timeout, returns what the
+    /// last read saw: the content, or the read error.
+    #[cfg(target_os = "linux")]
+    fn wait_for_file_containing(&self, path: &Path, pattern: &str) -> Result<(), String> {
+        let deadline = Instant::now() + DEFAULT_TIMEOUT;
+        loop {
+            let last = match std::fs::read_to_string(path) {
+                Ok(content) if content.contains(pattern) => return Ok(()),
+                Ok(content) => format!("content:\n{content}"),
+                Err(err) => format!("read error: {err}"),
+            };
+            if Instant::now() >= deadline {
+                return Err(last);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// Count how many log lines contain `pattern`.
+    #[cfg(unix)]
     pub fn count_log_matches(&self, pattern: &str) -> usize {
         let lines = self.log_lines.lock().unwrap();
         lines.iter().filter(|l| l.contains(pattern)).count()
@@ -811,20 +876,6 @@ impl DaemonHandle {
     /// Snapshot of captured stdout/stderr lines (timeout diagnostics).
     pub fn captured_logs(&self) -> Vec<String> {
         self.log_lines.lock().unwrap().clone()
-    }
-
-    /// Wait until the count of log lines matching `pattern` reaches at least `n`.
-    pub fn wait_for_log_count(&self, pattern: &str, n: usize, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if self.count_log_matches(pattern) >= n {
-                return true;
-            }
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
     }
 
     /// Send a Unix signal to the daemon process.
@@ -877,6 +928,51 @@ impl DaemonHandle {
             }
         }
         self.wait_with_timeout(DEFAULT_TIMEOUT)
+    }
+
+    /// Stop the daemon, then wait until both output readers have seen end of file, so
+    /// [`captured_logs`](Self::captured_logs) holds everything the daemon wrote.
+    ///
+    /// Only when no surviving child holds the daemon's pipes open: such a child would keep the
+    /// readers from reaching end of file, which fails the test after `DEFAULT_TIMEOUT` instead
+    /// of hanging it.
+    pub fn stop_and_drain_output(&mut self) -> ExitStatus {
+        let status = self.stop();
+        self.drain_output();
+        status
+    }
+
+    /// Wait until both output readers have seen end of file, for a daemon that has already
+    /// exited. The limits are those of [`stop_and_drain_output`](Self::stop_and_drain_output).
+    pub fn drain_output(&mut self) {
+        assert!(
+            self.try_exit_status().is_some(),
+            "drain_output needs a daemon that has already exited"
+        );
+        let deadline = Instant::now() + DEFAULT_TIMEOUT;
+        // A waiter per reader reports when it has joined, so the wait is event-driven.
+        let waiters: Vec<_> = [self.stdout_reader.take(), self.stderr_reader.take()]
+            .into_iter()
+            .flatten()
+            .map(|reader| {
+                let (done, finished) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = done.send(reader.join());
+                });
+                finished
+            })
+            .collect();
+        for finished in waiters {
+            let outcome = finished
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "daemon output did not reach end of file (does a child process hold its pipes?): {:?}",
+                        self.captured_logs()
+                    )
+                });
+            outcome.expect("daemon output reader panicked");
+        }
     }
 
     /// Wait for the daemon to exit within the given timeout.
@@ -935,6 +1031,17 @@ impl CliOutput {
         assert!(
             !self.status.success(),
             "expected non-zero exit, got 0\nstdout: {}\nstderr: {}",
+            self.stdout,
+            self.stderr,
+        );
+        self
+    }
+
+    pub fn assert_exit_code(&self, expected: i32) -> &Self {
+        assert_eq!(
+            self.status.code(),
+            Some(expected),
+            "unexpected exit code\nstdout: {}\nstderr: {}",
             self.stdout,
             self.stderr,
         );
@@ -1023,15 +1130,6 @@ impl CliOutput {
                 self.stdout
             )
         })
-    }
-
-    pub fn assert_stdout_contains(&self, pattern: &str) -> &Self {
-        assert!(
-            self.stdout.contains(pattern),
-            "stdout does not contain '{pattern}'\nstdout: {}",
-            self.stdout,
-        );
-        self
     }
 
     /// Find a table row by NAME and assert that each (column, expected) pair matches.
@@ -1166,22 +1264,82 @@ impl CliRunner {
         }
     }
 
-    /// Run a dd-procmgr command and capture output.
-    fn run(&self, args: &[&str]) -> CliOutput {
-        let bin = env!("CARGO_BIN_EXE_dd-procmgr");
-        let output = Command::new(bin)
+    /// Run a dd-procmgr command and capture output. A command still running after `timeout` is
+    /// killed and reported as an error: the CLI bounds only its connection, not the request, so a
+    /// stalled daemon would otherwise hang the test.
+    fn run(&self, args: &[&str], timeout: Duration) -> Result<CliOutput, String> {
+        // Read at run time: some envs (e.g. AIX) drop names with '-' at compile time.
+        let bin =
+            std::env::var("CARGO_BIN_EXE_dd-procmgr").expect("CARGO_BIN_EXE_dd-procmgr not set");
+        let mut child = Command::new(bin)
             .arg("--socket")
             .arg(&self.socket_path)
             .args(args)
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .expect("failed to run dd-procmgr");
 
-        CliOutput {
-            status: output.status,
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        let stdout = read_in_background(child.stdout.take().expect("failed to capture stdout"));
+        let stderr = read_in_background(child.stderr.take().expect("failed to capture stderr"));
+
+        // The CLI starts no processes, so both pipes reach end of file when it exits.
+        let deadline = Instant::now() + timeout;
+        let finished = [&stdout, &stderr].map(|output| {
+            output
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .ok()
+        });
+        let timed_out = finished.iter().any(Option::is_none);
+        if timed_out {
+            let _ = child.kill();
         }
+        let status = child.wait().expect("failed to wait on dd-procmgr");
+        let [out, err] = finished;
+        let out = out.unwrap_or_else(|| stdout.recv().expect("stdout reader panicked"));
+        let err = err.unwrap_or_else(|| stderr.recv().expect("stderr reader panicked"));
+
+        if timed_out {
+            return Err(format!(
+                "dd-procmgr {args:?} did not finish within {timeout:?}\nstdout: {out}\nstderr: {err}"
+            ));
+        }
+        Ok(CliOutput {
+            status,
+            stdout: out,
+            stderr: err,
+        })
     }
+}
+
+/// Read `pipe` to end of file on another thread, then send what it held.
+fn read_in_background(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        pipe.read_to_end(&mut buf)
+            .expect("failed to read dd-procmgr output");
+        let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+    });
+    rx
+}
+
+/// The listener never accepts, so the CLI connects through the backlog and its request gets no
+/// answer.
+#[cfg(unix)]
+#[test]
+fn a_cli_command_on_a_stalled_daemon_is_stopped_at_its_timeout() {
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
+    let socket = dir.path().join("procmgr.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("failed to bind");
+
+    let error = CliRunner::new(&socket)
+        .run(&["list", "--json"], Duration::from_secs(1))
+        .err()
+        .expect("a stalled command must be reported as an error");
+
+    assert!(error.contains("did not finish within 1s"), "{error}");
 }
 
 // ---------------------------------------------------------------------------
@@ -1408,9 +1566,22 @@ impl TestEnv {
         }
     }
 
+    #[track_caller]
     pub fn assert_process_state_within(&self, name: &str, expected: ProcessExpect) {
-        self.wait_for_process_state(name, expected, default_process_wait_timeout())
-            .unwrap_or_else(|e| panic!("expected process '{name}' in state {expected:?}: {e}"));
+        if let Err(e) = self.wait_for_process_state(name, expected, default_process_wait_timeout())
+        {
+            panic!("expected process '{name}' in state {expected:?}: {e}");
+        }
+    }
+
+    /// Wait until `name` is Running with a live PID, without the stability hold of
+    /// [`wait_for_process_running`](Self::wait_for_process_running). Use it to sync with a start
+    /// before the next step, not to show that the process stays up.
+    #[track_caller]
+    pub fn assert_process_running(&self, name: &str) {
+        if let Err(e) = self.wait_for_process_running_stable(name, Duration::ZERO) {
+            panic!("expected process '{name}' to be running: {e}");
+        }
     }
 
     pub fn start_process(&self, name: &str) -> Result<(), String> {
@@ -1603,9 +1774,13 @@ impl TestEnv {
         }
     }
 
+    #[track_caller]
     pub fn assert_restart_count_at_least(&self, name: &str, min: u64) {
-        self.wait_for_restart_count_at_least(name, min, default_process_wait_timeout())
-            .unwrap_or_else(|e| panic!("expected restart_count >={min} for '{name}': {e}"));
+        if let Err(e) =
+            self.wait_for_restart_count_at_least(name, min, default_process_wait_timeout())
+        {
+            panic!("expected restart_count >={min} for '{name}': {e}");
+        }
     }
 
     /// Wait until `restart_count` equals `count`, state matches `expected`, and both hold for
@@ -1651,6 +1826,7 @@ impl TestEnv {
         }
     }
 
+    #[track_caller]
     pub fn assert_daemon_log_line_contains(&self, patterns: &[&str]) {
         assert!(
             self.daemon()
@@ -1660,17 +1836,79 @@ impl TestEnv {
         );
     }
 
+    /// Checks the lines captured so far, without waiting. To prove a line is never logged, first
+    /// stop the daemon and drain its output, or wait for a line that would come after it on the
+    /// same stream.
+    #[track_caller]
+    pub fn assert_daemon_log_count(&self, pattern: &str, expected: usize) {
+        let logs = self.daemon().captured_logs();
+        let count = logs.iter().filter(|l| l.contains(pattern)).count();
+        assert_eq!(
+            count,
+            expected,
+            "unexpected number of daemon log lines containing {pattern:?}, got:\n{}",
+            logs.join("\n")
+        );
+    }
+
+    /// Wait until the harness's default log file path contains `pattern`. It does not follow a
+    /// `DD_PM_LOG_FILE` set by the test.
+    #[cfg(target_os = "linux")]
+    #[track_caller]
+    pub fn assert_daemon_log_file_contains(&self, pattern: &str) {
+        self.assert_file_contains(&self.daemon().isolated_log_file(), pattern);
+    }
+
+    /// Wait until the first rolled-over file (`<default log file>.1`) contains `pattern`. Like
+    /// `assert_daemon_log_file_contains`, it does not follow a `DD_PM_LOG_FILE` set by the test.
+    #[cfg(target_os = "linux")]
+    #[track_caller]
+    pub fn assert_daemon_rolled_log_file_contains(&self, pattern: &str) {
+        let mut rolled = self.daemon().isolated_log_file().into_os_string();
+        rolled.push(".1");
+        self.assert_file_contains(Path::new(&rolled), pattern);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[track_caller]
+    fn assert_file_contains(&self, path: &Path, pattern: &str) {
+        if let Err(last) = self.daemon().wait_for_file_containing(path, pattern) {
+            panic!(
+                "expected {} to contain {pattern:?}, last observed:\n{last}\ndaemon output:\n{}",
+                path.display(),
+                self.daemon().captured_logs().join("\n")
+            );
+        }
+    }
+
+    /// Checks once, without waiting, so first wait for a startup line or stop the daemon.
+    /// Checks the harness's default path, not a `DD_PM_LOG_FILE` set by the test.
+    #[cfg(not(windows))]
+    #[track_caller]
+    pub fn assert_no_daemon_log_file(&self) {
+        let log_file = self.daemon().isolated_log_file();
+        assert!(
+            !log_file.exists(),
+            "the daemon should not have created {}, daemon output:\n{}",
+            log_file.display(),
+            self.daemon().captured_logs().join("\n")
+        );
+    }
+
+    #[track_caller]
     pub fn assert_config_skip_logged(&self, name: &str) {
         let prefix = format!("[{name}] skipping config");
         self.assert_daemon_log_line_contains(&[&prefix]);
     }
 
+    #[track_caller]
     pub fn assert_condition_path_not_met_logged(&self, name: &str, path: &str) {
         let prefix = format!("[{name}] condition_path_exists not met");
         self.assert_daemon_log_line_contains(&[&prefix, path]);
     }
 
     /// `path` is matched against the rendered condition summary, which lists `path:key`.
+    #[track_caller]
     pub fn assert_config_gate_not_met_logged(&self, name: &str, path: &str) {
         let prefix = format!("[{name}] condition_config_any not met");
         self.assert_daemon_log_line_contains(&[&prefix, path]);
@@ -1715,9 +1953,14 @@ impl TestEnv {
     ///
     /// Prefer the typed `cli_*` helpers below for standard subcommands in contract
     /// tests. Use this for `create` and other multi-flag invocations.
+    ///
+    /// Panics if the command does not finish within `CLI_COMMAND_TIMEOUT`, so that a hang cannot
+    /// pass for the failure a test expects.
     pub fn cli(&self, args: &[&str]) -> CliOutput {
         let runner = CliRunner::new(&self.socket_path);
-        runner.run(args)
+        runner
+            .run(args, CLI_COMMAND_TIMEOUT)
+            .unwrap_or_else(|e| panic!("{}", self.format_wait_failure(e)))
     }
 
     pub fn cli_config(&self) -> CliOutput {
@@ -1777,11 +2020,12 @@ impl TestEnv {
     }
 
     /// Access the daemon handle for log inspection, PID checks, etc.
-    pub fn daemon(&self) -> &DaemonHandle {
+    fn daemon(&self) -> &DaemonHandle {
         self.daemon.as_ref().expect("daemon not started")
     }
 
     /// Get the daemon's own PID.
+    #[cfg(target_os = "linux")]
     pub fn daemon_pid(&self) -> u32 {
         self.daemon().pid()
     }
@@ -1803,6 +2047,43 @@ impl TestEnv {
 
     pub fn stop_daemon(&mut self) -> ExitStatus {
         self.daemon.as_mut().expect("daemon not started").stop()
+    }
+
+    /// Stop the daemon and wait for its output to be fully captured. See
+    /// [`DaemonHandle::stop_and_drain_output`].
+    pub fn stop_daemon_and_drain_output(&mut self) -> ExitStatus {
+        self.daemon
+            .as_mut()
+            .expect("daemon not started")
+            .stop_and_drain_output()
+    }
+
+    /// Wait until the daemon's output is fully captured, for a daemon that has already exited.
+    /// See [`DaemonHandle::drain_output`].
+    #[cfg(unix)]
+    pub fn drain_daemon_output(&mut self) {
+        self.daemon
+            .as_mut()
+            .expect("daemon not started")
+            .drain_output();
+    }
+
+    /// Send SIGTERM to the daemon and return at once, so a test can act while it shuts down.
+    #[cfg(unix)]
+    pub fn send_daemon_sigterm(&mut self) {
+        self.daemon
+            .as_mut()
+            .expect("daemon not started")
+            .send_signal(Signal::SIGTERM);
+    }
+
+    /// Send SIGINT to the daemon and return at once, so a test can act while it shuts down.
+    #[cfg(unix)]
+    pub fn send_daemon_sigint(&mut self) {
+        self.daemon
+            .as_mut()
+            .expect("daemon not started")
+            .send_signal(Signal::SIGINT);
     }
 }
 

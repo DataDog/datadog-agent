@@ -11,7 +11,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"time"
+	"sync"
 
 	"github.com/stretchr/testify/mock"
 
@@ -23,109 +23,18 @@ import (
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
 )
 
-type testTransaction struct {
-	mock.Mock
-	assertClient bool
-	processed    chan bool
-	pointCount   int
-	kind         transaction.Kind
-	destination  transaction.Destination
-	// shouldBlock causes Process to block on the worker's context, simulating
-	// a request that aborts when its context is cancelled.
-	shouldBlock bool
-	// release, if non-nil, causes Process to block until the channel is
-	// closed (or receives a value). Used to simulate an in-flight HTTP
-	// request that hasn't yet returned.
-	release chan struct{}
-	Name    string
-}
-
-func newTestTransaction() *testTransaction {
-	t := new(testTransaction)
-	t.assertClient = true
-	t.processed = make(chan bool, 1)
+func newTestHTTPTransaction(domain string, pointCount int) *transaction.HTTPTransaction {
+	t := transaction.NewHTTPTransaction()
+	t.Domain = domain
+	t.Endpoint = transaction.Endpoint{Route: "/api/v1/test", Name: "test-endpoint"}
+	t.Payload = transaction.NewBytesPayload([]byte(`{"series":[]}`), pointCount)
 	return t
 }
 
-func newTestTransactionWithKind(kind transaction.Kind) *testTransaction {
-	t := new(testTransaction)
-	t.assertClient = true
-	t.kind = kind
-	t.processed = make(chan bool, 1)
+func newTestHTTPTransactionWithPayloadSize(domain string, size int) *transaction.HTTPTransaction {
+	t := newTestHTTPTransaction(domain, 0)
+	t.Payload = transaction.NewBytesPayloadWithoutMetaData(make([]byte, size))
 	return t
-}
-
-func newTestTransactionWithoutClientAssert() *testTransaction {
-	t := new(testTransaction)
-	t.assertClient = false
-	t.processed = make(chan bool, 1)
-	return t
-}
-
-func (t *testTransaction) GetCreatedAt() time.Time {
-	return t.Called().Get(0).(time.Time)
-}
-
-func (t *testTransaction) Process(ctx context.Context, _ config.Component, _ log.Component, _ secrets.Component, client *http.Client, pointCountTelemetry transaction.PointCountTelemetry) error {
-	defer func() { t.processed <- true }()
-
-	var ret error
-
-	// we always ignore the context to ease mocking
-	if !t.assertClient {
-		ret = t.Called().Error(0)
-	} else {
-		ret = t.Called(client).Error(0)
-	}
-
-	if t.shouldBlock {
-		<-ctx.Done()
-	}
-
-	if t.release != nil {
-		<-t.release
-	}
-
-	// Mirror HTTPTransaction.internalProcess: a nil-error outcome counts the
-	// transaction's points as successfully sent. Tests of the worker rely on
-	// this to assert points.sent accounting.
-	if ret == nil && pointCountTelemetry != nil {
-		pointCountTelemetry.OnPointSuccessfullySent(t.pointCount)
-	}
-
-	return ret
-}
-
-func (t *testTransaction) GetTarget() string {
-	return t.Called().Get(0).(string)
-}
-
-func (t *testTransaction) GetPriority() transaction.Priority {
-	return transaction.TransactionPriorityNormal
-}
-
-func (t *testTransaction) GetKind() transaction.Kind {
-	return t.kind
-}
-
-func (t *testTransaction) GetDestination() transaction.Destination {
-	return t.destination
-}
-
-func (t *testTransaction) GetEndpointName() string {
-	return t.Name
-}
-
-func (t *testTransaction) GetPayloadSize() int {
-	return t.Called().Get(0).(int)
-}
-
-func (t *testTransaction) SerializeTo(_ log.Component, _ transaction.TransactionsSerializer) error {
-	return nil
-}
-
-func (t *testTransaction) GetPointCount() int {
-	return t.pointCount
 }
 
 // Compile-time checking to ensure that MockedForwarder implements Forwarder
@@ -241,12 +150,78 @@ func (tf *MockedForwarder) SubmitTransaction(t *transaction.HTTPTransaction) err
 	return tf.Called(t).Error(0)
 }
 
+// handlerTransport is an http.RoundTripper that serves requests in-process
+// with an http.HandlerFunc. It opens no sockets, so tests using it can run
+// inside a testing/synctest bubble. Whatever the handler writes is returned
+// as the response. A handler that panics with http.ErrAbortHandler fails the
+// request instead, with the context's error if it is done.
 type handlerTransport http.HandlerFunc
 
-func (tr handlerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (tr handlerTransport) RoundTrip(req *http.Request) (resp *http.Response, err error) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		if r != http.ErrAbortHandler {
+			panic(r)
+		}
+		resp, err = nil, http.ErrAbortHandler
+		if ctxErr := req.Context().Err(); ctxErr != nil {
+			err = ctxErr
+		}
+	}()
 	rec := httptest.NewRecorder()
 	tr(rec, req)
 	return rec.Result(), nil
+}
+
+// holdUntilCanceled simulates a server that never answers: the request
+// stays in flight until its context is canceled, then fails with the
+// context's error.
+func holdUntilCanceled(_ http.ResponseWriter, r *http.Request) {
+	<-r.Context().Done()
+	panic(http.ErrAbortHandler)
+}
+
+// testServer counts the requests it receives per URL host and passes each to
+// handle. A nil handle answers 200 OK.
+type testServer struct {
+	handle http.HandlerFunc
+
+	mu       sync.Mutex
+	requests map[string]int
+}
+
+func newTestServer(handle http.HandlerFunc) *testServer {
+	return &testServer{handle: handle, requests: map[string]int{}}
+}
+
+func (s *testServer) transport() http.RoundTripper {
+	return handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.requests[r.URL.Host]++
+		s.mu.Unlock()
+		if s.handle != nil {
+			s.handle(w, r)
+		}
+	})
+}
+
+func (s *testServer) requestCount(host string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.requests[host]
+}
+
+func (s *testServer) totalRequests() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	total := 0
+	for _, n := range s.requests {
+		total += n
+	}
+	return total
 }
 
 // NewTestForwarder creates an instance of the component based on config, but without using fx or starting it.

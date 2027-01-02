@@ -11,13 +11,15 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_pkg//pkg:providers.bzl", "PackageFilegroupInfo", "PackageFilesInfo", "PackageSymlinkInfo")
 load("//bazel/rules/pkg_manifest:manifest.bzl", "write_manifest")
 
-def _is_os(ctx, constraint):
+_GO_TOOLCHAIN = "@rules_go//go:toolchain"
+
+def _has_constraint(ctx, constraint):
     return ctx.target_platform_has_constraint(constraint[platform_common.ConstraintValueInfo])
 
 def _healthcheck_gate_impl(ctx):
-    is_linux = _is_os(ctx, ctx.attr._linux_constraint)
-    is_macos = _is_os(ctx, ctx.attr._macos_constraint)
-    is_windows = _is_os(ctx, ctx.attr._windows_constraint)
+    is_linux = _has_constraint(ctx, ctx.attr._linux_constraint)
+    is_macos = _has_constraint(ctx, ctx.attr._macos_constraint)
+    is_windows = _has_constraint(ctx, ctx.attr._windows_constraint)
     if not is_linux and not is_macos and not is_windows:
         fail("{}: unsupported platform (Linux, macOS and Windows only)".format(ctx.label))
     os = "linux" if is_linux else ("macos" if is_macos else "windows")
@@ -33,6 +35,11 @@ def _healthcheck_gate_impl(ctx):
         args.add("--install-prefix", install_prefix)
         args.add("--readelf-path", ctx.executable._readelf.path)
         inputs.append(ctx.executable._readelf)
+        go_sdk = ctx.toolchains[_GO_TOOLCHAIN].sdk
+        args.add("--go-path", go_sdk.go.path)
+        inputs += [go_sdk.go, go_sdk.root_file]
+        if _has_constraint(ctx, ctx.attr._fips_constraint):
+            args.add("--fips")
 
     stamp = ctx.actions.declare_file(ctx.attr.name + ".stamp")
     ctx.actions.run_shell(
@@ -93,5 +100,9 @@ healthcheck_gate = rule(
         "_windows_constraint": attr.label(
             default = "@platforms//os:windows",
         ),
+        "_fips_constraint": attr.label(
+            default = "//bazel/platforms:fips",
+        ),
     },
+    toolchains = [_GO_TOOLCHAIN],
 )

@@ -16,11 +16,22 @@ func FormatAnomaly(a Anomaly) (title, description string) {
 		return fallbackAnomalyTitle(a, source), ""
 	}
 
-	switch a.DetectorName {
+	if a.DetectorName == "log_failure:scanmw" || a.DetectorName == "log_failure" {
+		return "Application error rate increased: " + a.Source.DisplayName(),
+			fmt.Sprintf("%s increased (pre_median=%.4f, post_median=%.4f, p=%.2e, effect=%.2f, %.1f MADs)",
+				a.Source.DisplayName(), debug.BaselineMedian, debug.CurrentValue, debug.PValue, debug.EffectSize, debug.DeviationSigma)
+	}
+
+	switch a.DetectorAlgorithm() {
 	case "scanmw":
 		direction := "increased"
 		if debug.CurrentValue < debug.BaselineMedian {
 			direction = "decreased"
+		}
+		if debug.IsSlope {
+			return "ScanMW slope changepoint: " + source,
+				fmt.Sprintf("%s slope %s (pre_slope=%.4f/s, post_slope=%.4f/s, p=%.2e, effect=%.2f, %.1f MADs)",
+					source, direction, debug.BaselineMedian, debug.CurrentValue, debug.PValue, debug.EffectSize, debug.DeviationSigma)
 		}
 		return "ScanMW changepoint: " + source,
 			fmt.Sprintf("%s %s (pre_median=%.4f, post_median=%.4f, p=%.2e, effect=%.2f, %.1f MADs)",

@@ -1,14 +1,23 @@
 import os
 import subprocess
+import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 from tasks import bazel_parity as parity
+from tasks.libs.ciproviders.gitlab_api import ReferenceTag
 from tasks.libs.package.binaries import binary_signatures, signature_differences
 from tasks.libs.package.metadata import RPM_FIELDS, parse_deb_control, read_rpm_metadata
 from tasks.static_quality_gates.experimental_gates import FileInfo
+
+
+def product(name, **kwargs):
+    build = parity.Build(f'{name}-bazel', (f'{name}-omnibus',), **kwargs)
+    return parity.Product(name, f'//{name}', builds={'amd64': build})
 
 
 class TestBazelParity(unittest.TestCase):
@@ -56,9 +65,11 @@ class TestBazelParity(unittest.TestCase):
         with (
             patch.object(parity, 'find_packages', return_value=Path('agent.deb')),
             patch.object(parity, 'measure_inventory', return_value=([FileInfo('opt/agent', 1)], {})),
-            patch.dict(parity.FORMATS, {'deb': lambda _: next(metadata)}, clear=True),
+            patch.dict(parity.FORMATS, {'deb': lambda _: next(metadata)}),
+            patch.dict(parity.PRODUCTS, {'deb-only': product('deb-only', formats=('deb',))}, clear=True),
         ):
             report = parity.build_report(None, 'omnibus', 'bazel', 'readelf')
+        self.assertEqual([p['format'] for p in report['packages']], ['deb'])
         self.assertEqual(report['summary'], {'done': 5, 'remaining': 2})
         items = {item['item']: item for item in report['tasks']}
         self.assertEqual(items['field_vendor']['differences'], [{'omnibus': 'Datadog', 'bazel': ''}])
@@ -67,6 +78,54 @@ class TestBazelParity(unittest.TestCase):
         self.assertEqual(items['field_version']['status'], 'done')
         self.assertEqual(items['field_signature']['status'], 'done')
         self.assertEqual(items['field_postinst']['status'], 'done')
+
+    def test_find_packages_selects_native_arch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            names = [
+                'datadog-agent_7.80.0-1_amd64.deb',
+                'datadog-agent_7.80.0-1_arm64.deb',
+                'datadog-agent-dbg_7.80.0-1_arm64.deb',
+                'datadog-agent-7.80.0-1.x86_64.rpm',
+                'datadog-agent-7.80.0-1.aarch64.rpm',
+            ]
+            for name in names:
+                Path(tmp, name).touch()
+            self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'deb', 'arm64').name, names[1])
+            self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'rpm', 'arm64').name, names[4])
+            self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'rpm', 'amd64').name, names[3])
+
+    def test_bazel_targets(self):
+        self.assertEqual(product('both').bazel_targets('amd64'), ['//both:debian', '//both:rpm'])
+        self.assertEqual(product('rpm-only', formats=('rpm',)).bazel_targets('amd64'), ['//rpm-only:rpm'])
+
+    def test_package_jobs_build_every_registered_target(self):
+        ci_file = Path(__file__).parents[2] / '.gitlab/build/bazel/package.yml'
+        yaml.SafeLoader.add_constructor(ReferenceTag.yaml_tag, ReferenceTag.from_yaml)
+        jobs = yaml.safe_load(ci_file.read_text())
+
+        def variables(name):
+            job = jobs.get(name, {})
+            extends = job.get('extends', [])
+            resolved = {}
+            for parent in [extends] if isinstance(extends, str) else extends:
+                resolved |= variables(parent)
+            return resolved | job.get('variables', {})
+
+        for registered in parity.PRODUCTS.values():
+            for arch, build in registered.builds.items():
+                targets = variables(build.bazel_job)['BAZEL_PACKAGE_TARGETS'].split()
+                self.assertLessEqual(set(registered.bazel_targets(arch)), set(targets), build.bazel_job)
+
+    def test_parity_job_needs_every_registered_package_job(self):
+        ci_file = Path(__file__).parents[2] / '.gitlab/test/functional_test/bazel_parity_check.yml'
+        yaml.SafeLoader.add_constructor(ReferenceTag.yaml_tag, ReferenceTag.from_yaml)
+        needs = yaml.safe_load(ci_file.read_text())['bazel_parity_check']['needs']
+        expected = set()
+        for registered in parity.PRODUCTS.values():
+            for build in registered.builds.values():
+                expected.add(build.bazel_job)
+                expected.update(build.omnibus_jobs)
+        self.assertEqual(sorted(needs), sorted(expected))
 
     def test_metric_tags_and_submission_gating(self):
         tags = parity.metric_tags(path='Opt/My path', item='a' * 250)
@@ -134,7 +193,13 @@ class TestBazelParity(unittest.TestCase):
         lines = [call.args[0] for call in printed.call_args_list]
         self.assertTrue(all(line.startswith('BAZEL_PARITY ') and '\n' not in line for line in lines))
         self.assertIn(
-            'BAZEL_PARITY datadog-agent/deb/amd64 file mismatch opt/agent flags=binary binary=stripped,interpreter,needed',
+            'BAZEL_PARITY datadog-agent/deb/amd64 file mismatch opt/agent flags=binary binary=stripped,interpreter,needed'
+            ' product=datadog-agent format=deb arch=amd64',
+            lines,
+        )
+        self.assertIn(
+            'BAZEL_PARITY datadog-agent/deb/amd64 counts match=0 missing_in_bazel=0 extra_in_bazel=0 mismatch=1'
+            ' product=datadog-agent format=deb arch=amd64',
             lines,
         )
 

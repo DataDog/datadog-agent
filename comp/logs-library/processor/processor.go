@@ -7,12 +7,15 @@ package processor
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"sync"
 
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	"github.com/DataDog/datadog-agent/comp/logs-library/diagnostic"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
+	"github.com/DataDog/datadog-agent/comp/logs-library/quota"
 	"github.com/DataDog/datadog-agent/comp/logs-library/tagfilter"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
@@ -53,17 +56,27 @@ type Processor struct {
 	configChan                chan failoverConfig
 	configChanMu              sync.Mutex // serializes the failover config updates sent on configChan
 	failoverConfig            failoverConfig
+	quotaEnforcer             *quota.Enforcer
 
 	// Telemetry
-	pipelineMonitor metrics.PipelineMonitor
-	utilization     metrics.UtilizationMonitor
-	instanceID      string
+	pipelineMonitor  metrics.PipelineMonitor
+	utilization      metrics.UtilizationMonitor
+	instanceID       string
+	terminalLoss     func(*message.Message)
+	disableMRF       bool
+	selectForRouting func(*message.Message) bool
 }
 
 // New returns an initialized Processor with config support for failover notifications.
 func New(config pkgconfigmodel.Reader, inputChan, outputChan chan *message.Message, processingRules []*config.ProcessingRule,
 	tagFilters *tagfilter.Filters, encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver, hostname hostnameinterface.Component,
 	pipelineMonitor metrics.PipelineMonitor, instanceID string) *Processor {
+	return newProcessor(config, inputChan, outputChan, processingRules, tagFilters, encoder, diagnosticMessageReceiver, hostname, pipelineMonitor, instanceID, nil, true)
+}
+
+func newProcessor(config pkgconfigmodel.Reader, inputChan, outputChan chan *message.Message, processingRules []*config.ProcessingRule,
+	tagFilters *tagfilter.Filters, encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver, hostname hostnameinterface.Component,
+	pipelineMonitor metrics.PipelineMonitor, instanceID string, terminalLoss func(*message.Message), enableMRF bool) *Processor {
 
 	p := &Processor{
 		config:                    config,
@@ -79,17 +92,39 @@ func New(config pkgconfigmodel.Reader, inputChan, outputChan chan *message.Messa
 		pipelineMonitor:           pipelineMonitor,
 		utilization:               pipelineMonitor.MakeUtilizationMonitor(metrics.ProcessorTlmName, instanceID),
 		instanceID:                instanceID,
+		terminalLoss:              terminalLoss,
+		disableMRF:                !enableMRF,
 	}
 
-	// Initialize cached failover config
-	p.updateFailoverConfig()
-
-	// Register for config change notifications
-	if config != nil {
-		config.OnUpdate(p.onLogsFailoverSettingChanged)
+	if enableMRF {
+		// Initialize cached failover config and register for updates only for
+		// the existing default path. Injected endpoint selection is injected.
+		p.updateFailoverConfig()
+		if config != nil {
+			config.OnUpdate(p.onLogsFailoverSettingChanged)
+		}
 	}
 
 	return p
+}
+
+// NewForRouting keeps processing and encoding shared while leaving MRF
+// activation and allowlist classification out of injected endpoint routing.
+// selectForRouting runs once after common processing and metadata preparation,
+// before rendering destroys access to structured attributes. It must be local
+// and bounded. If it returns false, it owns the progress outcome.
+func NewForRouting(config pkgconfigmodel.Reader, inputChan, outputChan chan *message.Message, processingRules []*config.ProcessingRule,
+	tagFilters *tagfilter.Filters, encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver, hostname hostnameinterface.Component,
+	pipelineMonitor metrics.PipelineMonitor, instanceID string, terminalLoss func(*message.Message), selectForRouting func(*message.Message) bool) *Processor {
+	p := newProcessor(config, inputChan, outputChan, processingRules, tagFilters, encoder, diagnosticMessageReceiver, hostname, pipelineMonitor, instanceID, terminalLoss, false)
+	p.selectForRouting = selectForRouting
+	return p
+}
+
+// SetQuotaEnforcer makes the processor drop messages matching active quota rules.
+// Must be called before Start.
+func (p *Processor) SetQuotaEnforcer(e *quota.Enforcer) {
+	p.quotaEnforcer = e
 }
 
 // onLogsFailoverSettingChanged is called when any config value changes
@@ -144,6 +179,9 @@ func (p *Processor) Start() {
 	go p.run()
 }
 
+// InputChan returns the processor's input for provider owned dispatch.
+func (p *Processor) InputChan() chan *message.Message { return p.inputChan }
+
 // Stop stops the Processor,
 // this call blocks until inputChan is flushed
 func (p *Processor) Stop() {
@@ -193,6 +231,16 @@ func (p *Processor) run() {
 }
 
 func (p *Processor) processMessage(msg *message.Message) {
+	if msg.RoutingBarrier() != nil {
+		p.outputChan <- msg
+		return
+	}
+	forwarded := false
+	defer func() {
+		if !forwarded && p.terminalLoss != nil {
+			p.terminalLoss(msg)
+		}
+	}()
 	p.utilization.Start()
 	defer p.utilization.Stop()
 	defer p.pipelineMonitor.ReportComponentEgress(msg, metrics.ProcessorTlmName, p.instanceID)
@@ -207,25 +255,43 @@ func (p *Processor) processMessage(msg *message.Message) {
 		}
 	}
 
-	if toSend := p.applyRedactingRules(msg); toSend {
+	// Quotas run after the processing rules, so they see the source remap_source sends and only count logs
+	// the rules would have sent.
+	toSend := p.applyRedactingRules(msg)
+	var rendered []byte
+	if toSend {
+		p.resolveTagFilter(msg)
+		var dropped bool
+		dropped, rendered = p.dropByQuota(msg)
+		toSend = !dropped
+	}
+	if toSend {
 		metrics.LogsProcessed.Add(1)
 		metrics.TlmLogsProcessed.Inc()
 
-		// render the message
-		rendered, err := msg.Render()
-		if err != nil {
-			log.Error("can't render the msg", err)
-			return
+		if p.selectForRouting != nil {
+			if !p.selectForRouting(msg) {
+				forwarded = true // The callback owns exclusion or unresolved selection.
+				return
+			}
+		}
+
+		if rendered == nil {
+			var err error
+			if rendered, err = msg.Render(); err != nil {
+				log.Error("can't render the msg", err)
+				return
+			}
 		}
 		msg.SetRendered(rendered)
-
-		p.resolveTagFilter(msg)
 
 		// report this message to diagnostic receivers (e.g. `stream-logs` command)
 		p.diagnosticMessageReceiver.HandleMessage(msg, rendered, "")
 
-		if p.failoverConfig.isFailoverActive {
+		if p.failoverConfig.isFailoverActive && !p.disableMRF {
 			p.filterMRFMessages(msg)
+		} else if p.disableMRF {
+			msg.IsMRFAllow = false
 		}
 
 		// encode the message to its final format, it is done in-place
@@ -236,6 +302,7 @@ func (p *Processor) processMessage(msg *message.Message) {
 
 		p.utilization.Stop() // Explicitly call stop here to avoid counting writing on the output channel as processing time
 		p.outputChan <- msg
+		forwarded = true
 		p.pipelineMonitor.ReportComponentIngress(msg, metrics.StrategyTlmName, p.instanceID)
 	}
 }
@@ -321,15 +388,20 @@ func (p *Processor) filterMRFMessages(msg *message.Message) {
 	}
 }
 
+// errOTTLUnavailable is returned if an OTTL rule reaches a build without the
+// OTTL runtime. Validation rejects such rules first, so this is a safeguard.
+var errOTTLUnavailable = errors.New("OTTL processing rules are not supported by this Agent build")
+
 // applyRedactingRules returns given a message if we should process it or not,
 // it applies the change directly on the Message content.
 func (p *Processor) applyRedactingRules(msg *message.Message) bool {
-	return applyProcessingRules(msg, p.processingRules)
+	keep, _ := applyProcessingRules(msg, p.processingRules)
+	return keep
 }
 
 // applyProcessingRules applies processingRules and the rules of the message source to msg, in place,
 // and returns false when a rule filters the message out.
-func applyProcessingRules(msg *message.Message, processingRules []*config.ProcessingRule) bool {
+func applyProcessingRules(msg *message.Message, processingRules []*config.ProcessingRule) (bool, error) {
 	var content = msg.GetContent()
 
 	// Use the internal scrubbing implementation of the Agent
@@ -339,47 +411,154 @@ func applyProcessingRules(msg *message.Message, processingRules []*config.Proces
 	if msg.Origin != nil && msg.Origin.LogSource != nil {
 		extraRules = msg.Origin.LogSource.Config.ProcessingRules
 	}
-	rules := append(processingRules, extraRules...)
-	for _, rule := range rules {
-		switch rule.Type {
-		case config.ExcludeAtMatch:
-			// if this message matches, we ignore it
-			if rule.Regex.Match(content) {
-				msg.RecordProcessingRule(rule.Type, rule.Name)
-				return false
-			}
-		case config.IncludeAtMatch:
-			// if this message doesn't match, we ignore it
-			if !rule.Regex.Match(content) {
-				return false
-			}
-			msg.RecordProcessingRule(rule.Type, rule.Name)
-		case config.MaskSequences:
-			var matched bool
-			content, matched = config.ApplyMaskSequence(content, rule)
-			if matched {
-				msg.RecordProcessingRule(rule.Type, rule.Name)
-			}
-		case config.ExcludeTruncated:
-			if msg.IsTruncated {
-				msg.RecordProcessingRule(rule.Type, rule.Name)
-				return false
-			}
-		case config.RemapSource:
-			for _, match := range rule.Matching {
-				if val, ok := msg.GetStructuredAttribute(match.Attribute); ok && val == match.Value {
-					if msg.Origin != nil {
-						msg.Origin.SetMappedSource(match.NewSource)
+	var ottlContext config.OTTLContext
+	// Keep cleanup outside the rule loop so the compiler can keep the defer
+	// on the stack instead of allocating one deferred call for every message.
+	defer func() {
+		if ottlEnabled && ottlContext != nil {
+			ottlContext.Release()
+		}
+	}()
+	// Two passes: pass 0 runs every non-OTTL rule, pass 1 every OTTL rule; within a pass the global
+	// rules run before the source's rules, each in written order. Regex rules therefore see the
+	// content as decoded, edited only by earlier regex rules, never JSON re-serialized by an OTTL
+	// edit. If the passes are ever merged back into one loop, regex rules must first take pending
+	// OTTL edits from the context (Content) and reset it after a mask; bring that back together
+	// with a test of a regex rule after an OTTL edit.
+	for pass := range 2 {
+		for _, rules := range [2][]*config.ProcessingRule{processingRules, extraRules} {
+			for _, rule := range rules {
+				if (rule.OTTL != "") != (pass == 1) {
+					continue
+				}
+				if rule.OTTL != "" {
+					if !ottlEnabled {
+						return false, errOTTLUnavailable
+					}
+					if rule.OTTLProgram == nil {
+						err := fmt.Errorf("OTTL processing rule %q was not compiled during logs setup", rule.Name)
+						if msg.Origin != nil && msg.Origin.LogSource != nil {
+							msg.Origin.LogSource.Status().Error(err)
+						}
+						return false, err
+					}
+					if ottlContext == nil {
+						ottlContext = rule.OTTLProgram.NewContext(content)
+					}
+					result, err := rule.OTTLProgram.Evaluate(ottlContext)
+					switch rule.Type {
+					case config.ExcludeAtMatch:
+						// Keep the message on evaluation errors; subsequent rules still apply.
+						if err != nil {
+							recordOTTLFailure(msg, rule, err, ottlOutcomeSkipped)
+						} else if result {
+							msg.RecordProcessingRule(rule.Type, rule.Name)
+							return false, nil
+						}
+					case config.IncludeAtMatch:
+						if err != nil {
+							recordOTTLFailure(msg, rule, err, ottlOutcomeSkipped)
+							continue
+						}
+						if !result {
+							return false, nil
+						}
+						msg.RecordProcessingRule(rule.Type, rule.Name)
+					case config.MaskSequences:
+						if err != nil {
+							// Masking is fail-closed: never forward a message that failed to mask.
+							recordOTTLFailure(msg, rule, err, ottlOutcomeDropped)
+							return false, nil
+						}
+						if result {
+							msg.RecordProcessingRule(rule.Type, rule.Name)
+						}
+					}
+					continue
+				}
+				// Pass 0: no OTTL rule has run yet, so there is no OTTL context and
+				// content is the only copy of the message.
+				switch rule.Type {
+				case config.ExcludeAtMatch:
+					// if this message matches, we ignore it
+					if rule.Regex.Match(content) {
+						msg.RecordProcessingRule(rule.Type, rule.Name)
+						return false, nil
+					}
+				case config.IncludeAtMatch:
+					// if this message doesn't match, we ignore it
+					if !rule.Regex.Match(content) {
+						return false, nil
 					}
 					msg.RecordProcessingRule(rule.Type, rule.Name)
-					break
+				case config.MaskSequences:
+					var matched bool
+					content, matched = config.ApplyMaskSequence(content, rule)
+					if matched {
+						msg.RecordProcessingRule(rule.Type, rule.Name)
+					}
+				case config.ExcludeTruncated:
+					if msg.IsTruncated {
+						msg.RecordProcessingRule(rule.Type, rule.Name)
+						return false, nil
+					}
+				case config.RemapSource:
+					for _, match := range rule.Matching {
+						if val, ok := msg.GetStructuredAttribute(match.Attribute); ok && val == match.Value {
+							if msg.Origin != nil {
+								msg.Origin.SetMappedSource(match.NewSource)
+							}
+							msg.RecordProcessingRule(rule.Type, rule.Name)
+							break
+						}
+					}
 				}
 			}
 		}
 	}
-
+	if ottlEnabled && ottlContext != nil {
+		content = ottlContext.Content()
+	}
 	msg.SetContent(content)
-	return true // we want to send this message
+	return true, nil // we want to send this message
+}
+
+// dropByQuota also returns msg's rendered bytes when it had to render them, so the caller does not render twice.
+func (p *Processor) dropByQuota(msg *message.Message) (bool, []byte) {
+	if p.quotaEnforcer == nil || !p.quotaEnforcer.Active() {
+		return false, nil
+	}
+	var rendered []byte
+	if _, raw := p.encoder.(*rawEncoder); raw {
+		var err error
+		if rendered, err = msg.Render(); err != nil {
+			rendered = nil
+		} else if isRFC5424Formatted(rendered) {
+			// The raw encoder sends an RFC5424 line as is, without the tags, service or source a quota matches on.
+			return false, rendered
+		}
+	}
+	return p.quotaEnforcer.CheckAs(msg, msg.Hostname, func() int64 { return p.sentSize(msg, rendered) }), rendered
+}
+
+// sentSize returns the uncompressed size of msg's encoded record, excluding batch framing. Other encoders than
+// JSON render and encode msg in place, so it must only be called on a message that is dropped. rendered is msg's
+// rendered content, or nil to render it here.
+func (p *Processor) sentSize(msg *message.Message, rendered []byte) int64 {
+	if rendered == nil {
+		var err error
+		if rendered, err = msg.Render(); err != nil {
+			return msg.Size()
+		}
+	}
+	if j, ok := p.encoder.(*jsonEncoder); ok {
+		return int64(j.encodedLen(msg, rendered, p.GetHostname(msg)))
+	}
+	msg.SetRendered(rendered)
+	if err := p.encoder.Encode(msg, p.GetHostname(msg)); err != nil {
+		return int64(len(rendered))
+	}
+	return int64(len(msg.GetContent()))
 }
 
 // GetHostname returns the hostname to applied the given log message

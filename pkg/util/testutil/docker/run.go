@@ -66,7 +66,7 @@ func killPreviousInstances(cfg LifecycleConfig) {
 }
 
 func run(t testing.TB, cfg LifecycleConfig) (context.Context, error) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 
 	args := cfg.commandArgs(start)

@@ -54,11 +54,32 @@ namespace CustomActions.Tests.InstallState
 
             Test.Properties.Should()
                 .Contain("DDAGENTUSER_NAME", @"testDomain\testUser").And
+                .Contain(Datadog.CustomActions.ProcessUserCustomActions.AgentUserNameFromRegistryProperty, @"testDomain\testUser").And
                 .Contain("DDAGENT_installedDomain", "testDomain").And
                 .Contain("DDAGENT_installedUser", "testUser").And
                 .Contain("PROJECTLOCATION", @"C:\datadog").And
                 .Contain("APPLICATIONDATADIRECTORY", @"D:\data").And
                 .Contain("DDAGENT_WINDOWSBUILD", "z_1234567890");
+        }
+
+        [Fact]
+        public void ReadInstallState_Keeps_Provided_Agent_User()
+        {
+            Test.Session
+                .Setup(session => session["DDAGENTUSER_NAME"]).Returns(@"otherDomain\otherUser");
+            Test.WithRegistryKey(Registries.LocalMachine, Constants.DatadogAgentRegistryKey, new()
+            {
+                ["installedDomain"] = "testDomain",
+                ["installedUser"] = "testUser",
+            })
+                .Create()
+                .ReadInstallState()
+                .Should()
+                .Be(ActionResult.Success);
+
+            Test.Properties.Should()
+                .NotContainKey(Datadog.CustomActions.ProcessUserCustomActions.AgentUserNameFromRegistryProperty).And
+                .Contain("DDAGENT_installedUser", "testUser");
         }
 
         [Theory]

@@ -29,6 +29,10 @@ build do
     env["GOMODCACHE"] = gomodcache.to_path
   end
 
+  if linux_target?
+    env['CGO_CFLAGS'] = "-O2 -fstack-protector"
+  end
+
   # we assume the go deps are already installed before running omnibus
   command "invoke dogstatsd.build", env: env, :live_stream => Omnibus.logger.live_stream(:info)
 
@@ -52,6 +56,9 @@ build do
       :live_stream => Omnibus.logger.live_stream(:info)
     mkdir "#{install_dir}/run"
     mkdir "#{install_dir}/scripts"
+    # Lets the binary resolve its install root from its own location instead of
+    # falling back to /opt/datadog-agent, which is the full Agent's.
+    command "touch #{install_dir}/.install_root"
     project.extra_package_file '/etc/init/datadog-dogstatsd.conf'
     project.extra_package_file '/lib/systemd/system/datadog-dogstatsd.service'
   elsif windows_target?

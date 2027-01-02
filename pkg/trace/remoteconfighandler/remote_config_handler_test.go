@@ -25,7 +25,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/trace/semantics"
 	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 	logtypes "github.com/DataDog/datadog-agent/pkg/util/log/types"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // restoreEmbeddedRegistry installs a t.Cleanup that resets the global registry
@@ -214,7 +213,7 @@ func TestPrioritySampler(t *testing.T) {
 
 	payload := apmsampling.SamplerConfig{
 		AllEnvs: apmsampling.SamplerEnvConfig{
-			PrioritySamplerTargetTPS: pointer.Ptr(42.0),
+			PrioritySamplerTargetTPS: new(42.0),
 		},
 	}
 
@@ -243,7 +242,7 @@ func TestErrorsSampler(t *testing.T) {
 
 	payload := apmsampling.SamplerConfig{
 		AllEnvs: apmsampling.SamplerEnvConfig{
-			ErrorsSamplerTargetTPS: pointer.Ptr(42.0),
+			ErrorsSamplerTargetTPS: new(42.0),
 		},
 	}
 
@@ -272,7 +271,7 @@ func TestRareSampler(t *testing.T) {
 
 	payload := apmsampling.SamplerConfig{
 		AllEnvs: apmsampling.SamplerEnvConfig{
-			RareSamplerEnabled: pointer.Ptr(false),
+			RareSamplerEnabled: new(false),
 		},
 	}
 
@@ -301,16 +300,16 @@ func TestEnvPrecedence(t *testing.T) {
 
 	payload := apmsampling.SamplerConfig{
 		AllEnvs: apmsampling.SamplerEnvConfig{
-			PrioritySamplerTargetTPS: pointer.Ptr(42.0),
-			ErrorsSamplerTargetTPS:   pointer.Ptr(42.0),
-			RareSamplerEnabled:       pointer.Ptr(true),
+			PrioritySamplerTargetTPS: new(42.0),
+			ErrorsSamplerTargetTPS:   new(42.0),
+			RareSamplerEnabled:       new(true),
 		},
 		ByEnv: []apmsampling.EnvAndConfig{{
 			Env: "agent-env",
 			Config: apmsampling.SamplerEnvConfig{
-				PrioritySamplerTargetTPS: pointer.Ptr(43.0),
-				ErrorsSamplerTargetTPS:   pointer.Ptr(43.0),
-				RareSamplerEnabled:       pointer.Ptr(false),
+				PrioritySamplerTargetTPS: new(43.0),
+				ErrorsSamplerTargetTPS:   new(43.0),
+				RareSamplerEnabled:       new(false),
 			},
 		}},
 	}

@@ -168,16 +168,17 @@ func (t *trapListener) stop() error {
 
 func (t *trapListener) receiveTrap(p *gosnmp.SnmpPacket, u *net.UDPAddr) {
 	pkt := &packet.SnmpPacket{Content: p, Addr: u, Timestamp: time.Now().UnixMilli(), Namespace: t.config.Namespace, Tags: t.config.Tags}
-	tags := pkt.GetTags()
-
-	t.sender.Count("datadog.snmp_traps.received", 1, "", tags)
 
 	if err := validatePacket(p, t.config); err != nil {
+		// Omit the sender address: rejected traps may come from any source, and each tag value adds a metric context.
+		tags := pkt.GetTagsWithoutDevice()
+		t.sender.Count("datadog.snmp_traps.received", 1, "", tags)
 		t.logger.Debugf("Invalid credentials from %s on listener %s, dropping traps", u.String(), t.config.Addr())
 		t.status.AddTrapsPacketsUnknownCommunityString(1)
 		t.sender.Count("datadog.snmp_traps.invalid_packet", 1, "", append(tags, "reason:unknown_community_string"))
 		return
 	}
+	t.sender.Count("datadog.snmp_traps.received", 1, "", pkt.GetTags())
 	t.logger.Debugf("Packet received from %s on listener %s", u.String(), t.config.Addr())
 	t.status.AddTrapsPackets(1)
 	t.packets <- pkt

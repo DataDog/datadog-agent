@@ -14,7 +14,6 @@ go_library(
     deps = [
         "//pkg/util/log",
         "@com_github_aws_karpenter_provider_aws//pkg/apis/v1:apis",
-        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_sigs_karpenter//pkg/apis/v1:apis",
     ],
 )

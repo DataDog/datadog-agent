@@ -204,7 +204,10 @@ func convertToEvent(container *podman.Container, rootDir string) workloadmeta.Co
 	}
 	image, err := workloadmeta.NewContainerImage(container.Config.ContainerRootFSConfig.RootfsImageID, imageName)
 	if err != nil {
-		log.Warnf("Could not get image for container %s", containerID)
+		// Not a warning: pod infra containers without an infra image and
+		// containers created from a rootfs legitimately have no image name,
+		// and this runs on every poll. Matches the containerd and crio collectors.
+		log.Debugf("cannot split image name %q for container %s (infra: %t): %v", imageName, containerID, container.Config.IsInfra, err)
 	}
 
 	var ports []workloadmeta.ContainerPort
@@ -226,24 +229,20 @@ func convertToEvent(container *podman.Container, rootDir string) workloadmeta.Co
 		Type:   eventType,
 		Source: workloadmeta.SourceRuntime,
 		Entity: &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   containerID,
-			},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        container.Config.Name,
-				Namespace:   container.Config.Namespace,
-				Annotations: annotations,
-				Labels:      container.Config.Labels,
-			},
-			EnvVars:    envs,
-			Hostname:   hostname(container),
-			Image:      image,
-			NetworkIPs: networkIPs(container),
-			PID:        container.State.PID,
-			Ports:      ports,
-			Runtime:    workloadmeta.ContainerRuntimePodman,
-			SandboxID:  "", // not supported https://github.com/containers/podman/issues/28291
+			Kind:        workloadmeta.KindContainer,
+			ID:          containerID,
+			Name:        container.Config.Name,
+			Namespace:   container.Config.Namespace,
+			Annotations: annotations,
+			Labels:      container.Config.Labels,
+			EnvVars:     envs,
+			Hostname:    hostname(container),
+			Image:       image,
+			NetworkIPs:  networkIPs(container),
+			PID:         container.State.PID,
+			Ports:       ports,
+			Runtime:     workloadmeta.ContainerRuntimePodman,
+			SandboxID:   "", // not supported https://github.com/containers/podman/issues/28291
 			State: workloadmeta.ContainerState{
 				Running:    container.State.State == podman.ContainerStateRunning,
 				Status:     status(container.State.State),

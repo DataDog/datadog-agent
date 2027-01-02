@@ -8,15 +8,10 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
 STAGE_NAME="02-python"
 SENTINEL="$BUILD_DIR/.done/$STAGE_NAME"
-LOG="$BUILD_DIR/logs/$STAGE_NAME.log"
 
 PYTHON_TARBALL="Python-${PYTHON_VERSION}.tgz"
 PYTHON_URL="https://www.python.org/ftp/python/${PYTHON_VERSION}/${PYTHON_TARBALL}"
 PYTHON_SRC="$BUILD_DIR/build/Python-${PYTHON_VERSION}"
-
-# Redirect all output to log file (follow with: tail -f "$LOG")
-mkdir -p "$BUILD_DIR/logs"
-exec > "$LOG" 2>&1
 
 log "=== Stage: $STAGE_NAME ==="
 

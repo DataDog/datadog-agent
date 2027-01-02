@@ -14,8 +14,10 @@ import (
 	"go.uber.org/atomic"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	diagnose "github.com/DataDog/datadog-agent/comp/core/diagnose/def"
+	ndmrcconfig "github.com/DataDog/datadog-agent/comp/ndm/rcconfig/def"
 	rcclient "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/def"
 	snmpscanmanager "github.com/DataDog/datadog-agent/comp/snmpscanmanager/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
@@ -44,11 +46,16 @@ type Check struct {
 	rcClient                   rcclient.Component
 	config                     *checkconfig.CheckConfig
 	singleDeviceCk             *devicecheck.DeviceCheck
+	discoveryMu                sync.Mutex
 	discovery                  *discovery.Discovery
 	sessionFactory             session.Factory
 	workerRunDeviceCheckErrors *atomic.Uint64
 	agentConfig                config.Component
 	scanManager                snmpscanmanager.Component
+	rcDevices                  ndmrcconfig.Component
+	provider                   string
+	configDigest               uint64 // autodiscovery digest of this instance's config
+	pausedDevices              int
 }
 
 // Run executes the check
@@ -60,7 +67,11 @@ func (c *Check) Run() error {
 	}
 
 	if c.config.IsDiscovery() {
-		discoveredDevices := c.discovery.GetDiscoveredDeviceConfigs()
+		disc := c.getDiscovery()
+		if disc == nil {
+			return nil
+		}
+		discoveredDevices := disc.GetDiscoveredDeviceConfigs()
 
 		jobs := make(chan *devicecheck.DeviceCheck, len(discoveredDevices))
 
@@ -71,8 +82,13 @@ func (c *Check) Run() error {
 			go c.runCheckDeviceWorker(w, &wg, jobs)
 		}
 
+		paused := 0
 		for i := range discoveredDevices {
 			deviceCk := discoveredDevices[i]
+			if c.managedByRC(deviceCk.GetIPAddress()) {
+				paused++
+				continue
+			}
 			hostname, err := deviceCk.GetDeviceHostname()
 			if err != nil {
 				log.Warnf("error getting hostname for device %s: %s", deviceCk.GetIPAddress(), err)
@@ -84,11 +100,15 @@ func (c *Check) Run() error {
 		}
 		close(jobs)
 		wg.Wait() // wait for all workers to finish
+		c.reportPausedDevices(paused)
 
 		tags := append(c.config.GetStaticTags(), "network:"+c.config.Network)
 		tags = append(tags, c.config.GetNetworkTags()...)
 		sender.Gauge("snmp.discovered_devices_count", float64(len(discoveredDevices)), "", tags)
+	} else if c.managedByRC(c.singleDeviceCk.GetIPAddress()) {
+		c.reportPausedDevices(1)
 	} else {
+		c.reportPausedDevices(0)
 		hostname, err := c.singleDeviceCk.GetDeviceHostname()
 		if err != nil {
 			return err
@@ -101,6 +121,33 @@ func (c *Check) Run() error {
 	sender.Commit()
 
 	return checkErr
+}
+
+// instanceConfigDigest returns the autodiscovery digest of a config holding only
+// this instance. Autodiscovery schedules one check for an NDM Remote
+// Configuration config and a YAML config with the same digest, so the check
+// must not yield the device to a config it was deduplicated with.
+func instanceConfigDigest(rawInstance, rawInitConfig integration.Data) uint64 {
+	config := integration.Config{Name: CheckName, Instances: []integration.Data{rawInstance}, InitConfig: rawInitConfig}
+	return config.IntDigest()
+}
+
+// managedByRC reports whether a check from another source must leave ip, in
+// this instance's namespace, to NDM Remote Configuration.
+func (c *Check) managedByRC(ip string) bool {
+	return c.rcDevices != nil && c.provider != names.NDMRemoteConfig && c.rcDevices.IsManaged(c.config.Namespace, ip, c.configDigest)
+}
+
+func (c *Check) reportPausedDevices(paused int) {
+	if paused == c.pausedDevices {
+		return
+	}
+	c.pausedDevices = paused
+	if paused == 0 {
+		log.Infof("SNMP check %s: devices are no longer managed by Device Enrollment, collection resumed", c.ID())
+		return
+	}
+	_ = c.Warnf("%d device(s) of this instance are managed by Device Enrollment and are not collected by it", paused)
 }
 
 func (c *Check) runCheckDeviceWorker(workerID int, wg *sync.WaitGroup, jobs <-chan *devicecheck.DeviceCheck) {
@@ -128,6 +175,9 @@ func (c *Check) runCheckDevice(deviceCk *devicecheck.DeviceCheck) error {
 // Configure configures the snmp checks
 func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigDigest uint64, rawInstance integration.Data, rawInitConfig integration.Data, source string, provider string) error {
 	var err error
+	c.provider = provider
+	// Computed before the instance gets its name, as autodiscovery computed it.
+	c.configDigest = instanceConfigDigest(rawInstance, rawInitConfig)
 	c.config, err = checkconfig.NewCheckConfig(rawInstance, rawInitConfig, c.rcClient)
 	if err != nil {
 		return fmt.Errorf("build config failed: %s", err)
@@ -159,8 +209,11 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 	}
 
 	if c.config.IsDiscovery() {
-		c.discovery = discovery.NewDiscovery(c.config, c.sessionFactory, c.agentConfig, c.scanManager)
-		c.discovery.Start()
+		disc := discovery.NewDiscovery(c.config, c.sessionFactory, c.agentConfig, c.scanManager)
+		disc.Start()
+		c.discoveryMu.Lock()
+		c.discovery = disc
+		c.discoveryMu.Unlock()
 	} else {
 		connMgr := devicecheck.NewConnectionManager(c.config, c.sessionFactory)
 		c.singleDeviceCk, err = devicecheck.NewDeviceCheck(c.config, connMgr, c.agentConfig)
@@ -181,10 +234,19 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 
 // Cancel is called when check is unscheduled
 func (c *Check) Cancel() {
-	if c.discovery != nil {
-		c.discovery.Stop()
-		c.discovery = nil
+	c.discoveryMu.Lock()
+	disc := c.discovery
+	c.discovery = nil
+	c.discoveryMu.Unlock()
+	if disc != nil {
+		disc.Stop()
 	}
+}
+
+func (c *Check) getDiscovery() *discovery.Discovery {
+	c.discoveryMu.Lock()
+	defer c.discoveryMu.Unlock()
+	return c.discovery
 }
 
 // Interval returns the scheduling time for the check
@@ -195,7 +257,11 @@ func (c *Check) Interval() time.Duration {
 // GetDiagnoses collects diagnoses for diagnose CLI
 func (c *Check) GetDiagnoses() ([]diagnose.Diagnosis, error) {
 	if c.config.IsDiscovery() {
-		devices := c.discovery.GetDiscoveredDeviceConfigs()
+		disc := c.getDiscovery()
+		if disc == nil {
+			return nil, nil
+		}
+		devices := disc.GetDiscoveredDeviceConfigs()
 		var diagnosis []diagnose.Diagnosis
 
 		for _, deviceCheck := range devices {
@@ -214,9 +280,12 @@ func (c *Check) IsHASupported() bool {
 }
 
 // Factory creates a new check factory
-func Factory(agentConfig config.Component, rcClient rcclient.Component, scanManager snmpscanmanager.Component) option.Option[func() check.Check] {
+func Factory(agentConfig config.Component, rcClient rcclient.Component, scanManager snmpscanmanager.Component, rcDevices option.Option[ndmrcconfig.Component]) option.Option[func() check.Check] {
+	devices, _ := rcDevices.Get()
 	return option.New(func() check.Check {
-		return newCheck(agentConfig, rcClient, scanManager)
+		ck := newCheck(agentConfig, rcClient, scanManager).(*Check)
+		ck.rcDevices = devices
+		return ck
 	})
 }
 

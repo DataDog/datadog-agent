@@ -169,8 +169,7 @@ func TestCollectProcessUtilization_Error(t *testing.T) {
 			}
 
 			errCode := nvml.ERROR_UNKNOWN
-			var nvmlErr *safenvml.NvmlAPIError
-			if errors.As(tt.apiError, &nvmlErr) {
+			if nvmlErr, ok := errors.AsType[*safenvml.NvmlAPIError](tt.apiError); ok {
 				errCode = nvmlErr.NvmlErrorCode
 			}
 			mockDevice := setupMockDevice(t, testutil.WithProcessData(nil, errCode))
@@ -187,6 +186,12 @@ func TestCollectProcessUtilization_Error(t *testing.T) {
 			}
 
 			require.Len(t, processMetrics, tt.expectedCount)
+			for _, sample := range processMetrics {
+				if metric, ok := sample.(*Metric); ok && metric.Name == "core.limit" {
+					// above the static core.limit of MIG devices (Low), below the eBPF value (Medium)
+					require.Equal(t, MediumLow, metric.priority)
+				}
+			}
 		})
 	}
 }

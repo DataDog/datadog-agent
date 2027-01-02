@@ -162,10 +162,15 @@ func TestAgentInterpolation(t *testing.T) {
 			t.Fail()
 		}
 
-		if !a.Sketch.ApproxEquals(exp, tt.e) {
-			t.Errorf("sketches should be equal\nactual %s\nexp %s", a.Sketch.String(), exp.String())
-			t.Fail()
-		}
+		require.Equal(t, exp.bins, a.Sketch.bins)
+		require.Equal(t, exp.count, a.Sketch.count)
+		require.Equal(t, exp.Basic.Min, a.Sketch.Basic.Min)
+		require.Equal(t, exp.Basic.Max, a.Sketch.Basic.Max)
+		// The fixture sums packed bins, while interpolation sums unsplit bins.
+		// Allow roundoff proportional to the magnitude, not a fixed absolute error.
+		const relativeRoundoff = 1e-14
+		require.InDelta(t, exp.Basic.Sum, a.Sketch.Basic.Sum, max(tt.e, math.Abs(exp.Basic.Sum)*relativeRoundoff))
+		require.InDelta(t, exp.Basic.Avg, a.Sketch.Basic.Avg, max(tt.e, math.Abs(exp.Basic.Avg)*relativeRoundoff))
 
 		var actCount uint
 		for _, b := range a.Sketch.bins {

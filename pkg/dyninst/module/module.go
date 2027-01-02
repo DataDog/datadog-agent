@@ -20,15 +20,18 @@ import (
 
 	ddgostatsd "github.com/DataDog/datadog-go/v5/statsd"
 
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/actuator"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/dispatcher"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/eventbuf"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/ir"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/irgen"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/loader"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/module/tombstone"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/object"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/process"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/procsubscribe"
+	"github.com/DataDog/datadog-agent/pkg/dyninst/rcjson"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/uploader"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/utils"
@@ -47,9 +50,14 @@ type Module struct {
 
 	cancel context.CancelFunc
 
+	// metrics reports the values of metric probes. It is nil when the module
+	// has no client to report them to.
+	metrics *metricsReporter
+
 	shutdown struct {
 		sync.Once
-		realDependencies realDependencies
+		realDependencies  realDependencies
+		metricProbeStatsd ddgostatsd.ClientInterface
 	}
 }
 
@@ -57,13 +65,29 @@ type Module struct {
 type Option func(*options)
 
 type options struct {
-	statsd ddgostatsd.ClientInterface
+	statsd            ddgostatsd.ClientInterface
+	metricProbeStatsd ddgostatsd.ClientInterface
+	workloadMeta      workloadmeta.Component
 }
 
 // WithStatsd sets the statsd client that the module reports metrics to. Without
 // one, no metrics are reported.
 func WithStatsd(client ddgostatsd.ClientInterface) Option {
 	return func(o *options) { o.statsd = client }
+}
+
+// WithMetricProbeStatsd sets the statsd client that the values of metric probes
+// are reported to. Without one, metric probes are installed but never report
+// anything. The module closes the client when it shuts down.
+func WithMetricProbeStatsd(client ddgostatsd.ClientInterface) Option {
+	return func(o *options) { o.metricProbeStatsd = client }
+}
+
+// WithWorkloadMeta sets the workloadmeta store used to find the Kubernetes pods
+// of the processes that metric probes report about. Without one, metric probe
+// metrics are not tagged with the target's pod.
+func WithWorkloadMeta(wmeta workloadmeta.Component) Option {
+	return func(o *options) { o.workloadMeta = wmeta }
 }
 
 // NewModule creates a new dynamic instrumentation module.
@@ -88,6 +112,13 @@ func NewModule(
 		deps.IRGenerator = override(deps.IRGenerator)
 	}
 	var moduleOpts []newUnstartedModuleOption
+	if o.metricProbeStatsd != nil {
+		var lookupContainer func(string) (string, bool)
+		if o.workloadMeta != nil {
+			lookupContainer = podLookup(o.workloadMeta)
+		}
+		moduleOpts = append(moduleOpts, withMetricsClient(o.metricProbeStatsd, lookupContainer))
+	}
 	if k := config.TestingKnobs; k.SinkOverride != nil || k.OnProgramLoaded != nil {
 		moduleOpts = append(moduleOpts, withRuntimeTestingKnobs(&runtimeTestingKnobs{
 			sinkOverride:    k.SinkOverride,
@@ -97,6 +128,7 @@ func NewModule(
 	m := newUnstartedModule(deps, config.ProbeTombstoneFilePath, moduleOpts...)
 	m.config = config
 	m.shutdown.realDependencies = realDeps
+	m.shutdown.metricProbeStatsd = o.metricProbeStatsd
 
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
@@ -135,6 +167,36 @@ func withRuntimeTestingKnobs(k *runtimeTestingKnobs) newUnstartedModuleOption {
 	return func(rt *runtimeImpl) { rt.testingKnobs = k }
 }
 
+// withMetricsClient makes the module report the values of metric probes to
+// client. lookupContainer finds the pod of a container; it may be nil.
+func withMetricsClient(
+	client metricsClient, lookupContainer func(containerID string) (podUID string, ok bool),
+) newUnstartedModuleOption {
+	return func(rt *runtimeImpl) {
+		rt.metrics = newMetricsReporter(
+			client, defaultMetricsReportInterval, rt.setProbeMaybeEmitting, lookupContainer,
+		)
+	}
+}
+
+// podLookup finds a container's pod in workloadmeta. Missing ownership is
+// retried because container metadata may arrive before pod metadata.
+func podLookup(wmeta workloadmeta.Component) func(containerID string) (podUID string, ok bool) {
+	return func(containerID string) (string, bool) {
+		container, err := wmeta.GetContainer(containerID)
+		if err != nil {
+			return "", false
+		}
+		if container.Owner == nil {
+			return "", false
+		}
+		if container.Owner.Kind == workloadmeta.KindKubernetesPod {
+			return container.Owner.ID, true
+		}
+		return "", true
+	}
+}
+
 func newUnstartedModule(deps dependencies, tombstoneFilePath string, opts ...newUnstartedModuleOption) *Module {
 	// A zero-value symdbManager is valid and disabled.
 	if deps.symdbManager == nil {
@@ -168,6 +230,7 @@ func newUnstartedModule(deps dependencies, tombstoneFilePath string, opts ...new
 		symdb:        deps.symdbManager,
 		actuator:     deps.Actuator,
 		runtimeStats: &runtime.stats,
+		metrics:      runtime.metrics,
 		cancel:       func() {}, // This gets overwritten in NewModule
 	}
 	if deps.ProcessSubscriber != nil {
@@ -381,7 +444,17 @@ func (m *Module) Close() {
 	m.shutdown.Once.Do(func() {
 		log.Debugf("closing dynamic instrumentation module")
 		m.cancel()
+		// Shutting down the actuator detaches the programs, which reports their
+		// metric probes one last time, so the metrics reporter goes second.
 		m.shutdown.realDependencies.shutdown()
+		if m.metrics != nil {
+			m.metrics.close()
+		}
+		if c := m.shutdown.metricProbeStatsd; c != nil {
+			if err := c.Close(); err != nil {
+				log.Warnf("error closing the metric probes statsd client: %v", err)
+			}
+		}
 	})
 }
 
@@ -400,12 +473,13 @@ func (m *Module) handleProcessesUpdate(update process.ProcessesUpdate) {
 		for i := range updates {
 			update := &updates[i]
 			runtimeID := m.store.ensureExists(update)
+			m.diagnostics.retain(runtimeID, configuredProbes(update))
+			probes := m.validProbes(runtimeID, update)
 			actuatorUpdates = append(actuatorUpdates, actuator.ProcessUpdate{
 				Info:   update.Info,
-				Probes: update.Probes,
+				Probes: probes,
 			})
-			m.diagnostics.retain(runtimeID, update.Probes)
-			for _, probe := range update.Probes {
+			for _, probe := range probes {
 				m.diagnostics.reportReceived(runtimeID, probe)
 			}
 			if update.ShouldUploadSymDB {
@@ -426,4 +500,61 @@ func (m *Module) handleProcessesUpdate(update process.ProcessesUpdate) {
 			m.actuator.HandleUpdate(actuator.ProcessesUpdate{Processes: actuatorUpdates})
 		}
 	}
+}
+
+// configuredProbes returns all the probes configured for the process, whether
+// or not they can be instrumented.
+func configuredProbes(update *process.Config) []ir.ProbeIDer {
+	probes := make([]ir.ProbeIDer, 0, len(update.Probes)+len(update.InvalidProbes))
+	for _, probe := range update.Probes {
+		probes = append(probes, probe)
+	}
+	for _, probe := range update.InvalidProbes {
+		probes = append(probes, probe)
+	}
+	return probes
+}
+
+// validProbes reports an error for each probe configured for the process whose
+// definition is invalid, and returns the probes that remain.
+func (m *Module) validProbes(
+	runtimeID procRuntimeID, update *process.Config,
+) []ir.ProbeDefinition {
+	for _, invalid := range update.InvalidProbes {
+		m.reportInvalidProbe(runtimeID, invalid, invalid.Issue)
+	}
+	valid := make([]ir.ProbeDefinition, 0, len(update.Probes))
+	for _, probe := range update.Probes {
+		if err := validateProbe(probe); err != nil {
+			m.reportInvalidProbe(runtimeID, probe, ir.Issue{
+				Kind:    ir.IssueKindInvalidProbeDefinition,
+				Message: err.Error(),
+			})
+			continue
+		}
+		valid = append(valid, probe)
+	}
+	return valid
+}
+
+func (m *Module) reportInvalidProbe(
+	runtimeID procRuntimeID, probe ir.ProbeIDer, issue ir.Issue,
+) {
+	if m.diagnostics.reportError(
+		runtimeID, probe, (*irIssueError)(&issue), issue.Kind.String(),
+	) {
+		log.Debugf(
+			"reported issue %v for probe %v %v: %v",
+			issue.Kind, probe.GetID(), probe.GetVersion(), issue.Message,
+		)
+	}
+}
+
+// validateProbe checks that a probe's definition is one that can be
+// instrumented. Only probes defined in the Remote Config format are checked.
+func validateProbe(probe ir.ProbeDefinition) error {
+	if p, ok := probe.(rcjson.Probe); ok {
+		return rcjson.Validate(p)
+	}
+	return nil
 }

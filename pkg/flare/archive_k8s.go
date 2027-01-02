@@ -13,8 +13,9 @@ import (
 	"time"
 
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/DataDog/datadog-agent/pkg/config/helper"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -22,25 +23,35 @@ import (
 
 const kubeletTimeout = 30 * time.Second
 
-func getKubeletConfig() (data []byte, err error) {
+var getKubeUtil = kubelet.GetKubeUtil
+
+func getKubeletConfig(cfg model.Reader) (data []byte, err error) {
+	if helper.IsCLCRunner(cfg) {
+		return nil, nil
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), kubeletTimeout)
 	defer cancel()
 
-	ku, err := kubelet.GetKubeUtil()
+	ku, err := getKubeUtil()
 	if err != nil {
 		// If we can’t reach the kubelet, let’s do nothing
 		log.Debugf("Could not get kubelet client: %v", err)
 		return nil, nil
 	}
 	data, _, err = ku.QueryKubelet(ctx, "/configz")
-	return
+	return redact.ScrubKubeletConfig(data), err
 }
 
-func getKubeletPods() (data []byte, err error) {
+func getKubeletPods(cfg model.Reader) (data []byte, err error) {
+	if helper.IsCLCRunner(cfg) {
+		return nil, nil
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), kubeletTimeout)
 	defer cancel()
 
-	ku, err := kubelet.GetKubeUtil()
+	ku, err := getKubeUtil()
 	if err != nil {
 		// If we can’t reach the kubelet, let’s do nothing
 		log.Debugf("Could not get kubelet client: %v", err)
@@ -61,11 +72,9 @@ func getKubeletPods() (data []byte, err error) {
 
 	// Create a new pod list with the scrubbed pods
 	podList := &v1.PodList{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "PodList",
-			APIVersion: "v1",
-		},
-		Items: make([]v1.Pod, len(pods)),
+		Kind:       "PodList",
+		APIVersion: "v1",
+		Items:      make([]v1.Pod, len(pods)),
 	}
 	for i, pod := range pods {
 		podList.Items[i] = *pod

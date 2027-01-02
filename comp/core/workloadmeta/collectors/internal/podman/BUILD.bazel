@@ -17,9 +17,11 @@ go_library(
         "//pkg/errors",
         "//pkg/util/containers",
         "//pkg/util/log",
-        "//pkg/util/podman",
         "@org_uber_go_fx//:fx",
-    ],
+    ] + select({
+        "@platforms//os:aix": [],
+        "//conditions:default": ["//pkg/util/podman"],
+    }),  # keep: podman doesn't build for AIX
 )
 
 dd_agent_go_test(

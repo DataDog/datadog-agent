@@ -28,7 +28,7 @@ func testStorageKeyForIdentity(namespace, name, host string, tags []string) uint
 
 // GetSeries is a test-only convenience query. A nil tag slice matches the
 // first series with the namespace and name regardless of tags.
-func (s *timeSeriesStorage) GetSeries(namespace, name string, tags []string, agg Aggregate) *observer.Series {
+func (s *timeSeriesStorage) GetSeries(namespace, name string, tags []string) *observer.Series {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -37,13 +37,13 @@ func (s *timeSeriesStorage) GetSeries(namespace, name string, tags []string, agg
 		if stats == nil || stats.Namespace != namespace || stats.Name != name || stats.Host != "" {
 			return nil
 		}
-		series := stats.toSeries(agg)
+		series := stats.toSeries()
 		return &series
 	}
 
 	for _, stats := range s.seriesIDStats {
 		if stats != nil && stats.Namespace == namespace && stats.Name == name {
-			series := stats.toSeries(agg)
+			series := stats.toSeries()
 			return &series
 		}
 	}
@@ -55,7 +55,7 @@ func TestTimeSeriesStorage_Add(t *testing.T) {
 
 	// Add first point
 	s.Add("test", "my.metric", 10.0, 1000, []string{"env:prod"})
-	series := s.GetSeries("test", "my.metric", []string{"env:prod"}, AggregateAverage)
+	series := s.GetSeries("test", "my.metric", []string{"env:prod"})
 
 	require.NotNil(t, series)
 	assert.Equal(t, "test", series.Namespace)
@@ -64,6 +64,41 @@ func TestTimeSeriesStorage_Add(t *testing.T) {
 	require.Len(t, series.Points, 1)
 	assert.Equal(t, int64(1000), series.Points[0].Timestamp)
 	assert.Equal(t, 10.0, series.Points[0].Value)
+}
+
+func TestTimeSeriesStorage_FreshSeriesCount(t *testing.T) {
+	s := newTimeSeriesStorage()
+
+	updated := s.Add("check", "updated", 1, 10, nil).Ref
+	unchanged := s.Add("check", "unchanged", 1, 10, nil).Ref
+	s.Add(observer.TelemetryNamespace, "internal", 1, 11, nil)
+
+	// Both series are visible at cutoff 10 and newer than the previous cutoff 9.
+	assert.Equal(t, 2, s.FreshSeriesCount(observer.TelemetryNamespace, 10, 9))
+	// Visible, but not newer than the previous cutoff.
+	assert.Equal(t, 0, s.FreshSeriesCount(observer.TelemetryNamespace, 10, 10))
+	// Cutoff below the only visible bucket excludes both.
+	assert.Equal(t, 0, s.FreshSeriesCount(observer.TelemetryNamespace, 9, 8))
+
+	// A same-second merge is not a new visible bucket.
+	s.Add("check", "updated", 2, 10, nil)
+	assert.Equal(t, 0, s.FreshSeriesCount(observer.TelemetryNamespace, 10, 10))
+
+	// A late historical write does not make the series fresh again.
+	s.Add("check", "updated", 3, 9, nil)
+	assert.Equal(t, 0, s.FreshSeriesCount(observer.TelemetryNamespace, 10, 10))
+
+	// A bucket beyond the cutoff is not visible yet and must not count.
+	s.Add("check", "future", 1, 100, nil)
+	assert.Equal(t, 0, s.FreshSeriesCount(observer.TelemetryNamespace, 50, 49))
+	// It counts once, on the advance that makes it visible.
+	assert.Equal(t, 1, s.FreshSeriesCount(observer.TelemetryNamespace, 100, 99))
+	assert.Equal(t, 0, s.FreshSeriesCount(observer.TelemetryNamespace, 101, 100))
+
+	// Re-admission after eviction participates in the next sample.
+	s.RemoveSeriesByRefs([]observer.SeriesRef{updated, unchanged})
+	s.Add("check", "updated", 4, 11, nil)
+	assert.Equal(t, 1, s.FreshSeriesCount(observer.TelemetryNamespace, 11, 10))
 }
 
 func TestTimeSeriesStorage_ContextSnapshots(t *testing.T) {
@@ -117,7 +152,7 @@ func TestTimeSeriesStorage_AddWithKeyAndHostCopiesRawTags(t *testing.T) {
 	meta := s.GetSeriesMeta(result.Ref)
 	require.NotNil(t, meta)
 	assert.Equal(t, "env:prod", meta.Tags.Join(","))
-	series := s.GetSeriesRange(result.Ref, 0, 100, AggregateAverage)
+	series := s.GetSeriesRange(result.Ref, 0, 100)
 	require.NotNil(t, series)
 	assert.Equal(t, "env:prod", series.Tags.Join(","))
 }
@@ -132,7 +167,7 @@ func TestSeriesKeyHashIncludesNamespace(t *testing.T) {
 
 func TestEngineIngestMetricUsesProvidedStorageKey(t *testing.T) {
 	storage := newTimeSeriesStorage()
-	engine := newEngine(engineConfig{storage: storage})
+	engine := mustNewEngine(engineConfig{storage: storage})
 	metric := &metricObs{
 		name:      "metric.a",
 		host:      "host-a",
@@ -145,7 +180,7 @@ func TestEngineIngestMetricUsesProvidedStorageKey(t *testing.T) {
 
 	metas := storage.ListSeries(observer.SeriesFilter{Namespace: "dogstatsd"})
 	require.Len(t, metas, 1)
-	series := storage.GetSeriesRange(metas[0].Ref, 0, 100, AggregateAverage)
+	series := storage.GetSeriesRange(metas[0].Ref, 0, 100)
 	require.NotNil(t, series)
 	assert.Equal(t, []observer.Point{{Timestamp: 100, Value: 1}}, series.Points)
 	key, found := storage.StorageKey(metas[0].Ref)
@@ -166,21 +201,21 @@ func TestTimeSeriesStorage_AddWithKeyAndHostSeparatesIdenticalMetricAndTags(t *t
 	require.NotNil(t, secondMeta)
 	assert.Equal(t, "host-a", firstMeta.Host)
 	assert.Equal(t, "host-b", secondMeta.Host)
-	ranged := s.GetSeriesRange(first.Ref, 0, 1000, AggregateAverage)
+	ranged := s.GetSeriesRange(first.Ref, 0, 1000)
 	require.NotNil(t, ranged)
 	assert.Equal(t, "host-a", ranged.Host)
-	assert.Equal(t, "test|my.metric:avg|host-a|env:prod", (observer.SeriesDescriptor{Namespace: "test", Name: "my.metric", Host: "host-a", Tags: testCompositeTags([]string{"env:prod"}), Aggregate: AggregateAverage}).Key())
-	assert.Equal(t, "test|my.metric:avg||env:prod", (observer.SeriesDescriptor{Namespace: "test", Name: "my.metric", Tags: testCompositeTags([]string{"env:prod"}), Aggregate: AggregateAverage}).Key())
+	assert.Equal(t, "test|my.metric|host-a|env:prod", (observer.SeriesDescriptor{Namespace: "test", Name: "my.metric", Host: "host-a", Tags: testCompositeTags([]string{"env:prod"})}).Key())
+	assert.Equal(t, "test|my.metric||env:prod", (observer.SeriesDescriptor{Namespace: "test", Name: "my.metric", Tags: testCompositeTags([]string{"env:prod"})}).Key())
 }
 
 func TestSeriesDescriptorKeyIgnoresTagOrderAndDuplicates(t *testing.T) {
 	base := observer.SeriesDescriptor{
-		Namespace: "test", Name: "my.metric", Host: "host-a", Aggregate: AggregateAverage,
+		Namespace: "test", Name: "my.metric", Host: "host-a",
 		Tags: tagset.NewCompositeTags([]string{"region:us", "env:prod"}, []string{"service:web"}),
 	}
 	permuted := base
 	permuted.Tags = tagset.NewCompositeTags([]string{"service:web", "env:prod"}, []string{"region:us", "env:prod"})
-	assert.Equal(t, "test|my.metric:avg|host-a|env:prod,region:us,service:web", base.Key())
+	assert.Equal(t, "test|my.metric|host-a|env:prod,region:us,service:web", base.Key())
 	assert.Equal(t, base.Key(), permuted.Key())
 	permuted.Host = "host-b"
 	assert.NotEqual(t, base.Key(), permuted.Key())
@@ -195,7 +230,7 @@ func TestTimeSeriesStorage_ForEachLastPoints(t *testing.T) {
 	}
 
 	var got []observer.Point
-	found := s.ForEachLastPoints(ref, 4, 3, AggregateAverage, func(series *observer.Series, p observer.Point) {
+	found := s.ForEachLastPoints(ref, 4, 3, func(series *observer.Series, p observer.Point) {
 		assert.Equal(t, "my.metric", series.Name)
 		got = append(got, p)
 	})
@@ -209,14 +244,89 @@ func TestTimeSeriesStorage_ForEachLastPoints_Boundaries(t *testing.T) {
 	s.Add("test", "my.metric", 2, 20, nil)
 
 	called := false
-	assert.False(t, s.ForEachLastPoints(res.Ref, 20, 0, AggregateAverage, func(*observer.Series, observer.Point) { called = true }))
+	assert.False(t, s.ForEachLastPoints(res.Ref, 20, 0, func(*observer.Series, observer.Point) { called = true }))
 	assert.False(t, called)
 
 	var got []int64
-	require.True(t, s.ForEachLastPoints(res.Ref, 100, 10, AggregateAverage, func(_ *observer.Series, p observer.Point) {
+	require.True(t, s.ForEachLastPoints(res.Ref, 100, 10, func(_ *observer.Series, p observer.Point) {
 		got = append(got, p.Timestamp)
 	}))
 	assert.Equal(t, []int64{10, 20}, got)
+}
+
+func TestTimeSeriesStorage_SnapshotFirstPointsFrom(t *testing.T) {
+	s := newTimeSeriesStorage()
+	var ref observer.SeriesRef
+	for _, timestamp := range []int64{10, 20, 40, 70, 90} {
+		ref = s.Add("test", "metric", float64(timestamp), timestamp, nil).Ref
+		if timestamp == 20 {
+			s.Add("test", "metric", 60, 20, nil)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		end  int64
+		n    int
+		want []observer.Point
+	}{
+		{name: "before boundary", end: 10, n: 2},
+		{name: "future points excluded", end: 39, n: 2},
+		{name: "inclusive bounds", end: 40, n: 2, want: []observer.Point{{Timestamp: 20, Value: 40}, {Timestamp: 40, Value: 40}}},
+		{name: "first not latest", end: 90, n: 2, want: []observer.Point{{Timestamp: 20, Value: 40}, {Timestamp: 40, Value: 40}}},
+		{name: "sparse points", end: 70, n: 3, want: []observer.Point{{Timestamp: 20, Value: 40}, {Timestamp: 40, Value: 40}, {Timestamp: 70, Value: 70}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := make([]observer.Point, 3)
+			buf[0] = observer.Point{Timestamp: -1, Value: -1}
+			points, expired := s.snapshotFirstPointsFrom(ref, 20, tc.end, tc.n, buf)
+			require.False(t, expired)
+			if tc.want == nil {
+				require.Empty(t, points)
+				require.Equal(t, observer.Point{Timestamp: -1, Value: -1}, buf[0], "waiting must not copy points")
+				return
+			}
+			require.Equal(t, tc.want, points)
+			require.Same(t, &buf[0], &points[0], "reuse caller scratch")
+			points[0].Value = -1
+			require.Equal(t, float64(40), s.GetSeries("test", "metric", nil).Points[1].Value,
+				"the snapshot must not alias storage")
+		})
+	}
+}
+
+func TestTimeSeriesStorage_SnapshotFirstPointsFromExpired(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  StorageConfig
+	}{
+		{name: "point retention", cfg: StorageConfig{MaxPointsPerSeries: 3}},
+		{name: "duration retention", cfg: StorageConfig{PointRetentionSecs: 25}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTimeSeriesStorageWith(tc.cfg)
+			var ref observer.SeriesRef
+			for timestamp := int64(10); timestamp <= 30; timestamp += 10 {
+				ref = s.Add("test", "metric", float64(timestamp), timestamp, nil).Ref
+			}
+			points, expired := s.snapshotFirstPointsFrom(ref, 10, 30, 3, nil)
+			require.False(t, expired)
+			require.Len(t, points, 3)
+			for timestamp := int64(40); timestamp <= 60; timestamp += 10 {
+				s.Add("test", "metric", float64(timestamp), timestamp, nil)
+			}
+			points, expired = s.snapshotFirstPointsFrom(ref, 10, 60, 3, points)
+			require.True(t, expired)
+			require.Empty(t, points, "must not substitute a later window")
+		})
+	}
+
+	s := newTimeSeriesStorage()
+	ref := s.Add("test", "metric", 10, 10, nil).Ref
+	s.RemoveSeriesByRefs([]observer.SeriesRef{ref})
+	points, expired := s.snapshotFirstPointsFrom(ref, 10, 60, 3, nil)
+	require.True(t, expired)
+	require.Empty(t, points)
 }
 
 func TestDefaultStorageConfigIncludesInactiveSeriesEviction(t *testing.T) {
@@ -232,7 +342,7 @@ func TestTimeSeriesStorage_AddSameBucket_Average(t *testing.T) {
 	s.Add("test", "my.metric", 10.0, 1000, []string{"env:prod"})
 	s.Add("test", "my.metric", 20.0, 1000, []string{"env:prod"})
 	s.Add("test", "my.metric", 5.0, 1000, []string{"env:prod"})
-	series := s.GetSeries("test", "my.metric", []string{"env:prod"}, AggregateAverage)
+	series := s.GetSeries("test", "my.metric", []string{"env:prod"})
 
 	require.NotNil(t, series)
 	require.Len(t, series.Points, 1)
@@ -240,57 +350,89 @@ func TestTimeSeriesStorage_AddSameBucket_Average(t *testing.T) {
 	assert.InDelta(t, 11.67, series.Points[0].Value, 0.01)
 }
 
-func TestTimeSeriesStorage_AddSameBucket_Sum(t *testing.T) {
+func TestTimeSeriesStorage_AddSameBucket_CounterSum(t *testing.T) {
 	s := newTimeSeriesStorage()
 
-	s.Add("test", "my.metric", 10.0, 1000, nil)
-	s.Add("test", "my.metric", 20.0, 1000, nil)
-	s.Add("test", "my.metric", 5.0, 1000, nil)
-	series := s.GetSeries("test", "my.metric", nil, AggregateSum)
+	key := testStorageKeyForIdentity("test", "my.metric", "", nil)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 10.0, 1000, tagset.CompositeTags{}, key, metrics.CountType)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 20.0, 1000, tagset.CompositeTags{}, key, metrics.CountType)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 5.0, 1000, tagset.CompositeTags{}, key, metrics.CountType)
+	series := s.GetSeries("test", "my.metric", nil)
 
 	require.NotNil(t, series)
 	require.Len(t, series.Points, 1)
 	assert.Equal(t, 35.0, series.Points[0].Value)
 }
 
-func TestTimeSeriesStorage_AddSameBucket_Count(t *testing.T) {
+func TestTimeSeriesStorage_AddSameBucket_UnknownUpgradeToCounter(t *testing.T) {
 	s := newTimeSeriesStorage()
+	key := testStorageKeyForIdentity("test", "my.metric", "", nil)
+	res := s.AddWithKeyAndHostComposite("test", "my.metric", "", 10.0, 1000, tagset.CompositeTags{}, key, observer.UnknownType)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 20.0, 1000, tagset.CompositeTags{}, key, observer.UnknownType)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 5.0, 1000, tagset.CompositeTags{}, key, metrics.CountType)
 
-	s.Add("test", "my.metric", 10.0, 1000, nil)
-	s.Add("test", "my.metric", 20.0, 1000, nil)
-	s.Add("test", "my.metric", 5.0, 1000, nil)
-	series := s.GetSeries("test", "my.metric", nil, AggregateCount)
-
+	series := s.GetSeries("test", "my.metric", nil)
 	require.NotNil(t, series)
 	require.Len(t, series.Points, 1)
-	assert.Equal(t, 3.0, series.Points[0].Value)
+	assert.Equal(t, 35.0, series.Points[0].Value)
+
+	stats := s.resolveByID(res.Ref)
+	require.NotNil(t, stats)
+	assert.Zero(t, stats.lastBucketCount)
+	assert.Zero(t, stats.lastBucketSum)
 }
 
-func TestTimeSeriesStorage_LeavesUnitCountsImplicit(t *testing.T) {
+func TestTimeSeriesStorage_AddNewBucket_UnknownUpgradeToCounterResetsLastBucket(t *testing.T) {
+	s := newTimeSeriesStorage()
+	key := testStorageKeyForIdentity("test", "my.metric", "", nil)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 10.0, 1000, tagset.CompositeTags{}, key, observer.UnknownType)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 2.0, 1001, tagset.CompositeTags{}, key, metrics.CountType)
+	s.AddWithKeyAndHostComposite("test", "my.metric", "", 3.0, 1001, tagset.CompositeTags{}, key, metrics.CountType)
+
+	series := s.GetSeries("test", "my.metric", nil)
+	require.NotNil(t, series)
+	assert.Equal(t, []observer.Point{
+		{Timestamp: 1000, Value: 10.0},
+		{Timestamp: 1001, Value: 5.0},
+	}, series.Points)
+}
+
+func TestTimeSeriesStorage_StaleWriteDoesNotPromoteMetricTypeOrResetBuckets(t *testing.T) {
+	s := newTimeSeriesStorage()
+	key := testStorageKeyForIdentity("test", "my.metric", "", nil)
+	res := s.AddWithKeyAndHostComposite("test", "my.metric", "", 10.0, 1000, tagset.CompositeTags{}, key, observer.UnknownType)
+	genBefore := s.SeriesGeneration()
+
+	s.addWithKeyAndHost("test", "my.metric", "", 50.0, 999, tagset.CompositeTags{}, key, metrics.MonotonicCountType, 0, true)
+	assert.Equal(t, genBefore, s.SeriesGeneration())
+	assert.Equal(t, observer.UnknownType, s.GetSeriesMeta(res.Ref).MetricType)
+	series := s.GetSeries("test", "my.metric", nil)
+	require.NotNil(t, series)
+	assert.Equal(t, []observer.Point{{Timestamp: 1000, Value: 10.0}}, series.Points)
+}
+
+func TestTimeSeriesStorage_LatestBucketAverageResetsOnNewBucket(t *testing.T) {
 	s := newTimeSeriesStorage()
 	res := s.Add("test", "my.metric", 10, 1000, nil)
 	s.Add("test", "my.metric", 20, 1001, nil)
+	s.Add("test", "my.metric", 40, 1001, nil)
 
 	stats := s.resolveByID(res.Ref)
 	require.NotNil(t, stats)
-	assert.Nil(t, stats.counts)
-	assert.Equal(t, int64(2), stats.sampleCount())
+	assert.Equal(t, uint32(2), stats.lastBucketCount)
+	assert.Equal(t, 60.0, stats.lastBucketSum)
+	assert.Equal(t, int64(2), s.TotalSampleCount(""))
 }
 
-func TestTimeSeriesStorage_ExplicitCountsStayAlignedThroughInsertAndTrim(t *testing.T) {
+func TestTimeSeriesStorage_AppendOnlyTrimKeepsLatestBucketAverage(t *testing.T) {
 	s := newTimeSeriesStorageWith(StorageConfig{MaxPointsPerSeries: 2})
-	res := s.Add("test", "my.metric", 30, 1002, nil)
 	s.Add("test", "my.metric", 10, 1000, nil)
 	s.Add("test", "my.metric", 20, 1001, nil)
+	s.Add("test", "my.metric", 30, 1002, nil)
 	s.Add("test", "my.metric", 40, 1002, nil)
 	s.Add("test", "my.metric", 50, 1003, nil)
 
-	stats := s.resolveByID(res.Ref)
-	require.NotNil(t, stats)
-	require.NotNil(t, stats.counts)
-	assert.Equal(t, []int64{1, 2, 1}, stats.counts.values)
-
-	series := s.GetSeries("test", "my.metric", nil, AggregateAverage)
+	series := s.GetSeries("test", "my.metric", nil)
 	require.NotNil(t, series)
 	assert.Equal(t, []observer.Point{
 		{Timestamp: 1001, Value: 20},
@@ -306,7 +448,7 @@ func TestTimeSeriesStorage_AddDifferentBuckets(t *testing.T) {
 	s.Add("test", "my.metric", 10.0, 1000, []string{"env:prod"})
 	s.Add("test", "my.metric", 20.0, 1001, []string{"env:prod"})
 	s.Add("test", "my.metric", 30.0, 1002, []string{"env:prod"})
-	series := s.GetSeries("test", "my.metric", []string{"env:prod"}, AggregateAverage)
+	series := s.GetSeries("test", "my.metric", []string{"env:prod"})
 
 	require.NotNil(t, series)
 	require.Len(t, series.Points, 3)
@@ -325,7 +467,7 @@ func TestTimeSeriesStorage_MaxPointsRetainsPendingBucket(t *testing.T) {
 		s.Add("ns", "metric", float64(timestamp), timestamp, nil)
 	}
 
-	series := s.GetSeriesRange(observer.SeriesRef(0), 0, 6, AggregateAverage)
+	series := s.GetSeriesRange(observer.SeriesRef(0), 0, 6)
 	require.NotNil(t, series)
 	require.Equal(t, []observer.Point{
 		{Timestamp: 3, Value: 3},
@@ -342,7 +484,7 @@ func TestTimeSeriesStorage_CombinesDurationAndPointRetention(t *testing.T) {
 		s.Add("ns", "metric", float64(timestamp), timestamp, nil)
 	}
 
-	series := s.GetSeriesRange(observer.SeriesRef(0), 0, 6, AggregateAverage)
+	series := s.GetSeriesRange(observer.SeriesRef(0), 0, 6)
 	require.NotNil(t, series)
 	require.Equal(t, []observer.Point{
 		{Timestamp: 4, Value: 4},
@@ -351,22 +493,23 @@ func TestTimeSeriesStorage_CombinesDurationAndPointRetention(t *testing.T) {
 	}, series.Points)
 }
 
-func TestTimeSeriesStorage_PreservesOutOfOrderBuckets(t *testing.T) {
+func TestTimeSeriesStorage_DropsOutOfOrderPastWrites(t *testing.T) {
 	s := newTimeSeriesStorage()
 
-	s.Add("test", "my.metric", 10.0, 1000, nil)
+	res := s.Add("test", "my.metric", 10.0, 1000, nil)
 	s.Add("test", "my.metric", 20.0, 1002, nil)
-	s.Add("test", "my.metric", 30.0, 1001, nil) // inserted in order
+	genBefore := s.WriteGeneration(res.Ref)
+	s.Add("test", "my.metric", 30.0, 1001, nil) // older than latest bucket: dropped
+	assert.Equal(t, genBefore, s.WriteGeneration(res.Ref))
 	s.Add("test", "my.metric", 40.0, 1002, nil) // same bucket: aggregated
 
-	series := s.GetSeries("test", "my.metric", nil, AggregateAverage)
+	series := s.GetSeries("test", "my.metric", nil)
 	require.NotNil(t, series)
-	require.Len(t, series.Points, 3)
+	require.Len(t, series.Points, 2)
 	assert.Equal(t, int64(1000), series.Points[0].Timestamp)
-	assert.Equal(t, int64(1001), series.Points[1].Timestamp)
-	assert.Equal(t, int64(1002), series.Points[2].Timestamp)
+	assert.Equal(t, int64(1002), series.Points[1].Timestamp)
+	assert.Equal(t, 10.0, series.Points[0].Value)
 	assert.Equal(t, 30.0, series.Points[1].Value)
-	assert.Equal(t, 30.0, series.Points[2].Value)
 }
 
 func TestTimeSeriesStorage_DifferentTags(t *testing.T) {
@@ -376,8 +519,8 @@ func TestTimeSeriesStorage_DifferentTags(t *testing.T) {
 	s.Add("test", "my.metric", 10.0, 1000, []string{"env:prod"})
 	s.Add("test", "my.metric", 20.0, 1000, []string{"env:staging"})
 
-	prodSeries := s.GetSeries("test", "my.metric", []string{"env:prod"}, AggregateAverage)
-	stagingSeries := s.GetSeries("test", "my.metric", []string{"env:staging"}, AggregateAverage)
+	prodSeries := s.GetSeries("test", "my.metric", []string{"env:prod"})
+	stagingSeries := s.GetSeries("test", "my.metric", []string{"env:staging"})
 
 	require.NotNil(t, prodSeries)
 	require.NotNil(t, stagingSeries)
@@ -392,7 +535,7 @@ func TestTimeSeriesStorage_TagOrderDoesNotMatter(t *testing.T) {
 	s.Add("test", "my.metric", 10.0, 1000, []string{"a:1", "b:2"})
 	s.Add("test", "my.metric", 20.0, 1000, []string{"b:2", "a:1"})
 
-	series := s.GetSeries("test", "my.metric", []string{"a:1", "b:2"}, AggregateAverage)
+	series := s.GetSeries("test", "my.metric", []string{"a:1", "b:2"})
 	require.NotNil(t, series)
 	// Average of 10 and 20 = 15
 	assert.Equal(t, 15.0, series.Points[0].Value)
@@ -401,7 +544,7 @@ func TestTimeSeriesStorage_TagOrderDoesNotMatter(t *testing.T) {
 func TestTimeSeriesStorage_GetSeries_NotFound(t *testing.T) {
 	s := newTimeSeriesStorage()
 
-	series := s.GetSeries("test", "nonexistent", nil, AggregateAverage)
+	series := s.GetSeries("test", "nonexistent", nil)
 	assert.Nil(t, series)
 }
 
@@ -413,40 +556,11 @@ func TestTimeSeriesStorage_AllSeries(t *testing.T) {
 	s.Add("ns1", "metric2", 20.0, 1000, nil)
 	s.Add("ns2", "metric3", 30.0, 1000, nil)
 
-	ns1Series := s.AllSeries("ns1", AggregateAverage)
-	ns2Series := s.AllSeries("ns2", AggregateAverage)
+	ns1Series := s.AllSeries("ns1")
+	ns2Series := s.AllSeries("ns2")
 
 	assert.Len(t, ns1Series, 2)
 	assert.Len(t, ns2Series, 1)
-}
-
-func TestSeriesStats_AggregateAt(t *testing.T) {
-	// Build a seriesStats with known bucket data to test aggregation.
-	ss := &seriesStats{
-		buckets: []pointBucket{{timestamp: 1000, sum: 100.0}},
-		counts:  &bucketCounts{values: []int64{4}},
-	}
-
-	assert.Equal(t, 25.0, ss.aggregateAt(0, AggregateAverage))
-	assert.Equal(t, 100.0, ss.aggregateAt(0, AggregateSum))
-	assert.Equal(t, 4.0, ss.aggregateAt(0, AggregateCount))
-
-	// Zero count returns 0 for average
-	ss2 := &seriesStats{
-		buckets: []pointBucket{{timestamp: 1000, sum: 10.0}},
-		counts:  &bucketCounts{values: []int64{0}},
-	}
-	assert.Equal(t, 0.0, ss2.aggregateAt(0, AggregateAverage))
-}
-
-func TestAggSuffix(t *testing.T) {
-	// Test all aggregation types return correct suffixes.
-	assert.Equal(t, "avg", aggSuffix(AggregateAverage))
-	assert.Equal(t, "sum", aggSuffix(AggregateSum))
-	assert.Equal(t, "count", aggSuffix(AggregateCount))
-
-	// Unknown aggregation type
-	assert.Equal(t, "unknown", aggSuffix(Aggregate(999)))
 }
 
 func TestTimeSeriesStorage_DropsNonFiniteValues(t *testing.T) {
@@ -455,7 +569,7 @@ func TestTimeSeriesStorage_DropsNonFiniteValues(t *testing.T) {
 	s.Add("test", "my.metric", math.Inf(1), 1000, nil)
 	s.Add("test", "my.metric", math.NaN(), 1001, nil)
 
-	series := s.GetSeries("test", "my.metric", nil, AggregateAverage)
+	series := s.GetSeries("test", "my.metric", nil)
 	assert.Nil(t, series)
 }
 
@@ -465,7 +579,7 @@ func TestTimeSeriesStorage_DropsExtremeFiniteValues(t *testing.T) {
 	s.Add("test", "my.metric", math.MaxFloat64, 1000, nil)
 	s.Add("test", "my.metric", math.MaxFloat64/4, 1001, nil)
 
-	series := s.GetSeries("test", "my.metric", nil, AggregateAverage)
+	series := s.GetSeries("test", "my.metric", nil)
 	require.NotNil(t, series)
 	require.Len(t, series.Points, 1)
 	assert.Equal(t, math.MaxFloat64/4, series.Points[0].Value)
@@ -487,7 +601,7 @@ const rangeID = observer.SeriesRef(0)
 
 func TestGetSeriesRange_EmptySeries(t *testing.T) {
 	s := newTimeSeriesStorage()
-	result := s.GetSeriesRange(observer.SeriesRef(-1), 0, 100, AggregateSum)
+	result := s.GetSeriesRange(observer.SeriesRef(-1), 0, 100)
 	assert.Nil(t, result)
 }
 
@@ -499,19 +613,19 @@ func TestGetSeriesRange_SinglePoint(t *testing.T) {
 	id := observer.SeriesRef(0)
 
 	// Range that includes the point: (0, 100]
-	result := s.GetSeriesRange(id, 0, 100, AggregateSum)
+	result := s.GetSeriesRange(id, 0, 100)
 	require.NotNil(t, result)
 	require.Len(t, result.Points, 1)
 	assert.Equal(t, int64(100), result.Points[0].Timestamp)
 	assert.Equal(t, 42.0, result.Points[0].Value)
 
 	// Range that excludes the point: start == point timestamp (exclusive)
-	result = s.GetSeriesRange(id, 100, 200, AggregateSum)
+	result = s.GetSeriesRange(id, 100, 200)
 	require.NotNil(t, result)
 	assert.Empty(t, result.Points)
 
 	// Range before the point
-	result = s.GetSeriesRange(id, 0, 99, AggregateSum)
+	result = s.GetSeriesRange(id, 0, 99)
 	require.NotNil(t, result)
 	assert.Empty(t, result.Points)
 }
@@ -520,7 +634,7 @@ func TestGetSeriesRange_StartExclusiveEndInclusive(t *testing.T) {
 	s := makeRangeStorage()
 
 	// (20, 40] should include 30, 40 but not 20
-	result := s.GetSeriesRange(rangeID, 20, 40, AggregateSum)
+	result := s.GetSeriesRange(rangeID, 20, 40)
 	require.NotNil(t, result)
 	require.Len(t, result.Points, 2)
 	assert.Equal(t, int64(30), result.Points[0].Timestamp)
@@ -531,14 +645,14 @@ func TestGetSeriesRange_ExactBoundaryHits(t *testing.T) {
 	s := makeRangeStorage()
 
 	// (10, 50] should include 20, 30, 40, 50 but not 10
-	result := s.GetSeriesRange(rangeID, 10, 50, AggregateSum)
+	result := s.GetSeriesRange(rangeID, 10, 50)
 	require.NotNil(t, result)
 	require.Len(t, result.Points, 4)
 	assert.Equal(t, int64(20), result.Points[0].Timestamp)
 	assert.Equal(t, int64(50), result.Points[3].Timestamp)
 
 	// (0, 10] should include only 10
-	result = s.GetSeriesRange(rangeID, 0, 10, AggregateSum)
+	result = s.GetSeriesRange(rangeID, 0, 10)
 	require.NotNil(t, result)
 	require.Len(t, result.Points, 1)
 	assert.Equal(t, int64(10), result.Points[0].Timestamp)
@@ -548,7 +662,7 @@ func TestGetSeriesRange_StartZeroReadsAll(t *testing.T) {
 	s := makeRangeStorage()
 
 	// (0, 999] with start=0 should include all 5 points
-	result := s.GetSeriesRange(rangeID, 0, 999, AggregateSum)
+	result := s.GetSeriesRange(rangeID, 0, 999)
 	require.NotNil(t, result)
 	assert.Len(t, result.Points, 5)
 }
@@ -557,37 +671,28 @@ func TestGetSeriesRange_NoOverlap(t *testing.T) {
 	s := makeRangeStorage()
 
 	// Range entirely before data
-	result := s.GetSeriesRange(rangeID, 0, 5, AggregateSum)
+	result := s.GetSeriesRange(rangeID, 0, 5)
 	require.NotNil(t, result)
 	assert.Empty(t, result.Points)
 
 	// Range entirely after data
-	result = s.GetSeriesRange(rangeID, 50, 100, AggregateSum)
+	result = s.GetSeriesRange(rangeID, 50, 100)
 	require.NotNil(t, result)
 	assert.Empty(t, result.Points)
 }
 
-func TestGetSeriesRange_AllAggregates(t *testing.T) {
+func TestGetSeriesRange_ReturnsFoldedValue(t *testing.T) {
 	s := newTimeSeriesStorage()
-	// Two values in the same bucket: sum=30, count=2, avg=15.
+	// Two gauge values in the same bucket: avg=15.
 	s.Add("ns", "m", 10.0, 100, nil)
 	s.Add("ns", "m", 20.0, 100, nil)
 
 	id := observer.SeriesRef(0)
 
-	for _, tc := range []struct {
-		agg      Aggregate
-		expected float64
-	}{
-		{AggregateSum, 30.0},
-		{AggregateCount, 2.0},
-		{AggregateAverage, 15.0},
-	} {
-		result := s.GetSeriesRange(id, 0, 200, tc.agg)
-		require.NotNil(t, result)
-		require.Len(t, result.Points, 1)
-		assert.Equal(t, tc.expected, result.Points[0].Value, "agg=%d", tc.agg)
-	}
+	result := s.GetSeriesRange(id, 0, 200)
+	require.NotNil(t, result)
+	require.Len(t, result.Points, 1)
+	assert.Equal(t, 15.0, result.Points[0].Value)
 }
 
 func TestPointCountUpTo_BinarySearch(t *testing.T) {
@@ -607,19 +712,16 @@ func TestPointCountUpTo_BinarySearch(t *testing.T) {
 	assert.Equal(t, 0, s.PointCountUpTo(observer.SeriesRef(999), 100)) // non-existent ID
 }
 
-func TestGetSeriesRange_OutOfOrderInsert(t *testing.T) {
+func TestGetSeriesRange_DropsOutOfOrderPastInsert(t *testing.T) {
 	s := newTimeSeriesStorage()
-	// Insert out of order — storage keeps buckets sorted.
+	// Insert out of order — storage drops writes older than the latest bucket.
 	s.Add("ns", "m", 30.0, 30, nil)
 	s.Add("ns", "m", 10.0, 10, nil)
 	s.Add("ns", "m", 20.0, 20, nil)
 
-	result := s.GetSeriesRange(observer.SeriesRef(0), 0, 100, AggregateSum)
+	result := s.GetSeriesRange(observer.SeriesRef(0), 0, 100)
 	require.NotNil(t, result)
-	require.Len(t, result.Points, 3)
-	assert.Equal(t, int64(10), result.Points[0].Timestamp)
-	assert.Equal(t, int64(20), result.Points[1].Timestamp)
-	assert.Equal(t, int64(30), result.Points[2].Timestamp)
+	require.Equal(t, []observer.Point{{Timestamp: 30, Value: 30}}, result.Points)
 }
 
 func TestFindingH1_StorageNamespacesRace(_ *testing.T) {
@@ -631,7 +733,7 @@ func TestFindingH1_StorageNamespacesRace(_ *testing.T) {
 	// Writer goroutine: continuously add data.
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			s.Add("ns", "metric", float64(i), int64(i), nil)
 		}
 	}()
@@ -639,7 +741,7 @@ func TestFindingH1_StorageNamespacesRace(_ *testing.T) {
 	// Reader goroutine: call Namespaces() concurrently.
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_ = s.Namespaces()
 		}
 	}()
@@ -655,14 +757,14 @@ func TestFindingH1_StorageTimeBoundsRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			s.Add("ns", "metric", float64(i), int64(i), nil)
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_, _, _ = s.TimeBounds()
 		}
 	}()
@@ -678,14 +780,14 @@ func TestFindingH1_StorageMaxTimestampRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			s.Add("ns", "metric", float64(i), int64(i), nil)
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_ = s.MaxTimestamp()
 		}
 	}()
@@ -701,14 +803,14 @@ func TestFindingH1_StorageListAllSeriesCompactRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			s.Add("ns", "metric", float64(i), int64(i), nil)
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			_ = s.ListAllSeriesCompact()
 		}
 	}()
@@ -723,7 +825,7 @@ func TestFindingM5_NegativeMaxFloat64NotFiltered(t *testing.T) {
 	s.Add("ns", "metric", -math.MaxFloat64, 1000, nil)
 	s.Add("ns", "metric", -math.MaxFloat64, 1000, nil)
 
-	series := s.GetSeries("ns", "metric", nil, AggregateSum)
+	series := s.GetSeries("ns", "metric", nil)
 	if series == nil {
 		// If both were filtered, the series would be nil, which is acceptable.
 		// But if only one was stored...
@@ -986,7 +1088,7 @@ func TestTimeSeriesStorage_SeriesRefIndexBoundedUnderChurn(t *testing.T) {
 	s := newTimeSeriesStorage()
 	lastRef := observer.SeriesRef(-1)
 
-	for i := 0; i < 1_000; i++ {
+	for i := range 1_000 {
 		res := s.Add("workload", fmt.Sprintf("churn-%d", i), 1, int64(i), nil)
 		require.Greater(t, res.Ref, lastRef, "new refs must be monotonic and never reused")
 		lastRef = res.Ref
@@ -1178,7 +1280,7 @@ func TestTimeSeriesStorage_TagIntern_IgnoresDuplicateCompositeTags(t *testing.T)
 func TestTimeSeriesStorage_TagIntern_Cap(t *testing.T) {
 	s := newTimeSeriesStorage()
 
-	for i := 0; i < tagInternMaxSize; i++ {
+	for i := range tagInternMaxSize {
 		s.Add("ns", fmt.Sprintf("m%d", i), 1.0, 1000, []string{fmt.Sprintf("unique:tag%d", i)})
 	}
 	assert.Equal(t, tagInternMaxSize, s.TagInternedCount(), "pool should be at cap")
@@ -1231,7 +1333,8 @@ func TestStorageMetricTypeIsSeriesMetadata(t *testing.T) {
 	generation := s.SeriesGeneration()
 	known := add(metrics.CountType, 101)
 	require.Equal(t, first.Ref, known.Ref)
-	require.Equal(t, generation, s.SeriesGeneration())
+	require.Equal(t, generation+1, s.SeriesGeneration())
+	generation = s.SeriesGeneration()
 	// A conflicting type or a late sample with no type cannot change the series type.
 	add(metrics.GaugeType, 102)
 	add(observer.UnknownType, 99)
@@ -1241,10 +1344,224 @@ func TestStorageMetricTypeIsSeriesMetadata(t *testing.T) {
 	require.Len(t, metas, 1)
 	require.Equal(t, metrics.CountType, metas[0].MetricType)
 	require.Equal(t, metrics.CountType, s.ListSeriesMetadata("check")[0].MetricType)
-	require.Len(t, s.GetSeriesRange(first.Ref, 0, 102, observer.AggregateSum).Points, 4)
+	require.Len(t, s.GetSeriesRange(first.Ref, 0, 102).Points, 3)
 	s.RemoveSeriesByRefs([]observer.SeriesRef{first.Ref})
 	require.Nil(t, s.GetSeriesMeta(first.Ref))
 	recreated := add(metrics.GaugeType, 103)
 	require.NotEqual(t, first.Ref, recreated.Ref)
 	require.Equal(t, metrics.GaugeType, s.GetSeriesMeta(recreated.Ref).MetricType)
+}
+
+func TestStorageMetricKinds(t *testing.T) {
+	s := newTimeSeriesStorage()
+	s.ResetSeriesKinds()
+	require.Zero(t, s.SeriesGeneration(), "empty reset must not invalidate")
+	// Use distinct explicit keys: the storage API expects a resolved identity.
+	ref := s.AddWithKeyAndHostComposite("check", "gauge", "", 10, 1, tagset.CompositeTags{}, 1, observer.UnknownType).Ref
+	require.Equal(t, uint64(1), s.SeriesGeneration())
+	generation := s.SeriesGeneration()
+	require.Equal(t, observer.UNSET, s.GetSeriesMeta(ref).MetricKind)
+	kind, ok := s.SeriesKind(ref)
+	require.True(t, ok)
+	require.Equal(t, observer.UNSET, kind)
+	s.AddWithKeyAndHostComposite("check", "gauge", "", 11, 2, tagset.CompositeTags{}, 1, metrics.GaugeType)
+	require.Equal(t, generation+1, s.SeriesGeneration())
+	generation = s.SeriesGeneration()
+	s.AddWithKeyAndHostComposite("check", "gauge", "", 12, 3, tagset.CompositeTags{}, 1, metrics.GaugeType)
+	require.Equal(t, generation, s.SeriesGeneration())
+
+	stable, gauge := observer.STABLE, metrics.GaugeType
+	filter := observer.WorkloadSeriesFilter()
+	filter.MetricType, filter.MetricKind = &gauge, &stable
+	require.Empty(t, s.ListSeriesRefsInto(filter, nil))
+	history := s.GetSeriesRange(ref, 0, 3)
+	writes := s.WriteGeneration(ref)
+	s.SetSeriesKind(ref, stable)
+	require.Equal(t, writes, s.WriteGeneration(ref))
+	require.Equal(t, history, s.GetSeriesRange(ref, 0, 3))
+	require.Equal(t, stable, s.GetSeriesMeta(ref).MetricKind)
+	require.Equal(t, generation+1, s.SeriesGeneration())
+	require.Equal(t, []observer.SeriesRef{ref}, s.ListSeriesRefsInto(filter, nil))
+	require.Equal(t, stable, s.ListSeries(filter)[0].MetricKind)
+	require.Equal(t, stable, s.ListSeriesMetadata("check")[0].MetricKind)
+	generation = s.SeriesGeneration()
+	s.SetSeriesKind(ref, stable)
+	s.SetSeriesKind(999, stable)
+	require.Equal(t, generation, s.SeriesGeneration())
+
+	second := s.AddWithKeyAndHostComposite("check", "count", "", 1, 1, tagset.CompositeTags{}, 2, metrics.CountType).Ref
+	s.SetSeriesKind(second, stable)
+	generation = s.SeriesGeneration()
+	writes = s.WriteGeneration(ref)
+	s.ResetSeriesKinds()
+	require.Equal(t, generation+1, s.SeriesGeneration(), "reset invalidates once, not per changed kind")
+	require.Equal(t, writes, s.WriteGeneration(ref), "kind reset must not count as a point write")
+	require.Equal(t, history, s.GetSeriesRange(ref, 0, 3))
+	generation = s.SeriesGeneration()
+	s.ResetSeriesKinds()
+	require.Equal(t, generation, s.SeriesGeneration(), "no-op reset must not invalidate")
+	require.Empty(t, s.ListSeriesRefsInto(filter, nil))
+	require.Equal(t, 3, s.PointCountUpTo(ref, 3))
+	unset := observer.UNSET
+	filter.MetricKind = &unset
+	require.Len(t, s.ListSeries(filter), 1)
+	generation = s.SeriesGeneration()
+	s.RemoveSeriesByRefs([]observer.SeriesRef{ref})
+	require.Equal(t, generation+1, s.SeriesGeneration())
+	generation = s.SeriesGeneration()
+	s.RemoveSeriesByRefs([]observer.SeriesRef{ref, 999})
+	require.Equal(t, generation, s.SeriesGeneration())
+	_, ok = s.SeriesKind(ref)
+	require.False(t, ok)
+	require.Empty(t, s.ListSeries(filter))
+}
+
+func TestStorageMetricKindFilters(t *testing.T) {
+	s := newTimeSeriesStorage()
+	add := func(key uint64, namespace, name, host string, mt metrics.MetricType, kind observer.MetricKind) observer.SeriesRef {
+		ref := s.AddWithKeyAndHostComposite(namespace, name, host, 10, 1,
+			tagset.NewCompositeTags([]string{"env:test"}, nil), key, mt).Ref
+		s.SetSeriesKind(ref, kind)
+		return ref
+	}
+	stableGauge := add(1, "check", "cpu.user", "host-a", metrics.GaugeType, observer.STABLE)
+	linearGauge := add(2, "check", "cpu.system", "host-b", metrics.GaugeType, observer.LINEAR)
+	stableCount := add(3, "check", "requests", "host-a", metrics.CountType, observer.STABLE)
+	unknown := add(4, "check", "untyped", "host-a", observer.UnknownType, observer.UNSET)
+	telemetry := add(5, observer.TelemetryNamespace, "internal", "host-a", metrics.GaugeType, observer.STABLE)
+	stable, gauge := observer.STABLE, metrics.GaugeType
+	unset, unknownType := observer.UNSET, observer.UnknownType
+
+	for _, tc := range []struct {
+		name   string
+		filter observer.SeriesFilter
+		want   []observer.SeriesRef
+	}{
+		{"unrestricted", observer.SeriesFilter{}, []observer.SeriesRef{stableGauge, linearGauge, stableCount, unknown, telemetry}},
+		{"kind only", observer.SeriesFilter{MetricKind: &stable}, []observer.SeriesRef{stableGauge, stableCount, telemetry}},
+		{"type only", observer.SeriesFilter{MetricType: &gauge}, []observer.SeriesRef{stableGauge, linearGauge, telemetry}},
+		{"unset", observer.SeriesFilter{MetricKind: &unset}, []observer.SeriesRef{unknown}},
+		{"unknown input type", observer.SeriesFilter{MetricType: &unknownType}, []observer.SeriesRef{unknown}},
+		{"workload intersection", observer.SeriesFilter{
+			MetricKind: &stable, MetricType: &gauge, ExcludeNamespaces: []string{observer.TelemetryNamespace},
+		}, []observer.SeriesRef{stableGauge}},
+		{"namespace overrides exclusion", observer.SeriesFilter{
+			MetricKind: &stable, Namespace: observer.TelemetryNamespace, ExcludeNamespaces: []string{observer.TelemetryNamespace},
+		}, []observer.SeriesRef{telemetry}},
+		{"existing criteria", observer.SeriesFilter{
+			MetricType: &gauge, Namespace: "check", NamePattern: "cpu.", Host: "host-b", TagMatchers: map[string]string{"env": "test"},
+		}, []observer.SeriesRef{linearGauge}},
+		{"tag mismatch", observer.SeriesFilter{
+			MetricKind: &stable, TagMatchers: map[string]string{"env": "prod"},
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var refs []observer.SeriesRef
+			for _, meta := range s.ListSeries(tc.filter) {
+				refs = append(refs, meta.Ref)
+			}
+			require.ElementsMatch(t, tc.want, refs)
+			require.ElementsMatch(t, tc.want, s.ListSeriesRefsInto(tc.filter, nil))
+		})
+	}
+
+	// Promotion changes eligibility without admitting another series or changing its kind.
+	generation := s.SeriesGeneration()
+	result := s.AddWithKeyAndHostComposite("check", "untyped", "host-a", 11, 2, tagset.CompositeTags{}, 4, metrics.GaugeType)
+	require.Equal(t, unknown, result.Ref)
+	require.False(t, result.IsNew)
+	require.Equal(t, generation+1, s.SeriesGeneration())
+	require.ElementsMatch(t, []observer.SeriesRef{stableGauge, linearGauge, unknown, telemetry},
+		s.ListSeriesRefsInto(observer.SeriesFilter{MetricType: &gauge}, nil))
+	kind, ok := s.SeriesKind(unknown)
+	require.True(t, ok)
+	require.Equal(t, observer.UNSET, kind)
+}
+
+func TestInstrumentedStorageSelectionFilters(t *testing.T) {
+	build := func(order []int) *timeSeriesStorage {
+		s := newTimeSeriesStorage()
+		for _, key := range order {
+			ref := s.AddWithKeyAndHostComposite("work", fmt.Sprintf("metric_%d", key), "", 100, 1,
+				tagset.CompositeTags{}, uint64(key), metrics.GaugeType).Ref
+			s.SetSeriesKind(ref, observer.STABLE)
+		}
+		return s
+	}
+	for _, method := range []string{"ListSeries", "ListSeriesRefsInto"} {
+		t.Run(method, func(t *testing.T) {
+			hash := func(s *timeSeriesStorage, filter observer.SeriesFilter) uint64 {
+				instrumented := newInstrumentedStorage(s)
+				if method == "ListSeries" {
+					instrumented.ListSeries(filter)
+				} else {
+					instrumented.ListSeriesRefsInto(filter, nil)
+				}
+				return instrumented.digest("test", 1).Hash
+			}
+			s, reverse := build([]int{1, 2}), build([]int{2, 1})
+			kind, mt := observer.STABLE, metrics.GaugeType
+			filter := observer.SeriesFilter{MetricKind: &kind, MetricType: &mt}
+			want := hash(s, filter)
+			require.Equal(t, want, hash(reverse, filter), "refs and iteration order must not affect digests")
+			otherKind, otherType := kind, mt
+			require.Equal(t, want, hash(s, observer.SeriesFilter{MetricKind: &otherKind, MetricType: &otherType}))
+			require.NotEqual(t, want, hash(s, observer.SeriesFilter{}), "different restrictions can select the same series")
+			kind = observer.LINEAR
+			require.NotEqual(t, want, hash(s, filter), "digest must reflect the current pointer value")
+
+			empty := newTimeSeriesStorage()
+			unrestricted := hash(empty, observer.SeriesFilter{})
+			kind, mt = observer.UNSET, observer.UnknownType
+			require.NotEqual(t, unrestricted, hash(empty, observer.SeriesFilter{MetricKind: &kind}))
+			require.NotEqual(t, unrestricted, hash(empty, observer.SeriesFilter{MetricType: &mt}))
+			unsetHash, unknownHash := hash(empty, observer.SeriesFilter{MetricKind: &kind}), hash(empty, observer.SeriesFilter{MetricType: &mt})
+			kind, mt = observer.STABLE, metrics.CountType
+			require.NotEqual(t, unsetHash, hash(empty, observer.SeriesFilter{MetricKind: &kind}))
+			require.NotEqual(t, unknownHash, hash(empty, observer.SeriesFilter{MetricType: &mt}))
+		})
+	}
+}
+
+func TestStorageSeriesCountByKind(t *testing.T) {
+	s := newDetectorTestStorage()
+	stable := addPipelinePoints(s, 1, 1, 3, metrics.GaugeType)
+	linear := addPipelinePoints(s, 2, 1, 3, metrics.GaugeType)
+	addPipelinePoints(s, 3, 1, 3, metrics.CountType)
+	s.AddWithKeyAndHostComposite(observer.TelemetryNamespace, "internal", "", 1, 1, tagset.CompositeTags{}, 4, metrics.GaugeType)
+	s.SetSeriesKind(stable, observer.STABLE)
+	s.SetSeriesKind(linear, observer.LINEAR)
+	require.Equal(t, [metricKindCount]uint64{1, 0, 1, 1}, s.SeriesCountByKind())
+	s.SetSeriesKind(stable, observer.UNKNOWN)
+	require.Equal(t, [metricKindCount]uint64{1, 1, 0, 1}, s.SeriesCountByKind())
+	s.ResetSeriesKinds()
+	require.Equal(t, [metricKindCount]uint64{3, 0, 0, 0}, s.SeriesCountByKind())
+	s.RemoveSeriesByRefs([]observer.SeriesRef{linear})
+	require.Equal(t, [metricKindCount]uint64{2, 0, 0, 0}, s.SeriesCountByKind())
+}
+
+func TestTimeSeriesStorage_RemoveSeriesByMetricNameIndexConsistency(t *testing.T) {
+	s := newTimeSeriesStorage()
+
+	r1 := s.Add("ns", "pat.a", 1, 1, []string{"env:a"}).Ref
+	r2 := s.Add("ns", "pat.a", 1, 2, []string{"env:b"}).Ref
+	r3 := s.Add("ns", "pat.a", 1, 3, []string{"env:c"}).Ref
+	otherNS := s.Add("other", "pat.a", 1, 4, []string{"env:a"}).Ref
+	otherName := s.Add("ns", "pat.b", 1, 5, []string{"env:a"}).Ref
+
+	// Remove middle slot via RemoveSeriesByRefs to exercise swap-with-last index update.
+	require.Equal(t, []observer.SeriesRef{r2}, s.RemoveSeriesByRefs([]observer.SeriesRef{r2}))
+
+	// Remove remaining variants of ("ns", "pat.a") via indexed metric-name lookup.
+	removed := s.RemoveSeriesByMetricName("ns", "pat.a")
+	require.ElementsMatch(t, []observer.SeriesRef{r1, r3}, removed)
+	require.Empty(t, s.RemoveSeriesByMetricName("ns", "pat.a"))
+
+	// Unrelated namespace and metric name remain untouched and indexed.
+	require.NotNil(t, s.GetSeriesMeta(otherNS))
+	require.NotNil(t, s.GetSeriesMeta(otherName))
+	require.Equal(t, 2, s.TotalSeriesCount())
+	require.Equal(t, []observer.SeriesRef{otherNS}, s.RemoveSeriesByMetricName("other", "pat.a"))
+	require.Equal(t, []observer.SeriesRef{otherName}, s.RemoveSeriesByMetricName("ns", "pat.b"))
+	require.Empty(t, s.seriesByMetricName)
 }

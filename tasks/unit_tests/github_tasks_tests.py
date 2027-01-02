@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import unittest
 from dataclasses import dataclass
 from unittest.mock import MagicMock, Mock, patch
@@ -10,11 +11,13 @@ import tasks
 from tasks.github_tasks import (
     Exit,
     _get_teams,
+    assign_no_shipped_change_labels,
     assign_team_label,
     check_permissions,
     check_qa_labels,
     extract_test_qa_description,
     notify_community_pr,
+    pr_commenter,
     pr_merge_dd_event_sender,
 )
 from tasks.libs.pipeline.notifications import DEFAULT_SLACK_CHANNEL
@@ -135,6 +138,65 @@ class TestAssignTeamLabelMock(unittest.TestCase):
         expected_labels = ['team/triage']
 
         self.make_test(changed_files, expected_labels, pr_labels=['team/triage'])
+
+
+class TestAssignNoShippedChangeLabels(unittest.TestCase):
+    def make_test(
+        self, changed_files, expected_labels, pr_labels=None, label_author='dd-octo-sts[bot]', pr_author='someone'
+    ):
+        with patch('tasks.libs.ciproviders.github_api.GithubAPI') as gh_mock:
+            pr = unittest.mock.Mock(spec=GithubAPIMock.PullRequest)
+            pr.changed_files = len(changed_files)
+            pr.user.login = pr_author
+            gh = GithubAPIMock(list(pr_labels or []), changed_files, pr=pr)
+            gh.pr.remove_from_labels = gh.remove_pr_label
+            gh.get_pr_label_author = MagicMock(return_value=label_author)
+            gh.get_pr_files_with_previous_names = gh.get_pr_files
+            gh_mock.return_value = gh
+            assign_no_shipped_change_labels(Context())
+
+            self.assertEqual(sorted(gh.get_pr_labels()), sorted(expected_labels))
+
+    def test_not_shipped(self):
+        self.make_test(['doc/index.md', 'pkg/a_test.go'], ['changelog/no-changelog', 'qa/no-code-change'])
+
+    def test_not_shipped_keep_existing_qa_label(self):
+        self.make_test(['pkg/a_test.go'], ['changelog/no-changelog', 'qa/done'], pr_labels=['qa/done'])
+
+    def test_not_shipped_already_labeled(self):
+        labels = ['changelog/no-changelog', 'qa/no-code-change']
+        self.make_test(['pkg/a_test.go'], labels, pr_labels=labels)
+
+    def test_not_shipped_with_release_note(self):
+        self.make_test(['releasenotes/notes/a-0123456789abcdef.yaml'], ['qa/no-code-change'])
+
+    def test_shipped(self):
+        self.make_test(['pkg/a.go', 'pkg/a_test.go'], [])
+
+    def test_truncated_files(self):
+        with patch('tasks.libs.ciproviders.github_api.GithubAPI') as gh_mock:
+            pr = unittest.mock.Mock(spec=GithubAPIMock.PullRequest)
+            pr.changed_files = 3001
+            gh = GithubAPIMock([], ['pkg/a_test.go'], pr=pr)
+            gh.get_pr_files_with_previous_names = gh.get_pr_files
+            gh_mock.return_value = gh
+            assign_no_shipped_change_labels(Context())
+
+            self.assertEqual(gh.get_pr_labels(), [])
+
+    def test_renamed_out_of_shipped_path(self):
+        self.make_test(['test/foo.go', 'pkg/foo.go'], [])
+
+    def test_shipped_remove_auto_labels(self):
+        self.make_test(['pkg/a.go'], [], pr_labels=['changelog/no-changelog', 'qa/no-code-change'])
+
+    def test_shipped_keep_human_labels(self):
+        labels = ['changelog/no-changelog', 'qa/no-code-change']
+        self.make_test(['pkg/a.go'], labels, pr_labels=labels, label_author='someone')
+
+    def test_shipped_keep_bot_pr_labels(self):
+        labels = ['changelog/no-changelog', 'qa/no-code-change']
+        self.make_test(['pkg/a.go'], labels, pr_labels=labels, pr_author='dd-octo-sts[bot]')
 
 
 class TestExtractQADescriptionFromPR(unittest.TestCase):
@@ -739,3 +801,64 @@ class TestNotifyCommunityPR(unittest.TestCase):
     def test_skip_unmapped_team(self):
         post = self.notify(teams=['@datadog/team-b'])
         post.assert_not_called()
+
+
+class TestPrCommenter(unittest.TestCase):
+    def setUp(self):
+        from github import GithubException
+
+        self.GithubException = GithubException
+        self.pr = MagicMock(number=1, title="title")
+        self.github = MagicMock()
+        patcher = patch("tasks.libs.ciproviders.github_api.GithubAPI", return_value=self.github)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def comment(self, error=None):
+        comment = MagicMock()
+        comment.user.login = "other-app[bot]"
+        if error:
+            comment.edit.side_effect = error
+            comment.delete.side_effect = error
+        self.github.find_comment.return_value = comment
+        return comment
+
+    def test_creates(self):
+        self.github.find_comment.return_value = None
+        pr_commenter(Context(), title="Title", body="body", pr=self.pr)
+        self.github.publish_comment.assert_called_once_with(self.pr, "## Title\n\nbody")
+
+    def test_updates(self):
+        comment = self.comment()
+        pr_commenter(Context(), title="Title", body="body", pr=self.pr)
+        comment.edit.assert_called_once_with("## Title\n\nbody")
+        self.github.publish_comment.assert_not_called()
+
+    def test_creates_when_comment_of_another_app_is_forbidden(self):
+        self.comment(self.GithubException(403, {"message": "Resource not accessible by integration"}, None))
+        with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            pr_commenter(Context(), title="Title", body="body", pr=self.pr)
+        self.github.publish_comment.assert_called_once_with(self.pr, "## Title\n\nbody")
+        self.assertIn("Can't update the comment of other-app[bot] on PR #1, posting a new one", stdout.getvalue())
+        self.assertIn("Created comment on PR #1", stdout.getvalue())
+
+    def test_delete_forbidden_raises(self):
+        comment = self.comment(self.GithubException(403, {"message": "Resource not accessible by integration"}, None))
+        with self.assertRaises(self.GithubException):
+            pr_commenter(Context(), title="Title", force_delete=True, pr=self.pr)
+        comment.delete.assert_called_once()
+        self.github.publish_comment.assert_not_called()
+
+    def test_rate_limit_raises(self):
+        from github import RateLimitExceededException
+
+        self.comment(RateLimitExceededException(403, {"message": "You have exceeded a secondary rate limit"}, None))
+        with self.assertRaises(RateLimitExceededException):
+            pr_commenter(Context(), title="Title", body="body", pr=self.pr)
+        self.github.publish_comment.assert_not_called()
+
+    def test_other_errors_raise(self):
+        self.comment(self.GithubException(500, {"message": "Server error"}, None))
+        with self.assertRaises(self.GithubException):
+            pr_commenter(Context(), title="Title", body="body", pr=self.pr)
+        self.github.publish_comment.assert_not_called()

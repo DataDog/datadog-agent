@@ -78,6 +78,8 @@ type Tailer struct {
 	// is called once for each log message.
 	tagProvider tag.Provider
 
+	tagSnapshots *message.TagSnapshotter
+
 	// outputChan is the channel to which fully-decoded messages are written.
 	outputChan chan *message.Message
 
@@ -214,6 +216,7 @@ func NewTailer(opts *TailerOptions) *Tailer {
 		outputChan:                   opts.OutputChan,
 		decoder:                      opts.Decoder,
 		tagProvider:                  tagProvider,
+		tagSnapshots:                 message.NewTagSnapshotter(config.QuotaEnforcementEnabled(pkgconfigsetup.Datadog())),
 		lastReadOffset:               atomic.NewInt64(0),
 		decodedOffset:                atomic.NewInt64(0),
 		sleepDuration:                opts.SleepDuration,
@@ -502,16 +505,23 @@ func (t *Tailer) forwardMessages() {
 	}()
 	for output := range t.decoder.OutputChan() {
 		offset := t.decodedOffset.Load() + int64(output.RawDataLenForCheckpoint())
-		// Track post-framer log line sizes
-		metrics.TlmLogLineSizes.Observe(float64(output.RawDataLen))
-		identifier := t.Identifier()
-		if t.didFileRotate.Load() {
+		// Track post-framer log line sizes, not internal checkpoint markers.
+		if !output.IsCheckpointOnly() {
+			metrics.TlmLogLineSizes.Observe(float64(output.RawDataLen))
+		}
+		rotated := t.didFileRotate.Load()
+		if rotated {
 			offset = 0
-			identifier = ""
 		}
 		t.decodedOffset.Store(offset)
-		origin := message.NewOrigin(t.file.Source.UnderlyingSource())
-		origin.Identifier = identifier
+		if !output.HasContent() {
+			continue
+		}
+		source := t.file.Source.UnderlyingSource()
+		origin := message.NewOrigin(source)
+		if !rotated {
+			origin.Identifier = t.Identifier()
+		}
 		origin.Offset = strconv.FormatInt(offset, 10)
 		origin.FilePath = t.file.Path
 		origin.Fingerprint = t.fingerprint
@@ -522,10 +532,7 @@ func (t *Tailer) forwardMessages() {
 		copy(tags, t.tags)
 		tags = append(tags, providerTags...)
 		tags = append(tags, output.ParsingExtra.Tags...)
-		origin.SetTags(tags)
-		if !output.HasContent() {
-			continue
-		}
+		origin.SetTagsWithSnapshot(tags, t.tagSnapshots.Get(source, t.tags, providerTags), tags[len(t.tags)+len(providerTags):])
 
 		// Enrich the decoder output with the file-tailer origin.
 		// This mutates in-place to preserve the message's content state

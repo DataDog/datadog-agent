@@ -66,8 +66,6 @@ type testContext struct {
 	serverPort string
 	// The address for the client to communicate with.
 	targetAddress string
-	// Clients that should be torn down at the end of the test
-	clients []*kafka.Client
 	// A dynamic map that allows extending the context easily between phases of the test.
 	extras map[string]interface{}
 }
@@ -226,11 +224,11 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 					},
 				})
 				require.NoError(t, err)
-				ctx.clients = append(ctx.clients, client)
+				t.Cleanup(client.Client.Close)
 				require.NoError(t, client.CreateTopic(topicName))
 
 				record := &kgo.Record{Topic: topicName, Value: []byte("Hello Kafka!")}
-				ctxTimeout, cancel := context.WithTimeout(context.Background(), time.Second*5)
+				ctxTimeout, cancel := context.WithTimeout(t.Context(), time.Second*5)
 				defer cancel()
 				require.NoError(t, client.Client.ProduceSync(ctxTimeout, record).FirstErr(), "record had a produce error while synchronously producing")
 
@@ -275,11 +273,11 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 					},
 				})
 				require.NoError(t, err)
-				ctx.clients = append(ctx.clients, client)
+				t.Cleanup(client.Client.Close)
 				require.NoError(t, client.CreateTopic(topicName))
 
 				record := &kgo.Record{Topic: topicName, Value: []byte("Hello Kafka!")}
-				ctxTimeout, cancel := context.WithTimeout(context.Background(), time.Second*5)
+				ctxTimeout, cancel := context.WithTimeout(t.Context(), time.Second*5)
 				defer cancel()
 				require.NoError(t, client.Client.ProduceSync(ctxTimeout, record).FirstErr(), "record had a produce error while synchronously producing")
 
@@ -313,13 +311,13 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 					},
 				})
 				require.NoError(t, err)
-				ctx.clients = append(ctx.clients, client)
+				t.Cleanup(client.Client.Close)
 				require.NoError(t, client.CreateTopic(topicName))
 
 				numberOfIterations := 1000
 				for i := 1; i <= numberOfIterations; i++ {
 					record := &kgo.Record{Topic: topicName, Value: []byte("Hello Kafka!")}
-					ctxTimeout, cancel := context.WithTimeout(context.Background(), time.Second*5)
+					ctxTimeout, cancel := context.WithTimeout(t.Context(), time.Second*5)
 					require.NoError(t, client.Client.ProduceSync(ctxTimeout, record).FirstErr(), "record had a produce error while synchronously producing")
 					cancel()
 				}
@@ -354,12 +352,12 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 					},
 				})
 				require.NoError(t, err)
-				ctx.clients = append(ctx.clients, client)
+				t.Cleanup(client.Client.Close)
 				require.NoError(t, client.CreateTopic(topicName))
 
 				record1 := &kgo.Record{Topic: topicName, Value: []byte("Hello Kafka!")}
 				record2 := &kgo.Record{Topic: topicName, Value: []byte("Hello Kafka again!")}
-				ctxTimeout, cancel := context.WithTimeout(context.Background(), time.Second*5)
+				ctxTimeout, cancel := context.WithTimeout(t.Context(), time.Second*5)
 				defer cancel()
 				require.NoError(t, client.Client.ProduceSync(ctxTimeout, record1, record2).FirstErr(), "record had a produce error while synchronously producing")
 
@@ -404,13 +402,13 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 					},
 				})
 				require.NoError(t, err)
-				ctx.clients = append(ctx.clients, client)
+				t.Cleanup(client.Client.Close)
 				require.NoError(t, client.CreateTopic(topicName))
 
 				record1 := &kgo.Record{Topic: topicName, Partition: 1, Value: []byte("Hello Kafka!")}
 				record2 := &kgo.Record{Topic: topicName, Value: []byte("Hello Kafka again!")}
 
-				ctxTimeout, cancel := context.WithTimeout(context.Background(), time.Second*5)
+				ctxTimeout, cancel := context.WithTimeout(t.Context(), time.Second*5)
 				defer cancel()
 				require.NoError(t, client.Client.ProduceSync(ctxTimeout, record1).FirstErr())
 				require.NoError(t, client.Client.ProduceSync(ctxTimeout, record2).FirstErr())
@@ -479,9 +477,10 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 					{name: "Topic size is 120", topicName: strings.Repeat("a", 120), expectedBucketIndex: 9},
 				}
 
-				currentRawKernelTelemetry := &kafka.RawKernelTelemetry{}
 				for _, tt := range tests {
 					t.Run(tt.name, func(t *testing.T) {
+						currentRawKernelTelemetry, err := kafka.GetKernelTelemetryMap(monitor.ebpfProgram.Manager.Manager)
+						require.NoError(t, err)
 						client, err := kafka.NewClient(kafka.Options{
 							ServerAddress: ctx.targetAddress,
 							DialFn:        dialFn,
@@ -492,11 +491,11 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 							},
 						})
 						require.NoError(t, err)
-						ctx.clients = append(ctx.clients, client)
+						t.Cleanup(client.Client.Close)
 						require.NoError(t, client.CreateTopic(tt.topicName))
 
 						record := &kgo.Record{Topic: tt.topicName, Value: []byte("Hello Kafka!")}
-						ctxTimeout, cancel := context.WithTimeout(context.Background(), time.Second*5)
+						ctxTimeout, cancel := context.WithTimeout(t.Context(), time.Second*5)
 						defer cancel()
 						require.NoError(t, client.Client.ProduceSync(ctxTimeout, record).FirstErr(), "record had a produce error while synchronously producing")
 
@@ -518,9 +517,6 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 							expectedNumberOfOccurrences := fixCount(2) // (1 produce request + 1 fetch request)
 							require.Equal(collect, uint64(expectedNumberOfOccurrences)+currentRawKernelTelemetry.Topic_name_size_buckets[tt.expectedBucketIndex], telemetryMap.Topic_name_size_buckets[tt.expectedBucketIndex])
 						}, time.Second*3, time.Millisecond*100)
-
-						// Update the current raw kernel telemetry for the next iteration
-						currentRawKernelTelemetry = telemetryMap
 					})
 				}
 			},
@@ -534,12 +530,7 @@ func (s *KafkaProtocolParsingSuite) testKafkaProtocolParsing(t *testing.T, tls b
 	cfg := getDefaultTestConfiguration(tls)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Cleanup(func() {
-				for _, client := range tt.context.clients {
-					client.Client.Close()
-				}
-			})
-			monitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+			monitor := setupUSMTLSMonitor(t, cfg)
 			if tls && cfg.EnableGoTLSSupport {
 				utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, proxyProcess.Process.Pid, utils.ManualTracingFallbackEnabled)
 			}
@@ -1137,7 +1128,7 @@ func testKafkaFetchRaw(t *testing.T, tls bool, apiVersion int) {
 	can.runServer()
 	proxyPid := can.runProxy()
 
-	monitor := setupUSMTLSMonitor(t, getDefaultTestConfiguration(tls), useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, getDefaultTestConfiguration(tls))
 	if tls {
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, proxyPid, utils.ManualTracingFallbackEnabled)
 	}
@@ -1363,7 +1354,7 @@ func testKafkaProduceRaw(t *testing.T, tls bool, apiVersion int) {
 	can.runServer()
 	proxyPid := can.runProxy()
 
-	monitor := setupUSMTLSMonitor(t, getDefaultTestConfiguration(tls), useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, getDefaultTestConfiguration(tls))
 	if tls {
 		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, proxyPid, utils.ManualTracingFallbackEnabled)
 	}
@@ -1490,7 +1481,7 @@ func TestKafkaInFlightMapCleaner(t *testing.T) {
 	cfg := getDefaultTestConfiguration(false)
 	cfg.HTTPMapCleanerInterval = 5 * time.Second
 	cfg.HTTPIdleConnectionTTL = time.Second
-	monitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, cfg)
 	ebpfNow, err := ddebpf.NowNanoseconds()
 	require.NoError(t, err)
 	inFlightMap, _, err := monitor.ebpfProgram.GetMap("kafka_in_flight")
@@ -1678,9 +1669,11 @@ func TestLoadKafkaBinary(t *testing.T) {
 	skipTestIfKernelNotSupported(t)
 
 	ebpftest.TestBuildModes(t, usmtestutil.SupportedBuildModes(), "", func(t *testing.T) {
-		t.Run("debug", func(t *testing.T) {
-			loadKafkaBinary(t, true)
-		})
+		if ebpftest.GetBuildMode() == ebpftest.RuntimeCompiled {
+			t.Run("debug", func(t *testing.T) {
+				loadKafkaBinary(t, true)
+			})
+		}
 		t.Run("release", func(t *testing.T) {
 			loadKafkaBinary(t, false)
 		})
@@ -1695,5 +1688,5 @@ func loadKafkaBinary(t *testing.T, debug bool) {
 	cfg.MaxTrackedConnections = 1000
 	cfg.BPFDebug = debug
 
-	setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+	setupUSMTLSMonitor(t, cfg)
 }

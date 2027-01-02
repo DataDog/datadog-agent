@@ -24,9 +24,7 @@ import (
 func TestDefaultSourceAndService(t *testing.T) {
 	makeContainer := func(shortName, name string) *workloadmeta.Container {
 		return &workloadmeta.Container{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: name,
-			},
+			Name: name,
 			Image: workloadmeta.ContainerImage{
 				ShortName: shortName,
 			},

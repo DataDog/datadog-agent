@@ -15,7 +15,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
-	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 var (
@@ -106,6 +105,7 @@ func (s *worker) run() {
 
 	reliableDestinations := buildDestinationSenders(s.config, s.destinations.Reliable, reliableOutputChan, s.bufferSize)
 	unreliableDestinations := buildDestinationSenders(s.config, s.destinations.Unreliable, noopSink, s.bufferSize)
+	_, routedOutcomes := s.sink.(OutcomeSink)
 	continueLoop := true
 	for continueLoop {
 		select {
@@ -119,10 +119,15 @@ func (s *worker) run() {
 			sent := false
 			for !sent {
 				for _, destSender := range reliableDestinations {
-					// Drop non-MRF payloads to MRF destinations
+					// Never send non-MRF payloads to MRF destinations. While failover is
+					// off, skipping must not mark the payload as sent, so the worker waits
+					// for main as it does without MRF instead of dropping the payload.
 					if destSender.destination.IsMRF() && !payload.IsMRF() {
-						log.Debugf("Dropping non-MRF payload to MRF destination: %s", destSender.destination.Target())
-						sent = true
+						// During an active failover main may be down for good: do not hold
+						// the MRF payloads queued behind this one on main.
+						if s.config.GetBool("multi_region_failover.failover_logs") {
+							sent = true
+						}
 						continue
 					}
 
@@ -139,18 +144,33 @@ func (s *worker) run() {
 				}
 
 				if !sent {
-					// Throttle the poll loop while waiting for a send to succeed
-					// This will only happen when all reliable destinations
-					// are blocked so logs have no where to go.
-					time.Sleep(100 * time.Millisecond)
+					if !routedOutcomes {
+						time.Sleep(100 * time.Millisecond)
+						continue
+					}
+					// Throttle the poll loop while waiting for a send to succeed,
+					// but remain responsive to worker.stop() so a permanently
+					// disabled sole reliable destination cannot hang shutdown.
+					timer := time.NewTimer(100 * time.Millisecond)
+					select {
+					case <-timer.C:
+					case <-s.done:
+						timer.Stop()
+						continueLoop = false
+					}
+					if !continueLoop {
+						break
+					}
 				}
+			}
+			if !continueLoop {
+				s.utilization.Stop()
+				break
 			}
 
 			for i, destSender := range reliableDestinations {
-				// Drop non-MRF payloads to MRF destinations
+				// Never send non-MRF payloads to MRF destinations
 				if destSender.destination.IsMRF() && !payload.IsMRF() {
-					log.Debugf("Dropping non-MRF payload to MRF destination: %s", destSender.destination.Target())
-					sent = true
 					continue
 				}
 				// If an endpoint is stuck in the previous step, try to buffer the payloads if we have room to mitigate
@@ -165,10 +185,8 @@ func (s *worker) run() {
 
 			// Attempt to send to unreliable destinations
 			for i, destSender := range unreliableDestinations {
-				// Drop non-MRF payloads to MRF destinations
+				// Never send non-MRF payloads to MRF destinations
 				if destSender.destination.IsMRF() && !payload.IsMRF() {
-					log.Debugf("Dropping non-MRF payload to MRF destination: %s", destSender.destination.Target())
-					sent = true
 					continue
 				}
 				if !destSender.NonBlockingSend(payload) {

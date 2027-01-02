@@ -103,7 +103,7 @@ func logPatternRate(a observerdef.Anomaly, storage observerdef.StorageReader) (r
 	if a.SourceRef == nil || storage == nil {
 		return 0, false
 	}
-	total := storage.SumRange(a.SourceRef.Ref, a.Timestamp-logPatternRateWindowSec, a.Timestamp, observerdef.AggregateSum)
+	total := storage.SumRange(*a.SourceRef, a.Timestamp-logPatternRateWindowSec, a.Timestamp)
 	return total / logPatternRateWindowSec, true
 }
 
@@ -112,7 +112,7 @@ func logPatternRate(a observerdef.Anomaly, storage observerdef.StorageReader) (r
 func logPatternPrevRate(a observerdef.Anomaly, storage observerdef.StorageReader) (rate float64, ok bool) {
 	if a.SourceRef != nil && storage != nil {
 		start := a.Timestamp - logPatternPrevRateWindowSec - logPatternRateWindowSec
-		total := storage.SumRange(a.SourceRef.Ref, start, a.Timestamp-logPatternRateWindowSec, observerdef.AggregateSum)
+		total := storage.SumRange(*a.SourceRef, start, a.Timestamp-logPatternRateWindowSec)
 		if total == 0 {
 			return 0, false
 		}
@@ -144,7 +144,7 @@ func logRatePart(a observerdef.Anomaly, storage observerdef.StorageReader) strin
 	return fmt.Sprintf("\n\trate: %.1flog/s", curr)
 }
 
-// formatScorerContributorMessage resolves a scorer episode's compact handles
+// formatScorerContributorMessage resolves a scorer episode's series refs
 // only when rendering the report. Entries whose backing series was evicted are
 // omitted without affecting the shares captured at episode start. The returned
 // message is always safe for the Event Management payload limit.
@@ -156,21 +156,21 @@ func formatScorerContributorMessage(contributors []observerdef.ScorerContributor
 	fullLines := make([]string, 0, len(contributors))
 	compactLines := make([]string, 0, len(contributors))
 	for _, contributor := range contributors {
-		meta := storage.GetSeriesMeta(contributor.Handle.Ref)
+		meta := storage.GetSeriesMeta(contributor.Ref)
 		if meta == nil {
 			continue
 		}
-		contextValue, hasContext := storage.GetContext(contributor.Handle.Ref)
+		contextValue, hasContext := storage.GetContext(contributor.Ref)
 		var context *observerdef.MetricContext
 		if hasContext {
 			context = &contextValue
 		}
-		fullDisplay := scorerContributorDisplayName(meta, context, contributor.Handle.Aggregate)
+		fullDisplay := scorerContributorDisplayName(meta, context)
 		compactDisplay := fullDisplay
 		if meta.Tags.Len() > 0 {
 			compactMeta := *meta
 			compactMeta.Tags = tagset.CompositeTags{}
-			compactDisplay = scorerContributorDisplayName(&compactMeta, context, contributor.Handle.Aggregate)
+			compactDisplay = scorerContributorDisplayName(&compactMeta, context)
 			if logDerivedContributorName(meta.Namespace, context) != "" {
 				compactDisplay += " — {...}"
 			} else {
@@ -198,7 +198,7 @@ func formatScorerContributorMessage(contributors []observerdef.ScorerContributor
 // scorerContributorDisplayName uses the same human-readable identifier as the
 // regular reporter for log-derived metrics: a log-frequency example, or a log
 // pattern when no example is available. Other metrics retain their series name.
-func scorerContributorDisplayName(meta *observerdef.SeriesMeta, context *observerdef.MetricContext, aggregate observerdef.Aggregate) string {
+func scorerContributorDisplayName(meta *observerdef.SeriesMeta, context *observerdef.MetricContext) string {
 	if name := logDerivedContributorName(meta.Namespace, context); name != "" {
 		if meta.Tags.Len() == 0 && meta.Host == "" {
 			return name
@@ -222,7 +222,6 @@ func scorerContributorDisplayName(meta *observerdef.SeriesMeta, context *observe
 		Name:      meta.Name,
 		Host:      meta.Host,
 		Tags:      meta.Tags,
-		Aggregate: aggregate,
 	}.DisplayName()
 }
 
@@ -502,15 +501,15 @@ func extractImpactedServices(c observerdef.ActiveCorrelation) []map[string]any {
 	seen := make(map[string]bool)
 	for _, m := range c.Members {
 		m.Tags.ForEach(func(tag string) {
-			if strings.HasPrefix(tag, "service:") {
-				seen[strings.TrimPrefix(tag, "service:")] = true
+			if after, ok := strings.CutPrefix(tag, "service:"); ok {
+				seen[after] = true
 			}
 		})
 	}
 	for _, a := range c.Anomalies {
 		a.Source.Tags.ForEach(func(tag string) {
-			if strings.HasPrefix(tag, "service:") {
-				seen[strings.TrimPrefix(tag, "service:")] = true
+			if after, ok := strings.CutPrefix(tag, "service:"); ok {
+				seen[after] = true
 			}
 		})
 	}
@@ -655,6 +654,12 @@ func BuildChangeMessage(c observerdef.ActiveCorrelation, storage observerdef.Sto
 	for _, a := range c.Anomalies {
 		if IsLogDerivedAnomaly(a) {
 			anomalyLines = append(anomalyLines, "- "+logDerivedDescription(a, storage))
+		} else if a.DetectorName == "log_failure:scanmw" && a.LevelChange != nil && a.DebugInfo != nil {
+			display := anomalyDisplayKey(a)
+			anomalyLines = append(anomalyLines, fmt.Sprintf("- %s: %.2f/5s (baseline median: %.2f/5s, %.1f MADs)", display, a.LevelChange.AfterMedian, a.LevelChange.BeforeMedian, a.DebugInfo.DeviationSigma))
+		} else if a.DebugInfo != nil && a.DebugInfo.IsSlope {
+			display := anomalyDisplayKey(a)
+			anomalyLines = append(anomalyLines, fmt.Sprintf("- %s: slope %.4f/s (baseline slope median: %.4f/s, %.1f MADs)", display, a.DebugInfo.CurrentValue, a.DebugInfo.BaselineMedian, a.DebugInfo.DeviationSigma))
 		} else if a.DebugInfo != nil {
 			display := anomalyDisplayKey(a)
 			anomalyLines = append(anomalyLines, fmt.Sprintf("- %s: %.2f (baseline mean: %.2f, %.1f sigma)", display, a.DebugInfo.CurrentValue, a.DebugInfo.BaselineMean, a.DebugInfo.DeviationSigma))

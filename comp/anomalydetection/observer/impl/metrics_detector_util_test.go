@@ -9,8 +9,69 @@ import (
 	"testing"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
+	"github.com/DataDog/datadog-agent/pkg/tagset"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDetectorSeriesFilter(t *testing.T) {
+	storage := newTimeSeriesStorage()
+	add := func(key uint64, namespace string, metricType metrics.MetricType, kind observer.MetricKind) observer.SeriesRef {
+		ref := storage.AddWithKeyAndHostComposite(namespace, "metric", "", 100, 1,
+			tagset.CompositeTags{}, key, metricType).Ref
+		storage.SetSeriesKind(ref, kind)
+		return ref
+	}
+	stableGauge := add(1, "work", metrics.GaugeType, observer.STABLE)
+	stableCount := add(2, "work", metrics.CountType, observer.STABLE)
+	linearGauge := add(3, "work", metrics.GaugeType, observer.LINEAR)
+	unset := add(4, "work", observer.UnknownType, observer.UNSET)
+	unknownGauge := add(5, "work", metrics.GaugeType, observer.UNKNOWN)
+	add(6, observer.TelemetryNamespace, metrics.GaugeType, observer.STABLE)
+
+	stable, linear, unknownKind, unsetKind := observer.STABLE, observer.LINEAR, observer.UNKNOWN, observer.UNSET
+	gauge, count, unknownType := metrics.GaugeType, metrics.CountType, observer.UnknownType
+	for _, tc := range []struct {
+		name   string
+		filter observer.DetectionFilter
+		want   []observer.SeriesRef
+	}{
+		{"zero", observer.DetectionFilter{}, []observer.SeriesRef{stableGauge, stableCount, linearGauge, unset, unknownGauge}},
+		{"kind only", observer.DetectionFilter{MetricKind: &stable}, []observer.SeriesRef{stableGauge, stableCount}},
+		{"type only", observer.DetectionFilter{MetricType: &gauge}, []observer.SeriesRef{stableGauge, linearGauge, unknownGauge}},
+		{"combined", observer.DetectionFilter{MetricKind: &stable, MetricType: &count}, []observer.SeriesRef{stableCount}},
+		{"explicit unset", observer.DetectionFilter{MetricKind: &unsetKind}, []observer.SeriesRef{unset}},
+		{"explicit unknown type", observer.DetectionFilter{MetricType: &unknownType}, []observer.SeriesRef{unset}},
+		{"unknown kind", observer.DetectionFilter{MetricKind: &unknownKind}, []observer.SeriesRef{unknownGauge}},
+		{"no match", observer.DetectionFilter{MetricKind: &linear, MetricType: &count}, nil},
+		{"metric types", observer.DetectionFilter{
+			MetricKind: &stable, MetricTypes: []metrics.MetricType{metrics.CountType},
+		}, []observer.SeriesRef{stableCount}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var beforeKind observer.MetricKind
+			var beforeType metrics.MetricType
+			if tc.filter.MetricKind != nil {
+				beforeKind = *tc.filter.MetricKind
+			}
+			if tc.filter.MetricType != nil {
+				beforeType = *tc.filter.MetricType
+			}
+			selection := detectorSeriesFilter(tc.filter)
+			require.Equal(t, observer.SeriesFilter{
+				MetricKind: tc.filter.MetricKind, MetricType: tc.filter.MetricType, MetricTypes: tc.filter.MetricTypes,
+				ExcludeNamespaces: []string{observer.TelemetryNamespace},
+			}, selection)
+			require.ElementsMatch(t, tc.want, storage.ListSeriesRefsInto(selection, nil))
+			if tc.filter.MetricKind != nil {
+				require.Equal(t, beforeKind, *tc.filter.MetricKind)
+			}
+			if tc.filter.MetricType != nil {
+				require.Equal(t, beforeType, *tc.filter.MetricType)
+			}
+		})
+	}
+}
 
 func TestListSeriesRefsFallbackUsesListSeries(t *testing.T) {
 	storage := &seriesListOnlyStorage{
@@ -35,13 +96,15 @@ func TestDetectorPointWindows(t *testing.T) {
 	bocpdConfig.WarmupPoints = 40
 	bocpd := NewBOCPDDetector(bocpdConfig)
 
-	holt := NewHoltResidualDetector()
-	holt.WarmupPoints = 24
-	holt.ResidualWindow = 60
+	holtCfg := DefaultHoltResidualConfig()
+	holtCfg.WarmupPoints = 24
+	holtCfg.ResidualWindow = 60
+	holt := NewHoltResidualDetector(holtCfg)
 
-	tukey := NewTukeyBiweightDetector()
-	tukey.MinPoints = 40
-	tukey.WindowSize = 80
+	tukeyCfg := DefaultTukeyBiweightConfig()
+	tukeyCfg.MinPoints = 40
+	tukeyCfg.WindowSize = 80
+	tukey := NewTukeyBiweightDetector(tukeyCfg)
 
 	for name, test := range map[string]struct {
 		detector observer.DetectorPointWindowRequirement
@@ -50,8 +113,8 @@ func TestDetectorPointWindows(t *testing.T) {
 		"bocpd":     {bocpd, observer.DetectorPointWindow{MinPoints: 40, MaxPoints: 120}},
 		"holt":      {holt, observer.DetectorPointWindow{MinPoints: 24, MaxPoints: 60}},
 		"tukey":     {tukey, observer.DetectorPointWindow{MinPoints: 40, MaxPoints: 80}},
-		"scanmw":    {NewScanMWDetector(), observer.DetectorPointWindow{MinPoints: 30, MaxPoints: 120}},
-		"scanwelch": {NewScanWelchDetector(), observer.DetectorPointWindow{MinPoints: 30, MaxPoints: 120}},
+		"scanmw":    {NewScanMWDetector(DefaultScanMWConfig()), observer.DetectorPointWindow{MinPoints: 30, MaxPoints: 120}},
+		"scanwelch": {NewScanWelchDetector(DefaultScanWelchConfig()), observer.DetectorPointWindow{MinPoints: 30, MaxPoints: 120}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.Equal(t, test.want, test.detector.DetectorPointWindow())
@@ -63,49 +126,44 @@ func TestDetectorPointWindowActivation(t *testing.T) {
 	bocpdConfig := DefaultBOCPDConfig()
 	bocpdConfig.WarmupPoints = 4
 	bocpdConfig.MaxRunLength = 8
-	bocpdConfig.Aggregations = []observer.Aggregate{observer.AggregateAverage}
 
 	for name, detector := range map[string]observer.Detector{
 		"bocpd": NewBOCPDDetector(bocpdConfig),
-		"holt": &HoltResidualDetector{
+		"holt": NewHoltResidualDetector(HoltResidualConfig{
 			WarmupPoints:   4,
 			ResidualWindow: 1,
-			Aggregations:   []observer.Aggregate{observer.AggregateAverage},
-		},
-		"tukey": &TukeyBiweightDetector{
-			WindowSize:   8,
-			MinPoints:    4,
-			ScoreEvery:   1,
-			Aggregations: []observer.Aggregate{observer.AggregateAverage},
-		},
-		"scanmw": &ScanMWDetector{
-			MinPoints:    4,
-			MinSegment:   2,
-			MaxPoints:    8,
-			Aggregations: []observer.Aggregate{observer.AggregateAverage},
-		},
-		"scanwelch": &ScanWelchDetector{
-			MinPoints:    4,
-			MinSegment:   2,
-			MaxPoints:    8,
-			Aggregations: []observer.Aggregate{observer.AggregateAverage},
-		},
+		}),
+		"tukey": NewTukeyBiweightDetector(TukeyBiweightConfig{
+			WindowSize: 8,
+			MinPoints:  4,
+			ScoreEvery: 1,
+		}),
+		"scanmw": NewScanMWDetector(ScanMWConfig{
+			MinPoints:  4,
+			MinSegment: 2,
+			MaxPoints:  8,
+		}),
+		"scanwelch": NewScanWelchDetector(ScanWelchConfig{
+			MinPoints:  4,
+			MinSegment: 2,
+			MaxPoints:  8,
+		}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			storage := newDetectorTestStorage()
 			for timestamp := int64(1); timestamp <= 3; timestamp++ {
 				storage.Add("ns", "metric", float64(timestamp), timestamp, nil)
-				detector.Detect(storage, timestamp)
+				detector.Detect(storage, timestamp, observer.DetectionFilter{})
 				require.False(t, detector.Ready())
 				require.Zero(t, detectorStateCount(detector))
 			}
 
 			storage.Add("ns", "metric", 4, 4, nil)
-			detector.Detect(storage, 4)
+			detector.Detect(storage, 4, observer.DetectionFilter{})
 			require.Equal(t, 1, detectorStateCount(detector))
 
 			storage.Add("ns", "metric", 5, 5, nil)
-			detector.Detect(storage, 5)
+			detector.Detect(storage, 5, observer.DetectionFilter{})
 			require.True(t, detector.Ready())
 		})
 	}
@@ -128,12 +186,24 @@ func detectorStateCount(detector observer.Detector) int {
 	}
 }
 
-func TestAppendPointWindow(t *testing.T) {
-	points := make([]observer.Point, 0, 3)
-	for timestamp := int64(1); timestamp <= 5; timestamp++ {
-		points = appendPointWindow(points, 3, observer.Point{Timestamp: timestamp})
-	}
-	require.Equal(t, []observer.Point{{Timestamp: 3}, {Timestamp: 4}, {Timestamp: 5}}, points)
+func TestLocalizeChangepointCUSUM_RespectsBoundsAndLastMinimum(t *testing.T) {
+	t.Run("minPost guard", func(t *testing.T) {
+		values := []float64{10, 10, 10, 10, 10, 10, 10, 10, 10, 100}
+		got := localizeChangepointCUSUM(values, 4, 3, 10, 100, 3)
+		require.Equal(t, 7, got, "must leave at least minPost points in the post-change segment")
+	})
+
+	t.Run("transient excursion returns to baseline before real shift", func(t *testing.T) {
+		values := []float64{10, 10, 10, 10, 50, 50, 10, 10, 50, 50, 50, 50}
+		got := localizeChangepointCUSUM(values, 3, 3, 10, 50, 3)
+		require.Equal(t, 8, got, "must pick the last minimum after a transient excursion returns to baseline")
+	})
+
+	t.Run("bidirectional early shift near minPre", func(t *testing.T) {
+		values := []float64{10, 10, 10, 10, 100, 100, 100, 100, 100, 100, 100, 100}
+		got := localizeChangepointCUSUM(values, 4, 3, 10, 100, 3)
+		require.Equal(t, 4, got, "must localize shifts near minPre without midpoint pull")
+	})
 }
 
 type seriesListOnlyStorage struct {
@@ -161,11 +231,11 @@ func (*seriesListOnlyStorage) GetContext(observer.SeriesRef) (observer.MetricCon
 	return observer.MetricContext{}, false
 }
 
-func (s *seriesListOnlyStorage) GetSeriesRange(observer.SeriesRef, int64, int64, observer.Aggregate) *observer.Series {
+func (s *seriesListOnlyStorage) GetSeriesRange(observer.SeriesRef, int64, int64) *observer.Series {
 	return nil
 }
 
-func (s *seriesListOnlyStorage) ForEachPoint(observer.SeriesRef, int64, int64, observer.Aggregate, func(*observer.Series, observer.Point)) bool {
+func (s *seriesListOnlyStorage) ForEachPoint(observer.SeriesRef, int64, int64, func(*observer.Series, observer.Point)) bool {
 	return false
 }
 
@@ -173,7 +243,7 @@ func (s *seriesListOnlyStorage) PointCountUpTo(observer.SeriesRef, int64) int {
 	return 0
 }
 
-func (s *seriesListOnlyStorage) SumRange(observer.SeriesRef, int64, int64, observer.Aggregate) float64 {
+func (s *seriesListOnlyStorage) SumRange(observer.SeriesRef, int64, int64) float64 {
 	return 0
 }
 

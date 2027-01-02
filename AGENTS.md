@@ -36,13 +36,13 @@ The Datadog Agent collects metrics, traces, logs, and security events and forwar
 
 `doc/` is the sole source of Datadog Agent developer documentation. Consult `docs/README.md` before moving or deleting files remaining in `docs/`.
 
-### Critical: Always use `dda inv`, never raw `go` commands
+### Critical: Use repository tooling for Agent code
 
 This project uses extensive custom Go build tags. Most source files are ignored
 by the standard Go toolchain unless the correct tags are passed. The `dda inv`
-wrapper tasks (defined in `tasks/`) compute the right build tags automatically.
+wrapper tasks (defined in `tasks/`) compute the right flags and build tags automatically.
 
-**Never run these commands directly:**
+**For Agent code, do not run these commands directly:**
 
 | Instead of | Use |
 |---|---|
@@ -52,9 +52,21 @@ wrapper tasks (defined in `tasks/`) compute the right build tags automatically.
 | `go vet …` | `dda inv linter.go` |
 | `golangci-lint run …` | `dda inv linter.go` |
 
-This also applies to indirect usage — do not shell out to `go build` or
-`go test` for compilation checks. If you need to verify that code compiles,
-build the relevant component with `dda inv *.build`.
+This also applies to indirect usage for Agent code — do not shell out to
+`go build` or `go test` for compilation checks. To verify that Agent code
+compiles, build the relevant component with `dda inv *.build`.
+
+The `go test` restriction applies only to testing or compiling Agent code.
+Running `go test` directly is fine for code outside the Agent, such as testing
+a third-party dependency in the Go module cache or running an isolated throwaway
+test of Go language or standard-library behavior.
+
+### Bazel dependency downloads
+
+ADMS is enabled by default for Bazel dependency downloads through
+`common --config=adms` in `.bazelrc`. If the Datadog intranet is unavailable,
+remove or comment out that line before invoking Bazel or `dda inv test`.
+See [Bazel's ADMS guidance](bazel/AGENTS.md#adms-dependency-mirror) for a local override.
 
 ### Common Commands
 
@@ -62,12 +74,24 @@ build the relevant component with `dda inv *.build`.
 dda inv install-tools                                 # one-time: install dev tooling
 dda inv agent.build --build-exclude=systemd           # build the main agent
 dda inv <component>.build                             # build a component (dogstatsd, trace-agent, system-probe, …)
-dda inv linter.all                                    # run all linters
 ./bin/agent/agent run -c bin/agent/dist/datadog.yaml  # run the built agent
 ```
 
 ### Development Configuration
 Place the dev config at `dev/dist/datadog.yaml` (e.g. `echo "api_key: 0000001" > dev/dist/datadog.yaml`); after building it is copied to `bin/agent/dist/datadog.yaml`.
+
+### Before you push
+
+Run these checks on the final tree before each push, and commit the files that they change:
+
+1. `bazel run //:gazelle -- <dir>` for each package with changed `.go` files or imports.
+2. `dda inv tidy` after any new import, test files included. A package in its own Go module (see
+   `modules.yml`) can need a new `require` in its `go.mod`. The `bazel:lint` CI job fails
+   when tidy changes a file.
+3. `bazel run //bazel/buildifier:test` when the change touches Bazel files (see [Linting](#linting)).
+4. `dda inv test --targets=<package>` and `dda inv linter.go` for each changed package or module.
+5. When the change alters behavior an existing E2E suite covers, propose running that suite locally
+   before the push (see [When to run an E2E test locally](#when-to-run-an-e2e-test-locally)).
 
 ## Key Components
 
@@ -77,9 +101,19 @@ Place the dev config at `dev/dist/datadog.yaml` (e.g. `echo "api_key: 0000001" >
 - Can be autodiscovered via Kubernetes annotations/labels
 
 ### Configuration
+- Configuration access in paths covered by the `pkgconfigusage` depguard rule must use an injected config component or a `model.Reader` passed by the caller. See `.golangci.yml` for the covered paths; do not add legacy exceptions.
 - Main config: `datadog.yaml`
 - Check configs: `conf.d/<check_name>.d/conf.yaml`
 - Supports environment variable overrides with `DD_` prefix
+- Never edit or commit the schema-generated `pkg/config/example/<build-type>_<os>.yaml.example`
+  files: release automation refreshes them after each release. Change `pkg/config/schema/yaml/`
+  instead, and revert any rewrites left by `dda inv schema.template-all`. See
+  `pkg/config/example/README.md` (the static `security-agent` and `application_monitoring`
+  examples are the exception)
+- Never edit or commit the generated settings code. `pkg/config/setup/generatedsettings/` is a
+  snapshot that release automation refreshes, so don't run `dda inv schema.codegen-snapshot`.
+  The generated `*.go` files in `pkg/config/setup/generatedsettings_local/` are gitignored and
+  rebuilt by every `dda inv` task. See the README in each directory
 
 ### eBPF-based System Checks
 - Checks using eBPF probes require system-probe module running
@@ -96,19 +130,65 @@ eBPF programs, runtime-compilation bundles, and cgo godefs are built with Bazel 
 
 ## Testing Strategy
 
+Put each assertion in the cheapest test category that still catches the failure it exists for:
+a unit test, then an integration test (real components wired with fx, a local fakeintake),
+then a binary test (built binaries running locally under `rules_itest` with a local fakeintake),
+and E2E only when the installed Agent or its real environment is part of the behavior (or
+temporarily during binary-test rollout when the harness does not yet support the required binaries, platform, build flavor, or runtime capabilities; see
+`doc/dev/test/category.md#rollout`).
+A kernel-specific failure is an integration test run on the kernel matrix.
+The criteria are in `doc/dev/test/category.md`: read it before choosing where a
+test goes. To choose the level and write the test, use the `/write-test` skill.
+
 ### Unit Tests
 Go tests run via `dda inv test --targets=<package>` (see the `dda inv` table above) or `bazel test //pkg/... //comp/...`; Python checks use pytest.
 Both go through Bazel, so a new package has no test target until `bazel run //:gazelle -- <dir>` generates its `BUILD.bazel`.
+Run the same command after adding, removing, or renaming a `.go` file (tests included) or changing imports in an existing package, and commit the `BUILD.bazel` diff with it; otherwise the `bazel:lint` CI job fails.
+After adding a package or changing imports or build constraints, also run `dda inv go.write-tag-manifest` and commit the generated `bazel/go_tags/closure_tags.bzl` diff. A stale manifest can drop required build tags and cause duplicate-package linker errors; see `bazel/AGENTS.md` for details.
+
+### System-probe and eBPF Tests
+Kernel code needs a Linux kernel to test, and results hold only for the build modes and kernels that ran; see `pkg/ebpf/AGENTS.md` before testing or claiming a system-probe or eBPF change works.
 
 ### End-to-End Tests
 - E2E tests live in `test/new-e2e/tests/` and use the framework in `test/e2e-framework/`
 - Tests provision real AWS, GCP or Azure infrastructure, deploy the agent, and assert payloads
   arrive in **fakeintake**. By default it forwards payloads to `dddev` org account.
 - Key docs: `test/e2e-framework/AGENTS.md` (framework), `test/fakeintake/AGENTS.md`
-  (intake mock), `doc/how-to/test/e2e/` (setup, running, dependencies, AMIs)
+  (intake mock), `doc/dev/test/e2e/` (setup, running, dependencies, AMIs)
 - Use `/write-e2e` skill or read those docs directly to write new E2E tests
 - Run locally: `dda inv new-e2e-tests.run --targets=./tests/<area>/...`, or use the `/run-e2e`
   skill, which runs the test in a `dda env dev` sandbox and triages setup failures
+- Run in CI on a PR: E2E and KMT jobs that are manual on the PR pipeline (all of them once
+  pre-merge tests are disabled) are started on the PR's existing pipeline with
+  `dda test trigger --changed` (or `--job`, `--team`, `--group`); `--json` and the exit codes are
+  meant for agents. See `doc/dev/test/ci-trigger.md`
+
+#### When to run an E2E test locally
+
+In CI, an E2E job only runs after the branch is pushed and packaged, and on a PR only when its
+`rules: changes` paths match (otherwise it is manual), so a local run is the way to get E2E
+feedback before pushing. Propose one when the change alters behavior a suite asserts on a
+deployed Agent: packaging and install contents, service or process lifecycle,
+CLI output, merged configuration, cross-process communication, or payloads reaching fakeintake.
+Skip it for changes a unit or integration test fully covers (the criteria are in
+`doc/dev/test/category.md`; the `e2e-audit` skill applies them to a suite). To find the suite, look in `.gitlab/test/e2e/*.yml` for the job whose `rules: changes`
+paths match the change, and use its `TARGETS` and `EXTRA_PARAMS`.
+
+- A run costs cloud resources and time, and may need the user to complete an AWS SSO login, so
+  get their yes first. The `run-e2e` skill covers the confirmation, the run and the report.
+- By default the run installs a pipeline's packages for your commit, or else the latest
+  nightly, not your working tree. To test unpushed Agent code, build it with Bazel
+  (`bazel build //packages/agent/linux:debian`) and pass `--local-package`, even though releases
+  still ship from omnibus. A suite that sets no OS gets a host of the package's architecture; an
+  arm64 package also needs `-c ddinfra:osDescriptor=debian:12`, since the default OS has no arm64 AMI.
+  `doc/dev/test/e2e/run.md` has the steps, the suites that can't use a local package
+  (install-script, installer, fleet, container suites), and how to follow a run.
+- A local pass doesn't replace the suite's CI job. CI installs the Agent the PR's pipeline
+  builds, which can behave differently from a nightly or a release, so wait for that job to
+  succeed before calling a change validated.
+- On a Datadog workspace, if `$WORKSPACE_NAME` is empty, load `/etc/environment` first, or
+  resources are named after the shared `bits` user. It also sets a minimal `PATH`, so keep yours:
+  `P=$PATH; set -a; . /etc/environment; set +a; PATH=$P`.
 
 **One-time E2E setup — AI agents must run it non-interactively.** Never launch the
 interactive setup (it blocks on prompts an agent cannot answer). Instead:
@@ -131,13 +211,18 @@ derives the keypair name from the container username; use the host instead.
 
 ### Manual QA
 - When the agent needs to be inspected in a given environment (e.g. EKS, ECS, a cloud VM) that is not easily reproducible locally, use the manual QA infrastructure.
-- Full guide (scenarios, commands, stack lifecycle): `doc/how-to/test/manual-qa/index.md`
+- Full guide (scenarios, commands, stack lifecycle): `doc/dev/test/qa/index.md`
 
 ### Linting
 - Go: `dda inv linter.go` (see the `dda inv` table above)
+- AST rules (`ast-grep`): `dda inv linter.ast-grep` (hermetic binary: `//internal/tools:ast-grep`; rule tests: `bazel test //internal/tools/ast-grep:ast_grep_rules_test`; legacy ceilings: `internal/tools/ast-grep/allowlists/`)
 - Python: various linters via `dda inv linter.python`
 - YAML: yamllint
 - Shell: shellcheck
+- Core check config specs: `dda inv checks.spec-sync` — the `conf.yaml.default` / `conf.yaml.example`
+  files in `cmd/agent/dist/conf.d/` are rendered from `cmd/agent/dist/assets/<check>/spec.yaml` with
+  datadog-checks-dev (as in integrations-core's `ddev validate config`); regenerate with `--write`.
+  Free-form banner comments that the spec cannot express live in `conf_preamble.txt` next to the spec.
 - Bazel: when the change touches `BUILD`, `BUILD.bazel`, `*.bzl`, `MODULE.bazel`, or `*.bazelrc`,
   run `bazel run //bazel/buildifier:test`. If it fails, `bazel run //bazel/buildifier` and re-run
   the test.
@@ -181,6 +266,12 @@ Bazel/Gazelle build-tag handling is documented in `bazel/AGENTS.md` ("Go build t
 
 ## CI/CD Pipeline
 
+### DDCI
+
+For failed or stuck DDCI requests—including a DDCI request ID, a Mosaic URL, or
+a branch, PR, or commit whose DDCI run failed—use the
+`ddci:fixing-ddci-failure` skill before investigating or acting.
+
 ### GitLab CI
 - Primary CI system
 - Defined in `.gitlab-ci.yml` and `.gitlab/` directory
@@ -188,10 +279,13 @@ Bazel/Gazelle build-tag handling is documented in `bazel/AGENTS.md` ("Go build t
 
 #### Fetching CI job logs locally
 
-Use `ddgl` for this: it can be found either in a `dda` dev env (`dda env dev ...`) or installed from [the repo](https://github.com/DataDog/ddgl-cli) using uv:
+Use `ddgl` for this: it can be found either in a `dda` dev env (`dda env dev ...`) or set up locally with:
 ```bash
-uv tool install git+https://github.com/DataDog/ddgl-cli
+dda tools ddgl setup
 ```
+This installs [`ddgl`](https://github.com/DataDog/ddgl-cli) with uv and writes its config file (`gitlab.ddbuild.io` as the GitLab host, the project taken from the git remote, and short-lived tokens from `ddtool auth gitlab token`). It needs `ddtool`; run `ddtool auth gitlab login` once if you have never logged in to GitLab with it.
+
+Installing `ddgl` directly with `uv tool install` (from PyPI or from git) is not enough: without that config, `ddgl` defaults to `gitlab.com` and has no token. If `ddgl` is already installed, `dda tools ddgl setup` refuses to run unless you pass `--force`, which reinstalls it and overwrites its config. To only upgrade it, use `dda tools ddgl update`.
 
 For example:
  - `ddgl logs --name <pattern>` will fetch all logs for jobs in the current ref's latest pipeline that match the pattern
@@ -205,7 +299,14 @@ Secondary CI: pull-request/repository-configuration checks and release automatio
 
 ### Contributing
 PRs should follow `.github/PULL_REQUEST_TEMPLATE.md` and the guidelines in
-`doc/guidelines/` (contributing, coding style, components, etc.).
+`doc/contrib/`, along with topic-specific guidance such as
+`doc/impl/framework/component/guideline.md`.
+
+When re-landing a reverted PR, generate a new release note with `reno new`
+rather than restoring the original file. reno keys notes by the UID in the
+filename and attributes a reused UID to the release it first appeared in, so
+the note silently drops out of the changelog
+(`dda inv linter.releasenote-reused-uids` catches this).
 
 ### Code ownership
 `.github/CODEOWNERS` is partly generated. The block between `# BEGIN COMPONENTS`
@@ -236,6 +337,35 @@ Area-specific review rules live in `codereview_guideline.md` files co-located wi
 - Never commit API keys or secrets
 - Use secret backend for credentials
 
+### FedRAMP significant changes
+The Agent is in the scope of Datadog's FedRAMP Moderate (GovCloud) authorization, so some changes need
+an assessment by the compliance team, and possibly approval by the FedRAMP sponsor, before they ship.
+This applies to changes to:
+- cryptography, in any language: the crypto libraries and providers Agent binaries use or build with
+  (for example OpenSSL and its FIPS provider, the Go crypto backend, the Rust rustls providers and the
+  FIPS or non-FIPS build of `aws-lc-rs`, Windows CNG), and the TLS versions, cipher suites or key
+  exchange algorithms the Agent uses or enables by default;
+- authentication: how the Agent authenticates, or how it handles API keys and other credentials;
+- data flows: data sent to a new destination, data other than system monitoring data, or new commands
+  sent from Datadog to the Agent;
+- third-party services or technologies the Agent connects to or depends on for the first time.
+
+Routine dependency bumps, bug fixes and optimizations are not significant changes, unless they change
+one of the above.
+
+For a change in these categories:
+1. Open a ticket on the [FedRAMP Jira board](https://datadoghq.atlassian.net/jira/software/projects/FEDRAMP/boards/779),
+   or ask in `#fedramp-significant-change` when unsure. The
+   [guidance](https://datadoghq.atlassian.net/wiki/spaces/COMPLY/pages/1287848624) has the full criteria.
+2. Link the PR in the ticket, and the ticket in the PR description.
+3. Don't merge until the compliance team has assessed the change. Plan for at least 45 days.
+
+External contributors can't access the board or the guidance. They only say in the PR description that
+the change may fall in these categories, and the Datadog team reviewing the PR opens the ticket.
+
+When a change you write or review falls in one of these categories, say so, and check that
+the PR links a FEDRAMP ticket.
+
 ## Platform Support
 Ships on Linux (amd64, arm64), Windows (amd64), and macOS (amd64, arm64), plus containers (Docker/Kubernetes/ECS/containerd). AIX is not yet supported but in progress.
 
@@ -251,7 +381,7 @@ Ships on Linux (amd64, arm64), Windows (amd64), and macOS (amd64, arm64), plus c
 
 ## Review guidelines
 
-See `codereview_guideline.md` in this directory for the full project-specific review checklist (E2E coverage, CI blind spots, multi-platform divergence, concurrency, graceful degradation, stale docs, Go-specific rules). Load it when reviewing any PR against this repo.
+See `codereview_guideline.md` in this directory for the full project-specific review checklist (test coverage, CI blind spots, multi-platform divergence, concurrency, graceful degradation, FedRAMP significant changes, stale docs, Go-specific rules). Load it when reviewing any PR against this repo, and self-check your own diff against it before pushing.
 
 ## Keeping AI context accurate
 
@@ -268,6 +398,7 @@ AGENTS.md                          ← repo-wide: architecture, workflow, review
 ├── test/e2e-framework/AGENTS.md   ← E2E framework: environments, provisioners, agentparams
 ├── test/new-e2e/AGENTS.md         ← E2E test tree: layout, suite naming, build tags
 ├── test/fakeintake/AGENTS.md      ← fakeintake: endpoints, client API, extension guide
+├── pkg/ebpf/AGENTS.md             ← testing system-probe and eBPF changes: KMT workflow, build modes, evidence
 ├── pkg/.../AGENTS.md              ← package-level: structure, patterns, pitfalls
 └── .agents/skills/*/SKILL.md      ← task-specific: step-by-step procedures
 ```
@@ -287,6 +418,14 @@ right level; don't duplicate repo-wide rules in sub-project files.
 Keep rules generalizable. A good guideline covers a class of bugs, not a single
 incident. Think bias/variance: too specific and it only catches one bug; too
 generic and it's noise.
+
+### Mechanical enforcement before prose
+
+- **Prefer deterministic checks over prose:** When a recurring review rule is syntactic (such as `require.NoError` vs `assert.NoError` or `time.Sleep` in `*_test.go`), graduate it into a deterministic linter and trim only the covered cases from `codereview_guideline.md` in the same PR. Retain review guidance for cases the new check does not enforce (such as aliased imports, helper-hidden calls, or uncovered platforms/build tags) and for judgment calls that linters cannot decide.
+- **Fix diagnostics rather than suppressing them:** Do not add bare `//nolint` directives or append new files to legacy exclusion lists (such as `pkgconfigusage` in `.golangci.yml`). When an exemption is genuinely required, name the specific linter and explain why.
+- **Fail-closed checkers with negative controls:** Every new linter or CI check must exit non-zero on missing, unreadable, or invalid inputs and include positive (accepted) and negative (planted violation rejected) tests exercising its real entry point—a clean repository scan alone does not prove a rule works.
+- **Keep allowlists monotone:** Legacy allowlists and exclusion lists are ceilings, never growth buckets. Remove entries when fixed or deleted.
+- **Verify defect sensitivity and avoid sleeps in tests:** For bug fixes, verify the focused regression test fails with the defect present and passes with the fix. Do not use real `time.Sleep` polling in tests; prefer `testing/synctest` or `clock.Mock`.
 
 ### Self-improvement expectation
 

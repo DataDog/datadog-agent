@@ -1,0 +1,10 @@
+api_key: ggggg77777
+otel_standalone: true
+cluster_name: my-cluster
+otelcollector:
+  converter:
+    features: [pprof, zpages, health_check, opamp]
+  gateway:
+    mode: true
+    service: monitoring/otel-agent-gateway
+    destination: monitoring/otel-agent-gateway-l1

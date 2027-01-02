@@ -63,7 +63,20 @@ var (
 		"kafka.replication.unclean_leader_elections.rate": {},
 		"kafka.log.flush_rate.rate":                       {},
 	}
+	metricsWithoutUnits = map[string]struct{}{
+		// Shared with Agent checks (nanocore); kubeletstats uses {cpu}.
+		"container.cpu.usage": {},
+	}
 )
+
+// datadogUnit returns the Datadog unit for md, or "" if md must not carry one.
+func datadogUnit(withUnits bool, unitMapper *attributes.UnitMapper, md pmetric.Metric) string {
+	if _, skip := metricsWithoutUnits[md.Name()]; !withUnits || skip {
+		return ""
+	}
+	unit, _ := unitMapper.Map(md.Unit())
+	return unit
+}
 
 // inferDeltaInterval calculates the interval for Datadog counts from OTLP delta sums.
 // It returns the interval in seconds if the time difference between start and end timestamps
@@ -144,7 +157,7 @@ func NewDefaultTranslator(set component.TelemetrySettings, attributesTranslator 
 	logger := set.Logger.With(zap.String("component", "metrics translator"))
 
 	t := &defaultTranslator{
-		prevPts:              cache,
+		prevPts:              cache.withNamespace(sumNamespace),
 		logger:               logger,
 		attributesTranslator: attributesTranslator,
 		cfg:                  cfg,
@@ -397,6 +410,26 @@ func tagsFromDimensions(dims map[string]string) []string {
 	return tags
 }
 
+// consumeContainerSource reports the container a host-attributed resource
+// describes as the tag set [<container identity>..., host:<host>], so the
+// consumer can emit otel.datadog_exporter.metrics.running.container. It's
+// called in addition to ConsumeHost, never instead of it. Serverless sources
+// don't reach it: they already have their own running metrics.
+func consumeContainerSource(consumer Consumer, rattrs pcommon.Map, host string) {
+	if host == "" {
+		return
+	}
+	c, ok := consumer.(TagSetConsumer)
+	if !ok {
+		return
+	}
+	tags, ok := attributes.ContainerIdentityTagsFromAttributes(rattrs)
+	if !ok {
+		return
+	}
+	c.ConsumeTagSet("container", append(tags, "host:"+host))
+}
+
 func consumeGCPServerlessSource(consumer Consumer, src source.Source) {
 	c, ok := consumer.(TagSetConsumer)
 	if !ok {
@@ -548,7 +581,7 @@ func (t *defaultTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 
 		var host string
 		if src.Kind == source.HostnameKind {
-			host = src.Identifier //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
+			host = src.SourceIdentifier.Primary
 			// Don't consume the host yet, first check if we have any nonAPM metrics.
 		}
 
@@ -624,6 +657,10 @@ func (t *defaultTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 				if t.cfg.withOTelPrefix {
 					renameMetrics(md)
 				}
+				// Remapped metrics are Datadog metrics, so only the original gets OTLP metadata.
+				if t.cfg.withMetricMetadata && t.keepsName(md) {
+					consumeMetricMetadata(consumer, t.cfg.withUnits, t.unitMapper, md)
+				}
 
 				err := t.mapToDDFormat(ctx, md, consumer, additionalTags, host, scopeName, rattrs)
 				if err != nil {
@@ -647,6 +684,7 @@ func (t *defaultTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 				if c, ok := consumer.(HostConsumer); ok {
 					c.ConsumeHost(host)
 				}
+				consumeContainerSource(consumer, rattrs, host)
 			case source.AWSECSFargateKind:
 				if c, ok := consumer.(TagSetConsumer); ok {
 					c.ConsumeTagSet("fargate", []string{src.Tag()})
@@ -671,6 +709,18 @@ func (t *defaultTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 	return metadata, nil
 }
 
+// keepsName reports whether md is sent to Datadog under its own name.
+// Summaries, and histograms outside of distributions mode, are only sent as suffixed metrics.
+func (t *defaultTranslator) keepsName(md pmetric.Metric) bool {
+	switch md.Type() {
+	case pmetric.MetricTypeGauge, pmetric.MetricTypeSum, pmetric.MetricTypeExponentialHistogram:
+		return true
+	case pmetric.MetricTypeHistogram:
+		return t.cfg.HistMode == HistogramModeDistributions
+	}
+	return false
+}
+
 func (t *defaultTranslator) mapToDDFormat(ctx context.Context, md pmetric.Metric, consumer Consumer, additionalTags []string, host string, scopeName string, rattrs pcommon.Map) error {
 	baseDims := &Dimensions{
 		name:                md.Name(),
@@ -681,11 +731,7 @@ func (t *defaultTranslator) mapToDDFormat(ctx context.Context, md pmetric.Metric
 		originSubProduct:    OriginSubProductOTLP,
 		originProductDetail: originProductDetailFromScopeName(scopeName),
 	}
-	if t.cfg.withUnits {
-		if unit, ok := t.unitMapper.Map(md.Unit()); ok {
-			baseDims.unit = unit
-		}
-	}
+	baseDims.unit = datadogUnit(t.cfg.withUnits, t.unitMapper, md)
 	switch md.Type() {
 	case pmetric.MetricTypeGauge:
 		t.mapper.MapNumberMetrics(ctx, consumer, baseDims, Gauge, md.Gauge().DataPoints())

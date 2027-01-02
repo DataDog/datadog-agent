@@ -56,6 +56,7 @@ type workloadmetaListenerImpl struct {
 
 	newService chan<- Service
 	delService chan<- Service
+	updService chan<- ServiceUpdate
 
 	telemetryStore *telemetry.Store
 
@@ -144,23 +145,30 @@ func (l *workloadmetaListenerImpl) AddService(svcID string, svc Service, parentS
 			return
 		}
 
-		log.Tracef("%s received an updated service '%s', removing the old one", l.name, svc.GetServiceID())
-		l.delService <- old
-		if l.telemetryStore != nil {
-			l.telemetryStore.WatchedResources.Dec(l.name, kind)
+		log.Tracef("%s received an updated service '%s', replacing the old one", l.name, svc.GetServiceID())
+		l.services[svcID] = svc
+		select {
+		case l.updService <- ServiceUpdate{Old: old, New: svc}:
+		case <-l.stop:
 		}
+		return
 	}
 
 	l.services[svcID] = svc
-	l.newService <- svc
+	select {
+	case l.newService <- svc:
+	case <-l.stop:
+		return
+	}
 	if l.telemetryStore != nil {
 		l.telemetryStore.WatchedResources.Inc(l.name, kind)
 	}
 }
 
-func (l *workloadmetaListenerImpl) Listen(newSvc chan<- Service, delSvc chan<- Service) {
+func (l *workloadmetaListenerImpl) Listen(newSvc, delSvc chan<- Service, updSvc chan<- ServiceUpdate) {
 	l.newService = newSvc
 	l.delService = delSvc
+	l.updService = updSvc
 
 	ch := l.store.Subscribe(l.name, workloadmeta.NormalPriority, l.workloadFilters)
 	health := health.RegisterLiveness(l.name)
@@ -350,7 +358,11 @@ func (l *workloadmetaListenerImpl) removeService(svcID string) {
 	}
 
 	delete(l.services, svcID)
-	l.delService <- svc
+	select {
+	case l.delService <- svc:
+	case <-l.stop:
+		return
+	}
 	if l.telemetryStore != nil {
 		l.telemetryStore.WatchedResources.Dec(l.name, kindFromSvcID(svcID))
 	}

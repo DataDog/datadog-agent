@@ -10,7 +10,6 @@ package tests
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -310,7 +310,7 @@ func TestProcessContext(t *testing.T) {
 	})
 
 	test.RunMultiMode(t, "args-envs", func(t *testing.T, kind wrapperType, cmdFunc func(cmd string, args []string, envs []string) *exec.Cmd) {
-		args := []string{"-al", "--password", "secret", "--custom", "secret", "gh-1234567890"}
+		args := []string{"--password", "secret", "-al", "--custom", "secret", "gh-1234567890", "-H", "DD-API-KEY: headersecret"}
 		envs := []string{"LD_LIBRARY_PATH=/tmp/lib", "DD_API_KEY=dd-api-key"}
 		test.WaitSignalFromRule(t, func() error {
 			cmd := cmdFunc("ls", args, envs)
@@ -419,7 +419,7 @@ func TestProcessContext(t *testing.T) {
 
 	t.Run("args-options", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, syscallTester, "check", "--block-size=123")
+			return runSyscallTesterFunc(t.Context(), t, syscallTester, "check", "--block-size=123")
 		}, test.validateExecEvent(t, noWrapperType, func(_ *model.Event, rule *rules.Rule) {
 			assertTriggeredRule(t, rule, "test_rule_args_options")
 		}), "test_rule_args_options")
@@ -427,7 +427,7 @@ func TestProcessContext(t *testing.T) {
 
 	t.Run("args-options-2", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, syscallTester, "check", "--block-size", "123")
+			return runSyscallTesterFunc(t.Context(), t, syscallTester, "check", "--block-size", "123")
 		}, test.validateExecEvent(t, noWrapperType, func(_ *model.Event, rule *rules.Rule) {
 			assertTriggeredRule(t, rule, "test_rule_args_options")
 		}), "test_rule_args_options")
@@ -1386,7 +1386,7 @@ func TestProcessExec(t *testing.T) {
 
 	t.Run("exec-in-pthread", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, syscallTester, "exec-in-pthread", executable, "/dev/null")
+			return runSyscallTesterFunc(t.Context(), t, syscallTester, "exec-in-pthread", executable, "/dev/null")
 		}, test.validateExecEvent(t, noWrapperType, func(event *model.Event, _ *rules.Rule) {
 			assertFieldEqual(t, event, "exec.file.path", executable)
 			assertFieldEqual(t, event, "process.parent.file.name", "syscall_tester", "wrong process parent file name")
@@ -1490,7 +1490,7 @@ func TestProcessExecExit(t *testing.T) {
 	var execPid uint32
 	var nsID uint64
 
-	err = test.GetProbeEvent(func() error {
+	err = test.GetProbeEvent(t.Context(), func() error {
 		cmd := exec.Command(executable, "-t", "01010101", "/dev/null")
 		return cmd.Run()
 	}, func(event *model.Event) bool {
@@ -1619,7 +1619,7 @@ func TestProcessCredentialsUpdate(t *testing.T) {
 
 	t.Run("setuid", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, syscallTester, "process-credentials", "setuid", "1001", "0")
+			return runSyscallTesterFunc(t.Context(), t, syscallTester, "process-credentials", "setuid", "1001", "0")
 		}, func(event *model.Event, rule *rules.Rule) {
 			assertTriggeredRule(t, rule, "test_setuid")
 			assert.Equal(t, uint32(1001), event.SetUID.UID, "wrong uid")
@@ -1628,7 +1628,7 @@ func TestProcessCredentialsUpdate(t *testing.T) {
 
 	t.Run("setreuid", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, syscallTester, "process-credentials", "setreuid", "1002", "1003")
+			return runSyscallTesterFunc(t.Context(), t, syscallTester, "process-credentials", "setreuid", "1002", "1003")
 		}, func(event *model.Event, rule *rules.Rule) {
 			assertTriggeredRule(t, rule, "test_setreuid")
 			assert.Equal(t, uint32(1002), event.SetUID.UID, "wrong uid")
@@ -1638,7 +1638,7 @@ func TestProcessCredentialsUpdate(t *testing.T) {
 
 	t.Run("setresuid", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, syscallTester, "process-credentials", "setresuid", "1002", "1003")
+			return runSyscallTesterFunc(t.Context(), t, syscallTester, "process-credentials", "setresuid", "1002", "1003")
 		}, func(event *model.Event, rule *rules.Rule) {
 			assertTriggeredRule(t, rule, "test_setreuid")
 			assert.Equal(t, uint32(1002), event.SetUID.UID, "wrong uid")
@@ -1648,7 +1648,7 @@ func TestProcessCredentialsUpdate(t *testing.T) {
 
 	t.Run("setfsuid", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, syscallTester, "process-credentials", "setfsuid", "1004", "0")
+			return runSyscallTesterFunc(t.Context(), t, syscallTester, "process-credentials", "setfsuid", "1004", "0")
 		}, func(event *model.Event, rule *rules.Rule) {
 			assertTriggeredRule(t, rule, "test_setfsuid")
 			assert.Equal(t, uint32(1004), event.SetUID.FSUID, "wrong fsuid")
@@ -1657,7 +1657,7 @@ func TestProcessCredentialsUpdate(t *testing.T) {
 
 	t.Run("setgid", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, syscallTester, "process-credentials", "setgid", "1005", "0")
+			return runSyscallTesterFunc(t.Context(), t, syscallTester, "process-credentials", "setgid", "1005", "0")
 		}, func(event *model.Event, rule *rules.Rule) {
 			assertTriggeredRule(t, rule, "test_setgid")
 			assert.Equal(t, uint32(1005), event.SetGID.GID, "wrong gid")
@@ -1666,7 +1666,7 @@ func TestProcessCredentialsUpdate(t *testing.T) {
 
 	t.Run("setregid", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, syscallTester, "process-credentials", "setregid", "1006", "1007")
+			return runSyscallTesterFunc(t.Context(), t, syscallTester, "process-credentials", "setregid", "1006", "1007")
 		}, func(event *model.Event, rule *rules.Rule) {
 			assertTriggeredRule(t, rule, "test_setregid")
 			assert.Equal(t, uint32(1006), event.SetGID.GID, "wrong gid")
@@ -1676,7 +1676,7 @@ func TestProcessCredentialsUpdate(t *testing.T) {
 
 	t.Run("setresgid", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, syscallTester, "process-credentials", "setresgid", "1006", "1007")
+			return runSyscallTesterFunc(t.Context(), t, syscallTester, "process-credentials", "setresgid", "1006", "1007")
 		}, func(event *model.Event, rule *rules.Rule) {
 			assertTriggeredRule(t, rule, "test_setregid")
 			assert.Equal(t, uint32(1006), event.SetGID.GID, "wrong gid")
@@ -1686,7 +1686,7 @@ func TestProcessCredentialsUpdate(t *testing.T) {
 
 	t.Run("setfsgid", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, syscallTester, "process-credentials", "setfsgid", "1008", "0")
+			return runSyscallTesterFunc(t.Context(), t, syscallTester, "process-credentials", "setfsgid", "1008", "0")
 		}, func(event *model.Event, rule *rules.Rule) {
 			assertTriggeredRule(t, rule, "test_setfsgid")
 			assert.Equal(t, uint32(1008), event.SetGID.FSGID, "wrong gid")
@@ -1707,7 +1707,7 @@ func TestProcessCredentialsUpdate(t *testing.T) {
 		threadCapabilities.Unset(capability.EFFECTIVE, capability.CAP_WAKE_ALARM)
 
 		test.WaitSignalFromRule(t, func() error {
-			return runSyscallTesterFunc(context.Background(), t, goSyscallTester, "-process-credentials-capset")
+			return runSyscallTesterFunc(t.Context(), t, goSyscallTester, "-process-credentials-capset")
 		}, func(event *model.Event, rule *rules.Rule) {
 			assertTriggeredRule(t, rule, "test_capset")
 
@@ -1836,6 +1836,10 @@ func TestProcessExit(t *testing.T) {
 		{
 			ID:         "test_exit_coredump_thread",
 			Expression: `exit.cause == COREDUMPED && exit.code == SIGQUIT && process.file.name == "syscall_tester"`,
+		},
+		{
+			ID:         "test_exit_leader_exited",
+			Expression: fmt.Sprintf(`exit.cause == EXITED && exit.code == 0 && process.file.name == "syscall_tester" && process.argv in ["leader-exit-pthread-exec"] && process.envp in ["%s"]`, envpExitSleep),
 		},
 	}
 
@@ -1975,6 +1979,75 @@ func TestProcessExit(t *testing.T) {
 			assert.False(t, event.ProcessContext.ExitTime.Before(event.ProcessContext.ExecTime), "exit time < exec time")
 		}, "test_exit_time_2")
 	})
+
+	t.Run("exit-after-leader-pthread-exit", func(t *testing.T) {
+		if ebpfLessEnabled {
+			t.Skip("Not applicable to ebpfless")
+		}
+
+		var stdinClosed atomic.Bool
+		test.WaitSignalFromRule(t, func() error {
+			cmd := exec.Command(syscallTester, "leader-exit-pthread-exec", "/nonexistent")
+			cmd.Env = []string{envpExitSleep}
+			stdinPipe, pipeErr := cmd.StdinPipe()
+			if pipeErr != nil {
+				return pipeErr
+			}
+			if err := cmd.Start(); err != nil {
+				_ = stdinPipe.Close()
+				return err
+			}
+
+			ebpfProbe := test.probe.PlatformProbe.(*sprobe.EBPFProbe)
+			resolveProcessCacheEntry := func() *model.ProcessCacheEntry {
+				if entry := ebpfProbe.Resolvers.ProcessResolver.Get(uint32(cmd.Process.Pid)); entry != nil {
+					return entry
+				}
+				var matched *model.ProcessCacheEntry
+				ebpfProbe.Resolvers.ProcessResolver.Walk(func(entry *model.ProcessCacheEntry) {
+					if entry.ArgsEntry != nil && slices.Contains(entry.ArgsEntry.Values, "leader-exit-pthread-exec") {
+						matched = entry
+					}
+				})
+				return matched
+			}
+			statusPath := fmt.Sprintf("/proc/%d/status", cmd.Process.Pid)
+			deadline := time.Now().Add(2 * time.Second)
+			leaderZombie := false
+			for time.Now().Before(deadline) {
+				statusBytes, readErr := os.ReadFile(statusPath)
+				if readErr == nil && strings.Contains(string(statusBytes), "State:\tZ") {
+					leaderZombie = true
+				}
+				if leaderZombie && resolveProcessCacheEntry() != nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			require.True(t, leaderZombie, "leader thread did not reach zombie state")
+
+			if err := test.GetProbeEvent(t.Context(), func() error {
+				return exec.Command(syscallTester, "check", "sentinel-leader-exit").Run()
+			}, func(event *model.Event) bool {
+				return event.ProcessContext.ArgsEntry != nil && slices.Contains(event.ProcessContext.ArgsEntry.Values, "sentinel-leader-exit")
+			}, 3*time.Second, model.ExitEventType); err != nil {
+				_ = stdinPipe.Close()
+				_ = cmd.Wait()
+				return err
+			}
+			assert.NotNil(t, resolveProcessCacheEntry(), "process cache entry should remain alive while worker thread is running")
+
+			stdinClosed.Store(true)
+			_ = stdinPipe.Close()
+			return cmd.Wait()
+		}, func(event *model.Event, rule *rules.Rule) {
+			test.validateExitSchema(t, event)
+			assertTriggeredRule(t, rule, "test_exit_leader_exited")
+			assert.True(t, stdinClosed.Load(), "exit event should only be emitted when the last thread exits")
+			assert.Equal(t, uint32(sharedconsts.ExitExited), event.Exit.Cause, "wrong exit cause")
+			assert.Equal(t, uint32(0), event.Exit.Code, "wrong exit code")
+		}, "test_exit_leader_exited")
+	})
 }
 
 func TestProcessBusyboxSymlink(t *testing.T) {
@@ -2013,7 +2086,7 @@ func TestProcessBusyboxSymlink(t *testing.T) {
 	}
 	defer test.CloseTest()
 
-	wrapper, err := newDockerCmdWrapper(test.Root(), test.Root(), "alpine", "")
+	wrapper, err := newDockerCmdWrapper(t, test.Root(), test.Root(), "alpine", "")
 	if err != nil {
 		t.Fatalf("failed to start docker wrapper: %v", err)
 	}
@@ -2096,7 +2169,7 @@ func TestProcessBusyboxHardlink(t *testing.T) {
 	defer test.CloseTest()
 
 	// busybox uses hardlinks
-	wrapper, err := newDockerCmdWrapper(test.Root(), test.Root(), "busybox", "")
+	wrapper, err := newDockerCmdWrapper(t, test.Root(), test.Root(), "busybox", "")
 	if err != nil {
 		t.Fatalf("failed to create docker wrapper: %v", err)
 	}
@@ -2525,7 +2598,7 @@ func TestProcessFilelessExecution(t *testing.T) {
 				}
 
 				testModule.WaitSignalFromRule(t, func() error {
-					return runSyscallTesterFunc(context.Background(), t, syscallTester, test.syscallTesterToRun, test.syscallTesterScriptFilenameToRun)
+					return runSyscallTesterFunc(t.Context(), t, syscallTester, test.syscallTesterToRun, test.syscallTesterScriptFilenameToRun)
 				}, func(event *model.Event, rule *rules.Rule) {
 					assertTriggeredRule(t, rule, test.rule.ID)
 					test.check(event, rule)
@@ -2615,7 +2688,7 @@ func TestProcessSubreaperReparenting(t *testing.T) {
 	// updated after reparenting.
 	var subreaperPid int
 	test.WaitSignalFromRule(t, func() error {
-		cmd := exec.CommandContext(context.Background(), syscallTester, "subreaper", testFile)
+		cmd := exec.CommandContext(t.Context(), syscallTester, "subreaper", testFile)
 		if err := cmd.Start(); err != nil {
 			return err
 		}

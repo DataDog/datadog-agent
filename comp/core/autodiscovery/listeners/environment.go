@@ -32,7 +32,7 @@ func NewEnvironmentListener(ServiceListernerDeps) (ServiceListener, error) {
 }
 
 // Listen starts the goroutine to detect checks based on environment
-func (l *EnvironmentListener) Listen(newSvc chan<- Service, _ chan<- Service) {
+func (l *EnvironmentListener) Listen(newSvc, _ chan<- Service, _ chan<- ServiceUpdate) {
 	l.newService = newSvc
 
 	// ATM we consider environment as a fixed space
@@ -54,6 +54,9 @@ func (l *EnvironmentListener) createServices() {
 		"containerd":                  env.Containerd,
 		"kube_orchestrator":           env.KubeOrchestratorExplorer,
 		"kubelet_config_orchestrator": env.KubeletConfigOrchestratorCheck,
+		"job_scheduler_events":        env.JobSchedulerEvents,
+		"gpu_topology":                env.GPUTopology,
+		"job_scheduler_goodput":       env.JobSchedulerGoodput,
 		"ecs_orchestrator":            env.ECSOrchestratorExplorer,
 	}
 

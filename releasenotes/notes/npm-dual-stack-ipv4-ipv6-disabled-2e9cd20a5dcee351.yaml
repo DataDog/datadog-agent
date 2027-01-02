@@ -1,0 +1,15 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    With the default eBPF tracers, Cloud Network Monitoring now captures IPv4
+    connections accepted by dual-stack listeners (sockets bound to ``[::]``)
+    when IPv6 collection is disabled with ``system_probe_config.disable_ipv6``.
+    Previously these connections were dropped, so inbound IPv4 traffic to such
+    servers was missing. The experimental SK tracer still drops them.

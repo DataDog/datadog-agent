@@ -105,6 +105,21 @@ type FileSerializer struct {
 	MountDetached *bool `json:"mount_detached,omitempty"`
 
 	FileMetadata *FileMetadataSerializer `json:"metadata,omitempty"`
+	// Capability sets attached to an executable, collected during exec or procfs resolution, not observed usage.
+	Capabilities *FileCapabilitiesSerializer `json:"capabilities,omitempty"`
+}
+
+// FileCapabilitiesSerializer serializes the executable's file capabilities.
+// easyjson:json
+type FileCapabilitiesSerializer struct {
+	// Permitted capabilities attached to the executable, before the bounding-set check.
+	Permitted []string `json:"permitted"`
+	// Inheritable capabilities attached to the executable.
+	Inheritable []string `json:"inheritable"`
+	// File effective capability bit, not a capability set.
+	Effective bool `json:"effective"`
+	// Whether valid file capabilities were collected during exec or procfs resolution.
+	Available bool `json:"available"`
 }
 
 // FileMetadataSerializer serializes a file metadata
@@ -1010,6 +1025,26 @@ func newFileSerializer(fe *model.FileEvent, e *model.Event, forceInode uint64, m
 	return fs
 }
 
+func newFileCapabilitiesSerializer(caps *model.FileCapabilities) *FileCapabilitiesSerializer {
+	if !caps.Available {
+		return nil
+	}
+	permitted := model.KernelCapability(caps.Permitted).StringArray()
+	if permitted == nil {
+		permitted = []string{}
+	}
+	inheritable := model.KernelCapability(caps.Inheritable).StringArray()
+	if inheritable == nil {
+		inheritable = []string{}
+	}
+	return &FileCapabilitiesSerializer{
+		Permitted:   permitted,
+		Inheritable: inheritable,
+		Effective:   caps.Effective,
+		Available:   true,
+	}
+}
+
 func newFileMetadataSerializer(m *model.FileMetadata) *FileMetadataSerializer {
 	return &FileMetadataSerializer{
 		Size:               m.Size,
@@ -1082,6 +1117,8 @@ func newProcessSerializer(ps *model.Process, e *model.Event) *ProcessSerializer 
 			CapsAttemptedHostUserNS: model.KernelCapability(ps.CapsAttemptedHostUserNS).StringArray(),
 			CapsUsedHostUserNS:      model.KernelCapability(ps.CapsUsedHostUserNS).StringArray(),
 		}
+
+		psSerializer.Executable.Capabilities = newFileCapabilitiesSerializer(&ps.FileCapabilities)
 
 		if ps.HasInterpreter() {
 			psSerializer.Interpreter = newFileSerializer(&ps.LinuxBinprm.FileEvent, e, 0, nil)
@@ -1291,16 +1328,14 @@ func newPTraceEventSerializer(e *model.Event) *PTraceEventSerializer {
 	}
 
 	fakeTraceeEvent := &model.Event{
-		BaseEvent: model.BaseEvent{
-			FieldHandlers:  e.FieldHandlers,
-			ProcessContext: e.PTrace.Tracee,
-		},
+		FieldHandlers:  e.FieldHandlers,
+		ProcessContext: e.PTrace.Tracee,
 	}
 
 	return &PTraceEventSerializer{
 		Request: model.PTraceRequest(e.PTrace.Request).String(),
 		Address: fmt.Sprintf("0x%x", e.PTrace.Address),
-		Tracee:  newProcessContextSerializer(e.PTrace.Tracee, fakeTraceeEvent, nil),
+		Tracee:  newProcessContextSerializer(e.PTrace.Tracee, fakeTraceeEvent, nil, nil),
 	}
 }
 
@@ -1325,7 +1360,7 @@ func newSignalEventSerializer(e *model.Event) *SignalEventSerializer {
 	ses := &SignalEventSerializer{
 		Type:   model.Signal(e.Signal.Type).String(),
 		PID:    e.Signal.PID,
-		Target: newProcessContextSerializer(e.Signal.Target, e, nil),
+		Target: newProcessContextSerializer(e.Signal.Target, e, nil, nil),
 	}
 	return ses
 }
@@ -1498,7 +1533,7 @@ func serializeOutcome(retval int64) string {
 	}
 }
 
-func newProcessContextSerializer(pc *model.ProcessContext, e *model.Event, rule *rules.Rule) *ProcessContextSerializer {
+func newProcessContextSerializer(pc *model.ProcessContext, e *model.Event, rule *rules.Rule, scrubber *utils.Scrubber) *ProcessContextSerializer {
 	if pc == nil || pc.Pid == 0 || e == nil {
 		return nil
 	}
@@ -1507,7 +1542,7 @@ func newProcessContextSerializer(pc *model.ProcessContext, e *model.Event, rule 
 		ProcessSerializer: newProcessSerializer(&pc.Process, e),
 	}
 
-	ps.Variables = newVariablesContext(e, rule, "process.")
+	ps.Variables = newVariablesContext(e, rule, "process.", scrubber)
 
 	// add the syscalls from the event only for the top level parent
 	if e.GetEventType() == model.SyscallsEventType {
@@ -1536,7 +1571,7 @@ func newProcessContextSerializer(pc *model.ProcessContext, e *model.Event, rule 
 
 		// evaluate variables scoped to this ancestor
 		e.ProcessCacheEntry = pce
-		s.Variables = newVariablesContext(e, rule, "process.")
+		s.Variables = newVariablesContext(e, rule, "process.", scrubber)
 		e.ProcessCacheEntry = originalPCE
 
 		ps.Ancestors = append(ps.Ancestors, s)
@@ -1680,17 +1715,15 @@ func newPrCtlEventSerializer(e *model.Event) *PrCtlEventSerializer {
 
 func newSetrlimitEventSerializer(e *model.Event) *SetrlimitEventSerializer {
 	fakeTargetEvent := &model.Event{
-		BaseEvent: model.BaseEvent{
-			FieldHandlers:  e.FieldHandlers,
-			ProcessContext: e.Setrlimit.Target,
-		},
+		FieldHandlers:  e.FieldHandlers,
+		ProcessContext: e.Setrlimit.Target,
 	}
 
 	return &SetrlimitEventSerializer{
 		Resource: model.RlimitResource(e.Setrlimit.Resource).String(),
 		Current:  e.Setrlimit.RlimCur,
 		Max:      e.Setrlimit.RlimMax,
-		Target:   newProcessContextSerializer(e.Setrlimit.Target, fakeTargetEvent, nil),
+		Target:   newProcessContextSerializer(e.Setrlimit.Target, fakeTargetEvent, nil, nil),
 	}
 }
 
@@ -1778,7 +1811,7 @@ func NewEventSerializer(event *model.Event, rule *rules.Rule, scrubber *utils.Sc
 			ECSTaskID: event.ProcessContext.ContainerContext.ECSTaskID,
 			Source:    event.ProcessContext.ContainerContext.ContainerSource.String(),
 			CreatedAt: utils.NewEasyjsonTimeIfNotZero(time.Unix(0, int64(event.ProcessContext.ContainerContext.CreatedAt))),
-			Variables: newVariablesContext(event, rule, "container."),
+			Variables: newVariablesContext(event, rule, "container.", scrubber),
 		}
 	}
 
@@ -1787,7 +1820,7 @@ func NewEventSerializer(event *model.Event, rule *rules.Rule, scrubber *utils.Sc
 			ID:        string(event.ProcessContext.CGroup.CGroupID),
 			Source:    event.ProcessContext.CGroup.CGroupSource.String(),
 			CreatedAt: utils.NewEasyjsonTimeIfNotZero(event.ProcessContext.CGroup.UnixCreatedAt()),
-			Variables: newVariablesContext(event, rule, "cgroup."),
+			Variables: newVariablesContext(event, rule, "cgroup.", scrubber),
 		}
 	}
 
@@ -2028,6 +2061,7 @@ func NewEventSerializer(event *model.Event, rule *rules.Rule, scrubber *utils.Sc
 		s.FileEventSerializer = &FileEventSerializer{
 			FileSerializer: *newFileSerializer(&event.ProcessContext.Process.FileEvent, event, 0, &event.Exec.FileMetadata),
 		}
+		s.FileEventSerializer.Capabilities = newFileCapabilitiesSerializer(&event.ProcessContext.Process.FileCapabilities)
 		s.EventContextSerializer.Outcome = serializeOutcome(0)
 		s.SyscallContextSerializer = newSyscallContextSerializer(&event.Exec.SyscallContext, event, func(ctx *SyscallContextSerializer, args *SyscallArgsSerializer) {
 			ctx.Exec = args

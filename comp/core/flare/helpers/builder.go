@@ -7,7 +7,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +21,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/flare/types"
 	"github.com/DataDog/datadog-agent/pkg/util/archive"
 	"github.com/DataDog/datadog-agent/pkg/util/filesystem"
-	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname/validate"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
@@ -34,27 +32,18 @@ const (
 
 var archiveNameCounter atomic.Uint64
 
-func newBuilder(root string, hostname string, localFlare bool, flareArgs types.FlareArgs) (*builder, error) {
-	fb := &builder{
-		tmpDir:           root,
-		permsInfos:       permissionsInfos{},
-		isLocal:          localFlare,
-		flareArgs:        flareArgs,
-		nonScrubbedFiles: make(map[string]bool),
-	}
-
-	fb.flareDir = filepath.Join(fb.tmpDir, hostname)
-	if err := os.MkdirAll(fb.flareDir, os.ModePerm); err != nil {
-		return nil, fmt.Errorf("Could not create root dir '%s' for flare: %v", fb.flareDir, err)
-	}
-
-	fb.scrubber = scrubber.New()
-	scrubber.AddDefaultReplacers(fb.scrubber)
+// newFlareScrubbers returns the scrubbers used by the flare builders: a
+// regular one and an ENC-aware one for YAML content, both with the default
+// replacers plus the "other services api_key" replacer. The in-memory and
+// on-disk builders share the same setup so their files are scrubbed alike.
+func newFlareScrubbers() (*scrubber.Scrubber, *scrubber.Scrubber) {
+	scrub := scrubber.New()
+	scrubber.AddDefaultReplacers(scrub)
 
 	// Create ENC aware yaml scrubber used during flare creation
-	fb.encAwareScrubber = scrubber.New()
-	scrubber.AddDefaultReplacers(fb.encAwareScrubber)
-	fb.encAwareScrubber.SetPreserveENC(true)
+	encAwareScrubber := scrubber.New()
+	scrubber.AddDefaultReplacers(encAwareScrubber)
+	encAwareScrubber.SetPreserveENC(true)
 
 	// The default scrubber doesn't deal with api keys of other services, for
 	// example powerDNS which has an "api_key" field in its YAML configuration.
@@ -74,8 +63,26 @@ func newBuilder(root string, hostname string, localFlare bool, flareArgs types.F
 		},
 	}
 
-	fb.scrubber.AddReplacer(scrubber.SingleLine, apiKeyReplacer)
-	fb.encAwareScrubber.AddReplacer(scrubber.SingleLine, apiKeyReplacer)
+	scrub.AddReplacer(scrubber.SingleLine, apiKeyReplacer)
+	encAwareScrubber.AddReplacer(scrubber.SingleLine, apiKeyReplacer)
+	return scrub, encAwareScrubber
+}
+
+func newBuilder(root string, hostname string, localFlare bool, flareArgs types.FlareArgs) (*builder, error) {
+	fb := &builder{
+		tmpDir:           root,
+		permsInfos:       permissionsInfos{},
+		isLocal:          localFlare,
+		flareArgs:        flareArgs,
+		nonScrubbedFiles: make(map[string]bool),
+	}
+
+	fb.flareDir = filepath.Join(fb.tmpDir, hostname)
+	if err := os.MkdirAll(fb.flareDir, os.ModePerm); err != nil {
+		return nil, fmt.Errorf("Could not create root dir '%s' for flare: %v", fb.flareDir, err)
+	}
+
+	fb.scrubber, fb.encAwareScrubber = newFlareScrubbers()
 
 	logPath, err := fb.PrepareFilePath("flare_creation.log")
 	if err != nil {
@@ -93,21 +100,20 @@ func newBuilder(root string, hostname string, localFlare bool, flareArgs types.F
 
 // NewFlareBuilder returns a new FlareBuilder ready to be used. You need to call the Save method to archive all the data
 // pushed to the flare as well as cleanup the temporary directories created. Not calling 'Save' after NewFlareBuilder
-// will leave temporary directory on the file system.
-func NewFlareBuilder(localFlare bool, flareArgs types.FlareArgs) (types.FlareBuilder, error) {
+// will leave temporary directory on the file system. hostname names the flare
+// directory: pass the empty string when it could not be resolved, and
+// "unknown" is used.
+func NewFlareBuilder(hostname string, localFlare bool, flareArgs types.FlareArgs) (types.FlareBuilder, error) {
 	tmpDir, err := os.MkdirTemp("", "")
 	if err != nil {
 		return nil, fmt.Errorf("Could not create temp dir for flare: %s", err)
 	}
 
-	// Get hostname, if there's an error in getting the hostname,
-	// set the hostname to unknown
-	hostname, err := hostname.Get(context.TODO())
-	if err != nil {
+	// If the caller couldn't resolve the hostname, fall back to "unknown".
+	if hostname == "" {
 		hostname = "unknown"
 	}
 	hostname = validate.CleanHostnameDir(hostname)
-
 	fperm, err := filesystem.NewPermission()
 	if err != nil {
 		return nil, err

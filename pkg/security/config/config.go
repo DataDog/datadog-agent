@@ -27,14 +27,19 @@ import (
 )
 
 const (
-	// ADMinMaxDumSize represents the minimum value for runtime_security_config.activity_dump.max_dump_size
-	ADMinMaxDumSize = 100
+	// SecurityProfileMinMaxDumpSize represents the minimum value for runtime_security_config.security_profile.max_dump_size
+	SecurityProfileMinMaxDumpSize = 100
 
 	// samplingPressureCritical mirrors SAMPLING_PRESSURE_CRITICAL in
 	// pkg/security/ebpf/c/include/constants/custom.h and must be kept in sync with it.
 	// It is the exclusive upper bound for the per-event sampling thresholds: at or above
 	// it the critical check fires first, so the rate limiter band would never be reached.
 	samplingPressureCritical = 90
+
+	// ExcludedCgroup* mirror enum excluded_cgroup_flags in
+	// pkg/security/ebpf/c/include/constants/enums.h.
+	ExcludedCgroupHost    uint8 = 1 << 0
+	ExcludedCgroupProfile uint8 = 1 << 1
 )
 
 var (
@@ -301,122 +306,40 @@ type RuntimeSecurityConfig struct {
 	// default_value: false
 	InternalMonitoringEnabled bool
 
-	// description: ActivityDumpEnabled defines if the activity dump manager should be enabled
-	// visibility: private
-	// default_value: true
-	ActivityDumpEnabled bool
-
-	// description: ActivityDumpCleanupPeriod defines the period at which the activity dump manager should perform its cleanup operation.
-	// visibility: private
-	// default_value: 30s
-	ActivityDumpCleanupPeriod time.Duration
-
-	// description: ActivityDumpTagsResolutionPeriod defines the period at which the activity dump manager should try to resolve missing container tags.
-	// visibility: private
-	// default_value: 60s
-	ActivityDumpTagsResolutionPeriod time.Duration
-
-	// description: ActivityDumpLoadControlPeriod defines the period at which the activity dump manager should trigger the load controller
-	// visibility: private
-	// default_value: 60s
-	ActivityDumpLoadControlPeriod time.Duration
-
-	// description: ActivityDumpLoadControlMinDumpTimeout defines minimal duration of a activity dump recording
-	// visibility: private
-	// default_value: 10m
-	ActivityDumpLoadControlMinDumpTimeout time.Duration
-
-	// description: ActivityDumpTracedCgroupsCount defines the maximum count of cgroups that should be monitored concurrently. Leave this parameter to 0 to prevent the generation of activity dumps based on cgroups.
-	// visibility: private
-	// default_value: 5
-	ActivityDumpTracedCgroupsCount int
-
-	// description: ActivityDumpTraceSystemdCgroups defines if you want to trace systemd cgroups
+	// description: SecurityProfileTraceSystemdCgroups defines if you want to trace systemd cgroups
 	// visibility: private
 	// default_value: false
-	ActivityDumpTraceSystemdCgroups bool
+	SecurityProfileTraceSystemdCgroups bool
 
-	// description: ActivityDumpTracedEventTypes defines the list of events that should be captured in an activity dump. Leave this parameter empty to monitor all event types. If not already present, the `exec` event will automatically be added to this list.
-	// visibility: private
-	// default_value: ["exec", "open", "dns", "imds"]
-	ActivityDumpTracedEventTypes []model.EventType
-
-	// description: ActivityDumpCgroupDumpTimeout defines the cgroup activity dumps timeout.
-	// visibility: private
+	// description: SecurityProfilePeriod defines the interval at which active security profiles are persisted to local or remote storage.
+	// visibility: public
 	// default_value: 900s
-	ActivityDumpCgroupDumpTimeout time.Duration
+	SecurityProfilePeriod time.Duration
 
-	// description: ActivityDumpRateLimiter defines the kernel rate of max events per sec for activity dumps.
-	// visibility: private
-	// default_value: 500
-	ActivityDumpRateLimiter uint16
-
-	// description: ActivityDumpCgroupWaitListTimeout defines the time to wait before a cgroup can be dumped again.
-	// visibility: private
-	// default_value: 4500s
-	ActivityDumpCgroupWaitListTimeout time.Duration
-
-	// description: ActivityDumpCgroupDifferentiateArgs defines if system-probe should differentiate process nodes using process arguments for dumps.
+	// description: SecurityProfileCgroupDifferentiateArgs defines if system-probe should differentiate process nodes using process arguments for security profiles.
 	// visibility: private
 	// default_value: false
-	ActivityDumpCgroupDifferentiateArgs bool
+	SecurityProfileCgroupDifferentiateArgs bool
 
-	// description: ActivityDumpLocalStorageDirectory defines the output directory for the activity dumps and graphs. Leave this field empty to prevent writing any output to disk.
+	// description: SecurityProfileLocalStorageDirectory defines the output directory for security profiles and graphs. Leave this field empty to prevent writing any output to disk.
 	// visibility: private
 	// default_value: ${run_path}/runtime-security/profiles
-	ActivityDumpLocalStorageDirectory string
+	SecurityProfileLocalStorageDirectory string
 
-	// description: ActivityDumpLocalStorageFormats defines the formats that should be used to persist the activity dumps locally.
+	// description: SecurityProfileLocalStorageFormats defines the formats that should be used to persist security profiles locally.
 	// visibility: private
 	// default_value: ["profile"]
-	ActivityDumpLocalStorageFormats []StorageFormat
+	SecurityProfileLocalStorageFormats []StorageFormat
 
-	// description: ActivityDumpLocalStorageCompression defines if the local storage should compress the persisted data.
+	// description: SecurityProfileLocalStorageCompression defines if the local storage should compress the persisted data.
 	// visibility: private
 	// default_value: false
-	ActivityDumpLocalStorageCompression bool
+	SecurityProfileLocalStorageCompression bool
 
-	// description: ActivityDumpLocalStorageMaxDumpsCount defines the maximum count of activity dumps that should be kept locally. When the limit is reached, the oldest dumps will be deleted first.
+	// description: SecurityProfileLocalStorageMaxDumpsCount defines the maximum count of security profiles that should be kept locally. When the limit is reached, the oldest profiles will be deleted first.
 	// visibility: private
 	// default_value: 100
-	ActivityDumpLocalStorageMaxDumpsCount int
-
-	// description: ActivityDumpSyscallMonitorPeriod defines the minimum amount of time to wait between 2 syscalls event for the same process.
-	// visibility: private
-	// default_value: 60s
-	ActivityDumpSyscallMonitorPeriod time.Duration
-
-	// description: ActivityDumpMaxDumpCountPerWorkload defines the maximum amount of dumps that the agent should send for a workload
-	// visibility: private
-	// default_value: 25
-	ActivityDumpMaxDumpCountPerWorkload int
-
-	// description: ActivityDumpWorkloadDenyList defines the list of workloads for which we shouldn't generate dumps. Workloads should be provided as strings in the following format "{image_name}:[{image_tag}|*]". If "*" is provided instead of a specific image tag, then the entry will match any workload with the input {image_name} regardless of their tag.
-	// visibility: private
-	// default_value: []
-	ActivityDumpWorkloadDenyList []string
-
-	// description: ActivityDumpTagRulesEnabled enable the tagging of nodes with matched rules
-	// visibility: private
-	// default_value: true
-	ActivityDumpTagRulesEnabled bool
-
-	// description: ActivityDumpSilentWorkloadsDelay defines the minimum amount of time to wait before the activity dump manager will start tracing silent workloads
-	// visibility: private
-	// default_value: 10s
-	ActivityDumpSilentWorkloadsDelay time.Duration
-
-	// description: ActivityDumpSilentWorkloadsTicker configures ticker that will check if a workload is silent and should be traced
-	// visibility: private
-	// default_value: 10s
-	ActivityDumpSilentWorkloadsTicker time.Duration
-
-	// # Dynamic configuration fields:
-
-	// description: ActivityDumpMaxDumpSize defines the maximum size of a dump
-	// visibility: private
-	// default_value: 1750
-	ActivityDumpMaxDumpSize func() int
+	SecurityProfileLocalStorageMaxDumpsCount int
 
 	// Per-type event sampling config
 	// description: EventSamplingOpenEnabled defines if the agent should sample open events
@@ -424,7 +347,7 @@ type RuntimeSecurityConfig struct {
 	// default_value: true
 	EventSamplingOpenEnabled bool
 
-	// description: EventSamplingOpenRate defines the rate at which the agent should sample open events
+	// description: EventSamplingOpenRate defines the global per-second rate cap for sampled open events (above 5/8 usage, each PID is capped at 1/8 of the rate)
 	// visibility: private
 	// default_value: 500
 	EventSamplingOpenRate int
@@ -469,40 +392,15 @@ type RuntimeSecurityConfig struct {
 	// default_value: false
 	EventSamplingDynamicEnabled bool
 
-	// description: SecurityProfileEnabled defines if the Security Profile manager should be enabled
-	// visibility: private
+	// description: SecurityProfileEnabled defines whether the Security Profile manager should be used
+	// visibility: public
 	// default_value: true
 	SecurityProfileEnabled bool
-
-	// description: SecurityProfileManagerV2Enabled defines if the v2 Security Profile manager should be used
-	// visibility: private
-	// default_value: false
-	SecurityProfileV2Enabled bool
 
 	// description: SecurityProfileMaxImageTags defines the maximum number of profile versions to maintain
 	// visibility: private
 	// default_value: 20
 	SecurityProfileMaxImageTags int
-
-	// description: SecurityProfileDir defines the directory in which Security Profiles are stored
-	// visibility: private
-	// default_value: ${run_path}/runtime-security/profiles
-	SecurityProfileDir string
-
-	// description: SecurityProfileWatchDir defines if the Security Profiles directory should be monitored
-	// visibility: private
-	// default_value: true
-	SecurityProfileWatchDir bool
-
-	// description: SecurityProfileCacheSize defines the count of Security Profiles held in cache
-	// visibility: private
-	// default_value: 10
-	SecurityProfileCacheSize int
-
-	// description: SecurityProfileMaxCount defines the maximum number of Security Profiles that may be evaluated concurrently
-	// visibility: private
-	// default_value: 400
-	SecurityProfileMaxCount int
 
 	// description: SecurityProfileDNSMatchMaxDepth defines the max depth of subdomain to be matched for DNS anomaly detection (0 to match everything)
 	// visibility: private
@@ -524,110 +422,90 @@ type RuntimeSecurityConfig struct {
 	// default_value: 60m
 	SecurityProfileCleanupDelay time.Duration
 
-	// description: SecurityProfileV2EventTypes defines the list of event types that should be captured by the V2 security profile manager
+	// description: SecurityProfileEventTypes defines the list of event types that should be captured by the security profile manager
 	// visibility: private
 	// default_value: ["exec", "open", "dns", "bind", "mount", "connect", "capabilities", "syscalls"]
-	SecurityProfileV2EventTypes []model.EventType
+	SecurityProfileEventTypes []model.EventType
 
-	// description: SecurityProfileV2ExcludedImages defines the list of "image_name:image_tag" entries excluded from V2 profiling. The tag may be "*" to match any tag for the given image name.
+	// description: SecurityProfileExcludedImages defines the list of "image_name:image_tag" entries excluded from profiling. The tag may be "*" to match any tag for the given image name.
 	// visibility: private
 	// default_value: []
-	SecurityProfileV2ExcludedImages []string
+	SecurityProfileExcludedImages []string
 
-	// description: SecurityProfileV2MaxDumpSize returns the V2-only max profile size in bytes.
+	// description: SecurityProfileMaxDumpSize returns the max profile size in bytes.
 	// visibility: private
-	// default_value: 5120
-	SecurityProfileV2MaxDumpSize func() int
+	// default_value: 2560
+	SecurityProfileMaxDumpSize func() int
 
-	// description: SecurityProfileV2MaxSyscallsEventsPerSecond is the maximum number of events sent per second to report the syscalls of running processes. 0 disables the limit.
+	// description: SecurityProfileMaxSyscallsEventsPerSecond is the maximum number of events sent per second to report the syscalls of running processes. 0 disables the limit.
 	// visibility: private
 	// default_value: 1024
-	SecurityProfileV2MaxSyscallsEventsPerSecond int
+	SecurityProfileMaxSyscallsEventsPerSecond int
 
-	// description: SecurityProfileV2PathPatternsEnabled groups sibling files sharing a name shape into typed pattern entries in v2 profiles.
+	// description: SecurityProfilePathPatternsEnabled groups sibling files sharing a name shape into typed pattern entries in profiles.
 	// visibility: private
 	// default_value: true
-	SecurityProfileV2PathPatternsEnabled bool
+	SecurityProfilePathPatternsEnabled bool
 
-	// description: SecurityProfileV2PathPatternsMaxChildren is the number of entries above which a v2 profile directory is grouped on insert, then again each time it doubles. 0 disables it.
+	// description: SecurityProfilePathPatternsMaxChildren is the number of entries above which a profile directory is grouped on insert, then again each time it doubles. 0 disables it.
 	// visibility: private
 	// default_value: 15
-	SecurityProfileV2PathPatternsMaxChildren int
+	SecurityProfilePathPatternsMaxChildren int
 
-	// description: SecurityProfileV2PathPatternsMinGroupSize is the minimum number of siblings sharing a name shape needed to group them when a v2 profile is saved.
+	// description: SecurityProfilePathPatternsMinGroupSize is the minimum number of siblings sharing a name shape needed to group them when a profile is saved.
 	// visibility: private
 	// default_value: 3
-	SecurityProfileV2PathPatternsMinGroupSize int
+	SecurityProfilePathPatternsMinGroupSize int
 
-	// description: SecurityProfileV2PathPatternsMinGroupSizeOnInsert is the minimum number of siblings sharing a name shape needed to group them on insert.
+	// description: SecurityProfilePathPatternsMinGroupSizeOnInsert is the minimum number of siblings sharing a name shape needed to group them on insert.
 	// visibility: private
 	// default_value: 5
-	SecurityProfileV2PathPatternsMinGroupSizeOnInsert int
+	SecurityProfilePathPatternsMinGroupSizeOnInsert int
 
-	// description: SecurityProfileV2PathPatternsMinDateGroupSize is the minimum number of siblings needed to group names when only their date differs.
+	// description: SecurityProfilePathPatternsMinDateGroupSize is the minimum number of siblings needed to group names when only their date differs.
 	// visibility: private
 	// default_value: 2
-	SecurityProfileV2PathPatternsMinDateGroupSize int
+	SecurityProfilePathPatternsMinDateGroupSize int
 
-	// description: SecurityProfileV2ProfileReportingDelayTimeBased, when true, delays a v2 profile's reporting of out-of-profile events by SecurityProfileV2ProfileReportingDelayDuration after the profile is created instead of waiting for the first persistence.
+	// description: SecurityProfileAnomalyDetectionPerImageTag, when true, makes an activity new for an image tag when this image tag didn't have it yet, even if another image tag of the same image did. When false, an activity is new only when no image tag of the image had it.
 	// visibility: private
 	// default_value: false
-	SecurityProfileV2ProfileReportingDelayTimeBased bool
+	SecurityProfileAnomalyDetectionPerImageTag bool
 
-	// description: SecurityProfileV2ProfileReportingDelayDuration is the delay after a profile is created before it starts reporting out-of-profile events, used only when SecurityProfileV2ProfileReportingDelayTimeBased is true.
-	// visibility: private
-	// default_value: 0s
-	SecurityProfileV2ProfileReportingDelayDuration time.Duration
-
-	// description: SecurityProfileV2ProfilingStartupDelay is the delay after system-probe starts during which v2 workload profiling ignores events, so profiles don't capture noisy activity while system-probe is still stabilizing (OS resync, rule loading, programming approvers and discarders into the kernel). A zero value disables the delay.
-	// visibility: private
-	// default_value: 0s
-	SecurityProfileV2ProfilingStartupDelay time.Duration
-
-	// description: SecurityProfileV2ClearLocalProfilesOnStart, when true, deletes every locally stored security profile on startup. Testing aid.
+	// description: SecurityProfileProfileReportingDelayTimeBased, when true, delays a profile's reporting of out-of-profile events by SecurityProfileProfileReportingDelayDuration after the profile is created instead of waiting for the first persistence.
 	// visibility: private
 	// default_value: false
-	SecurityProfileV2ClearLocalProfilesOnStart bool
+	SecurityProfileProfileReportingDelayTimeBased bool
 
-	// description: SecurityProfileV2TagResolutionMaxPendingEvents is the maximum number of events, across all cgroups, queued while waiting for tag resolution.
+	// description: SecurityProfileProfileReportingDelayDuration is the delay after a profile is created before it starts reporting out-of-profile events, used only when SecurityProfileProfileReportingDelayTimeBased is true.
+	// visibility: private
+	// default_value: 0s
+	SecurityProfileProfileReportingDelayDuration time.Duration
+
+	// description: SecurityProfileProfilingStartupDelay is the delay after system-probe starts during which workload profiling ignores events, so profiles don't capture noisy activity while system-probe is still stabilizing (OS resync, rule loading, programming approvers and discarders into the kernel). A zero value disables the delay.
+	// visibility: private
+	// default_value: 0s
+	SecurityProfileProfilingStartupDelay time.Duration
+
+	// description: SecurityProfileClearLocalProfilesOnStart, when true, deletes every locally stored security profile on startup. Testing aid.
+	// visibility: private
+	// default_value: false
+	SecurityProfileClearLocalProfilesOnStart bool
+
+	// description: SecurityProfileTagResolutionMaxPendingEvents is the maximum number of events, across all cgroups, queued while waiting for tag resolution.
 	// visibility: private
 	// default_value: 4096
-	SecurityProfileV2TagResolutionMaxPendingEvents int
+	SecurityProfileTagResolutionMaxPendingEvents int
 
-	// description: SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup is the maximum number of events per cgroup queued while waiting for tag resolution.
+	// description: SecurityProfileTagResolutionMaxPendingEventsPerCgroup is the maximum number of events per cgroup queued while waiting for tag resolution.
 	// visibility: private
 	// default_value: 512
-	SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup int
+	SecurityProfileTagResolutionMaxPendingEventsPerCgroup int
 
-	// description: AnomalyDetectionEventTypes defines the list of events that should be allowed to generate anomaly detections
+	// description: AnomalyDetectionEventCooldown defines the minimum time between two anomaly detection events for the same activity. 0s disables the cooldown.
 	// visibility: private
-	// default_value: ["exec"]
-	AnomalyDetectionEventTypes []model.EventType
-
-	// description: AnomalyDetectionDefaultMinimumStablePeriod defines the default minimum amount of time during which the events that diverge from their profiles are automatically added in their profiles without triggering an anomaly detection event.
-	// visibility: private
-	// default_value: 900s
-	AnomalyDetectionDefaultMinimumStablePeriod time.Duration
-
-	// description: AnomalyDetectionMinimumStablePeriods defines the minimum amount of time per event type during which the events that diverge from their profiles are automatically added in their profiles without triggering an anomaly detection event.
-	// visibility: private
-	// default_value: {"exec": "900s", "dns": "900s"}
-	AnomalyDetectionMinimumStablePeriods map[model.EventType]time.Duration
-
-	// description: AnomalyDetectionUnstableProfileTimeThreshold defines the maximum amount of time to wait until a profile that hasn't reached a stable state is considered as unstable.
-	// visibility: private
-	// default_value: 1h
-	AnomalyDetectionUnstableProfileTimeThreshold time.Duration
-
-	// description: AnomalyDetectionUnstableProfileSizeThreshold defines the maximum size a profile can reach past which it is considered unstable
-	// visibility: private
-	// default_value: 5000000
-	AnomalyDetectionUnstableProfileSizeThreshold int64
-
-	// description: AnomalyDetectionWorkloadWarmupPeriod defines the duration we ignore the anomaly detections for because of workload warm up
-	// visibility: private
-	// default_value: 180s
-	AnomalyDetectionWorkloadWarmupPeriod time.Duration
+	// default_value: 0s
+	AnomalyDetectionEventCooldown time.Duration
 
 	// description: AnomalyDetectionRateLimiterPeriod is the duration during which a limited number of anomaly detection events are allowed
 	// visibility: private
@@ -649,17 +527,12 @@ type RuntimeSecurityConfig struct {
 	// default_value: true
 	AnomalyDetectionTagRulesEnabled bool
 
-	// description: AnomalyDetectionSilentRuleEventsEnabled do not send rule event if also part of an anomaly event
-	// visibility: private
-	// default_value: false
-	AnomalyDetectionSilentRuleEventsEnabled bool
-
 	// description: AnomalyDetectionEnabled defines if we should send anomaly detection events
 	// visibility: private
 	// default_value: true
 	AnomalyDetectionEnabled bool
 
-	// description: SBOMResolverEnabled defines if the SBOM resolver should be enabled
+	// description: SBOMResolverEnabled defines if the SBOM resolver should be enabled, for the package fields of CWS
 	// visibility: private
 	// default_value: false
 	SBOMResolverEnabled bool
@@ -669,22 +542,27 @@ type RuntimeSecurityConfig struct {
 	// default_value: 10
 	SBOMResolverWorkloadsCacheSize int
 
-	// description: SBOMResolverUsageEnabled defines if the SBOM resolver should report the runtime usage of packages
+	// description: SBOMResolverUsageEnabled defines if system-probe should record the files that run, for the runtime usage enrichment of SBOMs
 	// visibility: private
 	// default_value: false
 	SBOMResolverUsageEnabled bool
 
-	// description: SBOMResolverHostEnabled defines if the SBOM resolver should compute the host's SBOM, which the runtime usage enrichment of the host SBOM needs too
+	// description: SBOMResolverHostEnabled defines if the SBOM resolver should compute the host's SBOM, for the package fields of CWS
 	// visibility: private
 	// default_value: false
 	SBOMResolverHostEnabled bool
 
-	// description: SBOMResolverEnrichmentInterval defines the minimum amount of time to wait before enriching an SBOM with runtime usage information
+	// description: SBOMUsageHostEnabled defines if system-probe should record the files that run on the host, for the runtime usage enrichment of the host SBOM
+	// visibility: private
+	// default_value: false
+	SBOMUsageHostEnabled bool
+
+	// description: SBOMResolverEnrichmentInterval defines how much later a run of a file that ran already must be for system-probe to report it again
 	// visibility: private
 	// default_value: 30m
 	SBOMResolverEnrichmentInterval time.Duration
 
-	// description: SBOMResolverForwardInterval defines the interval for forwarding SBOMs
+	// description: SBOMResolverForwardInterval defines how often system-probe sends the usage reports of the workloads that changed
 	// visibility: private
 	// default_value: 1m
 	SBOMResolverForwardInterval time.Duration
@@ -937,8 +815,8 @@ func NewConfig() (*Config, error) {
 		return nil, err
 	}
 
-	// Only attach cap_capable when V2 profiles consume capability events.
-	if rsConfig.SecurityProfileV2Enabled && slices.Contains(rsConfig.SecurityProfileV2EventTypes, model.CapabilitiesEventType) {
+	// Only attach cap_capable when security profiles consume capability events.
+	if rsConfig.SecurityProfileEnabledFor(model.CapabilitiesEventType) {
 		probeConfig.CapabilitiesMonitoringEnabled = true
 	}
 
@@ -979,11 +857,6 @@ func NewRuntimeSecurityConfig() (*RuntimeSecurityConfig, error) {
 			output = append(output, eventType)
 		}
 		return output
-	}
-
-	anomalyDetectionMinimumStablePeriods, err := parseEventTypeDurations(pkgconfigsetup.SystemProbe(), "runtime_security_config.security_profile.anomaly_detection.minimum_stable_period")
-	if err != nil {
-		return nil, err
 	}
 
 	rsConfig := &RuntimeSecurityConfig{
@@ -1028,42 +901,24 @@ func NewRuntimeSecurityConfig() (*RuntimeSecurityConfig, error) {
 		// custom events
 		InternalMonitoringEnabled: pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.internal_monitoring.enabled"),
 
-		// activity dump
-		ActivityDumpEnabled:                   pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.activity_dump.enabled"),
-		ActivityDumpTraceSystemdCgroups:       pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.activity_dump.trace_systemd_cgroups"),
-		ActivityDumpCleanupPeriod:             pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.activity_dump.cleanup_period"),
-		ActivityDumpTagsResolutionPeriod:      pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.activity_dump.tags_resolution_period"),
-		ActivityDumpLoadControlPeriod:         pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.activity_dump.load_controller_period"),
-		ActivityDumpLoadControlMinDumpTimeout: pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.activity_dump.min_timeout"),
-		ActivityDumpTracedCgroupsCount:        pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.activity_dump.traced_cgroups_count"),
-		ActivityDumpTracedEventTypes:          parseEventTypeStringSlice(pkgconfigsetup.SystemProbe().GetStringSlice("runtime_security_config.activity_dump.traced_event_types")),
-		ActivityDumpCgroupDumpTimeout:         pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.activity_dump.dump_duration"),
-		ActivityDumpCgroupWaitListTimeout:     pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.activity_dump.cgroup_wait_list_timeout"),
-		ActivityDumpCgroupDifferentiateArgs:   pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.activity_dump.cgroup_differentiate_args"),
-		ActivityDumpLocalStorageDirectory:     pkgconfigsetup.SystemProbe().GetString("runtime_security_config.activity_dump.local_storage.output_directory"),
-		ActivityDumpLocalStorageMaxDumpsCount: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.activity_dump.local_storage.max_dumps_count"),
-		ActivityDumpLocalStorageCompression:   pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.activity_dump.local_storage.compression"),
-		ActivityDumpSyscallMonitorPeriod:      pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.activity_dump.syscall_monitor.period"),
-		ActivityDumpMaxDumpCountPerWorkload:   pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.activity_dump.max_dump_count_per_workload"),
-		ActivityDumpTagRulesEnabled:           pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.activity_dump.tag_rules.enabled"),
-		ActivityDumpSilentWorkloadsDelay:      pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.activity_dump.silent_workloads.delay"),
-		ActivityDumpSilentWorkloadsTicker:     pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.activity_dump.silent_workloads.ticker"),
-		ActivityDumpWorkloadDenyList:          pkgconfigsetup.SystemProbe().GetStringSlice("runtime_security_config.activity_dump.workload_deny_list"),
-		// activity dump dynamic fields
-		ActivityDumpMaxDumpSize: func() int {
-			mds := max(pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.activity_dump.max_dump_size"), ADMinMaxDumSize)
-			return mds * (1 << 10)
-		},
+		// security profile storage & cgroups
+		SecurityProfileTraceSystemdCgroups:       pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.trace_systemd_cgroups"),
+		SecurityProfilePeriod:                    pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.period"),
+		SecurityProfileCgroupDifferentiateArgs:   pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.cgroup_differentiate_args"),
+		SecurityProfileLocalStorageDirectory:     pkgconfigsetup.SystemProbe().GetString("runtime_security_config.security_profile.local_storage.output_directory"),
+		SecurityProfileLocalStorageMaxDumpsCount: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.local_storage.max_dumps_count"),
+		SecurityProfileLocalStorageCompression:   pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.local_storage.compression"),
 
 		// SBOM resolver
-		SBOMResolverEnabled:            pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.sbom.enabled") || pkgconfigsetup.Datadog().GetBool("sbom.enrichment.usage.enabled"),
+		SBOMResolverEnabled:            pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.sbom.enabled"),
 		SBOMResolverWorkloadsCacheSize: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.sbom.workloads_cache_size"),
 		SBOMResolverUsageEnabled:       pkgconfigsetup.Datadog().GetBool("sbom.enrichment.usage.enabled"),
 		SBOMResolverEnrichmentInterval: pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.sbom.enrichment_interval"),
 		SBOMResolverRefreshInterval:    pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.sbom.refresh_interval"),
 		SBOMResolverForwardInterval:    pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.sbom.forward_interval"),
-		SBOMResolverHostEnabled: pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.sbom.host.enabled") ||
-			pkgconfigsetup.Datadog().GetBool("sbom.enabled") && pkgconfigsetup.Datadog().GetBool("sbom.host.enabled") && pkgconfigsetup.Datadog().GetBool("sbom.enrichment.usage.enabled"),
+		SBOMResolverHostEnabled:        pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.sbom.host.enabled"),
+		SBOMUsageHostEnabled: pkgconfigsetup.Datadog().GetBool("sbom.enabled") && pkgconfigsetup.Datadog().GetBool("sbom.host.enabled") &&
+			pkgconfigsetup.Datadog().GetBool("sbom.enrichment.usage.enabled"),
 		SBOMResolverGeneratePolicies: pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.sbom.generate_policies"),
 
 		// Hash resolver
@@ -1100,49 +955,39 @@ func NewRuntimeSecurityConfig() (*RuntimeSecurityConfig, error) {
 
 		// security profiles
 		SecurityProfileEnabled:             pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.enabled"),
-		SecurityProfileV2Enabled:           pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.v2.enabled"),
 		SecurityProfileMaxImageTags:        pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.max_image_tags"),
-		SecurityProfileDir:                 pkgconfigsetup.SystemProbe().GetString("runtime_security_config.security_profile.dir"),
-		SecurityProfileWatchDir:            pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.watch_dir"),
-		SecurityProfileCacheSize:           pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.cache_size"),
-		SecurityProfileMaxCount:            pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.max_count"),
 		SecurityProfileDNSMatchMaxDepth:    pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.dns_match_max_depth"),
 		SecurityProfileNodeEvictionTimeout: pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.node_eviction_timeout"),
 		SecurityProfileCleanupDelay:        pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.profile_cleanup_delay"),
-		SecurityProfileV2EventTypes:        parseEventTypeStringSlice(pkgconfigsetup.SystemProbe().GetStringSlice("runtime_security_config.security_profile.v2.event_types")),
-		SecurityProfileSampleRefreshPeriod: pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.v2.sample_refresh_period"),
-		SecurityProfileV2ExcludedImages:    pkgconfigsetup.SystemProbe().GetStringSlice("runtime_security_config.security_profile.v2.excluded_images"),
-		SecurityProfileV2MaxDumpSize: func() int {
-			mds := max(pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.max_dump_size"), ADMinMaxDumSize)
+		SecurityProfileEventTypes:          parseEventTypeStringSlice(pkgconfigsetup.SystemProbe().GetStringSlice("runtime_security_config.security_profile.event_types")),
+		SecurityProfileSampleRefreshPeriod: pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.sample_refresh_period"),
+		SecurityProfileExcludedImages:      pkgconfigsetup.SystemProbe().GetStringSlice("runtime_security_config.security_profile.excluded_images"),
+		SecurityProfileMaxDumpSize: func() int {
+			mds := max(pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.max_dump_size"), SecurityProfileMinMaxDumpSize)
 			return mds * (1 << 10)
 		},
-		SecurityProfileV2MaxSyscallsEventsPerSecond:       pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.max_syscalls_events_per_second"),
-		SecurityProfileV2PathPatternsEnabled:              pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.v2.path_patterns.enabled"),
-		SecurityProfileV2PathPatternsMaxChildren:          pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.path_patterns.max_children"),
-		SecurityProfileV2PathPatternsMinGroupSize:         pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.path_patterns.min_group_size"),
-		SecurityProfileV2PathPatternsMinGroupSizeOnInsert: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.path_patterns.min_group_size_on_insert"),
-		SecurityProfileV2PathPatternsMinDateGroupSize:     pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.path_patterns.min_date_group_size"),
-		SecurityProfileV2ProfileReportingDelayTimeBased:   pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.v2.profile_reporting_delay.time_based"),
-		SecurityProfileV2ProfileReportingDelayDuration:    pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.v2.profile_reporting_delay.duration"),
-		SecurityProfileV2ProfilingStartupDelay:            pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.v2.profiling_startup_delay"),
-		SecurityProfileV2ClearLocalProfilesOnStart:        pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.v2.clear_local_profiles_on_start"),
+		SecurityProfileMaxSyscallsEventsPerSecond:       pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.max_syscalls_events_per_second"),
+		SecurityProfilePathPatternsEnabled:              pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.path_patterns.enabled"),
+		SecurityProfilePathPatternsMaxChildren:          pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.path_patterns.max_children"),
+		SecurityProfilePathPatternsMinGroupSize:         pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.path_patterns.min_group_size"),
+		SecurityProfilePathPatternsMinGroupSizeOnInsert: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.path_patterns.min_group_size_on_insert"),
+		SecurityProfilePathPatternsMinDateGroupSize:     pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.path_patterns.min_date_group_size"),
+		SecurityProfileAnomalyDetectionPerImageTag:      pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.anomaly_detection.per_image_tag"),
+		SecurityProfileProfileReportingDelayTimeBased:   pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.profile_reporting_delay.time_based"),
+		SecurityProfileProfileReportingDelayDuration:    pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.profile_reporting_delay.duration"),
+		SecurityProfileProfilingStartupDelay:            pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.profiling_startup_delay"),
+		SecurityProfileClearLocalProfilesOnStart:        pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.clear_local_profiles_on_start"),
 
-		SecurityProfileV2TagResolutionMaxPendingEvents:          pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.tag_resolution.max_pending_events"),
-		SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.tag_resolution.max_pending_events_per_cgroup"),
+		SecurityProfileTagResolutionMaxPendingEvents:          pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.tag_resolution.max_pending_events"),
+		SecurityProfileTagResolutionMaxPendingEventsPerCgroup: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.tag_resolution.max_pending_events_per_cgroup"),
 
 		// anomaly detection
-		AnomalyDetectionEventTypes:                   parseEventTypeStringSlice(pkgconfigsetup.SystemProbe().GetStringSlice("runtime_security_config.security_profile.anomaly_detection.event_types")),
-		AnomalyDetectionDefaultMinimumStablePeriod:   pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.anomaly_detection.default_minimum_stable_period"),
-		AnomalyDetectionMinimumStablePeriods:         anomalyDetectionMinimumStablePeriods,
-		AnomalyDetectionWorkloadWarmupPeriod:         pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.anomaly_detection.workload_warmup_period"),
-		AnomalyDetectionUnstableProfileTimeThreshold: pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.anomaly_detection.unstable_profile_time_threshold"),
-		AnomalyDetectionUnstableProfileSizeThreshold: pkgconfigsetup.SystemProbe().GetInt64("runtime_security_config.security_profile.anomaly_detection.unstable_profile_size_threshold"),
-		AnomalyDetectionRateLimiterPeriod:            pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.anomaly_detection.rate_limiter.period"),
-		AnomalyDetectionRateLimiterNumKeys:           pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.anomaly_detection.rate_limiter.num_keys"),
-		AnomalyDetectionRateLimiterNumEventsAllowed:  pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.anomaly_detection.rate_limiter.num_events_allowed"),
-		AnomalyDetectionTagRulesEnabled:              pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.anomaly_detection.tag_rules.enabled"),
-		AnomalyDetectionSilentRuleEventsEnabled:      pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.anomaly_detection.silent_rule_events.enabled"),
-		AnomalyDetectionEnabled:                      pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.anomaly_detection.enabled"),
+		AnomalyDetectionEventCooldown:               pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.anomaly_detection.event_cooldown"),
+		AnomalyDetectionRateLimiterPeriod:           pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.anomaly_detection.rate_limiter.period"),
+		AnomalyDetectionRateLimiterNumKeys:          pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.anomaly_detection.rate_limiter.num_keys"),
+		AnomalyDetectionRateLimiterNumEventsAllowed: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.anomaly_detection.rate_limiter.num_events_allowed"),
+		AnomalyDetectionTagRulesEnabled:             pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.anomaly_detection.tag_rules.enabled"),
+		AnomalyDetectionEnabled:                     pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.anomaly_detection.enabled"),
 
 		// enforcement
 		EnforcementEnabled:                      pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.enforcement.enabled"),
@@ -1193,16 +1038,10 @@ func NewRuntimeSecurityConfig() (*RuntimeSecurityConfig, error) {
 		rsConfig.SysCtlSnapshotKernelCompilationFlags[configFlag] = 1
 	}
 
-	activityDumpRateLimiter := pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.activity_dump.rate_limiter")
-	if activityDumpRateLimiter < 0 || activityDumpRateLimiter > math.MaxUint16 {
-		return nil, fmt.Errorf("invalid value for runtime_security_config.activity_dump.rate_limiter: %d, must be in uint16 range", activityDumpRateLimiter)
-	}
-	rsConfig.ActivityDumpRateLimiter = uint16(activityDumpRateLimiter)
-
-	if slices.Contains(rsConfig.SecurityProfileV2EventTypes, model.FileMountEventType) {
+	if slices.Contains(rsConfig.SecurityProfileEventTypes, model.FileMountEventType) {
 		for _, et := range []model.EventType{model.FileMoveMountEventType, model.PivotRootEventType} {
-			if !slices.Contains(rsConfig.SecurityProfileV2EventTypes, et) {
-				rsConfig.SecurityProfileV2EventTypes = append(rsConfig.SecurityProfileV2EventTypes, et)
+			if !slices.Contains(rsConfig.SecurityProfileEventTypes, et) {
+				rsConfig.SecurityProfileEventTypes = append(rsConfig.SecurityProfileEventTypes, et)
 			}
 		}
 	}
@@ -1298,16 +1137,8 @@ func IsEBPFLessModeEnabled() bool {
 	return pkgconfigsetup.SystemProbe().GetBool(cfgKey)
 }
 
-// GetAnomalyDetectionMinimumStablePeriod returns the minimum stable period for a given event type
-func (c *RuntimeSecurityConfig) GetAnomalyDetectionMinimumStablePeriod(eventType model.EventType) time.Duration {
-	if minimumStablePeriod, found := c.AnomalyDetectionMinimumStablePeriods[eventType]; found {
-		return minimumStablePeriod
-	}
-	return c.AnomalyDetectionDefaultMinimumStablePeriod
-}
-
 // EventSamplingEnabledFor reports whether the sampler of eventType runs: its knob is on, and
-// security profile V2 is on for the type or, for opens, the SBOM resolver reports runtime usage.
+// security profile is on for the type or, for opens, the usage recorder records runtime usage.
 func (c *RuntimeSecurityConfig) EventSamplingEnabledFor(eventType model.EventType) bool {
 	var enabled bool
 	switch eventType {
@@ -1323,12 +1154,31 @@ func (c *RuntimeSecurityConfig) EventSamplingEnabledFor(eventType model.EventTyp
 	default:
 		return false
 	}
-	return enabled && c.SecurityProfileV2EnabledFor(eventType)
+	return enabled && c.SecurityProfileEnabledFor(eventType)
 }
 
-// SecurityProfileV2EnabledFor reports whether security profile V2 collects eventType
-func (c *RuntimeSecurityConfig) SecurityProfileV2EnabledFor(eventType model.EventType) bool {
-	return c.SecurityProfileV2Enabled && slices.Contains(c.SecurityProfileV2EventTypes, eventType)
+func (c *RuntimeSecurityConfig) AnyEventSamplingEnabled() bool {
+	return c.EventSamplingEnabledFor(model.FileOpenEventType) ||
+		c.EventSamplingEnabledFor(model.BindEventType) ||
+		c.EventSamplingEnabledFor(model.ConnectEventType) ||
+		c.SecurityProfileEnabledFor(model.SyscallsEventType)
+}
+
+// SBOMOpenUsageMask returns the excluded_cgroups flag bits that approve_open_sample must
+// let through so the usage recorder keeps receiving runtime file-open samples.
+func (c *RuntimeSecurityConfig) SBOMOpenUsageMask() uint8 {
+	if !c.EventSamplingOpenEnabled || !c.SBOMResolverUsageEnabled {
+		return 0
+	}
+	if c.SBOMUsageHostEnabled {
+		return ExcludedCgroupHost | ExcludedCgroupProfile
+	}
+	return ExcludedCgroupProfile
+}
+
+// SecurityProfileEnabledFor reports whether security profile collects eventType
+func (c *RuntimeSecurityConfig) SecurityProfileEnabledFor(eventType model.EventType) bool {
+	return c.SecurityProfileEnabled && slices.Contains(c.SecurityProfileEventTypes, eventType)
 }
 
 // sanitize ensures that the configuration is properly setup
@@ -1376,94 +1226,72 @@ func (c *RuntimeSecurityConfig) sanitize() error {
 		}
 	}
 
-	if c.SecurityProfileV2MaxSyscallsEventsPerSecond < 0 {
-		return fmt.Errorf("invalid value for runtime_security_config.security_profile.v2.max_syscalls_events_per_second: %d, must not be negative", c.SecurityProfileV2MaxSyscallsEventsPerSecond)
+	if c.SecurityProfileDNSMatchMaxDepth < 0 {
+		return fmt.Errorf("invalid value for runtime_security_config.security_profile.dns_match_max_depth: %d, must not be negative", c.SecurityProfileDNSMatchMaxDepth)
 	}
 
-	if c.SecurityProfileV2ProfileReportingDelayDuration < 0 {
-		return fmt.Errorf("invalid value for runtime_security_config.security_profile.v2.profile_reporting_delay.duration: %s, must not be negative", c.SecurityProfileV2ProfileReportingDelayDuration)
+	if c.SecurityProfileMaxSyscallsEventsPerSecond < 0 {
+		return fmt.Errorf("invalid value for runtime_security_config.security_profile.max_syscalls_events_per_second: %d, must not be negative", c.SecurityProfileMaxSyscallsEventsPerSecond)
 	}
 
-	if c.SecurityProfileV2PathPatternsEnabled {
-		if c.SecurityProfileV2PathPatternsMinGroupSize < 2 {
-			return fmt.Errorf("invalid value for runtime_security_config.security_profile.v2.path_patterns.min_group_size: %d, must be at least 2", c.SecurityProfileV2PathPatternsMinGroupSize)
+	if c.SecurityProfileProfileReportingDelayDuration < 0 {
+		return fmt.Errorf("invalid value for runtime_security_config.security_profile.profile_reporting_delay.duration: %s, must not be negative", c.SecurityProfileProfileReportingDelayDuration)
+	}
+
+	if c.SecurityProfilePathPatternsEnabled {
+		if c.SecurityProfilePathPatternsMinGroupSize < 2 {
+			return fmt.Errorf("invalid value for runtime_security_config.security_profile.path_patterns.min_group_size: %d, must be at least 2", c.SecurityProfilePathPatternsMinGroupSize)
 		}
-		if c.SecurityProfileV2PathPatternsMinDateGroupSize < 2 {
-			return fmt.Errorf("invalid value for runtime_security_config.security_profile.v2.path_patterns.min_date_group_size: %d, must be at least 2", c.SecurityProfileV2PathPatternsMinDateGroupSize)
+		if c.SecurityProfilePathPatternsMinDateGroupSize < 2 {
+			return fmt.Errorf("invalid value for runtime_security_config.security_profile.path_patterns.min_date_group_size: %d, must be at least 2", c.SecurityProfilePathPatternsMinDateGroupSize)
 		}
-		if c.SecurityProfileV2PathPatternsMaxChildren < 0 {
-			return fmt.Errorf("invalid value for runtime_security_config.security_profile.v2.path_patterns.max_children: %d, must not be negative", c.SecurityProfileV2PathPatternsMaxChildren)
+		if c.SecurityProfilePathPatternsMaxChildren < 0 {
+			return fmt.Errorf("invalid value for runtime_security_config.security_profile.path_patterns.max_children: %d, must not be negative", c.SecurityProfilePathPatternsMaxChildren)
 		}
-		if c.SecurityProfileV2PathPatternsMinGroupSizeOnInsert < 2 {
-			return fmt.Errorf("invalid value for runtime_security_config.security_profile.v2.path_patterns.min_group_size_on_insert: %d, must be at least 2", c.SecurityProfileV2PathPatternsMinGroupSizeOnInsert)
+		if c.SecurityProfilePathPatternsMinGroupSizeOnInsert < 2 {
+			return fmt.Errorf("invalid value for runtime_security_config.security_profile.path_patterns.min_group_size_on_insert: %d, must be at least 2", c.SecurityProfilePathPatternsMinGroupSizeOnInsert)
 		}
 	}
 
-	if c.SecurityProfileV2ProfilingStartupDelay < 0 {
-		return fmt.Errorf("invalid value for runtime_security_config.security_profile.v2.profiling_startup_delay: %s, must not be negative", c.SecurityProfileV2ProfilingStartupDelay)
+	if c.SecurityProfileProfilingStartupDelay < 0 {
+		return fmt.Errorf("invalid value for runtime_security_config.security_profile.profiling_startup_delay: %s, must not be negative", c.SecurityProfileProfilingStartupDelay)
 	}
 
-	if c.SecurityProfileV2TagResolutionMaxPendingEvents < 0 {
-		return fmt.Errorf("invalid value for runtime_security_config.security_profile.v2.tag_resolution.max_pending_events: %d, must not be negative", c.SecurityProfileV2TagResolutionMaxPendingEvents)
+	if c.SecurityProfileTagResolutionMaxPendingEvents < 0 {
+		return fmt.Errorf("invalid value for runtime_security_config.security_profile.tag_resolution.max_pending_events: %d, must not be negative", c.SecurityProfileTagResolutionMaxPendingEvents)
 	}
 
-	if c.SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup < 0 {
-		return fmt.Errorf("invalid value for runtime_security_config.security_profile.v2.tag_resolution.max_pending_events_per_cgroup: %d, must not be negative", c.SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup)
-	}
-
-	if c.SecurityProfileV2Enabled {
-		c.AnomalyDetectionSilentRuleEventsEnabled = false
+	if c.SecurityProfileTagResolutionMaxPendingEventsPerCgroup < 0 {
+		return fmt.Errorf("invalid value for runtime_security_config.security_profile.tag_resolution.max_pending_events_per_cgroup: %d, must not be negative", c.SecurityProfileTagResolutionMaxPendingEventsPerCgroup)
 	}
 
 	c.sanitizePlatform()
 
-	return c.sanitizeRuntimeSecurityConfigActivityDump()
+	return c.sanitizeRuntimeSecurityConfigSecurityProfile()
 }
 
-// sanitizeRuntimeSecurityConfigActivityDump ensures that runtime_security_config.activity_dump is properly configured
-func (c *RuntimeSecurityConfig) sanitizeRuntimeSecurityConfigActivityDump() error {
-	if !slices.Contains(c.ActivityDumpTracedEventTypes, model.ExecEventType) {
-		c.ActivityDumpTracedEventTypes = append(c.ActivityDumpTracedEventTypes, model.ExecEventType)
+// sanitizeRuntimeSecurityConfigSecurityProfile ensures that runtime_security_config.security_profile is properly configured
+func (c *RuntimeSecurityConfig) sanitizeRuntimeSecurityConfigSecurityProfile() error {
+	if c.SecurityProfileEnabled && c.SecurityProfilePeriod <= 0 {
+		return fmt.Errorf("invalid value for runtime_security_config.security_profile.period: %s, must be positive", c.SecurityProfilePeriod)
 	}
 
-	if formats := pkgconfigsetup.SystemProbe().GetStringSlice("runtime_security_config.activity_dump.local_storage.formats"); len(formats) > 0 {
+	if formats := pkgconfigsetup.SystemProbe().GetStringSlice("runtime_security_config.security_profile.local_storage.formats"); len(formats) > 0 {
 		var err error
-		c.ActivityDumpLocalStorageFormats, err = ParseStorageFormats(formats)
+		c.SecurityProfileLocalStorageFormats, err = ParseStorageFormats(formats)
 		if err != nil {
-			return fmt.Errorf("invalid value for runtime_security_config.activity_dump.local_storage.formats: %w", err)
+			return fmt.Errorf("invalid value for runtime_security_config.security_profile.local_storage.formats: %w", err)
 		}
-	}
-
-	if c.ActivityDumpTracedCgroupsCount > model.MaxTracedCgroupsCount {
-		c.ActivityDumpTracedCgroupsCount = model.MaxTracedCgroupsCount
-	}
-
-	if c.SecurityProfileEnabled && c.ActivityDumpEnabled && c.ActivityDumpLocalStorageDirectory != c.SecurityProfileDir {
-		return fmt.Errorf("activity dumps storage directory '%s' has to be the same than security profile storage directory '%s'", c.ActivityDumpLocalStorageDirectory, c.SecurityProfileDir)
 	}
 
 	return nil
-}
-
-// parseEventTypeDurations converts a map of durations indexed by event types
-func parseEventTypeDurations(cfg pkgconfigmodel.Config, prefix string) (map[model.EventType]time.Duration, error) {
-	eventTypeMap := cfg.GetStringMap(prefix)
-	eventTypeDurations := make(map[model.EventType]time.Duration, len(eventTypeMap))
-	for eventTypeName := range eventTypeMap {
-		eventType, err := model.ParseEvalEventType(eventTypeName)
-		if err != nil {
-			return nil, err
-		}
-		eventTypeDurations[eventType] = cfg.GetDuration(prefix + "." + eventTypeName)
-	}
-	return eventTypeDurations, nil
 }
 
 // parseHashAlgorithmStringSlice converts a string list to a list of hash algorithms
 func parseHashAlgorithmStringSlice(algorithms []string) []model.HashAlgorithm {
 	var output []model.HashAlgorithm
 	for _, hashAlgorithm := range algorithms {
-		for i := model.HashAlgorithm(0); i < model.MaxHashAlgorithm; i++ {
+		for i := range model.MaxHashAlgorithm {
 			if i.String() == hashAlgorithm {
 				output = append(output, i)
 				break

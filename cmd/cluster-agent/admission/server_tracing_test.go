@@ -8,7 +8,6 @@
 package admission
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +26,7 @@ import (
 
 	admicommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
 func TestAdmissionRequestTracing(t *testing.T) {
@@ -50,7 +50,7 @@ func TestAdmissionRequestTracing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			mt := mocktracer.Start()
 			defer mt.Stop()
-			s := newTestServer(t)
+			s := NewServer(nil)
 			called := false
 			s.Register("/test", "test", admicommon.MutatingWebhook, func(req *Request) *admiv1.AdmissionResponse {
 				called = true
@@ -65,10 +65,15 @@ func TestAdmissionRequestTracing(t *testing.T) {
 			body := tt.body
 			if tt.version != "" {
 				object := `{"metadata":{"name":"sensitive-pod","annotations":{"secret":"sensitive-annotation"}},"spec":{"containers":[]}}`
+				probeFields := ""
 				if tt.probe {
+					mockConfig := configmock.New(t)
+					mockConfig.SetInTest("admission_controller.probe.enabled", true)
+					mockConfig.SetInTest("kube_resources_namespace", "sensitive-namespace")
 					object = `{"metadata":{"labels":{"` + admicommon.ProbeLabelKey + `":"true"}}}`
+					probeFields = `"kind":{"group":"","version":"v1","kind":"ConfigMap"},"operation":"CREATE","dryRun":true,`
 				}
-				body = fmt.Sprintf(`{"apiVersion":"admission.k8s.io/%s","kind":"AdmissionReview","request":{"uid":"sensitive-uid","namespace":"sensitive-namespace","userInfo":{"username":"sensitive-user"},"object":%s}}`, tt.version, object)
+				body = fmt.Sprintf(`{"apiVersion":"admission.k8s.io/%s","kind":"AdmissionReview","request":{"uid":"sensitive-uid",%s"namespace":"sensitive-namespace","userInfo":{"username":"sensitive-user"},"object":%s}}`, tt.version, probeFields, object)
 			}
 			method := tt.method
 			if method == "" {
@@ -76,7 +81,7 @@ func TestAdmissionRequestTracing(t *testing.T) {
 			}
 			req := httptest.NewRequest(method, "/test", strings.NewReader(body))
 			req.Header.Set("Content-Type", jsonContentType)
-			upstream, ctx := tracer.StartSpanFromContext(context.Background(), "upstream")
+			upstream, ctx := tracer.StartSpanFromContext(t.Context(), "upstream")
 			w := httptest.NewRecorder()
 			s.mux.ServeHTTP(w, req.WithContext(ctx))
 			upstream.Finish()
@@ -120,7 +125,7 @@ func TestAdmissionRequestTracing(t *testing.T) {
 func TestAdmissionTracingPreservesPanic(t *testing.T) {
 	mt := mocktracer.Start()
 	defer mt.Stop()
-	s := newTestServer(t)
+	s := NewServer(nil)
 	s.Register("/test", "test", admicommon.MutatingWebhook, func(req *Request) *admiv1.AdmissionResponse {
 		return admicommon.MutationResponse(mutatecommon.Mutate(req.Context, []byte(`{"spec":{"containers":[]}}`), "", "test",
 			func(*corev1.Pod, string, dynamic.Interface) (bool, error) {
@@ -169,7 +174,7 @@ func TestAdmissionTracingResponseOutcomes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			mt := mocktracer.Start()
 			defer mt.Stop()
-			s := newTestServer(t)
+			s := NewServer(nil)
 			s.Register("/test", "test", tt.webhookType, func(req *Request) *admiv1.AdmissionResponse {
 				if tt.processingFailed {
 					req.ProcessingFailed = true

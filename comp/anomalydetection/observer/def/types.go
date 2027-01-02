@@ -11,7 +11,6 @@
 package observer
 
 import (
-	"strconv"
 	"strings"
 
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
@@ -65,6 +64,8 @@ type LogView interface {
 	// "nginx", "kubelet", or "datadog-agent") used by log processing rules.
 	// This is distinct from the observer handle namespace (such as "logs").
 	GetSource() string
+	// GetService returns the resolved log service name, or empty if unset.
+	GetService() string
 	GetContent() string
 	GetStatus() string
 	// Tags returns tags that remain immutable and valid after ObserveLog returns.
@@ -96,8 +97,7 @@ type LogObserver interface {
 }
 
 // MetricOutput is a timeseries value derived from log analysis.
-// The storage keeps sum/count summaries so aggregation is specified at read
-// time, not write time.
+// Storage retains a single folded value per bucket selected by MetricType.
 type MetricOutput struct {
 	MetricType metrics.MetricType
 	Name       string
@@ -118,7 +118,7 @@ type LogMetricsExtractorOutput struct {
 }
 
 // SeriesDescriptor is the fully resolved identity of a time series.
-// It carries namespace, metric name, tags, and aggregation — everything
+// It carries namespace, metric name, host, and tags — everything
 // needed to display, key, and compare series across correlators and API.
 type SeriesDescriptor struct {
 	// Namespace identifies the component that produced this metric
@@ -130,23 +130,15 @@ type SeriesDescriptor struct {
 	Host string
 	// Tags are immutable, unordered series-level tags.
 	Tags tagset.CompositeTags
-	// Aggregate is the aggregation applied when reading the series.
-	Aggregate Aggregate
 }
 
-// String returns a human-readable representation (e.g. "cpu.user:avg").
+// String returns a human-readable representation (e.g. "cpu.user").
 // Namespace and tags are not included — use DisplayName() for that.
 func (sd SeriesDescriptor) String() string {
-	if sd.Name == "" {
-		return ""
-	}
-	if sd.Aggregate == AggregateNone {
-		return sd.Name
-	}
-	return sd.Name + ":" + AggregateString(sd.Aggregate)
+	return sd.Name
 }
 
-// DisplayName returns a display string with tags (e.g. "cpu.user:avg{host:web-1}").
+// DisplayName returns a display string with tags (e.g. "cpu.user{host:web-1}").
 func (sd SeriesDescriptor) DisplayName() string {
 	base := sd.String()
 	if sd.Tags.Len() == 0 && sd.Host == "" {
@@ -170,14 +162,12 @@ func (sd SeriesDescriptor) DisplayName() string {
 // Key returns a stable string suitable for use as a map key. Tags are
 // unordered, so visit them in lexical order without flattening or copying the
 // read-only CompositeTags view. Duplicate tags do not change identity.
-// Format: "namespace|name:agg|host|tag1,tag2,...".
+// Format: "namespace|name|host|tag1,tag2,...".
 func (sd SeriesDescriptor) Key() string {
 	var b strings.Builder
 	b.WriteString(sd.Namespace)
 	b.WriteByte('|')
 	b.WriteString(sd.Name)
-	b.WriteByte(':')
-	b.WriteString(AggregateString(sd.Aggregate))
 	b.WriteByte('|')
 	b.WriteString(sd.Host)
 	b.WriteByte('|')
@@ -211,24 +201,11 @@ func (sd SeriesDescriptor) Key() string {
 // eviction it is invalid for the remainder of the storage instance lifetime.
 type SeriesRef int
 
-// QueryHandle pairs a storage series ref with its aggregate, providing
-// enough information to produce the compact ID ("42:avg") that the API
-// uses as a join key across endpoints.
-type QueryHandle struct {
-	Ref       SeriesRef
-	Aggregate Aggregate
-}
-
-// CompactID returns the compact series identifier (e.g. "42:avg").
-func (q QueryHandle) CompactID() string {
-	return strconv.Itoa(int(q.Ref)) + ":" + AggregateString(q.Aggregate)
-}
-
 // ScorerContributor is one storage-backed metric contributing to a scorer
-// episode. The reporter resolves Handle to a display name only when the event
+// episode. The reporter resolves Ref to a display name only when the event
 // is rendered.
 type ScorerContributor struct {
-	Handle QueryHandle
+	Ref    SeriesRef
 	Weight float64
 	Share  float64
 }
@@ -244,20 +221,34 @@ const (
 	AnomalyTypeLog AnomalyType = "log"
 )
 
+// EvidenceKind describes the meaning of a detection; it is not its confidence.
+type EvidenceKind string
+
+// EvidenceFailure marks an observed failure, such as repeated application
+// errors, rather than a statistical deviation.
+const EvidenceFailure EvidenceKind = "failure"
+
 // Anomaly is a detected anomaly event.
 // Anomalies represent a point in time where something anomalous was detected.
 type Anomaly struct {
 	// Type distinguishes log-based anomalies from metric-based ones.
 	// Defaults to AnomalyTypeMetric if not set.
 	Type AnomalyType
-	// Source is the fully resolved series identity (namespace, name, tags, aggregate).
+	// Source is the fully resolved series identity (namespace, name, host, tags).
 	Source SeriesDescriptor
 	// SourceRef is the storage handle for this anomaly's series, enabling
 	// direct compact ID lookups without string-key reconstruction. Nil for
 	// standalone scorer inputs without storage. Detector outputs must set it.
-	SourceRef *QueryHandle
+	SourceRef *SeriesRef
 	// DetectorName identifies which detector produced this anomaly.
 	DetectorName string
+	MetricKind   MetricKind // Registration kind; legacy detectors leave UNSET.
+	// Evidence marks qualified failure evidence independently of statistical confidence.
+	Evidence EvidenceKind
+	// FailureWeight scales this anomaly's contribution to the anomaly scorer's
+	// evidence weight sum and contributor ranking (e.g. 4.0 counts as four
+	// ordinary series at the same severity level). Zero defaults to 1.0 (unscaled).
+	FailureWeight float64
 	// Context carries optional enrichment about the originating signal, such as
 	// a synthesized pattern and example source data.
 	Context   *MetricContext
@@ -272,6 +263,23 @@ type Anomaly struct {
 	SamplingIntervalSec int64
 	// DebugInfo contains detector-specific debug information explaining the detection.
 	DebugInfo *AnomalyDebugInfo
+	// LevelChange carries before/after levels of a detected change. Internal
+	// detection evidence, not a reporter payload.
+	LevelChange *LevelChangeEvidence `json:"-"`
+}
+
+func (a Anomaly) DetectorAlgorithm() string {
+	names := strings.Split(a.DetectorName, ":")
+	return names[len(names)-1]
+}
+
+// LevelChangeEvidence holds the two levels of a detected change, in source
+// series units. Scan detectors set both to the medians around their split.
+type LevelChangeEvidence struct {
+	// BeforeMedian is the level of the pre-change segment.
+	BeforeMedian float64
+	// AfterMedian is the level of the post-change segment.
+	AfterMedian float64
 }
 
 // AnomalyDebugInfo provides detailed information about why an anomaly was detected.
@@ -294,6 +302,9 @@ type AnomalyDebugInfo struct {
 	PValue        float64 `json:"-"`
 	EffectSize    float64 `json:"-"`
 	TestStatistic float64 `json:"-"` // ScanWelch's absolute Welch t statistic
+	// IsSlope is true when BaselineMedian, CurrentValue, and BaselineMAD
+	// represent per-second slopes (change per second) rather than raw values.
+	IsSlope bool `json:"-"`
 
 	// BOCPD retains both trigger measurements because either one can open an
 	// alert. BOCPDTrigger identifies which threshold caused this anomaly.
@@ -392,6 +403,10 @@ type CorrelatorEvent struct {
 	CorrelatorName string
 	// Timestamp is the data time (unix seconds) when the event occurred.
 	Timestamp int64
+	// HistoricalTimestamp is the Medium or High crossing for a scorer
+	// EpisodeStarted. It equals Timestamp for live events and is earlier for
+	// replayed evidence. Timestamp remains the start of the delivered episode.
+	HistoricalTimestamp int64
 	// Correlation is the pattern associated with this event.
 	// For EpisodeStarted: the newly opened episode (no end time yet).
 	// For EpisodeEnded: the closed episode with the final LastUpdated.
@@ -444,6 +459,12 @@ type AnomalyScorerConfig struct {
 	// function is applied to the number of unique series in the window, not to the
 	// per-second event count.
 	WindowSecs int64 `json:"window_secs"`
+	// ReorderingWindowSecs bounds how far late evidence can revise the score; zero disables replay.
+	ReorderingWindowSecs int64 `json:"anomaly_reordering_window_secs"`
+	// LateAnomalyBehavior controls late evidence older than the reordering window.
+	LateAnomalyBehavior string `json:"late_anomaly_behavior"`
+	// ScoringAlgorithm selects how active series weights and counts combine into the EWMA input.
+	ScoringAlgorithm string `json:"scoring_algorithm"`
 	// LowThreshold is the EWMA level defining the Low/Medium severity boundary.
 	LowThreshold float64 `json:"low_threshold"`
 	// HighThreshold is the EWMA level defining the Medium/High severity boundary.
@@ -500,6 +521,10 @@ type ActiveCorrelation struct {
 	Anomalies   []Anomaly // the actual anomalies that triggered this correlation
 	FirstSeen   int64     // when pattern first matched (unix seconds, from data)
 	LastUpdated int64     // most recent contributing signal (unix seconds, from data)
+	// HistoricalFirstSeen is the corrected historical onset, when the episode
+	// was delivered later than the data time that crossed the threshold. Zero
+	// means the delivered FirstSeen is already historical.
+	HistoricalFirstSeen int64
 }
 
 // RawAnomalyState provides read access to raw anomalies before correlation processing.
@@ -520,10 +545,13 @@ const AgentNamespace = "agent"
 
 // SeriesFilter specifies criteria for selecting series.
 type SeriesFilter struct {
-	Namespace   string            // exact match (empty = any)
-	Host        string            // exact match (empty = any)
-	NamePattern string            // prefix match (empty = any)
-	TagMatchers map[string]string // required tag key=value pairs
+	MetricType  *metrics.MetricType  // nil means any input type
+	MetricTypes []metrics.MetricType // empty means any type; intersects MetricType
+	MetricKind  *MetricKind          // nil means any inferred kind, including UNSET
+	Namespace   string               // exact match (empty = any)
+	Host        string               // exact match (empty = any)
+	NamePattern string               // prefix match (empty = any)
+	TagMatchers map[string]string    // required tag key=value pairs
 	// ExcludeNamespaces skips series whose namespace is in this list. It is only
 	// applied when Namespace is empty (list-all mode). An explicit Namespace match
 	// ignores ExcludeNamespaces so callers can still list internal series when needed.
@@ -541,6 +569,7 @@ func WorkloadSeriesFilter() SeriesFilter {
 type SeriesMeta struct {
 	// MetricType is the first known input type, shared by all points in the series.
 	MetricType metrics.MetricType
+	MetricKind MetricKind
 	Ref        SeriesRef
 	Namespace  string
 	Name       string
@@ -548,30 +577,75 @@ type SeriesMeta struct {
 	Tags       tagset.CompositeTags
 }
 
-// Aggregate specifies which statistic to extract from summary stats.
-type Aggregate int
+// MetricKind represents the inferred shape of a metric series.
+type MetricKind uint8
 
 const (
-	AggregateNone Aggregate = iota
-	AggregateAverage
-	AggregateSum
-	AggregateCount
+	// UNSET indicates the series has not been classified yet (insufficient history).
+	UNSET MetricKind = iota
+	// UNKNOWN indicates the series has enough history, but no supported shape matches.
+	UNKNOWN
+	// STABLE indicates the series hovers around a constant level.
+	STABLE
+	// LINEAR indicates the series follows a sustained linear trend.
+	LINEAR
 )
 
-// AggregateString returns a short string label for the aggregation type.
-func AggregateString(agg Aggregate) string {
-	switch agg {
-	case AggregateNone:
-		return "none"
-	case AggregateAverage:
-		return "avg"
-	case AggregateSum:
-		return "sum"
-	case AggregateCount:
-		return "count"
+// String returns a lowercase label for the metric kind.
+func (k MetricKind) String() string {
+	switch k {
+	case UNSET:
+		return "unset"
+	case UNKNOWN:
+		return "unknown"
+	case STABLE:
+		return "stable"
+	case LINEAR:
+		return "linear"
 	default:
 		return "unknown"
 	}
+}
+
+// KindTransition describes a confirmed metric kind transition for a series.
+type KindTransition struct {
+	Ref  SeriesRef
+	From MetricKind
+	To   MetricKind
+}
+
+// MetricKindMatcherConfig configures the metric kind matcher window and transition confirmation threshold.
+type MetricKindMatcherConfig struct {
+	// MinPoints is the minimum number of visible points before classification runs.
+	MinPoints int `json:"min_points"`
+	// MaxPoints bounds the history window used for classification.
+	MaxPoints int `json:"max_points"`
+	// TransitionConfirmations is the number of consecutive fresh-data-backed
+	// predictions required to replace an already-assigned kind.
+	TransitionConfirmations int `json:"transition_confirmations"`
+}
+
+// MetricKindMatcher evaluates series windows and manages transition confirmation state.
+// The caller owns the committed kind and applies returned transitions synchronously.
+// Matcher methods are called by a single owner, not concurrently.
+type MetricKindMatcher interface {
+	// Window returns the bounded history requirement for classification.
+	Window() DetectorPointWindow
+
+	// Classify evaluates the supplied window without updating per-series state.
+	// The caller supplies a complete, chronological, visible window.
+	Classify(points []Point) MetricKind
+
+	// Observe evaluates a chronological window of points up to dataTime against
+	// the series' current committed kind in storage, returning a confirmed transition
+	// when qualified. Points are borrowed and must not be retained by the matcher.
+	Observe(ref SeriesRef, currentKind MetricKind, points []Point, dataTime int64) (KindTransition, bool)
+
+	// RemoveSeries clears matcher state for evicted series.
+	RemoveSeries(refs []SeriesRef)
+
+	// Reset clears all matcher state.
+	Reset()
 }
 
 // MetricContext describes the origin of a synthesized metric.
@@ -582,6 +656,8 @@ type MetricContext struct {
 	Example string
 	// Source identifies the originating component or data stream.
 	Source string
+	// Service identifies the resolved service (LogView.GetService takes precedence over service: tag fallback).
+	Service string
 	// SplitTags carries the tag-group key/value pairs (source, service, env, host) that
 	// scoped the sub-clusterer which produced this metric. Nil when no split tags apply.
 	SplitTags map[string]string
@@ -623,35 +699,46 @@ type StorageReader interface {
 	// GetSeriesRange returns points within a time range (start, end].
 	// Start is exclusive, end is inclusive. Use start=0 to read from the beginning.
 	// Allocates a new []Point slice — see interface doc for when to prefer ForEachPoint.
-	GetSeriesRange(handle SeriesRef, start, end int64, agg Aggregate) *Series
+	GetSeriesRange(ref SeriesRef, start, end int64) *Series
 
 	// ForEachPoint calls fn for every point in the time range (start, end].
 	// The Series pointer and its contents are valid only for the duration of
 	// the callback. Uses a pooled buffer internally so steady-state calls
 	// do not allocate. Returns false if the series was not found.
-	ForEachPoint(handle SeriesRef, start, end int64, agg Aggregate, fn func(*Series, Point)) bool
+	ForEachPoint(ref SeriesRef, start, end int64, fn func(*Series, Point)) bool
 
-	// PointCountUpTo returns the number of raw data points with timestamp <= endTime.
-	// Uses binary search for efficiency. Returns 0 if the series is not found.
-	PointCountUpTo(handle SeriesRef, endTime int64) int
+	// PointCountUpTo returns the number of retained logical points with timestamp
+	// <= endTime, including completed implicit zero buckets for log counts.
+	// Returns 0 if the series is not found.
+	PointCountUpTo(ref SeriesRef, endTime int64) int
 
-	// SumRange returns the sum of the specified aggregate over all points with
+	// SumRange returns the sum over all points with
 	// timestamp in (start, end] without allocating any intermediate slices.
 	// Returns 0 if the series is not found or the range is empty.
 	// This is more efficient than ForEachPoint when only the aggregate total
 	// is needed (e.g. computing an average rate over a window).
-	SumRange(handle SeriesRef, start, end int64, agg Aggregate) float64
+	SumRange(ref SeriesRef, start, end int64) float64
 
 	// WriteGeneration returns a per-series counter that increments on every
-	// write to that series, including same-bucket merges. Use this to detect
+	// write to that series, including same-bucket merges and completion of
+	// implicit zero buckets. Use this to detect
 	// updates to an existing series even when its point count does not change.
 	// Returns 0 if the series is not found.
-	WriteGeneration(handle SeriesRef) int64
+	WriteGeneration(ref SeriesRef) int64
 
-	// SeriesGeneration returns a global counter that increments only when the
-	// set of known series changes. Use this to cache ListSeries results and
-	// refresh them only when new series keys appear.
+	// SeriesGeneration changes when series are admitted/removed or filterable
+	// metadata changes (committed kind or unknown-to-known input type).
+	// Use it to cache filtered series lists. Ordinary point writes do not change it.
 	SeriesGeneration() uint64
+}
+
+// DetectionFilter is borrowed: never mutate or retain it; telemetry is excluded.
+type DetectionFilter struct {
+	Namespace         string               // optional namespace inclusion; empty selects all non-excluded namespaces
+	ExcludeNamespaces []string             // immutable exclusions; fixed across calls and resets
+	MetricKind        *MetricKind          // nil: any kind; value/nil fixed across calls and resets
+	MetricType        *metrics.MetricType  // nil: any type; value/nil fixed across calls and resets
+	MetricTypes       []metrics.MetricType // empty: any type; intersects MetricType
 }
 
 // Detector analyzes stored series for anomalies.
@@ -664,9 +751,10 @@ type Detector interface {
 
 	// Detect is called periodically by the scheduler.
 	// The detector queries storage for whatever data it needs. Each returned
-	// anomaly must identify its source series and aggregate with SourceRef.
+	// anomaly must identify its source series with SourceRef.
 	// dataTime is the current data timestamp (for determinism - only read data <= dataTime).
-	Detect(storage StorageReader, dataTime int64) DetectionResult
+	// Excluded state is neither advanced nor removed; empty filters preserve defaults.
+	Detect(storage StorageReader, dataTime int64, filter DetectionFilter) DetectionResult
 }
 
 // DetectorPointWindow bounds a detector's raw-observation history.

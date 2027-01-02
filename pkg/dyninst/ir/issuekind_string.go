@@ -24,9 +24,9 @@ const _IssueKind_name = "InvalidProbeDefinitionTargetNotFoundInBinaryUnsupported
 var _IssueKind_index = [...]uint8{0, 22, 44, 62, 81, 93, 110, 138, 169, 191}
 
 func (i IssueKind) String() string {
-	idx := int(i) - 1
-	if i < 1 || idx >= len(_IssueKind_index)-1 {
+	if i < 1 || i > 9 {
 		return "IssueKind(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := int64(i) - 1
 	return _IssueKind_name[_IssueKind_index[idx]:_IssueKind_index[idx+1]]
 }

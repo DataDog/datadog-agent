@@ -184,15 +184,18 @@ func TestNodeUnschedulableYieldsToGPUHealth(t *testing.T) {
 func TestNodeUnschedulableSkipsWorkloadTags(t *testing.T) {
 	src := &fakeUnschedulableSource{result: nodeunschedulable.Result{Unschedulable: true, Reasons: []string{"cordoned"}}}
 	check, mockSender, fakeTagger := newNodeUnschedulableTestCheck(t, src)
-	container := &workloadmeta.Container{EntityID: workloadmeta.EntityID{ID: "container0", Kind: workloadmeta.KindContainer}}
+	container := &workloadmeta.Container{ID: "container0", Kind: workloadmeta.KindContainer}
 	check.wmeta.(workloadmetamock.Mock).Set(container)
 	fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.ContainerID, container.EntityID.ID), "foo", []string{"container_id:container0"}, nil, nil, nil)
 	gpuToContainers := map[string][]*workloadmeta.Container{testutil.GPUUUIDs[0]: {container}}
 
 	hasContainerTag := func(reason string) bool {
 		for _, call := range mockSender.Calls {
+			if call.Method != "GaugeWithTimestamp" {
+				continue // other calls, e.g. events, have other arguments
+			}
 			tags, _ := call.Arguments.Get(3).([]string)
-			if call.Method == "GaugeWithTimestamp" && call.Arguments.String(0) == "gpu.device.unavailable" &&
+			if call.Arguments.String(0) == "gpu.device.unavailable" &&
 				slices.Contains(tags, "unavailable_reason:"+reason) && slices.Contains(tags, "container_id:container0") {
 				return true
 			}

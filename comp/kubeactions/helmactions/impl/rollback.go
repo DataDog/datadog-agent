@@ -122,12 +122,10 @@ func buildRollbackJob(opts helmactions.RollbackInputs, actionID string) *batchv1
 	}
 
 	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: rollbackJobNamePrefix,
-			Namespace:    opts.JobNamespace,
-			Labels:       labels,
-			Annotations:  annotations,
-		},
+		GenerateName: rollbackJobNamePrefix,
+		Namespace:    opts.JobNamespace,
+		Labels:       labels,
+		Annotations:  annotations,
 		Spec: batchv1.JobSpec{
 			// backoff only count failed pods
 			BackoffLimit:            backoffLimit,

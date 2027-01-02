@@ -10,10 +10,13 @@ package k8s
 import (
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/transformers"
 
@@ -217,6 +220,21 @@ func FillK8sPodResourceVersion(p *model.Pod) error {
 	return nil
 }
 
+// AppendPodTags appends the tags of a pod to the tags of its model: its tagger tags, its status tag and, when the
+// tagger has no tags for the pod, the tags that the tagger would give.
+func AppendPodTags(podTags []string, p *corev1.Pod, status string, taggerTags []string) []string {
+	podTags = append(podTags, taggerTags...)
+	podTags = append(podTags, "pod_status:"+strings.ToLower(status))
+	if len(taggerTags) == 0 {
+		for _, volume := range p.Spec.Volumes {
+			if volume.PersistentVolumeClaim != nil && volume.PersistentVolumeClaim.ClaimName != "" {
+				podTags = append(podTags, fmt.Sprintf("%s:%s", tags.KubePersistentVolumeClaim, strings.ToLower(volume.PersistentVolumeClaim.ClaimName)))
+			}
+		}
+	}
+	return podTags
+}
+
 // computeStatus is mostly copied from kubernetes to match what users see in kubectl
 // in case of issues, check for changes upstream: https://github.com/kubernetes/kubernetes/blob/50cc9905b6165c14b11dda5bc4a72bd1891ae0dd/pkg/printers/internalversion/printers.go#L891
 func computeStatus(p *corev1.Pod) string {
@@ -303,8 +321,7 @@ func computeStatus(p *corev1.Pod) string {
 		lastRestartDate = lastRestartableInitContainerRestartDate
 		hasRunning := false
 		errorReason := ""
-		for i := len(p.Status.ContainerStatuses) - 1; i >= 0; i-- {
-			container := p.Status.ContainerStatuses[i]
+		for _, container := range slices.Backward(p.Status.ContainerStatuses) {
 
 			restarts += int(container.RestartCount)
 			if container.LastTerminationState.Terminated != nil {

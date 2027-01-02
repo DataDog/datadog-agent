@@ -17,7 +17,6 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/comp/core"
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
@@ -162,11 +161,9 @@ func (suite *ProviderTestSuite) SetupTest() {
 
 	sendBuckets := true
 	config := &common.KubeletConfig{
-		OpenmetricsInstance: types.OpenmetricsInstance{
-			Tags:                 commontesting.InstanceTags,
-			SendHistogramBuckets: &sendBuckets,
-			Namespace:            common.KubeletMetricsPrefix,
-		},
+		Tags:                 commontesting.InstanceTags,
+		SendHistogramBuckets: &sendBuckets,
+		Namespace:            common.KubeletMetricsPrefix,
 	}
 
 	mockConfig := configmock.New(suite.T())

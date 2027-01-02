@@ -123,16 +123,14 @@ func TestTraceWriterMultipleEndpointsConcurrent(t *testing.T) {
 	tw := NewTraceWriter(cfg, mockSampler, mockSampler, mockSampler, telemetry.NewNoopCollector(), &statsd.NoOpClient{}, &timing.NoopReporter{}, gzip.NewComponent())
 
 	var wg sync.WaitGroup
-	for i := 0; i < numWorkers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < numOpsPerWorker; j++ {
+	for range numWorkers {
+		wg.Go(func() {
+			for range numOpsPerWorker {
 				for _, ss := range testSpans {
 					tw.WriteChunks(ss)
 				}
 			}
-		}()
+		})
 	}
 
 	wg.Wait()

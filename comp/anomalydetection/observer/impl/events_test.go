@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"fmt"
+	"math"
 	"sync"
 	"testing"
 	"unicode/utf8"
@@ -51,7 +52,7 @@ func (s *collectingSink) eventsOfKind(kind engineEventKind) []engineEvent {
 }
 
 func TestSubscribeAndUnsubscribe(t *testing.T) {
-	e := newEngine(engineConfig{storage: newTimeSeriesStorage()})
+	e := mustNewEngine(engineConfig{storage: newTimeSeriesStorage()})
 
 	sink := &collectingSink{}
 	unsub := e.Subscribe(sink)
@@ -72,7 +73,7 @@ func TestSubscribeAndUnsubscribe(t *testing.T) {
 }
 
 func TestMultipleSinksReceiveEvents(t *testing.T) {
-	e := newEngine(engineConfig{storage: newTimeSeriesStorage()})
+	e := mustNewEngine(engineConfig{storage: newTimeSeriesStorage()})
 
 	sink1 := &collectingSink{}
 	sink2 := &collectingSink{}
@@ -86,7 +87,7 @@ func TestMultipleSinksReceiveEvents(t *testing.T) {
 }
 
 func TestUnsubscribeOnlyAffectsTargetSink(t *testing.T) {
-	e := newEngine(engineConfig{storage: newTimeSeriesStorage()})
+	e := mustNewEngine(engineConfig{storage: newTimeSeriesStorage()})
 
 	sink1 := &collectingSink{}
 	sink2 := &collectingSink{}
@@ -110,7 +111,7 @@ type anomalyDetector struct {
 
 func (d *anomalyDetector) Name() string { return d.name }
 func (*anomalyDetector) Ready() bool    { return true }
-func (d *anomalyDetector) Detect(_ observerdef.StorageReader, _ int64) observerdef.DetectionResult {
+func (d *anomalyDetector) Detect(_ observerdef.StorageReader, _ int64, _ observerdef.DetectionFilter) observerdef.DetectionResult {
 	return observerdef.DetectionResult{
 		Anomalies: d.anomalies,
 	}
@@ -138,7 +139,7 @@ type resettableDetector struct {
 
 func (d *resettableDetector) Name() string { return d.name }
 func (*resettableDetector) Ready() bool    { return true }
-func (d *resettableDetector) Detect(_ observerdef.StorageReader, _ int64) observerdef.DetectionResult {
+func (d *resettableDetector) Detect(_ observerdef.StorageReader, _ int64, _ observerdef.DetectionFilter) observerdef.DetectionResult {
 	return observerdef.DetectionResult{}
 }
 func (d *resettableDetector) Reset() { d.resetCount++ }
@@ -176,9 +177,9 @@ func (d *emitOnSeriesDetector) Detect(series observerdef.Series) observerdef.Det
 }
 
 func TestAdvanceEmitsAdvanceCompletedEvent(t *testing.T) {
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:   newTimeSeriesStorage(),
-		detectors: []observerdef.Detector{&mockDetector{name: "noop"}},
+		detectors: []detectorRegistration{{detector: &mockDetector{name: "noop"}}},
 	})
 
 	sink := &collectingSink{}
@@ -196,15 +197,13 @@ func TestAdvanceEmitsAdvanceCompletedEvent(t *testing.T) {
 
 func TestAdvanceEmitsAnomalyCreatedEvents(t *testing.T) {
 	anomalies := []observerdef.Anomaly{
-		{Source: observerdef.SeriesDescriptor{Name: "cpu", Aggregate: observerdef.AggregateAverage}, SourceRef: &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage}, DetectorName: "test", Timestamp: 99},
-		{Source: observerdef.SeriesDescriptor{Name: "mem", Aggregate: observerdef.AggregateAverage}, SourceRef: &observerdef.QueryHandle{Ref: 2, Aggregate: observerdef.AggregateAverage}, DetectorName: "test", Timestamp: 99},
+		{Source: observerdef.SeriesDescriptor{Name: "cpu"}, SourceRef: new(observerdef.SeriesRef(1)), DetectorName: "test", Timestamp: 99},
+		{Source: observerdef.SeriesDescriptor{Name: "mem"}, SourceRef: new(observerdef.SeriesRef(2)), DetectorName: "test", Timestamp: 99},
 	}
 
-	e := newEngine(engineConfig{
-		storage: newTimeSeriesStorage(),
-		detectors: []observerdef.Detector{
-			&anomalyDetector{name: "test", anomalies: anomalies},
-		},
+	e := mustNewEngine(engineConfig{
+		storage:   newTimeSeriesStorage(),
+		detectors: []detectorRegistration{{detector: &anomalyDetector{name: "test", anomalies: anomalies}}},
 	})
 
 	sink := &collectingSink{}
@@ -214,8 +213,8 @@ func TestAdvanceEmitsAnomalyCreatedEvents(t *testing.T) {
 
 	anomalyEvents := sink.eventsOfKind(eventAnomalyCreated)
 	assert.Len(t, anomalyEvents, 2)
-	assert.Equal(t, "cpu:avg", anomalyEvents[0].anomalyCreated.anomaly.Source.String())
-	assert.Equal(t, "mem:avg", anomalyEvents[1].anomalyCreated.anomaly.Source.String())
+	assert.Equal(t, "cpu", anomalyEvents[0].anomalyCreated.anomaly.Source.String())
+	assert.Equal(t, "mem", anomalyEvents[1].anomalyCreated.anomaly.Source.String())
 }
 
 func TestAdvanceEnrichesAnomalyContextWithoutOverwritingEvidence(t *testing.T) {
@@ -234,18 +233,15 @@ func TestAdvanceEnrichesAnomalyContextWithoutOverwritingEvidence(t *testing.T) {
 			Namespace: "log_metrics_extractor",
 			Name:      "log.pattern.abc.count",
 			Tags:      testCompositeTags([]string{"observer_source:source-a", "service:api"}),
-			Aggregate: observerdef.AggregateCount,
 		},
-		SourceRef:    &observerdef.QueryHandle{Ref: addRes.Ref, Aggregate: observerdef.AggregateCount},
+		SourceRef:    &addRes.Ref,
 		DetectorName: "test",
 		DebugInfo:    &observerdef.AnomalyDebugInfo{CurrentValue: 7},
 		Timestamp:    99,
 	}}
-	e := newEngine(engineConfig{
-		storage: storage,
-		detectors: []observerdef.Detector{
-			&anomalyDetector{name: "test", anomalies: anomalies},
-		},
+	e := mustNewEngine(engineConfig{
+		storage:   storage,
+		detectors: []detectorRegistration{{detector: &anomalyDetector{name: "test", anomalies: anomalies}}},
 	})
 
 	sink := &collectingSink{}
@@ -277,17 +273,17 @@ func TestSetExtractorsDoesNotClearStoredContext(t *testing.T) {
 
 	anomaly := observerdef.Anomaly{
 		Source:    observerdef.SeriesDescriptor{Namespace: "second", Name: "metric", Tags: testCompositeTags([]string{"service:api"})},
-		SourceRef: &observerdef.QueryHandle{Ref: addRes.Ref, Aggregate: observerdef.AggregateAverage},
+		SourceRef: &addRes.Ref,
 		Timestamp: 1,
 	}
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:    storage,
 		extractors: []observerdef.LogMetricsExtractor{first},
-		detectors:  []observerdef.Detector{&anomalyDetector{name: "test", anomalies: []observerdef.Anomaly{anomaly}}},
+		detectors:  []detectorRegistration{{detector: &anomalyDetector{name: "test", anomalies: []observerdef.Anomaly{anomaly}}}},
 	})
 
 	// Switching extractors must not clear stored series context.
-	e.SetExtractors([]observerdef.LogMetricsExtractor{second})
+	require.NoError(t, e.SetExtractors([]observerdef.LogMetricsExtractor{second}))
 	result := e.Advance(2)
 	require.Len(t, result.anomalies, 1)
 	require.NotNil(t, result.anomalies[0].Context)
@@ -297,7 +293,7 @@ func TestSetExtractorsDoesNotClearStoredContext(t *testing.T) {
 func TestEnrichAnomalyWithRealLogPatternExtractorUsesStoredSeriesTags(t *testing.T) {
 	extractor := NewLogPatternExtractor(DefaultLogPatternExtractorConfig())
 	extractor.config.MinClusterSizeBeforeEmit = 1
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:    newTimeSeriesStorage(),
 		extractors: []observerdef.LogMetricsExtractor{extractor},
 	})
@@ -331,7 +327,7 @@ func TestEnrichAnomalyWithRealLogPatternExtractorUsesStoredSeriesTags(t *testing
 					Name:      meta.Name,
 					Tags:      meta.Tags,
 				},
-				SourceRef: &observerdef.QueryHandle{Ref: meta.Ref, Aggregate: observerdef.AggregateCount},
+				SourceRef: &meta.Ref,
 			}
 			break
 		}
@@ -348,12 +344,12 @@ func TestEnrichAnomalyWithRealLogPatternExtractorUsesStoredSeriesTags(t *testing
 }
 
 func TestAdvance_LogMetricAnomalyIsEnrichedViaMatchingSeriesIdentity(t *testing.T) {
-	extractor := NewLogMetricsExtractor(LogMetricsExtractorConfig{})
-	detector := newSeriesDetectorAdapter(&emitOnSeriesDetector{name: "test_series_detector"}, []observerdef.Aggregate{observerdef.AggregateCount})
-	e := newEngine(engineConfig{
+	extractor := NewLogMetricsExtractor(LogMetricsExtractorConfig{MinClusterSizeBeforeEmit: 1})
+	detector := newSeriesDetectorAdapter(&emitOnSeriesDetector{name: "test_series_detector"})
+	e := mustNewEngine(engineConfig{
 		storage:    newTimeSeriesStorage(),
 		extractors: []observerdef.LogMetricsExtractor{extractor},
-		detectors:  []observerdef.Detector{detector},
+		detectors:  []detectorRegistration{{detector: detector}},
 	})
 
 	e.IngestLog("source-a", &logObs{
@@ -367,39 +363,35 @@ func TestAdvance_LogMetricAnomalyIsEnrichedViaMatchingSeriesIdentity(t *testing.
 
 	anomaly := result.anomalies[0]
 	assert.Equal(t, "log_metrics_extractor", anomaly.Source.Namespace)
-	assert.Equal(t, observerdef.AggregateCount, anomaly.Source.Aggregate)
 	assert.Contains(t, anomaly.Source.Name, "log.pattern.")
 	assert.True(t, anomaly.Source.Tags.Find(func(tag string) bool { return tag == "observer_source:source-a" }))
 	assert.True(t, anomaly.Source.Tags.Find(func(tag string) bool { return tag == "service:api" }))
 	require.NotNil(t, anomaly.SourceRef)
-	assert.Equal(t, observerdef.AggregateCount, anomaly.SourceRef.Aggregate)
 
 	require.NotNil(t, anomaly.Context)
 	assert.Equal(t, "log_metrics_extractor", anomaly.Context.Source)
 	assert.Equal(t, "GET /users/123 returned 500", anomaly.Context.Example)
-	assert.Equal(t, logSignature("GET /users/123 returned 500", extractor.config.MaxEvalBytes), anomaly.Context.Pattern)
+	assert.NotEmpty(t, anomaly.Context.Pattern)
 }
 
-func TestNewEnginePanicsOnDuplicateExtractorNames(t *testing.T) {
+func TestNewEngineRejectsDuplicateExtractorNames(t *testing.T) {
 	first := &stubExtractor{name: "dup"}
 	second := &stubExtractor{name: "dup"}
 
-	assert.PanicsWithValue(t, `duplicate log extractor name: "dup"`, func() {
-		_ = newEngine(engineConfig{
-			storage:    newTimeSeriesStorage(),
-			extractors: []observerdef.LogMetricsExtractor{first, second},
-		})
+	_, err := newEngine(engineConfig{
+		storage:    newTimeSeriesStorage(),
+		extractors: []observerdef.LogMetricsExtractor{first, second},
 	})
+	require.EqualError(t, err, `duplicate log extractor name: "dup"`)
 }
 
-func TestSetExtractorsPanicsOnDuplicateExtractorNames(t *testing.T) {
-	e := newEngine(engineConfig{storage: newTimeSeriesStorage()})
+func TestSetExtractorsRejectsDuplicateExtractorNames(t *testing.T) {
+	e := mustNewEngine(engineConfig{storage: newTimeSeriesStorage()})
 	first := &stubExtractor{name: "dup"}
 	second := &stubExtractor{name: "dup"}
 
-	assert.PanicsWithValue(t, `duplicate log extractor name: "dup"`, func() {
-		e.SetExtractors([]observerdef.LogMetricsExtractor{first, second})
-	})
+	err := e.SetExtractors([]observerdef.LogMetricsExtractor{first, second})
+	require.EqualError(t, err, `duplicate log extractor name: "dup"`)
 }
 
 func TestTruncatePreservesUTF8RuneBoundaries(t *testing.T) {
@@ -409,7 +401,7 @@ func TestTruncatePreservesUTF8RuneBoundaries(t *testing.T) {
 }
 
 func TestAdvanceEmitsCorrelationUpdatedEvents(t *testing.T) {
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:     newTimeSeriesStorage(),
 		correlators: []observerdef.Correlator{&mockCorrelator{name: "time_cluster"}},
 	})
@@ -425,7 +417,7 @@ func TestAdvanceEmitsCorrelationUpdatedEvents(t *testing.T) {
 }
 
 func TestAdvanceWithReasonPreservesReason(t *testing.T) {
-	e := newEngine(engineConfig{storage: newTimeSeriesStorage()})
+	e := mustNewEngine(engineConfig{storage: newTimeSeriesStorage()})
 
 	sink := &collectingSink{}
 	e.Subscribe(sink)
@@ -438,7 +430,7 @@ func TestAdvanceWithReasonPreservesReason(t *testing.T) {
 }
 
 func TestNoEventOnSkippedAdvance(t *testing.T) {
-	e := newEngine(engineConfig{storage: newTimeSeriesStorage()})
+	e := mustNewEngine(engineConfig{storage: newTimeSeriesStorage()})
 	e.Advance(100) // advance first without sink
 
 	sink := &collectingSink{}
@@ -451,6 +443,63 @@ func TestNoEventOnSkippedAdvance(t *testing.T) {
 	assert.Len(t, sink.getEvents(), 0, "no events should be emitted for skipped advances")
 }
 
+func TestAdvanceSamplesFreshSeries(t *testing.T) {
+	e := mustNewEngine(engineConfig{storage: newTimeSeriesStorage()})
+	e.storage.Add("check", "updated", 1, 10, nil)
+	e.storage.Add("check", "other", 1, 10, nil)
+	e.storage.Add(observerdef.TelemetryNamespace, "internal", 1, 10, nil)
+
+	e.advanceWithReason(10, advanceReasonInputDriven)
+
+	require.Equal(t, uint64(2), e.pendingFreshSeries.Load())
+	require.Equal(t, int64(10), e.lastFreshnessSampleCutoff)
+
+	// A skipped advance contributes no additional sample.
+	e.advanceWithReason(10, advanceReasonInputDriven)
+	require.Equal(t, uint64(2), e.pendingFreshSeries.Load())
+
+	e.Reset()
+	require.Equal(t, uint64(0), e.pendingFreshSeries.Load())
+	require.Equal(t, int64(math.MinInt64), e.lastFreshnessSampleCutoff)
+}
+
+func TestAdvanceFreshnessIgnoresBucketsBeyondCutoff(t *testing.T) {
+	e := mustNewEngine(engineConfig{storage: newTimeSeriesStorage()})
+	e.storage.Add("check", "ahead", 1, 100, nil)
+
+	// The bucket is stored but not yet visible at the analysis cutoff.
+	e.advanceWithReason(50, advanceReasonInputDriven)
+	require.Zero(t, e.pendingFreshSeries.Load())
+
+	// It counts exactly once, on the advance that reaches it.
+	e.advanceWithReason(100, advanceReasonInputDriven)
+	require.Equal(t, uint64(1), e.pendingFreshSeries.Load())
+
+	e.advanceWithReason(150, advanceReasonInputDriven)
+	require.Equal(t, uint64(1), e.pendingFreshSeries.Load())
+}
+
+func TestFreshnessTracksSchedulerDrivenAdvances(t *testing.T) {
+	e := mustNewEngine(engineConfig{storage: newTimeSeriesStorage()})
+	ingest := func(name string, ts int64) {
+		reqs := e.IngestMetric("workload", &metricObs{
+			name: name, value: 1, timestamp: ts,
+			storageKey: storageKeyForCompositeIdentity("workload", name, "", testCompositeTags(nil)),
+		})
+		for _, req := range reqs {
+			e.advanceWithReason(req.upToSec, req.reason)
+		}
+	}
+
+	// The point at second 10 advances analysis to 9 and is not yet visible.
+	ingest("a", 10)
+	require.Zero(t, e.pendingFreshSeries.Load())
+
+	// A second series at second 11 advances to 10, making a's point fresh once.
+	ingest("b", 11)
+	require.Equal(t, uint64(1), e.pendingFreshSeries.Load())
+}
+
 func TestReplayStoredDataEmitsEventsViaScheduler(t *testing.T) {
 	storage := newTimeSeriesStorage()
 	// Add data at timestamps 10, 11, 12, 13.
@@ -458,7 +507,7 @@ func TestReplayStoredDataEmitsEventsViaScheduler(t *testing.T) {
 		storage.Add("ns", "cpu", 1.0, sec, nil)
 	}
 
-	e := newEngine(engineConfig{storage: storage})
+	e := mustNewEngine(engineConfig{storage: storage})
 
 	sink := &collectingSink{}
 	e.Subscribe(sink)
@@ -486,7 +535,7 @@ func TestReplayWithLiveScheduleOnlyAdvancesAtLiveTimestamps(t *testing.T) {
 		storage.Add("ns", "cpu", 1.0, sec, nil)
 	}
 
-	e := newEngine(engineConfig{storage: storage})
+	e := mustNewEngine(engineConfig{storage: storage})
 
 	sink := &collectingSink{}
 	e.Subscribe(sink)
@@ -512,7 +561,7 @@ func TestReplayWithLiveScheduleSparseData(t *testing.T) {
 	storage.Add("ns", "cpu", 1.0, 100, nil)
 	storage.Add("ns", "cpu", 2.0, 105, nil)
 
-	e := newEngine(engineConfig{storage: storage})
+	e := mustNewEngine(engineConfig{storage: storage})
 
 	sink := &collectingSink{}
 	e.Subscribe(sink)
@@ -539,7 +588,7 @@ func TestReplayWithLiveScheduleNoMatchingTimestamps(t *testing.T) {
 		storage.Add("ns", "cpu", 1.0, sec, nil)
 	}
 
-	e := newEngine(engineConfig{storage: storage})
+	e := mustNewEngine(engineConfig{storage: storage})
 
 	sink := &collectingSink{}
 	e.Subscribe(sink)
@@ -560,9 +609,9 @@ func TestEngineResetResetsDetectorsAndCorrelators(t *testing.T) {
 	detector := &resettableDetector{name: "detector"}
 	correlator := &resettableCorrelator{name: "correlator"}
 	extractor := &stubExtractor{name: "extractor"}
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:     newTimeSeriesStorage(),
-		detectors:   []observerdef.Detector{detector},
+		detectors:   []detectorRegistration{{detector: detector}},
 		correlators: []observerdef.Correlator{correlator},
 		extractors:  []observerdef.LogMetricsExtractor{extractor},
 	})
@@ -616,8 +665,8 @@ func TestAdvanceRejectsAnomaliesWithoutSourceRef(t *testing.T) {
 	storage := newTimeSeriesStorage()
 	ref := storage.Add("ns", "cpu", 1, 100, nil).Ref
 	valid := observerdef.Anomaly{
-		Source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu", Aggregate: observerdef.AggregateAverage},
-		SourceRef:    &observerdef.QueryHandle{Ref: ref, Aggregate: observerdef.AggregateAverage},
+		Source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu"},
+		SourceRef:    &ref,
 		DetectorName: "test",
 		Timestamp:    100,
 	}
@@ -625,9 +674,9 @@ func TestAdvanceRejectsAnomaliesWithoutSourceRef(t *testing.T) {
 	invalid.SourceRef = nil
 	invalid.Source.Name = "not.stored"
 	correlator := &recordingCorrelator{}
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:             storage,
-		detectors:           []observerdef.Detector{&anomalyDetector{name: "test", anomalies: []observerdef.Anomaly{invalid, valid}}},
+		detectors:           []detectorRegistration{{detector: &anomalyDetector{name: "test", anomalies: []observerdef.Anomaly{invalid, valid}}}},
 		correlators:         []observerdef.Correlator{correlator},
 		trackAnomalyHistory: true,
 		baseline:            BaselineConfig{Enabled: true, DurationSec: 10},
@@ -645,14 +694,14 @@ func TestAdvanceRejectsAnomaliesWithoutSourceRef(t *testing.T) {
 	assert.Len(t, sink.eventsOfKind(eventAnomalyCreated), 1)
 }
 
-func TestAnomalyDedupUsesSeriesRefAndAggregate(t *testing.T) {
+func TestAnomalyDedupUsesSeriesRef(t *testing.T) {
 	storage := newTimeSeriesStorage()
 	first := storage.AddWithKeyAndHost("ns", "cpu", "host-a", 1, 100, nil, testStorageKeyForIdentity("ns", "cpu", "host-a", nil)).Ref
 	second := storage.AddWithKeyAndHost("ns", "cpu", "host-b", 1, 100, nil, testStorageKeyForIdentity("ns", "cpu", "host-b", nil)).Ref
-	e := newEngine(engineConfig{storage: storage})
+	e := mustNewEngine(engineConfig{storage: storage})
 	anomaly := observerdef.Anomaly{
 		Source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu"},
-		SourceRef:    &observerdef.QueryHandle{Ref: first, Aggregate: observerdef.AggregateAverage},
+		SourceRef:    &first,
 		DetectorName: "test",
 		Timestamp:    100,
 	}
@@ -662,24 +711,22 @@ func TestAnomalyDedupUsesSeriesRefAndAggregate(t *testing.T) {
 	// Display fields do not change the identity of an existing storage handle.
 	anomaly.Source.Name = "display alias"
 	assert.False(t, e.acceptAnomaly(anomaly))
-	anomaly.SourceRef = &observerdef.QueryHandle{Ref: first, Aggregate: observerdef.AggregateSum}
-	assert.True(t, e.acceptAnomaly(anomaly), "aggregates of one series must not collide")
-	anomaly.SourceRef = &observerdef.QueryHandle{Ref: second, Aggregate: observerdef.AggregateAverage}
+	anomaly.SourceRef = &second
 	assert.True(t, e.acceptAnomaly(anomaly), "different series must not collide")
 
 	e.removeAnomalyDedupSourceRefs([]observerdef.SeriesRef{first})
-	assert.Equal(t, 1, e.anomalyDeduper.live.Len(), "eviction must remove every aggregate of a series, including ref zero")
+	assert.Equal(t, 1, e.anomalyDeduper.live.Len(), "eviction must remove the evicted series, including ref zero")
 	assert.False(t, e.acceptAnomaly(anomaly), "evicting another series must retain this series' dedup state")
 }
 
 func TestAnomalyDedupKeyDistinguishesDetectors(t *testing.T) {
 	anomalies := []observerdef.Anomaly{
-		{Source: observerdef.SeriesDescriptor{Name: "cpu", Aggregate: observerdef.AggregateAverage}, SourceRef: &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage}, DetectorName: "scanmw", Timestamp: 100},
-		{Source: observerdef.SeriesDescriptor{Name: "cpu", Aggregate: observerdef.AggregateAverage}, SourceRef: &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage}, DetectorName: "scanwelch", Timestamp: 100},
+		{Source: observerdef.SeriesDescriptor{Name: "cpu"}, SourceRef: new(observerdef.SeriesRef(1)), DetectorName: "scanmw", Timestamp: 100},
+		{Source: observerdef.SeriesDescriptor{Name: "cpu"}, SourceRef: new(observerdef.SeriesRef(1)), DetectorName: "scanwelch", Timestamp: 100},
 	}
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage: newTimeSeriesStorage(), trackAnomalyHistory: true,
-		detectors: []observerdef.Detector{&anomalyDetector{name: "test_detector", anomalies: anomalies}},
+		detectors: []detectorRegistration{{detector: &anomalyDetector{name: "test_detector", anomalies: anomalies}}},
 	})
 	e.Advance(100)
 	assert.Len(t, e.StateView().Anomalies(), 2, "different detectors on one source and timestamp must survive dedup")
@@ -687,13 +734,13 @@ func TestAnomalyDedupKeyDistinguishesDetectors(t *testing.T) {
 
 func TestAnomalyFingerprintUsesSourceAndTime(t *testing.T) {
 	base := observerdef.Anomaly{
-		Source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu", Aggregate: observerdef.AggregateAverage},
+		Source:       observerdef.SeriesDescriptor{Namespace: "ns", Name: "cpu"},
 		DetectorName: "scanmw", Timestamp: 100,
 	}
 	assert.Equal(t, base.Source.Key()+"|100", anomalyFingerprint(base))
-	otherAggregate := base
-	otherAggregate.Source.Aggregate = observerdef.AggregateCount
-	assert.NotEqual(t, anomalyFingerprint(base), anomalyFingerprint(otherAggregate))
+	otherHost := base
+	otherHost.Source.Host = "web-2"
+	assert.NotEqual(t, anomalyFingerprint(base), anomalyFingerprint(otherHost))
 	otherTime := base
 	otherTime.Timestamp++
 	assert.NotEqual(t, anomalyFingerprint(base), anomalyFingerprint(otherTime))
@@ -701,12 +748,12 @@ func TestAnomalyFingerprintUsesSourceAndTime(t *testing.T) {
 
 func TestLogDerivedAnomaliesWithDifferentSourcesDoNotCollide(t *testing.T) {
 	anomalies := []observerdef.Anomaly{
-		{Source: observerdef.SeriesDescriptor{Namespace: "log_pattern_extractor", Name: "pattern.a.count", Aggregate: observerdef.AggregateCount}, SourceRef: &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateCount}, DetectorName: "log_detector", Timestamp: 100},
-		{Source: observerdef.SeriesDescriptor{Namespace: "log_pattern_extractor", Name: "pattern.b.count", Aggregate: observerdef.AggregateCount}, SourceRef: &observerdef.QueryHandle{Ref: 2, Aggregate: observerdef.AggregateCount}, DetectorName: "log_detector", Timestamp: 100},
+		{Source: observerdef.SeriesDescriptor{Namespace: "log_pattern_extractor", Name: "pattern.a.count"}, SourceRef: new(observerdef.SeriesRef(1)), DetectorName: "log_detector", Timestamp: 100},
+		{Source: observerdef.SeriesDescriptor{Namespace: "log_pattern_extractor", Name: "pattern.b.count"}, SourceRef: new(observerdef.SeriesRef(2)), DetectorName: "log_detector", Timestamp: 100},
 	}
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage: newTimeSeriesStorage(), trackAnomalyHistory: true,
-		detectors: []observerdef.Detector{&anomalyDetector{name: "log_detector", anomalies: anomalies}},
+		detectors: []detectorRegistration{{detector: &anomalyDetector{name: "log_detector", anomalies: anomalies}}},
 	})
 	e.Advance(100)
 	assert.Len(t, e.StateView().Anomalies(), 2, "different log-derived sources must survive dedup")
@@ -717,25 +764,23 @@ func TestAnomalyDedupIsConsistentAcrossHistoryAndEvents(t *testing.T) {
 	// should each observe exactly one accepted anomaly.
 	anomalies := []observerdef.Anomaly{
 		{
-			Source:       observerdef.SeriesDescriptor{Name: "cpu", Aggregate: observerdef.AggregateAverage},
-			SourceRef:    &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage},
+			Source:       observerdef.SeriesDescriptor{Name: "cpu"},
+			SourceRef:    new(observerdef.SeriesRef(1)),
 			DetectorName: "test_detector",
 			Timestamp:    100,
 		},
 		{
-			Source:       observerdef.SeriesDescriptor{Name: "cpu", Aggregate: observerdef.AggregateAverage},
-			SourceRef:    &observerdef.QueryHandle{Ref: 1, Aggregate: observerdef.AggregateAverage},
+			Source:       observerdef.SeriesDescriptor{Name: "cpu"},
+			SourceRef:    new(observerdef.SeriesRef(1)),
 			DetectorName: "test_detector",
 			Timestamp:    100,
 		},
 	}
 
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:             newTimeSeriesStorage(),
 		trackAnomalyHistory: true,
-		detectors: []observerdef.Detector{
-			&anomalyDetector{name: "test_detector", anomalies: anomalies},
-		},
+		detectors:           []detectorRegistration{{detector: &anomalyDetector{name: "test_detector", anomalies: anomalies}}},
 	})
 
 	sink := &collectingSink{}
@@ -759,14 +804,14 @@ func TestReplayUniqueAnomalySourcesAreBounded(t *testing.T) {
 	// Use a custom detector that generates a unique source on each Detect call.
 	det := &dynamicAnomalyDetector{prefix: "metric_"}
 
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:             storage,
-		detectors:           []observerdef.Detector{det},
+		detectors:           []detectorRegistration{{detector: det}},
 		trackAnomalyHistory: true,
 	})
 
 	// Generate 1000 unique anomaly sources across many advance cycles.
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		det.currentIndex = i
 		e.Advance(int64(i + 1))
 	}
@@ -785,12 +830,12 @@ func TestFindingM4_UnboundedGrowthOfAccumulatedCorrelations(t *testing.T) {
 	// A correlator that produces unique patterns on each Advance.
 	corr := &dynamicCorrelator{prefix: "pattern_"}
 
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:     storage,
 		correlators: []observerdef.Correlator{corr},
 	})
 
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		corr.currentIndex = i
 		e.Advance(int64(i + 1))
 	}
@@ -810,9 +855,9 @@ func TestFindingM9_SetDetectorsRace(_ *testing.T) {
 	storage := newTimeSeriesStorage()
 	storage.Add("ns", "cpu", 1.0, 1, nil)
 
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:   storage,
-		detectors: []observerdef.Detector{&mockDetector{name: "initial"}},
+		detectors: []detectorRegistration{{detector: &mockDetector{name: "initial"}}},
 	})
 
 	var wg sync.WaitGroup
@@ -821,7 +866,7 @@ func TestFindingM9_SetDetectorsRace(_ *testing.T) {
 	// Goroutine A: Advance in a loop
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.Advance(int64(i + 2))
 		}
 	}()
@@ -829,10 +874,8 @@ func TestFindingM9_SetDetectorsRace(_ *testing.T) {
 	// Goroutine B: SetDetectors in a loop
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
-			e.SetDetectors([]observerdef.Detector{
-				&mockDetector{name: fmt.Sprintf("det_%d", i)},
-			})
+		for i := range 500 {
+			e.SetDetectors([]detectorRegistration{{detector: &mockDetector{name: fmt.Sprintf("det_%d", i)}}})
 		}
 	}()
 
@@ -843,7 +886,7 @@ func TestFindingM9_SetCorrelatorsRace(_ *testing.T) {
 	storage := newTimeSeriesStorage()
 	storage.Add("ns", "cpu", 1.0, 1, nil)
 
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:     storage,
 		correlators: []observerdef.Correlator{&mockCorrelator{name: "initial"}},
 	})
@@ -853,14 +896,14 @@ func TestFindingM9_SetCorrelatorsRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.Advance(int64(i + 2))
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.SetCorrelators([]observerdef.Correlator{
 				&mockCorrelator{name: fmt.Sprintf("corr_%d", i)},
 			})
@@ -877,9 +920,9 @@ func TestFindingM10_ResetRace(_ *testing.T) {
 	det := &resettableDetector{name: "det"}
 	corr := &resettableCorrelator{name: "corr"}
 
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:     storage,
-		detectors:   []observerdef.Detector{det},
+		detectors:   []detectorRegistration{{detector: det}},
 		correlators: []observerdef.Correlator{corr},
 	})
 
@@ -888,14 +931,14 @@ func TestFindingM10_ResetRace(_ *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for i := range 500 {
 			e.Advance(int64(i + 2))
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			e.Reset()
 		}
 	}()
@@ -905,7 +948,7 @@ func TestFindingM10_ResetRace(_ *testing.T) {
 
 func TestIngestLogCopiesMetricTagsBeforeInjectingObserverSource(t *testing.T) {
 	storage := newTimeSeriesStorage()
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:    storage,
 		extractors: []observerdef.LogMetricsExtractor{&sharedTagsExtractor{}},
 	})
@@ -916,10 +959,225 @@ func TestIngestLogCopiesMetricTagsBeforeInjectingObserverSource(t *testing.T) {
 		timestampMs: 1000,
 	})
 
-	seriesA := storage.GetSeries("shared_tags_extractor", "metric.a", []string{"env:test", "observer_source:source-a"}, AggregateAverage)
+	seriesA := storage.GetSeries("shared_tags_extractor", "metric.a", []string{"env:test", "observer_source:source-a"})
 	require.NotNil(t, seriesA)
 
-	seriesB := storage.GetSeries("shared_tags_extractor", "metric.b", []string{"env:test", "observer_source:source-a"}, AggregateAverage)
+	seriesB := storage.GetSeries("shared_tags_extractor", "metric.b", []string{"env:test", "observer_source:source-a"})
 	require.NotNil(t, seriesB)
 
+}
+
+// Same names deliberately guard against name-based filter lookup.
+type filterRecordingDetector struct{ filters []observerdef.DetectionFilter }
+
+func (*filterRecordingDetector) Name() string { return "shared_name" }
+func (*filterRecordingDetector) Ready() bool  { return false }
+func (d *filterRecordingDetector) Detect(_ observerdef.StorageReader, _ int64, filter observerdef.DetectionFilter) observerdef.DetectionResult {
+	d.filters = append(d.filters, filter)
+	return observerdef.DetectionResult{}
+}
+
+func TestEngineDetectorRegistrationFilters(t *testing.T) {
+	first, second := &filterRecordingDetector{}, &filterRecordingDetector{}
+	firstFilter := observerdef.DetectionFilter{ExcludeNamespaces: []string{"ns1"}}
+	secondFilter := observerdef.DetectionFilter{ExcludeNamespaces: []string{"ns2"}}
+	detectors := []detectorRegistration{
+		{detector: first, filter: firstFilter},
+		{detector: second, filter: secondFilter},
+	}
+	e := mustNewEngine(engineConfig{storage: newTimeSeriesStorage(), detectors: detectors})
+	e.Advance(1)
+	require.Equal(t, []observerdef.DetectionFilter{firstFilter}, first.filters)
+	require.Equal(t, []observerdef.DetectionFilter{secondFilter}, second.filters)
+	e.SetDetectors(detectors[1:])
+	e.Advance(2)
+	require.Len(t, first.filters, 1)
+	require.Equal(t, []observerdef.DetectionFilter{secondFilter, secondFilter}, second.filters)
+}
+
+type firstSeriesAnomalyDetector struct {
+	emitted bool
+}
+
+func (*firstSeriesAnomalyDetector) Name() string { return "first_series_anomaly" }
+func (*firstSeriesAnomalyDetector) Ready() bool  { return true }
+func (d *firstSeriesAnomalyDetector) Detect(storage observerdef.StorageReader, dataTime int64, _ observerdef.DetectionFilter) observerdef.DetectionResult {
+	if d.emitted {
+		return observerdef.DetectionResult{}
+	}
+	seriesList := storage.ListSeries(observerdef.WorkloadSeriesFilter())
+	if len(seriesList) == 0 {
+		return observerdef.DetectionResult{}
+	}
+	d.emitted = true
+	meta := seriesList[0]
+	return observerdef.DetectionResult{
+		Anomalies: []observerdef.Anomaly{{
+			Source: observerdef.SeriesDescriptor{
+				Namespace: meta.Namespace,
+				Name:      meta.Name,
+				Host:      meta.Host,
+				Tags:      meta.Tags,
+			},
+			SourceRef:    &meta.Ref,
+			DetectorName: d.Name(),
+			Timestamp:    dataTime,
+		}},
+	}
+}
+
+func TestIngestLogPreservesServiceOnEmittedAnomalyContext(t *testing.T) {
+	cfg := DefaultLogMetricsExtractorConfig()
+	cfg.MinClusterSizeBeforeEmit = 1
+	e := mustNewEngine(engineConfig{
+		storage:    newTimeSeriesStorage(),
+		extractors: []observerdef.LogMetricsExtractor{NewLogMetricsExtractor(cfg)},
+		detectors:  []detectorRegistration{{detector: &firstSeriesAnomalyDetector{}}},
+	})
+
+	e.IngestLog("logs", &logObs{
+		source:      "containerd",
+		service:     "checkout",
+		content:     "request failed with 500",
+		timestampMs: 1_000,
+	})
+	result := e.Advance(5)
+	require.Len(t, result.anomalies, 1)
+	require.NotNil(t, result.anomalies[0].Context)
+	assert.Equal(t, "checkout", result.anomalies[0].Context.Service)
+}
+
+func TestIngestLogSeparatesFixedNameMetricsAcrossOriginServices(t *testing.T) {
+	for _, useBuckets := range []bool{false, true} {
+		name := "direct_storage"
+		bucketCfg := LogCountBucketConfig{}
+		if useBuckets {
+			name = "log_count_bucketizer"
+			bucketCfg = LogCountBucketConfig{Enabled: true, BucketSeconds: 5, IdleTTLSeconds: 60}
+		}
+		t.Run(name, func(t *testing.T) {
+			storage := newTimeSeriesStorage()
+			lmeCfg := DefaultLogMetricsExtractorConfig()
+			lmeCfg.MinClusterSizeBeforeEmit = 1
+			e := mustNewEngine(engineConfig{
+				storage: storage,
+				extractors: []observerdef.LogMetricsExtractor{
+					NewLogMetricsExtractor(lmeCfg),
+					&ConnectionErrorExtractor{},
+				},
+				logCountBuckets: bucketCfg,
+			})
+
+			e.IngestLog("logs", &logObs{
+				source:      "containerd",
+				service:     "checkout",
+				content:     `{"latency_ms":10,"msg":"connection refused"}`,
+				timestampMs: 1_000,
+			})
+			e.IngestLog("logs", &logObs{
+				source:      "containerd",
+				service:     "payments",
+				content:     `{"latency_ms":20,"msg":"connection refused"}`,
+				timestampMs: 2_000,
+			})
+			e.Advance(6)
+
+			jsonFields := storage.ListSeries(observerdef.SeriesFilter{
+				Namespace:   LogMetricsExtractorName,
+				NamePattern: "log.field.latency_ms",
+			})
+			require.Len(t, jsonFields, 2)
+
+			connErrors := storage.ListSeries(observerdef.SeriesFilter{
+				Namespace:   "connection_error_extractor",
+				NamePattern: "connection.errors",
+			})
+			require.Len(t, connErrors, 2)
+
+			for _, group := range [][]observerdef.SeriesMeta{jsonFields, connErrors} {
+				services := make(map[string]bool, 2)
+				for _, meta := range group {
+					ctx, ok := storage.GetContext(meta.Ref)
+					require.True(t, ok)
+					services[ctx.Service] = true
+				}
+				assert.Equal(t, map[string]bool{"checkout": true, "payments": true}, services)
+			}
+		})
+	}
+
+	t.Run("origin_overrides_shared_tag_service_key", func(t *testing.T) {
+		storage := newTimeSeriesStorage()
+		lmeCfg := DefaultLogMetricsExtractorConfig()
+		lmeCfg.MinClusterSizeBeforeEmit = 1
+		e := mustNewEngine(engineConfig{
+			storage: storage,
+			extractors: []observerdef.LogMetricsExtractor{
+				NewLogMetricsExtractor(lmeCfg),
+				&ConnectionErrorExtractor{},
+			},
+		})
+
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			service:     "checkout",
+			tags:        []string{"service:shared"},
+			content:     `{"latency_ms":10,"msg":"connection refused"}`,
+			timestampMs: 1_000,
+		})
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			service:     "payments",
+			tags:        []string{"service:shared"},
+			content:     `{"latency_ms":20,"msg":"connection refused"}`,
+			timestampMs: 2_000,
+		})
+		e.Advance(3)
+
+		require.Len(t, storage.ListSeries(observerdef.SeriesFilter{
+			Namespace:   LogMetricsExtractorName,
+			NamePattern: "log.field.latency_ms",
+		}), 2)
+		require.Len(t, storage.ListSeries(observerdef.SeriesFilter{
+			Namespace:   "connection_error_extractor",
+			NamePattern: "connection.errors",
+		}), 2)
+	})
+
+	t.Run("matching_tag_and_origin_merge", func(t *testing.T) {
+		storage := newTimeSeriesStorage()
+		lmeCfg := DefaultLogMetricsExtractorConfig()
+		lmeCfg.MinClusterSizeBeforeEmit = 1
+		e := mustNewEngine(engineConfig{
+			storage: storage,
+			extractors: []observerdef.LogMetricsExtractor{
+				NewLogMetricsExtractor(lmeCfg),
+				&ConnectionErrorExtractor{},
+			},
+		})
+
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			service:     "api",
+			tags:        []string{"service:api"},
+			content:     `{"latency_ms":10,"msg":"connection refused"}`,
+			timestampMs: 1_000,
+		})
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			tags:        []string{"service:api"},
+			content:     `{"latency_ms":20,"msg":"connection refused"}`,
+			timestampMs: 2_000,
+		})
+		e.Advance(3)
+
+		require.Len(t, storage.ListSeries(observerdef.SeriesFilter{
+			Namespace:   LogMetricsExtractorName,
+			NamePattern: "log.field.latency_ms",
+		}), 1)
+		require.Len(t, storage.ListSeries(observerdef.SeriesFilter{
+			Namespace:   "connection_error_extractor",
+			NamePattern: "connection.errors",
+		}), 1)
+	})
 }

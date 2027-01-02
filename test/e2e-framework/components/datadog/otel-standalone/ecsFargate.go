@@ -35,7 +35,7 @@ func FargateAppDefinition(e aws.Environment, clusterArn pulumi.StringInput, apiK
 	}
 	opts = append(opts, pulumi.Parent(component))
 
-	image := agent.DockerOTelAgentFullImagePath(&e)
+	image := agent.DockerFullAgentImagePath(&e)
 
 	container := &ecs.TaskDefinitionContainerDefinitionArgs{
 		Cpu:       pulumi.IntPtr(0),

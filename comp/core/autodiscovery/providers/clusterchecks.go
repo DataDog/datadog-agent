@@ -43,12 +43,34 @@ type ClusterChecksConfigProvider struct {
 	flushedConfigs   bool
 	nodeType         types.NodeType
 	group            string
+	getClient        func() (clusteragent.DCAClientInterface, error)
 }
 
 // NewClusterChecksConfigProvider returns a new ConfigProvider collecting
 // cluster check configurations from the cluster-agent.
 // Connectivity is not checked at this stage to allow for retries, Collect will do it.
 func NewClusterChecksConfigProvider(providerConfig *constants.ConfigurationProviders, _ *telemetry.Store) (providerTypes.ConfigProvider, error) {
+	getClient := func() (clusteragent.DCAClientInterface, error) { return clusteragent.GetClusterAgentClient() }
+	return newClusterChecksConfigProvider(context.Background(), clusterChecksNodeName(), getClient, providerConfig), nil
+}
+
+func clusterChecksNodeName() string {
+	identifier := pkgconfigsetup.Datadog().GetString("clc_runner_id")
+	if identifier == "" {
+		identifier, _ = hostname.Get(context.TODO())
+		if pkgconfigsetup.Datadog().GetBool("cloud_foundry") {
+			boshID := pkgconfigsetup.Datadog().GetString("bosh_id")
+			if boshID == "" {
+				log.Warn("configuration variable cloud_foundry is set to true, but bosh_id is empty, can't retrieve node name")
+			} else {
+				identifier = boshID
+			}
+		}
+	}
+	return identifier
+}
+
+func newClusterChecksConfigProvider(heartbeatCtx context.Context, identifier string, getClient func() (clusteragent.DCAClientInterface, error), providerConfig *constants.ConfigurationProviders) *ClusterChecksConfigProvider {
 	if providerConfig == nil {
 		providerConfig = &constants.ConfigurationProviders{}
 	}
@@ -58,19 +80,8 @@ func NewClusterChecksConfigProvider(providerConfig *constants.ConfigurationProvi
 		degradedDuration: defaultDegradedDeadline,
 		heartbeat:        atomic.NewTime(time.Now()),
 		nodeType:         types.NodeTypeCLCRunner,
-	}
-
-	c.identifier = pkgconfigsetup.Datadog().GetString("clc_runner_id")
-	if c.identifier == "" {
-		c.identifier, _ = hostname.Get(context.TODO())
-		if pkgconfigsetup.Datadog().GetBool("cloud_foundry") {
-			boshID := pkgconfigsetup.Datadog().GetString("bosh_id")
-			if boshID == "" {
-				log.Warn("configuration variable cloud_foundry is set to true, but bosh_id is empty, can't retrieve node name")
-			} else {
-				c.identifier = boshID
-			}
-		}
+		identifier:       identifier,
+		getClient:        getClient,
 	}
 
 	// Set nodeType based on config
@@ -97,13 +108,13 @@ func NewClusterChecksConfigProvider(providerConfig *constants.ConfigurationProvi
 	_, _ = c.IsUpToDate(context.TODO())
 
 	// Start the heartbeat sender background loop
-	go c.heartbeatSender(context.Background())
+	go c.heartbeatSender(heartbeatCtx)
 
-	return c, nil
+	return c
 }
 
 func (c *ClusterChecksConfigProvider) initClient() error {
-	dcaClient, err := clusteragent.GetClusterAgentClient()
+	dcaClient, err := c.getClient()
 	if err == nil {
 		c.dcaClient = dcaClient
 	}

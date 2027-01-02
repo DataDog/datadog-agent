@@ -9,28 +9,24 @@ import (
 	"context"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/config/model"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 	ddlog "github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-go/v5/statsd"
 )
 
+const defaultHealthCheckInterval = 30 * time.Second
+
 type CommonRunner struct {
-	opmsClient opms.Client
-	config     *config.Config
-	cancel     context.CancelFunc
+	opmsClient          opms.Client
+	metricsClient       statsd.ClientInterface
+	healthCheckInterval time.Duration
+	cancel              context.CancelFunc
 }
 
-func NewCommonRunner(
-	coreCfg model.Reader,
-	configuration *config.Config,
-) *CommonRunner {
-	return &CommonRunner{
-		opmsClient: opms.NewClient(coreCfg, configuration),
-		config:     configuration,
-	}
+func NewCommonRunner(client opms.Client, metricsClient statsd.ClientInterface) *CommonRunner {
+	return &CommonRunner{opmsClient: client, metricsClient: metricsClient, healthCheckInterval: defaultHealthCheckInterval}
 }
 
 func (n *CommonRunner) Start(ctx context.Context) error {
@@ -52,7 +48,7 @@ func (n *CommonRunner) Stop(ctx context.Context) error {
 }
 
 func (n *CommonRunner) healthCheckLoop(ctx context.Context) {
-	defaultInterval := time.Millisecond * time.Duration(n.config.HealthCheckInterval)
+	defaultInterval := n.healthCheckInterval
 	timer := time.NewTimer(defaultInterval)
 	defer timer.Stop()
 
@@ -66,7 +62,7 @@ func (n *CommonRunner) healthCheckLoop(ctx context.Context) {
 		case <-timer.C:
 			logger := log.FromContext(ctx)
 			healthResponse, err := n.opmsClient.HealthCheck(ctx)
-			observability.ReportHealthCheck(n.config.MetricsClient)
+			observability.ReportHealthCheck(n.metricsClient)
 			if healthResponse != nil && healthResponse.ServerTime != nil {
 				logger = logger.With(log.String("server-time", healthResponse.ServerTime.UTC().Format(time.RFC3339)))
 			}

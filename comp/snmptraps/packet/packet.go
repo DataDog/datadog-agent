@@ -26,12 +26,23 @@ type PacketsChannel = chan *SnmpPacket
 
 // GetTags returns a list of tags associated to an SNMP trap packet.
 func (p *SnmpPacket) GetTags() []string {
+	return p.tags(true)
+}
+
+// GetTagsWithoutDevice returns the tags of GetTags without the snmp_device tag.
+func (p *SnmpPacket) GetTagsWithoutDevice() []string {
+	return p.tags(false)
+}
+
+func (p *SnmpPacket) tags(withDevice bool) []string {
 	tags := make([]string, 0, 3+len(p.Tags))
 	tags = append(tags,
 		"snmp_version:"+formatVersion(p.Content),
 		"device_namespace:"+p.Namespace,
-		"snmp_device:"+p.Addr.IP.String(),
 	)
+	if withDevice {
+		tags = append(tags, "snmp_device:"+p.Addr.IP.String())
+	}
 	return append(tags, p.Tags...)
 }
 

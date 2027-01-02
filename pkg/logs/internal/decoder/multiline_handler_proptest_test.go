@@ -8,6 +8,7 @@ package decoder
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,7 +139,7 @@ func TestMultiLineHandler_PatternMatchedOnceSafety_Property(t *testing.T) {
 		n := rapid.IntRange(1, 8).Draw(t, "n")
 		rig := newMultiLineTestRig(re, 200)
 
-		for i := 0; i < n; i++ {
+		for range n {
 			line := string(rapid.SliceOfN(
 				rapid.SampledFrom([]byte("abcdef0123")),
 				1, 20,
@@ -184,7 +185,7 @@ func TestMultiLineHandler_PassThroughUnderThreshold_Property(t *testing.T) {
 
 		rig := newMultiLineTestRig(re, lineLimit)
 		rig.send("START first", false)
-		for i := 0; i < nContinuations; i++ {
+		for range nContinuations {
 			line := string(rapid.SliceOfN(
 				rapid.SampledFrom([]byte("abcdef")),
 				1, 8,
@@ -400,7 +401,7 @@ func TestMultiLineHandler_UpstreamFlagIgnored_Property(t *testing.T) {
 		// All continuation lines are upstream-flagged but stay
 		// well under the buffer limit.
 		nFlagged := rapid.IntRange(1, 4).Draw(t, "nFlagged")
-		for i := 0; i < nFlagged; i++ {
+		for range nFlagged {
 			rig.send(string(shortBytes), true)
 		}
 		rig.send("START second", false) // triggers emission of the prior group
@@ -451,13 +452,7 @@ func TestMultiLineHandler_TagOnTruncation_Property(t *testing.T) {
 
 		for i, e := range rig.emitted {
 			if e.isTruncated {
-				hasTag := false
-				for _, tag := range e.tags {
-					if tag == expectedTag {
-						hasTag = true
-						break
-					}
-				}
+				hasTag := slices.Contains(e.tags, expectedTag)
 				if !hasTag {
 					t.Fatalf("TagOnTruncation/TagReasonMultilineRegex violated at emission %d: IsTruncated=true but no %q in tags=%v", i, expectedTag, e.tags)
 				}
@@ -532,7 +527,7 @@ func TestMultiLineHandler_LineSeparator_Property(t *testing.T) {
 		// can find them in the emission and verify a separator
 		// appears between them.
 		conts := make([]string, nContinuations)
-		for i := 0; i < nContinuations; i++ {
+		for i := range nContinuations {
 			conts[i] = "cont" + string([]byte{byte('A' + i)})
 		}
 
@@ -585,7 +580,7 @@ func TestMultiLineHandler_MultiLineSourceTag_Property(t *testing.T) {
 		nContinuations := rapid.IntRange(1, 4).Draw(t, "nContinuations")
 		rig := newMultiLineTestRig(re, 1000) // large, no overflow
 		rig.send("START first", false)
-		for i := 0; i < nContinuations; i++ {
+		for range nContinuations {
 			rig.send("more", false)
 		}
 		rig.send("START second", false) // triggers emission of the multi-line group
@@ -596,13 +591,7 @@ func TestMultiLineHandler_MultiLineSourceTag_Property(t *testing.T) {
 		// First emission contains 1 + nContinuations lines (>= 2).
 		// It should carry the multi-line source tag.
 		first := rig.emitted[0]
-		hasTag := false
-		for _, tag := range first.tags {
-			if tag == multiLineTag {
-				hasTag = true
-				break
-			}
-		}
+		hasTag := slices.Contains(first.tags, multiLineTag)
 		if !hasTag {
 			t.Fatalf("MultiLineSourceTag violated: %d-line group emission missing tag %q; tags=%v", 1+nContinuations, multiLineTag, first.tags)
 		}

@@ -8,8 +8,11 @@
 package clusterchecks
 
 import (
+	"fmt"
 	"sort"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -17,7 +20,9 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	adscheduler "github.com/DataDog/datadog-agent/comp/core/autodiscovery/scheduler"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
+	nooptagger "github.com/DataDog/datadog-agent/comp/core/tagger/impl-noop"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/agentprofiling"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
@@ -54,7 +59,7 @@ func extractCheckNames(configs []integration.Config) []string {
 
 func TestScheduleUnschedule(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	stored, err := dispatcher.getAllConfigs()
 	assert.NoError(t, err)
 	assert.Len(t, stored, 0)
@@ -86,7 +91,7 @@ func TestScheduleUnschedule(t *testing.T) {
 
 func TestScheduleUnscheduleEndpoints(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 
 	config1 := generateIntegration("cluster-check")
 	config2 := generateEndpointsIntegration("endpoints-check1", "node1", false)
@@ -103,7 +108,7 @@ func TestScheduleUnscheduleEndpoints(t *testing.T) {
 
 func TestExcludeEndpoint(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 
 	config1 := generateEndpointsIntegration("endpoints-check1", "node1", true)
 	config2 := generateEndpointsIntegration("endpoints-check2", "node2", false)
@@ -115,9 +120,46 @@ func TestExcludeEndpoint(t *testing.T) {
 	requireNotLocked(t, dispatcher.store)
 }
 
+func TestExclusionChangeThroughController(t *testing.T) {
+	// Use the no-op tagger: the fake tagger starts a workloadmeta store outside
+	// the synctest bubble, and its asynchronous health registrations race with
+	// the scheduler controller's, which can leave the global health catalog's
+	// done channel created inside the bubble and closed from outside it.
+	dispatcher := newDispatcher(nooptagger.NewComponent(), nil)
+
+	synctest.Test(t, func(t *testing.T) {
+		controller := adscheduler.NewControllerAndStart()
+		defer controller.Stop()
+		controller.Register("clusterchecks", dispatcher, false)
+
+		included := generateEndpointsIntegration("endpoints-check", "node1", false)
+		excluded := generateEndpointsIntegration("endpoints-check", "node1", true)
+
+		controller.ApplyChanges(integration.ConfigChanges{Schedule: []integration.Config{included}})
+		synctest.Wait()
+		require.Len(t, dispatcher.store.endpointsConfigs["node1"], 1)
+
+		controller.ApplyChanges(integration.ConfigChanges{
+			Unschedule: []integration.Config{included},
+			Schedule:   []integration.Config{excluded},
+		})
+		synctest.Wait()
+		assert.Empty(t, dispatcher.store.endpointsConfigs["node1"])
+
+		controller.ApplyChanges(integration.ConfigChanges{
+			Unschedule: []integration.Config{excluded},
+			Schedule:   []integration.Config{included},
+		})
+		synctest.Wait()
+		assert.Len(t, dispatcher.store.endpointsConfigs["node1"], 1)
+	})
+
+	requireNotLocked(t, dispatcher.store)
+}
+
 func TestScheduleReschedule(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	config := generateIntegration("cluster-check")
 
 	// Register to node1
@@ -150,7 +192,7 @@ func TestScheduleReschedule(t *testing.T) {
 
 func TestScheduleRescheduleEndpoints(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	config := generateEndpointsIntegration("endpoints-check1", "node1", false)
 
 	// Register to node1
@@ -182,7 +224,7 @@ func TestScheduleRescheduleEndpoints(t *testing.T) {
 
 func TestDescheduleRescheduleSameNode(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	config := generateIntegration("cluster-check")
 
 	// Schedule to node1
@@ -216,7 +258,7 @@ func TestDescheduleRescheduleSameNode(t *testing.T) {
 
 func TestGetNodeTypeCounts(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 
 	// Register 2 CLC runners and 3 node agents
 	dispatcher.processNodeStatus("runner1", "10.0.0.10", types.NodeStatus{LastChange: 1, NodeType: types.NodeTypeCLCRunner})
@@ -225,14 +267,14 @@ func TestGetNodeTypeCounts(t *testing.T) {
 	dispatcher.processNodeStatus("agent2", "10.0.0.21", types.NodeStatus{LastChange: 4, NodeType: types.NodeTypeNodeAgent})
 	dispatcher.processNodeStatus("agent3", "10.0.0.22", types.NodeStatus{LastChange: 5, NodeType: types.NodeTypeNodeAgent})
 
-	clcRunnerCount, nodeAgentCount := dispatcher.store.CountNodeTypes()
+	clcRunnerCount, nodeAgentCount := dispatcher.store.countNodeTypes()
 	assert.Equal(t, 2, clcRunnerCount)
 	assert.Equal(t, 3, nodeAgentCount)
 }
 
 func TestProcessNodeStatus(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	status1 := types.NodeStatus{LastChange: 10}
 
 	// Warmup phase, upToDate is unconditionally true
@@ -274,7 +316,7 @@ func TestProcessNodeStatus(t *testing.T) {
 
 func TestGetNodeWithLessChecks(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 
 	// No node registered -> empty string
 	assert.Equal(t, "", dispatcher.getNodeWithLessChecks("test_check"))
@@ -299,7 +341,7 @@ func TestGetNodeWithLessChecks(t *testing.T) {
 
 func TestExpireNodes(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 
 	// Node with no status (bug ?), handled by expiration
 	dispatcher.addConfig(generateIntegration("one"), "node1")
@@ -332,7 +374,7 @@ func TestExpireNodes(t *testing.T) {
 func TestRescheduleDanglingFromExpiredNodes(t *testing.T) {
 	// This test case can represent a rollout of the cluster check workers
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 
 	// Register a node with a correct status & schedule a Check
 	dispatcher.processNodeStatus("nodeA", "10.0.0.1", types.NodeStatus{})
@@ -367,10 +409,9 @@ func TestRescheduleDanglingFromExpiredNodes(t *testing.T) {
 
 	// Ensure we have 1 dangling to schedule, as new available node is registered
 	assert.True(t, dispatcher.shouldDispatchDangling())
-	configs := dispatcher.retrieveDangling()
 	// Assert the check is scheduled
-	scheduledIDs := dispatcher.reschedule(configs)
-	dispatcher.deleteDangling(scheduledIDs)
+	dispatcher.dispatchDangling()
+	assert.Empty(t, dispatcher.store.danglingConfigs)
 	danglingConfig, err := dispatcher.getAllConfigs()
 	assert.NoError(t, err)
 	assert.Equal(t, 1, len(danglingConfig))
@@ -382,9 +423,66 @@ func TestRescheduleDanglingFromExpiredNodes(t *testing.T) {
 	assert.Equal(t, 1, len(configsB))
 }
 
+func TestAddDoesNotRecreateExpiredNode(t *testing.T) {
+	fakeTagger := taggerfxmock.SetupFakeTagger(t)
+	dispatcher := newDispatcher(fakeTagger, nil)
+
+	for i := range 200 {
+		dispatcher.processNodeStatus("nodeA", "10.0.0.1", types.NodeStatus{})
+		dispatcher.store.Lock()
+		dispatcher.store.nodes["nodeA"].heartbeat = 0
+		dispatcher.store.Unlock()
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			dispatcher.add(generateIntegration(fmt.Sprintf("check-%d", i)))
+		}()
+		go func() {
+			defer wg.Done()
+			dispatcher.expireNodes()
+		}()
+		wg.Wait()
+
+		require.NotContains(t, dispatcher.store.nodes, "nodeA", "expired node was recreated (iteration %d)", i)
+	}
+
+	requireNotLocked(t, dispatcher.store)
+}
+
+func TestRemoveConfigDuringDanglingDispatch(t *testing.T) {
+	fakeTagger := taggerfxmock.SetupFakeTagger(t)
+	dispatcher := newDispatcher(fakeTagger, nil)
+	dispatcher.processNodeStatus("nodeA", "10.0.0.1", types.NodeStatus{})
+
+	for i := range 200 {
+		config := generateIntegration(fmt.Sprintf("check-%d", i))
+		dispatcher.addConfig(config, "")
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			dispatcher.dispatchDangling()
+		}()
+		go func() {
+			defer wg.Done()
+			dispatcher.removeConfig(config.Digest())
+		}()
+		wg.Wait()
+
+		require.Empty(t, dispatcher.store.digestToConfig, "removed config was dispatched (iteration %d)", i)
+		require.Empty(t, dispatcher.store.nodes["nodeA"].digestToConfig, "removed config was dispatched (iteration %d)", i)
+		require.Empty(t, dispatcher.store.danglingConfigs)
+	}
+
+	requireNotLocked(t, dispatcher.store)
+}
+
 func TestDispatchFourConfigsTwoNodes(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 
 	// Register two nodes
 	dispatcher.processNodeStatus("nodeA", "10.0.0.1", types.NodeStatus{})
@@ -425,7 +523,7 @@ func TestDanglingConfig(t *testing.T) {
 	mockConfig.SetInTest("cluster_checks.unscheduled_check_threshold", 1)
 	mockConfig.SetInTest("cluster_checks.node_expiration_timeout", 1)
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	config := integration.Config{
 		Name:         "cluster-check",
 		ClusterCheck: true,
@@ -452,16 +550,15 @@ func TestDanglingConfig(t *testing.T) {
 	dispatcher.processNodeStatus("nodeA", "10.0.0.1", types.NodeStatus{})
 	assert.True(t, dispatcher.shouldDispatchDangling())
 
-	// get the danglings and make sure they are removed from the store
-	configs := dispatcher.retrieveDangling()
-	dispatcher.deleteDangling([]string{config.Digest()})
-	assert.Len(t, configs, 1)
+	// dispatch the danglings and make sure they are removed from the store
+	dispatcher.dispatchDangling()
 	assert.Equal(t, 0, len(dispatcher.store.danglingConfigs))
+	assert.Len(t, dispatcher.store.nodes["nodeA"].digestToConfig, 1)
 }
 
 func TestUnscheduleDanglingConfig(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	testDispatcher := newDispatcher(fakeTagger)
+	testDispatcher := newDispatcher(fakeTagger, nil)
 
 	testConfig := integration.Config{
 		Name:         "cluster-check-example",
@@ -490,9 +587,28 @@ func TestUnscheduleDanglingConfig(t *testing.T) {
 	assert.Empty(t, testDispatcher.store.idToDigest)
 }
 
+func TestRemoveConfigDanglingGauge(t *testing.T) {
+	fakeTagger := taggerfxmock.SetupFakeTagger(t)
+	dispatcher := newDispatcher(fakeTagger, nil)
+	gauge := danglingConfigs.WithValues(le.JoinLeaderValue, "")
+	initial := gauge.Get()
+
+	config := generateIntegration("dangling-gauge-check")
+	dispatcher.Schedule([]integration.Config{config})
+	require.Equal(t, initial+1, gauge.Get())
+
+	dispatcher.Unschedule([]integration.Config{config})
+	assert.Equal(t, initial, gauge.Get())
+
+	dispatcher.removeConfig("unknown-digest")
+	assert.Equal(t, initial, gauge.Get())
+
+	requireNotLocked(t, dispatcher.store)
+}
+
 func TestReset(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	config := generateIntegration("cluster-check")
 
 	// Register to node1
@@ -518,7 +634,7 @@ func TestResetClearsUnscheduledCheckGauge(t *testing.T) {
 	mockConfig.SetInTest("cluster_checks.unscheduled_check_threshold", 1)
 	mockConfig.SetInTest("cluster_checks.node_expiration_timeout", 1)
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 
 	config := integration.Config{
 		Name:         "reset-gauge-check",
@@ -564,7 +680,7 @@ func TestPatchConfiguration(t *testing.T) {
 	mockConfig.SetInTest("cluster_name", "testing")
 	clustername.ResetClusterName()
 
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	out, err := dispatcher.patchConfiguration(checkConfig)
 	assert.NoError(t, err)
 
@@ -595,6 +711,7 @@ func TestPatchEndpointsConfiguration(t *testing.T) {
 		InitConfig:    integration.Data("{foo}"),
 		Instances:     []integration.Data{integration.Data("tags: [\"foo:bar\", \"bar:foo\"]")},
 		LogsConfig:    integration.Data("[{\"service\":\"any_service\",\"source\":\"any_source\"}]"),
+		PodNamespace:  "team-a",
 	}
 
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
@@ -603,12 +720,14 @@ func TestPatchEndpointsConfiguration(t *testing.T) {
 	mockConfig.SetInTest("cluster_name", "testing")
 	clustername.ResetClusterName()
 
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	out, err := dispatcher.patchEndpointsConfiguration(checkConfig)
 	assert.NoError(t, err)
 
 	assert.False(t, out.ClusterCheck)
 	assert.Len(t, out.ADIdentifiers, 1)
+	// Node agents rely on this namespace: the pod service they resolve endpoint checks against reports none.
+	assert.Equal(t, "team-a", out.PodNamespace)
 	require.Len(t, out.Instances, 1)
 
 	rawConfig := integration.RawMap{}
@@ -644,7 +763,7 @@ func TestExtraTags(t *testing.T) {
 			mockConfig.SetInTest("cluster_checks.cluster_tag_name", tc.tagNameConfig)
 
 			clustername.ResetClusterName()
-			dispatcher := newDispatcher(fakeTagger)
+			dispatcher := newDispatcher(fakeTagger, nil)
 			assert.EqualValues(t, tc.expected, dispatcher.extraTags)
 		})
 	}
@@ -652,7 +771,7 @@ func TestExtraTags(t *testing.T) {
 
 func TestGetAllEndpointsCheckConfigs(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 
 	// Register configs to different nodes
 	dispatcher.addEndpointConfig(generateEndpointsIntegration("endpoints-check1", "node1", false), "node1")
@@ -729,7 +848,7 @@ func TestUpdateRunnersStats(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
 	configmock.New(t)
 
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	status := types.NodeStatus{LastChange: 10}
 	dispatcher.store.active = true
 
@@ -797,9 +916,89 @@ func TestUpdateRunnersStats(t *testing.T) {
 	requireNotLocked(t, dispatcher.store)
 }
 
+// blockingClcRunnerClient answers GetRunnerStats only once release is closed,
+// like a runner that stopped answering and is waiting for the client timeout.
+type blockingClcRunnerClient struct {
+	called  chan struct{}
+	release chan struct{}
+}
+
+func (c *blockingClcRunnerClient) GetVersion(string) (version.Version, error) {
+	return version.Version{}, nil
+}
+
+func (c *blockingClcRunnerClient) GetRunnerWorkers(string) (types.Workers, error) {
+	return types.Workers{Count: 4}, nil
+}
+
+func (c *blockingClcRunnerClient) GetRunnerStats(string) (types.CLCRunnersStats, error) {
+	c.called <- struct{}{}
+	<-c.release
+	return types.CLCRunnersStats{"check:1": {MetricSamples: 5}}, nil
+}
+
+func TestUpdateRunnersStatsDoesNotBlockStore(t *testing.T) {
+	fakeTagger := taggerfxmock.SetupFakeTagger(t)
+	dispatcher := newDispatcher(fakeTagger, nil)
+	client := &blockingClcRunnerClient{called: make(chan struct{}, 3), release: make(chan struct{})}
+	dispatcher.clcRunnersClient = client
+
+	dispatcher.processNodeStatus("stats-node-a", "10.0.0.1", types.NodeStatus{})
+	dispatcher.processNodeStatus("stats-node-b", "10.0.0.2", types.NodeStatus{})
+	dispatcher.processNodeStatus("stats-node-c", "10.0.0.3", types.NodeStatus{})
+
+	collected := make(chan struct{})
+	go func() {
+		dispatcher.updateRunnersStats()
+		close(collected)
+	}()
+	<-client.called
+
+	// While a runner query is in flight, heartbeats (including one from a new
+	// IP), config polls and node expiry go through.
+	unblocked := make(chan struct{})
+	go func() {
+		dispatcher.processNodeStatus("stats-node-a", "10.0.0.1", types.NodeStatus{})
+		dispatcher.processNodeStatus("stats-node-c", "10.0.0.9", types.NodeStatus{})
+		_, _, _ = dispatcher.getClusterCheckConfigs("stats-node-a")
+		dispatcher.store.Lock()
+		dispatcher.store.nodes["stats-node-b"].heartbeat = 0
+		dispatcher.store.Unlock()
+		dispatcher.expireNodes()
+		close(unblocked)
+	}()
+	select {
+	case <-unblocked:
+	case <-time.After(5 * time.Second):
+		close(client.release)
+		t.Fatal("store stayed locked while querying a runner")
+	}
+
+	close(client.release)
+	<-collected
+
+	nodeA, found := dispatcher.store.getNodeStore("stats-node-a")
+	require.True(t, found)
+	assert.Equal(t, 4, nodeA.workers)
+	assert.Contains(t, nodeA.clcRunnerStats, "check:1")
+
+	// The runner that expired mid-query is neither recreated nor reported.
+	assert.NotContains(t, dispatcher.store.nodes, "stats-node-b")
+	assert.Zero(t, busyness.WithValues("stats-node-b", le.JoinLeaderValue).Get())
+
+	// The runner that moved to a new IP doesn't get the results of its old one.
+	nodeC, found := dispatcher.store.getNodeStore("stats-node-c")
+	require.True(t, found)
+	assert.Equal(t, "10.0.0.9", nodeC.clientIP)
+	assert.Zero(t, nodeC.workers)
+	assert.Empty(t, nodeC.clcRunnerStats)
+
+	requireNotLocked(t, dispatcher.store)
+}
+
 func TestGetStateIncludesStats(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	dispatcher.store.active = true
 	// Nil out the client so updateRunnersStats() is a no-op;
 	// we set stats manually below.
@@ -876,7 +1075,7 @@ func TestGetStateIncludesStats(t *testing.T) {
 
 func TestGetStateNoStats(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 	dispatcher.store.active = true
 	dispatcher.clcRunnersClient = nil
 
@@ -901,7 +1100,7 @@ func TestGetStateNoStats(t *testing.T) {
 
 func TestResetClearsShardedConfigs(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	d := newDispatcher(fakeTagger)
+	d := newDispatcher(fakeTagger, nil)
 
 	// Manually mark a config as sharded (simulates a prior Schedule call)
 	digest := "some-digest"
@@ -916,7 +1115,7 @@ func TestResetClearsShardedConfigs(t *testing.T) {
 
 func TestClusterAgentOnlyChecksAreNotDispatched(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 
 	profiling := generateIntegration(agentprofiling.CheckName)
 	other := generateIntegration("cluster-check")

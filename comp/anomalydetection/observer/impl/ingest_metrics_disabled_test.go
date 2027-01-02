@@ -27,8 +27,10 @@ func TestObserverDropsMetricsWhenIngestMetricsDisabled(t *testing.T) {
 	require.NoError(t, err)
 
 	storage := newTimeSeriesStorage()
-	extractor := NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig())
-	eng := newEngine(engineConfig{
+	lmeCfg := DefaultLogMetricsExtractorConfig()
+	lmeCfg.MinClusterSizeBeforeEmit = 1
+	extractor := NewLogMetricsExtractor(lmeCfg)
+	eng := mustNewEngine(engineConfig{
 		storage:    storage,
 		extractors: []observerdef.LogMetricsExtractor{extractor},
 	})
@@ -52,11 +54,9 @@ func TestObserverDropsMetricsWhenIngestMetricsDisabled(t *testing.T) {
 		closeOnce.Do(func() { close(obs.metricsCh); close(obs.logsCh) })
 		wg.Wait()
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		obs.run()
-	}()
+	})
 	// Guarantee cleanup even if an assertion calls t.Fatal before stopFn().
 	t.Cleanup(stopFn)
 
@@ -104,7 +104,7 @@ func TestInternalAgentMetricsAreIngestedAndObserverTelemetryIsDropped(t *testing
 	require.NoError(t, err)
 
 	storage := newTimeSeriesStorage()
-	eng := newEngine(engineConfig{storage: storage})
+	eng := mustNewEngine(engineConfig{storage: storage})
 
 	obs := &observerImpl{
 		engine:               eng,
@@ -123,11 +123,9 @@ func TestInternalAgentMetricsAreIngestedAndObserverTelemetryIsDropped(t *testing
 		closeOnce.Do(func() { close(obs.metricsCh); close(obs.logsCh) })
 		wg.Wait()
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		obs.run()
-	}()
+	})
 	t.Cleanup(stopFn)
 
 	h := obs.GetHandle("dogstatsd")
@@ -167,7 +165,7 @@ func TestIngestMetricSyncAllowsInternalAgentMetricsAndDropsObserverTelemetry(t *
 
 	storage := newTimeSeriesStorage()
 	obs := &observerImpl{
-		engine:       newEngine(engineConfig{storage: storage}),
+		engine:       mustNewEngine(engineConfig{storage: storage}),
 		metricFilter: defaultFilter,
 	}
 

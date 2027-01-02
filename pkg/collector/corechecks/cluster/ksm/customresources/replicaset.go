@@ -46,10 +46,14 @@ func (f *replicaSetRolloutFactory) CreateClient(_ *rest.Config) (interface{}, er
 	return f.client, nil
 }
 
+// ReplicaSetRolloutTrackerFamily emits no metrics: its generator only
+// feeds the rollout tracker with Deployment-owned ReplicaSets.
+const ReplicaSetRolloutTrackerFamily = "kube_replicaset_rollout_tracker"
+
 func (f *replicaSetRolloutFactory) MetricFamilyGenerators() []generator.FamilyGenerator {
 	return []generator.FamilyGenerator{
 		*generator.NewFamilyGeneratorWithStability(
-			"kube_replicaset_rollout_tracker",
+			ReplicaSetRolloutTrackerFamily,
 			"Tracks ReplicaSets for deployment rollout duration calculation",
 			metric.Gauge,
 			basemetrics.ALPHA,
@@ -72,10 +76,8 @@ func (f *replicaSetRolloutFactory) MetricFamilyGenerators() []generator.FamilyGe
 
 func (f *replicaSetRolloutFactory) ExpectedType() interface{} {
 	return &appsv1.ReplicaSet{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "ReplicaSet",
-			APIVersion: appsv1.SchemeGroupVersion.String(),
-		},
+		Kind:       "ReplicaSet",
+		APIVersion: appsv1.SchemeGroupVersion.String(),
 	}
 }
 

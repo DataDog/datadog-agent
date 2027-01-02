@@ -15,7 +15,7 @@ import (
 	api "github.com/DataDog/datadog-agent/comp/api/api/def"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	"github.com/DataDog/datadog-agent/comp/metadata/host/impl/utils"
 	"github.com/DataDog/datadog-agent/comp/metadata/internal/util"
@@ -102,6 +102,11 @@ type Payload struct {
 	Timestamp int64         `json:"timestamp"`
 	Metadata  *hostMetadata `json:"host_metadata"`
 	UUID      string        `json:"uuid"`
+}
+
+// PayloadType implements marshaler.TypedJSONMarshaler
+func (p *Payload) PayloadType() marshaler.MetadataPayloadType {
+	return marshaler.MetadataPayloadTypeHost
 }
 
 // MarshalJSON serialization a Payload to JSON
@@ -259,7 +264,7 @@ func (ih *invHost) fillData() {
 	ih.data.RPMGlobalRepoGPGCheckEnabled = repoGPGCheck
 }
 
-func (ih *invHost) getPayload() marshaler.JSONMarshaler {
+func (ih *invHost) getPayload() marshaler.TypedJSONMarshaler {
 	ih.fillData()
 
 	return &Payload{

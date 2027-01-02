@@ -9,7 +9,6 @@ package pmap_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -41,11 +40,10 @@ func runScriptWithProcPath(t *testing.T, script, procPath string) (stdout, stder
 		t.Fatal(err)
 	}
 	defer runner.Close()
-	runErr := runner.Run(context.Background(), prog)
+	runErr := runner.Run(t.Context(), prog)
 	exitCode := 0
 	if runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			exitCode = int(es)
 		} else {
 			t.Fatalf("unexpected runner error: %v", runErr)

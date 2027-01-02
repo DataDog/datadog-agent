@@ -123,16 +123,20 @@ Running the %s installation script (https://github.com/DataDog/datadog-agent/tre
 	// Map DD_LOGS_ENABLED env var into datadog.yaml
 	if logsEnabledEnv := os.Getenv("DD_LOGS_ENABLED"); logsEnabledEnv != "" {
 		logsEnabled := strings.EqualFold(logsEnabledEnv, "true") || logsEnabledEnv == "1"
-		s.Config.DatadogYAML.LogsEnabled = config.BoolToPtr(logsEnabled)
+		s.Config.DatadogYAML.LogsEnabled = new(logsEnabled)
 	}
 
 	// Map DD_PRIVATE_ACTION_RUNNER_ENABLED env var into datadog.yaml
-	if parEnabledEnv := os.Getenv("DD_PRIVATE_ACTION_RUNNER_ENABLED"); strings.EqualFold(parEnabledEnv, "true") {
+	parEnabledEnv := os.Getenv("DD_PRIVATE_ACTION_RUNNER_ENABLED")
+	if strings.EqualFold(parEnabledEnv, "true") && env.FIPSMode {
+		s.Out.WriteString("Warning: DD_PRIVATE_ACTION_RUNNER_ENABLED is ignored: the private action runner is not supported in FIPS mode.\n")
+	}
+	if strings.EqualFold(parEnabledEnv, "true") && !env.FIPSMode {
 		if appKey := os.Getenv("DD_APP_KEY"); appKey != "" {
 			s.Config.DatadogYAML.AppKey = appKey
 		}
-		s.Config.DatadogYAML.PrivateActionRunner.Enabled = config.BoolToPtr(true)
-		s.Config.DatadogYAML.PrivateActionRunner.SelfEnroll = config.BoolToPtr(true)
+		s.Config.DatadogYAML.PrivateActionRunner.Enabled = new(true)
+		s.Config.DatadogYAML.PrivateActionRunner.SelfEnroll = new(true)
 		_, statErr := os.Stat(filepath.Join(paths.DatadogDataDir, "datadog.yaml"))
 		freshInstall := os.IsNotExist(statErr)
 		s.Config.DatadogYAML.PrivateActionRunner.ActionsAllowlist = parActionsAllowlist(
@@ -142,7 +146,7 @@ Running the %s installation script (https://github.com/DataDog/datadog-agent/tre
 		)
 		if parSplitEnabledEnv := os.Getenv("DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED"); parSplitEnabledEnv != "" {
 			parSplitEnabled := strings.EqualFold(parSplitEnabledEnv, "true") || parSplitEnabledEnv == "1"
-			s.Config.DatadogYAML.PrivateActionRunner.SplitEnabled = config.BoolToPtr(parSplitEnabled)
+			s.Config.DatadogYAML.PrivateActionRunner.SplitEnabled = new(parSplitEnabled)
 		}
 	}
 

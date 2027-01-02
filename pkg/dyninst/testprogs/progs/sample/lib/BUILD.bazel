@@ -1,8 +1,11 @@
 load("@rules_go//go:def.bzl", "go_library")
 
+package(default_package_metadata = ["//pkg/dyninst/testprogs/progs:package_metadata"])
+
 go_library(
     name = "lib",
     srcs = ["lib.go"],
     importpath = "github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib",
+    tags = ["manual"],
     visibility = ["//visibility:public"],
 )

@@ -1,0 +1,27 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+LIBSECCOMP_VERSION = "2.6.0"
+
+LIBSECCOMP_URL = "https://github.com/seccomp/libseccomp/releases/download/v{0}/libseccomp-{0}.tar.gz".format(LIBSECCOMP_VERSION)
+
+# Read by the overlay BUILD file for the package_metadata purl.
+constants_repo(
+    name = "libseccomp_constants",
+    items = {
+        "URL": LIBSECCOMP_URL,
+        "VERSION": LIBSECCOMP_VERSION,
+    },
+)
+
+http_archive(
+    name = "libseccomp",
+    files = {
+        "BUILD.bazel": "//deps/libseccomp:overlay.BUILD.bazel",
+        "src/configure.h": "//deps/libseccomp:configure.h",
+    },
+    sha256 = "83b6085232d1588c379dc9b9cae47bb37407cf262e6e74993c61ba72d2a784dc",
+    strip_prefix = "libseccomp-{}".format(LIBSECCOMP_VERSION),
+    urls = [LIBSECCOMP_URL],
+)

@@ -8,7 +8,6 @@
 package nvml
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -30,6 +29,7 @@ import (
 	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	nvmltestutil "github.com/DataDog/datadog-agent/pkg/gpu/safenvml/testutil"
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
+	gpuutil "github.com/DataDog/datadog-agent/pkg/util/gpu"
 )
 
 type recordingDeviceCache struct {
@@ -47,17 +47,14 @@ func newTestCollector(t *testing.T, store workloadmeta.Component) *collector {
 	config := config.NewMock(t)
 	config.SetInTest("gpu.enabled", true)
 
-	c := newCollector(store, config, noopsimpl.NewComponent())
-	// Keep tests independent of the host's PCI devices.
-	c.pciDevicesRoots = []string{t.TempDir()}
-	return c
+	return newCollector(store, config, noopsimpl.NewComponent())
 }
 
 func TestStartDisabledWhenGPUMonitoringDisabled(t *testing.T) {
 	env.SetFeatures(t, env.NVML)
 
 	c := newCollector(nil, config.NewMock(t), noopsimpl.NewComponent())
-	err := c.Start(context.Background(), nil)
+	err := c.Start(t.Context(), nil)
 
 	require.Equal(t, dderrors.NewDisabled(componentName, "GPU monitoring is disabled"), err)
 }
@@ -69,7 +66,7 @@ func TestPullInvalidatesDeviceCacheWhileNVMLReleased(t *testing.T) {
 
 	require.NoError(t, ddnvml.ReleaseNVML())
 	t.Cleanup(ddnvml.ReacquireNVML)
-	require.NoError(t, c.Pull(context.Background()))
+	require.NoError(t, c.Pull(t.Context()))
 	require.True(t, cache.invalidated)
 }
 
@@ -79,7 +76,7 @@ func TestPull(t *testing.T) {
 
 	c := newTestCollector(t, wmetaMock)
 
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 
 	gpus := wmetaMock.ListGPUs()
 	require.Equal(t, testutil.GetTotalExpectedDevices(), len(gpus))
@@ -136,7 +133,7 @@ func TestPullNVLinkVersion(t *testing.T) {
 	)
 	c := newTestCollector(t, wmetaMock)
 
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 
 	for _, gpu := range wmetaMock.ListGPUs() {
 		expectedVersion := "1.0"
@@ -148,6 +145,42 @@ func TestPullNVLinkVersion(t *testing.T) {
 	}
 }
 
+func TestPullMIGModeEnabled(t *testing.T) {
+	parentIdx := testutil.DefaultMIGParentDeviceIdx
+	tests := []struct {
+		name         string
+		opts         []testutil.NvmlMockOption
+		wantMIGMode  bool
+		wantChildren bool
+		wantSlicing  string
+	}{
+		{"physical", nil, false, false, "none"},
+		{"MIG enabled without children", []testutil.NvmlMockOption{testutil.WithDeviceOptions(parentIdx, testutil.WithDeviceFeatureMode(testutil.DeviceFeatureMIG))}, true, false, "mig-parent"},
+		{"MIG enabled with children", []testutil.NvmlMockOption{testutil.WithDefaultMIGDevices()}, true, true, "mig-parent"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wmetaMock := testutil.GetWorkloadMetaMock(t)
+			nvmltestutil.SetupMockNVML(t, tt.opts...)
+			c := newTestCollector(t, wmetaMock)
+
+			c.Pull(t.Context())
+
+			found := false
+			for _, gpu := range wmetaMock.ListGPUs() {
+				if gpu.DeviceType != workloadmeta.GPUDeviceTypePhysical || gpu.Index != parentIdx {
+					continue
+				}
+				found = true
+				require.Equal(t, tt.wantMIGMode, gpu.MIGModeEnabled)
+				require.Equal(t, tt.wantChildren, len(gpu.ChildrenGPUUUIDs) > 0)
+				require.Equal(t, tt.wantSlicing, gpu.SlicingMode())
+			}
+			require.True(t, found)
+		})
+	}
+}
+
 func TestPullWithoutNVLink(t *testing.T) {
 	wmetaMock := testutil.GetWorkloadMetaMock(t)
 	nvmltestutil.SetupMockNVML(t,
@@ -155,7 +188,7 @@ func TestPullWithoutNVLink(t *testing.T) {
 	)
 	c := newTestCollector(t, wmetaMock)
 
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 
 	for _, gpu := range wmetaMock.ListGPUs() {
 		require.Equalf(t, "not_nvlink_capable", gpu.NVLinkVersion, "unexpected NVLink version for GPU %s", gpu.ID)
@@ -176,17 +209,18 @@ func TestPullPlatformInfo(t *testing.T) {
 			d.GetPlatformInfoFunc = func() (nvml.PlatformInfo, nvml.Return) {
 				return nvml.PlatformInfo{IbGuid: fabricGUID, ChassisSerialNumber: chassisSerial, SlotNumber: 20, TrayIndex: 10, HostId: 1, ModuleId: 2}, nvml.SUCCESS
 			}
-			d.GetNumaNodeIdFunc = func() (int, nvml.Return) {
-				return 1, nvml.SUCCESS
-			}
 			d.GetSerialFunc = func() (string, nvml.Return) {
 				return "1650825051135", nvml.SUCCESS
 			}
+			d.GetPciInfoFunc = func() (nvml.PciInfo, nvml.Return) {
+				return nvml.PciInfo{Domain: 0x18, Bus: 1}, nvml.SUCCESS
+			}
 		})),
 	)
+	ddnvml.WithMockPCISysfs(t, writePCIDevice(t, "pci0018:00/0018:00:00.0/0018:01:00.0", "1"))
 	c := newTestCollector(t, wmetaMock)
 
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 
 	parentUUID := testutil.GPUUUIDs[parentIdx]
 	withPlatform := map[string]bool{parentUUID: true}
@@ -212,55 +246,28 @@ func TestPullPlatformInfo(t *testing.T) {
 	}
 }
 
-func TestPCINUMANode(t *testing.T) {
-	hostSys, containerSys := t.TempDir(), t.TempDir()
-	writeNUMA := func(root, address, value string) {
-		require.NoError(t, os.MkdirAll(filepath.Join(root, address), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(root, address, "numa_node"), []byte(value), 0o644))
-	}
-	writeNUMA(containerSys, "0008:01:00.0", "0\n")
-	writeNUMA(containerSys, "0019:01:00.0", "1\n")
-	writeNUMA(hostSys, "0019:01:00.0", "1\n")
-	writeNUMA(containerSys, "0000:00:1e.0", "-1\n")
-	writeNUMA(containerSys, "10000:01:00.0", "3\n")
-	writeNUMA(containerSys, "0000:01:00.0", "5\n")
-	roots := []string{hostSys, containerSys}
-
-	node, err := pciNUMANode(roots, "0008:01:00.0") // only in the second root
-	require.NoError(t, err)
-	require.Equal(t, 0, node)
-
-	node, err = pciNUMANode(roots, "00000019:01:00.0") // 8-digit domain from NVML
-	require.NoError(t, err)
-	require.Equal(t, 1, node)
-
-	node, err = pciNUMANode(roots, "0000:00:1E.0") // unknown to the kernel
-	require.NoError(t, err)
-	require.Equal(t, -1, node)
-
-	// Domains above 0xffff keep their significant digits.
-	node, err = pciNUMANode(roots, "00010000:01:00.0")
-	require.NoError(t, err)
-	require.Equal(t, 3, node)
-
-	node, err = pciNUMANode(roots, "10000:01:00.0")
-	require.NoError(t, err)
-	require.Equal(t, 3, node)
-
-	_, err = pciNUMANode(roots, "0009:01:00.0")
-	require.Error(t, err)
+// writePCIDevice returns a sysfs root holding one PCI device at path (e.g.
+// "pci0000:00/0000:00:1e.0"), linked from bus/pci/devices like the kernel does.
+func writePCIDevice(t *testing.T, path, numaNode string) string {
+	t.Helper()
+	sysRoot := t.TempDir()
+	deviceDir := filepath.Join(sysRoot, "devices", path)
+	require.NoError(t, os.MkdirAll(deviceDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(deviceDir, "numa_node"), []byte(numaNode+"\n"), 0o644))
+	busDir := filepath.Join(sysRoot, "bus", "pci", "devices")
+	require.NoError(t, os.MkdirAll(busDir, 0o755))
+	require.NoError(t, os.Symlink(filepath.Join("..", "..", "..", "devices", path), filepath.Join(busDir, filepath.Base(path))))
+	return sysRoot
 }
 
 func TestPullNUMANodeFromSysfs(t *testing.T) {
-	// NVML doesn't support GetNumaNodeId (default mock), so the collector reads sysfs.
+	// The NUMA node comes from sysfs, never from NVML.
 	wmetaMock := testutil.GetWorkloadMetaMock(t)
 	nvmltestutil.SetupMockNVML(t)
+	ddnvml.WithMockPCISysfs(t, writePCIDevice(t, "pci0000:00/0000:00:1e.0", "1"))
 	c := newTestCollector(t, wmetaMock)
-	root := c.pciDevicesRoots[0]
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "0000:00:1e.0"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "0000:00:1e.0", "numa_node"), []byte("1\n"), 0o644))
 
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 
 	gpus := wmetaMock.ListGPUs()
 	require.NotEmpty(t, gpus)
@@ -273,8 +280,8 @@ func TestPullNUMANodeFromSysfs(t *testing.T) {
 func TestPlatformFabricGUID(t *testing.T) {
 	// Bytes as returned on a GB200 GPU; nvidia-smi shows "GPU Fabric GUID: 0x8505c454f59170d4".
 	info := nvml.PlatformInfo{IbGuid: [16]uint8{0xd4, 0x70, 0x91, 0xf5, 0x54, 0xc4, 0x05, 0x85}}
-	require.Equal(t, "0x8505c454f59170d4", platformFabricGUID(info))
-	require.Empty(t, platformFabricGUID(nvml.PlatformInfo{}))
+	require.Equal(t, "0x8505c454f59170d4", gpuutil.PlatformFabricGUID(info))
+	require.Empty(t, gpuutil.PlatformFabricGUID(nvml.PlatformInfo{}))
 }
 
 func TestPullPlatformInfoHGXB200(t *testing.T) {
@@ -292,7 +299,7 @@ func TestPullPlatformInfoHGXB200(t *testing.T) {
 	)
 	c := newTestCollector(t, wmetaMock)
 
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 
 	gpus := wmetaMock.ListGPUs()
 	require.NotEmpty(t, gpus)
@@ -308,9 +315,9 @@ func TestPullPlatformInfoHGXB200(t *testing.T) {
 func TestPlatformChassisSerial(t *testing.T) {
 	var padded [16]uint8
 	copy(padded[:], "1821825880999")
-	require.Equal(t, "1821825880999", platformChassisSerial(nvml.PlatformInfo{ChassisSerialNumber: padded}))
+	require.Equal(t, "1821825880999", gpuutil.PlatformChassisSerial(nvml.PlatformInfo{ChassisSerialNumber: padded}))
 	// Non-rack systems report an empty serial, e.g. HGX H100 where only the module ID is set.
-	require.Empty(t, platformChassisSerial(nvml.PlatformInfo{HostId: 1, ModuleId: 3}))
+	require.Empty(t, gpuutil.PlatformChassisSerial(nvml.PlatformInfo{HostId: 1, ModuleId: 3}))
 }
 
 func TestFabricInfoToTags(t *testing.T) {
@@ -364,7 +371,7 @@ func TestFabricInfoToTags(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			clusterID, cliqueID, available := fabricInfoToTags(tt.fabricInfo)
+			clusterID, cliqueID, available := gpuutil.FabricInfoToTags(tt.fabricInfo)
 			require.Equal(t, tt.expectedClusterID, clusterID)
 			require.Equal(t, tt.expectedCliqueID, cliqueID)
 			require.Equal(t, tt.expectedAvailable, available)
@@ -375,7 +382,7 @@ func TestFabricInfoToTags(t *testing.T) {
 func TestFabricClusterUUIDFromNVMLInfo(t *testing.T) {
 	clusterUUID := [16]uint8{0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}
 
-	require.Equal(t, "00112233-4455-6677-8899-aabbccddeeff", fabricClusterUUIDFromNVMLInfo(clusterUUID))
+	require.Equal(t, "00112233-4455-6677-8899-aabbccddeeff", gpuutil.FabricClusterUUIDFromNVMLInfo(clusterUUID))
 }
 
 func TestGpuProcessInfoUpdate(t *testing.T) {
@@ -395,7 +402,7 @@ func TestGpuProcessInfoUpdate(t *testing.T) {
 	c := newTestCollector(t, wmetaMock)
 
 	// First pull to populate the store with initial PIDs
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 
 	gpus := wmetaMock.ListGPUs()
 	require.Equal(t, testutil.GetTotalExpectedDevices(), len(gpus))
@@ -412,7 +419,7 @@ func TestGpuProcessInfoUpdate(t *testing.T) {
 		{Pid: uint32(expectedActivePIDs[1]), UsedGpuMemory: 200},
 	}
 
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 	gpus = wmetaMock.ListGPUs()
 	require.Equal(t, testutil.GetTotalExpectedDevices(), len(gpus))
 
@@ -461,7 +468,7 @@ func TestPullKeepsLostGPU(t *testing.T) {
 	c := newTestCollector(t, wmetaMock)
 	lostUUID := testutil.GPUUUIDs[lostIndex]
 
-	require.NoError(t, c.Pull(context.Background()))
+	require.NoError(t, c.Pull(t.Context()))
 	gpuCount := len(wmetaMock.ListGPUs())
 	before, err := wmetaMock.GetGPU(lostUUID)
 	require.NoError(t, err)
@@ -474,7 +481,7 @@ func TestPullKeepsLostGPU(t *testing.T) {
 	// Pull twice while lost, so the attributes are also kept when copied from
 	// an entity that was already published as lost.
 	for pull := 2; pull <= 3; pull++ {
-		require.NoError(t, c.Pull(context.Background()))
+		require.NoError(t, c.Pull(t.Context()))
 
 		require.Len(t, wmetaMock.ListGPUs(), gpuCount, "pull %d", pull)
 		after, err := wmetaMock.GetGPU(lostUUID)
@@ -491,6 +498,36 @@ func TestPullKeepsLostGPU(t *testing.T) {
 	}
 }
 
+func TestFillNVMLAttributesDetectsLossAfterEnumeration(t *testing.T) {
+	lost := false
+	mock := nvmltestutil.SetupMockNVML(t,
+		testutil.WithDeviceCount(1),
+		testutil.WithDeviceOptions(0, testutil.WithCustomHook(func(d *testutil.MockDevice) {
+			getVirtualizationMode := d.GetVirtualizationModeFunc
+			d.GetVirtualizationModeFunc = func() (nvml.GpuVirtualizationMode, nvml.Return) {
+				if lost {
+					return 0, nvml.ERROR_GPU_IS_LOST
+				}
+				return getVirtualizationMode()
+			}
+		})),
+	)
+	device, err := ddnvml.NewPhysicalDevice(mock.Device(0))
+	require.NoError(t, err)
+	c := newTestCollector(t, nil)
+	id := workloadmeta.EntityID{Kind: workloadmeta.KindGPU, ID: device.UUID}
+	c.lastPublishedGPUs[device.UUID] = &workloadmeta.GPU{
+		VirtualizationMode: "none", MemoryBusWidth: 256,
+	}
+
+	lost = true
+	gpu := &workloadmeta.GPU{EntityID: id}
+	c.fillNVMLAttributes(gpu, device)
+	require.True(t, gpu.Lost)
+	require.Equal(t, "none", gpu.VirtualizationMode)
+	require.Equal(t, uint32(256), gpu.MemoryBusWidth)
+}
+
 func TestProcessEntities(t *testing.T) {
 	processInfo := make(map[string]testutil.MockProcessInfoList)
 
@@ -503,7 +540,7 @@ func TestProcessEntities(t *testing.T) {
 	c.integrateWithWorkloadmetaProcesses = true
 
 	// Pull first, we have no process info so we should have no Process entities
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 
 	processes := wmetaMock.ListProcesses()
 	require.Equal(t, 0, len(processes))
@@ -515,7 +552,7 @@ func TestProcessEntities(t *testing.T) {
 	}
 
 	// Pull again, we should have one Process entity
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 	processes = wmetaMock.ListProcesses()
 	require.Equal(t, 1, len(processes))
 	require.Equal(t, testutil.GPUUUIDs[0], processes[0].GPUs[0].ID)
@@ -531,7 +568,7 @@ func TestProcessEntities(t *testing.T) {
 	}
 
 	// Pull again, we should have two Process entities, one for the first GPU and one for the second and third GPUs
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 	processes = wmetaMock.ListProcesses()
 	require.Equal(t, 2, len(processes))
 
@@ -555,7 +592,7 @@ func TestProcessEntities(t *testing.T) {
 	processInfo[testutil.GPUUUIDs[0]] = testutil.MockProcessInfoList{}
 
 	// Pull again, we should have one Process entity, for the second and third GPUs
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 	processes = wmetaMock.ListProcesses()
 	require.Equal(t, 1, len(processes))
 	require.Equal(t, testutil.GPUUUIDs[1], processes[0].GPUs[0].ID)
@@ -569,7 +606,7 @@ func TestProcessEntities(t *testing.T) {
 	processInfo[testutil.GPUUUIDs[2]] = testutil.MockProcessInfoList{}
 
 	// Pull again, we should have no Process entities
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 	processes = wmetaMock.ListProcesses()
 	require.Equal(t, 0, len(processes))
 }
@@ -590,7 +627,7 @@ func TestProcessEntityMerging(t *testing.T) {
 	c.integrateWithWorkloadmetaProcesses = true
 
 	// First, create Process entity from GPU collector
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 
 	gpus := wmetaMock.ListGPUs()
 	require.Len(t, gpus, 1)
@@ -603,11 +640,9 @@ func TestProcessEntityMerging(t *testing.T) {
 
 	// Now create Process entity from service discovery
 	serviceDiscoveryProcess := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.Itoa(int(pid)),
-		},
-		Pid: pid,
+		Kind: workloadmeta.KindProcess,
+		ID:   strconv.Itoa(int(pid)),
+		Pid:  pid,
 		Service: &workloadmeta.Service{
 			GeneratedName: "test-service",
 			TCPPorts:      []uint16{8080},
@@ -638,7 +673,7 @@ func TestProcessEntityMerging(t *testing.T) {
 	procinfo = testutil.MockProcessInfoList{}
 
 	// Pull again to trigger unset event from SourceNVML
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 
 	// Verify Process entity still exists (because service discovery still has it)
 	stillExistingProcess, err := wmetaMock.GetProcess(pid)
@@ -669,7 +704,7 @@ func TestPullWithMIGDevices(t *testing.T) {
 
 	c := newTestCollector(t, wmetaMock)
 
-	c.Pull(context.Background())
+	c.Pull(t.Context())
 
 	gpus := wmetaMock.ListGPUs()
 	require.Equal(t, testutil.GetTotalExpectedDevices(), len(gpus))
@@ -829,7 +864,7 @@ func (f *fakeDeviceCache) Cores(string) (uint64, error)                 { return
 
 func migChild(uuid string, gi, ci int) *ddnvml.MIGDevice {
 	return &ddnvml.MIGDevice{
-		DeviceInfo:        ddnvml.DeviceInfo{UUID: uuid},
+		UUID:              uuid,
 		MIGInstanceID:     gi,
 		ComputeInstanceID: ci,
 	}
@@ -848,7 +883,7 @@ func TestResolveMIGUUIDMatchesComputeInstance(t *testing.T) {
 
 	cache := &fakeDeviceCache{devices: []ddnvml.Device{
 		&ddnvml.PhysicalDevice{
-			DeviceInfo: ddnvml.DeviceInfo{UUID: "GPU-parent", Index: 0},
+			UUID: "GPU-parent", Index: 0,
 			MIGChildren: []*ddnvml.MIGDevice{
 				migChild(ci0UUID, 1, 0),
 				migChild(ci1UUID, 1, 1),
@@ -1240,7 +1275,7 @@ func TestResolveMIGUUIDFallsBackWhenComputeInstanceUnknown(t *testing.T) {
 
 	cache := &fakeDeviceCache{devices: []ddnvml.Device{
 		&ddnvml.PhysicalDevice{
-			DeviceInfo:  ddnvml.DeviceInfo{UUID: "GPU-parent", Index: 0},
+			UUID: "GPU-parent", Index: 0,
 			MIGChildren: []*ddnvml.MIGDevice{migChild(uuid, 1, -1)},
 		},
 	}}
@@ -1257,8 +1292,8 @@ func TestResolvePhysicalUUID(t *testing.T) {
 	// Without this, a container holding both a MIG device and a whole card
 	// would have only the MIG device published.
 	cache := &fakeDeviceCache{devices: []ddnvml.Device{
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: "GPU-zero", Index: 0}, MinorNumber: 0},
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: "GPU-one", Index: 1}, MinorNumber: 1},
+		&ddnvml.PhysicalDevice{UUID: "GPU-zero", Index: 0, MinorNumber: 0},
+		&ddnvml.PhysicalDevice{UUID: "GPU-one", Index: 1, MinorNumber: 1},
 		// A MIG child must never be returned for a physical device node.
 		migChild("MIG-child", 1, 0),
 	}}
@@ -1278,8 +1313,8 @@ func TestResolvePhysicalUUID(t *testing.T) {
 // another card in the field -- silently, with a plausible UUID.
 func TestResolvePhysicalUUIDMatchesMinorNotIndex(t *testing.T) {
 	cache := &fakeDeviceCache{devices: []ddnvml.Device{
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: "GPU-minor-7", Index: 0}, MinorNumber: 7},
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: "GPU-minor-0", Index: 7}, MinorNumber: 0},
+		&ddnvml.PhysicalDevice{UUID: "GPU-minor-7", Index: 0, MinorNumber: 7},
+		&ddnvml.PhysicalDevice{UUID: "GPU-minor-0", Index: 7, MinorNumber: 0},
 	}}
 
 	got, ok := resolvePhysicalUUID(cache, 7)
@@ -1296,7 +1331,7 @@ func TestResolvePhysicalUUIDMatchesMinorNotIndex(t *testing.T) {
 // falling back to Index would be the very confusion this matching avoids.
 func TestResolvePhysicalUUIDSkipsUnknownMinor(t *testing.T) {
 	cache := &fakeDeviceCache{devices: []ddnvml.Device{
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: "GPU-unknown", Index: 0}, MinorNumber: -1},
+		&ddnvml.PhysicalDevice{UUID: "GPU-unknown", Index: 0, MinorNumber: -1},
 	}}
 
 	_, ok := resolvePhysicalUUID(cache, 0)
@@ -1345,7 +1380,7 @@ devices:
 	card := func(children ...*ddnvml.MIGDevice) *fakeDeviceCache {
 		return &fakeDeviceCache{devices: []ddnvml.Device{
 			&ddnvml.PhysicalDevice{
-				DeviceInfo:  ddnvml.DeviceInfo{UUID: cardUUID, Index: 0},
+				UUID: cardUUID, Index: 0,
 				MIGChildren: children,
 			},
 		}}

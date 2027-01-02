@@ -7,9 +7,7 @@ skip_transitive_dependency_licensing true
 
 build do
   destdir = ENV["OMNIBUS_BASE_DIR"] || "/"
-  output_config_dir = ENV["OUTPUT_CONFIG_DIR"] || ""
   if linux_target?
-    etc_dir = "#{output_config_dir}/etc/datadog-agent"
     mkdir "/etc/init"
     if debian_target?
       # building into / is not acceptable. We'll continue to to that for now,
@@ -26,6 +24,7 @@ build do
       project.extra_package_file '/etc/init.d/datadog-agent-security'
       project.extra_package_file '/etc/init.d/datadog-agent-data-plane'
       project.extra_package_file '/etc/init.d/datadog-agent-action'
+      project.extra_package_file '/etc/init.d/datadog-agent-procmgr'
     elsif redhat_target? || suse_target?
       command "bazel run #{omnibazel_flags} -- //packages/redhat/etc:install --verbose --destdir=#{destdir}",
         :live_stream => Omnibus.logger.live_stream(:info)
@@ -37,5 +36,6 @@ build do
     project.extra_package_file '/etc/init/datadog-agent-security.conf'
     project.extra_package_file '/etc/init/datadog-agent-data-plane.conf'
     project.extra_package_file '/etc/init/datadog-agent-action.conf'
+    project.extra_package_file '/etc/init/datadog-agent-procmgr.conf'
   end
 end

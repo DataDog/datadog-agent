@@ -4,6 +4,7 @@
 #include "constants/enums.h"
 #include "helpers/network/context.h"
 #include "helpers/network/credentials.h"
+#include "helpers/network/pid_resolver.h"
 #include "helpers/process.h"
 #include "maps.h"
 
@@ -23,7 +24,8 @@ static __always_inline struct imds_event_t *reset_imds_event(struct __sk_buff *s
     // reset event flags
     evt->event.flags = 0;
 
-    // process context
+    // Resolve the local recipient on ingress, leaving the sender context unchanged on egress.
+    resolve_pid(skb, pkt, PID_RESOLUTION_STRICT_INGRESS);
     fill_network_process_context_from_pkt(&evt->process, pkt);
 
     // reset and fill span context unconditionally
@@ -43,14 +45,6 @@ static __always_inline struct imds_event_t *reset_imds_event(struct __sk_buff *s
 
     struct proc_cache_t *entry = get_proc_cache(evt->process.pid);
     fill_cgroup_context(entry, &evt->cgroup);
-
-    // should we sample this event for activity dumps ?
-    struct activity_dump_config *config = lookup_or_delete_traced_pid(evt->process.pid, bpf_ktime_get_ns(), NULL);
-    if (config) {
-        if (mask_has_event(config->event_mask, EVENT_IMDS)) {
-            evt->event.flags |= EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE;
-        }
-    }
 
     return evt;
 }

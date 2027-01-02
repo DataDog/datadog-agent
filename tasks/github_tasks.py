@@ -4,12 +4,14 @@ import functools
 import json
 import os
 from collections import Counter
+from string import Template
 
 from invoke.context import Context
 from invoke.exceptions import Exit
 from invoke.tasks import task
 
 from tasks.libs.common.color import Color, color_message
+from tasks.libs.common.constants import GITHUB_ORG, GITHUB_REPO_NAME, REPO_NAME
 from tasks.libs.common.datadog_api import send_event
 from tasks.libs.owners.linter import (
     ai_artefacts_have_owner,
@@ -21,7 +23,31 @@ from tasks.libs.owners.parsing import read_owners
 from tasks.libs.pipeline.notifications import DEFAULT_SLACK_CHANNEL, GITHUB_SLACK_MAP
 from tasks.libs.types.types import PermissionCheck
 
+TEMPLATED_PR_STATE_QUERY = Template(
+    """
+query {
+  repository (owner: "$organization", name: "$repository") {
+    pullRequest(number: $id) {
+      reviewDecision
+      state
+      statusCheckRollup {
+        state
+      }
+      mergeable
+      mergeStateStatus
+      locked
+    }
+  }
+}
+"""
+)
+
 ALL_TEAMS = '@datadog/agent-community-eng'
+QA_LABELS = {'qa/done', 'qa/no-code-change', 'qa/rc-required'}
+QA_SKIP_LABEL = 'qa/no-code-change'
+CHANGELOG_SKIP_LABEL = 'changelog/no-changelog'
+# Identity of the GitHub app token used by the add-label-pr workflows
+LABEL_BOT = 'dd-octo-sts[bot]'
 
 
 @task
@@ -133,9 +159,9 @@ def assign_team_label(_, pr_id=-1):
     be deduced from the changed files.
     Removes the team/triage label if it exists.
     """
-    from tasks.libs.ciproviders.github_api import GithubAPI
+    from tasks.libs.ciproviders.github_api import GithubAPI, get_ci_repository
 
-    gh = GithubAPI('DataDog/datadog-agent')
+    gh = GithubAPI(get_ci_repository())
     # Fetch all teams first, and early return if no team is found
     teams = _get_teams(gh.get_pr_files(pr_id), best_teams_only=False)
     if teams == []:
@@ -180,6 +206,43 @@ def _assign_pr_team_labels(gh, pr_id, teams):
 
 
 @task
+def assign_no_shipped_change_labels(_, pr_id=-1):
+    """
+    Assigns the 'changelog/no-changelog' and 'qa/no-code-change' labels if the PR
+    changes no file used to build an Agent package or image.
+    Removes them if they were assigned by this task and the PR now changes shipped files.
+    """
+    from tasks.libs.ciproviders.github_api import GithubAPI, get_ci_repository
+    from tasks.libs.common.shipped_files import touches_shipped_files
+
+    gh = GithubAPI(get_ci_repository())
+    pr = gh.get_pr(pr_id)
+    # A file renamed out of a shipped path removes it from the deliveries
+    files = gh.get_pr_files_with_previous_names(pr_id)
+    labels = set(gh.get_pr_labels(pr_id))
+    # The API lists at most 3000 files, consider the remaining ones as shipped
+    shipped = pr.changed_files > 3000 or touches_shipped_files(files)
+
+    if not shipped:
+        has_release_note = any(file.startswith(('releasenotes/notes/', 'releasenotes-dca/notes/')) for file in files)
+        if CHANGELOG_SKIP_LABEL not in labels and not has_release_note:
+            gh.add_pr_label(pr_id, CHANGELOG_SKIP_LABEL)
+            print(CHANGELOG_SKIP_LABEL, 'label assigned to the pull request')
+        if not labels & QA_LABELS:
+            gh.add_pr_label(pr_id, QA_SKIP_LABEL)
+            print(QA_SKIP_LABEL, 'label assigned to the pull request')
+        return
+
+    # Bot authored PRs set these labels themselves, with the same identity as this task
+    if pr.user.login.endswith('[bot]'):
+        return
+    for label in (CHANGELOG_SKIP_LABEL, QA_SKIP_LABEL):
+        if label in labels and gh.get_pr_label_author(pr_id, label) == LABEL_BOT:
+            _remove_pr_label(gh, pr_id, label)
+            print(label, 'label removed from the pull request as it now changes shipped files')
+
+
+@task
 def notify_community_pr(_, repo='', pr_id=-1):
     """
     Will notify the teams owning the changed files about a community PR
@@ -210,6 +273,54 @@ def notify_community_pr(_, repo='', pr_id=-1):
 
 
 @task
+def ask_backport_owner(_, pr_id: int, branches: str, explanation: str = '', confidence: str = 'LOW', ttl: int = 7200):
+    """
+    Ask the owner of a merged PR on Slack which release branches to backport it to.
+
+    Sends the owner a DM with one button per candidate branch, plus "Apply selection" and
+    "No backport needed", then waits up to `ttl` seconds for their answer over Socket Mode.
+    This task never labels the PR. It prints the outcome (add | dismiss | timeout | no_recipient)
+    and the confirmed branches. On GitHub Actions it also writes them to $GITHUB_OUTPUT.
+
+    Requires SLACK_DATADOG_AGENT_BOT_TOKEN (bot token) and SLACK_BACKPORT_APP_TOKEN (app-level
+    token with connections:write). Running it while a CI run is listening can drop clicks, because
+    Slack delivers each click to only one Socket Mode connection of the app.
+
+    Example: dda inv github.ask-backport-owner --pr-id 59984 --branches 7.85.x,7.86.x --ttl 600
+    """
+    from tasks.libs.ciproviders.github_api import GithubAPI
+    from tasks.libs.notify.backport import CONFIDENCE_LEVELS, BackportRequest, valid_branches
+    from tasks.libs.notify.backport import ask_backport_owner as ask
+
+    candidates = valid_branches(branches)
+    if not candidates:
+        print(f"No valid release branch in {branches!r}, nothing to ask about")
+        return
+    confidence = confidence.strip().upper()
+    if confidence not in CONFIDENCE_LEVELS:
+        confidence = 'LOW'
+
+    pr = GithubAPI().get_pr(int(pr_id))
+    request = BackportRequest(
+        pr_number=pr.number,
+        pr_title=pr.title,
+        pr_url=pr.html_url,
+        branches=candidates,
+        explanation=explanation.strip(),
+        confidence=confidence,
+        ttl=int(ttl),
+    )
+    outcome, chosen = ask(
+        pr, request, os.environ['SLACK_DATADOG_AGENT_BOT_TOKEN'], os.environ['SLACK_BACKPORT_APP_TOKEN']
+    )
+
+    print(f"Outcome: {outcome} {','.join(chosen)}")
+    if 'GITHUB_OUTPUT' in os.environ:
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+            f.write(f"outcome={outcome}\nbranches={','.join(chosen)}\n")
+
+
+@task
 def milestone_pr_team_stats(_: Context, milestone: str, team: str):
     """
     This task prints statistics about the PRs opened by a given team and
@@ -220,7 +331,7 @@ def milestone_pr_team_stats(_: Context, milestone: str, team: str):
     gh = GithubAPI()
     team_members = gh.get_team_members(team)
     authors = ' '.join("author:" + member.login for member in team_members)
-    common_query = f'repo:DataDog/datadog-agent is:pr is:merged milestone:{milestone} {authors}'
+    common_query = f'repo:{GITHUB_REPO_NAME} is:pr is:merged milestone:{milestone} {authors}'
 
     no_code_changes_query = common_query + ' label:qa/no-code-change'
     no_code_changes = gh.search_issues(no_code_changes_query).totalCount
@@ -263,7 +374,13 @@ def pr_commenter(
     - fail_on_pr_missing: If True, will raise an error if the PR is not found. Only a warning is printed otherwise.
 
     Inspired by the pr-commenter binary from <https://github.com/DataDog/devtools>
+    See tasks.libs.ciproviders.pr_comment_layout for the layout shared by the comments of CI results.
+
+    The comment is the latest one with the `## <title>` line. When the token can't update it (HTTP 403), e.g. because
+    another GitHub app posted it, a new comment is created. A deletion that fails still raises.
     """
+
+    from github import GithubException, RateLimitExceededException
 
     from tasks.libs.ciproviders.github_api import GithubAPI
 
@@ -308,8 +425,21 @@ def pr_commenter(
             comment.delete()
             action = 'Deleted'
         else:
-            comment.edit(content)
-            action = 'Updated'
+            try:
+                comment.edit(content)
+                action = 'Updated'
+            except GithubException as e:
+                # The token can't edit the comment of another author, e.g. one posted by another GitHub app: post a new
+                # one. A 403 for any other reason, e.g. a lost repository access, makes the new comment fail too.
+                # GitHub also answers 403 to secondary rate limits, which aren't about the author.
+                if e.status != 403 or isinstance(e, RateLimitExceededException):
+                    raise
+                author = comment.user.login if comment.user else 'unknown'
+                print(
+                    f'{color_message("Warning", Color.ORANGE)}: Can\'t update the comment of {author} on PR #{pr.number}, posting a new one: {e}'
+                )
+                github.publish_comment(pr, content)
+                action = 'Created'
     else:
         if delete and force_delete:
             if verbose:
@@ -365,8 +495,7 @@ def pr_merge_dd_event_sender(
 
     tags = [f'repo:{pr.base.repo.full_name}', f'pr_id:{pr.number}', f'author:{pr.user.login}']
     labels = set(github.get_pr_labels(pr.number))
-    all_qa_labels = {'qa/done', 'qa/no-code-change', 'qa/rc-required'}
-    qa_labels = all_qa_labels.intersection(labels)
+    qa_labels = QA_LABELS.intersection(labels)
     if len(qa_labels) == 0:
         tags.append('qa_label:missing')
     else:
@@ -428,9 +557,9 @@ def assign_codereview_label(_, pr_id=-1):
     """
     Assigns a code review complexity label based on PR attributes (files changed, additions, deletions, comments)
     """
-    from tasks.libs.ciproviders.github_api import GithubAPI
+    from tasks.libs.ciproviders.github_api import GithubAPI, get_ci_repository
 
-    gh = GithubAPI('DataDog/datadog-agent')
+    gh = GithubAPI(get_ci_repository())
     complexity = gh.get_codereview_complexity(pr_id)
     gh.update_review_complexity_labels(pr_id, complexity)
 
@@ -445,9 +574,9 @@ def agenttelemetry_list_change_ack_check(_, pr_id=-1):
     https://datadoghq.atlassian.net/wiki/spaces/ASUP/pages/4340679635/Agent+Telemetry+Governance
     for details.
     """
-    from tasks.libs.ciproviders.github_api import GithubAPI
+    from tasks.libs.ciproviders.github_api import GithubAPI, get_ci_repository
 
-    gh = GithubAPI('DataDog/datadog-agent')
+    gh = GithubAPI(get_ci_repository())
 
     labels = gh.get_pr_labels(pr_id)
     files = gh.get_pr_files(pr_id)
@@ -500,8 +629,7 @@ def check_qa_labels(_, labels: str):
     Check if the PR has one of qa/[done|no-code-change|rc-required] label
     """
     labels = set(labels.split(" "))
-    all_qa_labels = {'qa/done', 'qa/no-code-change', 'qa/rc-required'}
-    qa_labels = all_qa_labels.intersection(labels)
+    qa_labels = QA_LABELS.intersection(labels)
     docs = "\n".join(
         [
             "You must set one of:",
@@ -528,22 +656,9 @@ def print_pr_state(_, id):
 
     from tasks.libs.ciproviders.github_api import GithubAPI
 
-    query = """
-query {
-  repository (owner: "DataDog", name: "datadog-agent") {
-    pullRequest(number: ID) {
-      reviewDecision
-      state
-      statusCheckRollup {
-        state
-      }
-      mergeable
-      mergeStateStatus
-      locked
-    }
-  }
-}
-""".replace("ID", id)  # Use replace to avoid formatting issues with curly braces
+    # Template.substitute applies in a single pass: an id containing a placeholder
+    # name cannot be rewritten by a later replace() (same for the org and repo names).
+    query = TEMPLATED_PR_STATE_QUERY.substitute(organization=GITHUB_ORG, repository=REPO_NAME, id=id)
 
     gh = GithubAPI()
     res = gh.graphql(query)
@@ -605,7 +720,7 @@ def check_permissions(
             blocks.append(markdown_block(block))
 
         if len(contributors_to_remove) > 0:
-            block = f"Non contributors to remove from <https://github.com/orgs/DataDog/teams/{contributors}|{contributors}> team:\n{','.join(contributors_to_remove)}"
+            block = f"Non contributors to remove from <https://github.com/orgs/{GITHUB_ORG}/teams/{contributors}|{contributors}> team:\n{','.join(contributors_to_remove)}"
             blocks.append(markdown_block(block))
 
         if len(membership) > 0:

@@ -1,0 +1,157 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+//go:build darwin
+
+package launchd
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func testDeadline(t *testing.T) Deadline {
+	t.Helper()
+	return Deadline{Path: filepath.Join(t.TempDir(), "experiment-deadline"), OwnerUID: os.Getuid()}
+}
+
+// TestDeadlineRefusesAnUntrustedDirectory pins that a deadline is neither read nor written in a
+// directory another account could write to, or that belongs to another account.
+func TestDeadlineRefusesAnUntrustedDirectory(t *testing.T) {
+	d := testDeadline(t)
+	require.NoError(t, d.Write(time.Hour))
+
+	require.NoError(t, os.Chmod(filepath.Dir(d.Path), 0777))
+	_, err := d.Read()
+	assert.Error(t, err, "a world-writable directory must not be trusted")
+	assert.Error(t, d.Write(time.Hour))
+	require.NoError(t, os.Chmod(filepath.Dir(d.Path), 0755))
+
+	foreign := d
+	foreign.OwnerUID = os.Getuid() + 1
+	_, err = foreign.Read()
+	assert.Error(t, err, "a directory owned by another account must not be trusted")
+}
+
+func TestDeadlineWriteThenRead(t *testing.T) {
+	d := testDeadline(t)
+
+	token, err := d.Read()
+	require.NoError(t, err)
+	assert.Empty(t, token, "a deadline that was never written must read empty")
+
+	require.NoError(t, d.Write(time.Hour))
+
+	token, err = d.Read()
+	require.NoError(t, err)
+	assert.NotEmpty(t, token)
+}
+
+func TestDeadlineClearIsIdempotent(t *testing.T) {
+	d := testDeadline(t)
+	require.NoError(t, d.Write(time.Hour))
+
+	require.NoError(t, d.Clear())
+	token, err := d.Read()
+	require.NoError(t, err)
+	assert.Empty(t, token)
+
+	// Clearing an already-absent deadline must still succeed: both a deliberate stop and a
+	// crash-recovery path may race to clear the same file.
+	require.NoError(t, d.Clear())
+}
+
+// TestDeadlineReadIdentifiesEachWrite pins what the watcher relies on to tell its own experiment
+// from a later one: Read is empty once cleared, and two writes never persist the same value.
+func TestDeadlineReadIdentifiesEachWrite(t *testing.T) {
+	d := testDeadline(t)
+
+	token, err := d.Read()
+	require.NoError(t, err)
+	assert.Empty(t, token)
+
+	require.NoError(t, d.Write(time.Hour))
+	first, err := d.Read()
+	require.NoError(t, err)
+	assert.NotEmpty(t, first)
+	expired, err := d.Expired(2 * time.Hour)
+	require.NoError(t, err)
+	assert.False(t, expired, "a freshly written deadline must parse as unexpired")
+
+	require.NoError(t, d.Write(time.Hour))
+	second, err := d.Read()
+	require.NoError(t, err)
+	assert.NotEqual(t, first, second)
+
+	require.NoError(t, d.Clear())
+	token, err = d.Read()
+	require.NoError(t, err)
+	assert.Empty(t, token)
+}
+
+func TestDeadlineExpiredCases(t *testing.T) {
+	t.Run("missing file is not expired", func(t *testing.T) {
+		d := testDeadline(t)
+		expired, err := d.Expired(time.Minute)
+		require.NoError(t, err)
+		assert.False(t, expired)
+	})
+
+	t.Run("a deadline in the past is expired", func(t *testing.T) {
+		d := testDeadline(t)
+		require.NoError(t, d.Write(-time.Minute))
+		expired, err := d.Expired(time.Hour)
+		require.NoError(t, err)
+		assert.True(t, expired)
+	})
+
+	t.Run("a deadline comfortably within the window is not expired", func(t *testing.T) {
+		d := testDeadline(t)
+		require.NoError(t, d.Write(30*time.Minute))
+		expired, err := d.Expired(time.Hour)
+		require.NoError(t, err)
+		assert.False(t, expired)
+	})
+
+	t.Run("an unparseable deadline is expired", func(t *testing.T) {
+		d := testDeadline(t)
+		require.NoError(t, os.WriteFile(d.Path, []byte("not a timestamp"), 0644))
+		expired, err := d.Expired(time.Hour)
+		require.NoError(t, err)
+		assert.True(t, expired, "a deadline this process cannot make sense of must not be trusted to bound anything")
+	})
+
+	t.Run("a deadline that cannot be trusted is expired", func(t *testing.T) {
+		d := testDeadline(t)
+		require.NoError(t, d.Write(30*time.Minute))
+		require.NoError(t, os.Chmod(filepath.Dir(d.Path), 0777))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Dir(d.Path), 0755) })
+		expired, err := d.Expired(time.Hour)
+		assert.Error(t, err)
+		assert.True(t, expired, "an experiment whose bound cannot be checked must not be left running")
+	})
+
+	t.Run("a missing directory is not expired", func(t *testing.T) {
+		d := Deadline{Path: filepath.Join(t.TempDir(), "gone", "experiment-deadline"), OwnerUID: os.Getuid()}
+		expired, err := d.Expired(time.Hour)
+		require.NoError(t, err)
+		assert.False(t, expired)
+	})
+
+	t.Run("a deadline implausibly far in the future is expired", func(t *testing.T) {
+		d := testDeadline(t)
+		// Simulates the host's clock having moved backwards since the deadline was written:
+		// a window of 1h that now appears 10h away is not a real, honored deadline.
+		require.NoError(t, d.Write(10*time.Hour))
+		expired, err := d.Expired(time.Hour)
+		require.NoError(t, err)
+		assert.True(t, expired)
+	})
+}

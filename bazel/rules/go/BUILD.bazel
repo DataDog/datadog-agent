@@ -1,7 +1,48 @@
 load("@bazel_lib//lib:run_binary.bzl", "run_binary")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 load("@rules_python//python:py_binary.bzl", "py_binary")
+
+bool_flag(
+    name = "e2e_coverage",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "e2e_coverage_enabled",
+    flag_values = {":e2e_coverage": "true"},
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "keep_test_symbols",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "keep_test_symbols_enabled",
+    flag_values = {":keep_test_symbols": "True"},
+)
+
+config_setting(
+    name = "compilation_mode_dbg",
+    values = {"compilation_mode": "dbg"},
+)
+
+config_setting(
+    name = "rules_go_debug",
+    flag_values = {"@rules_go//go/config:debug": "True"},
+)
+
+config_setting(
+    name = "boringcrypto",
+    constraint_values = ["@platforms//os:linux"],
+    flag_values = {"@rules_go//go/toolchain:sdk_name": "boringcrypto"},
+    visibility = ["//visibility:public"],
+)
 
 # strip the leading _ solely meant to prevent `go mod tidy` from adding @gazelle deps to the root go.mod
 copy_file(
@@ -46,13 +87,12 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/bazel/rules/go",
     visibility = ["//visibility:public"],
     deps = [
-        "@gazelle//config",
-        "@gazelle//label",
-        "@gazelle//language",
         "@gazelle//language/go",
-        "@gazelle//repo",
-        "@gazelle//resolve",
-        "@gazelle//rule",
+        "@gazelle//v2/compat",
+        "@gazelle//v2/config",
+        "@gazelle//v2/language",
+        "@gazelle//v2/resolve",
+        "@gazelle//v2/rule",
     ],
 )
 
@@ -64,9 +104,10 @@ go_test(
     embed = [":gazelle_extension"],
     deps = [
         "@@gazelle++go_deps+com_github_bazelbuild_buildtools//build",
-        "@gazelle//config",
-        "@gazelle//language",
         "@gazelle//merger",
-        "@gazelle//rule",
+        "@gazelle//v2/compat",
+        "@gazelle//v2/config",
+        "@gazelle//v2/language",
+        "@gazelle//v2/rule",
     ],
 )

@@ -15,7 +15,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -45,7 +47,6 @@ const (
 
 	defaultRegion         = "us-east-1"
 	defaultStsHost        = "sts.amazonaws.com"
-	regionalStsHost       = "sts.%s.amazonaws.com"
 	service               = "sts"
 	getCallerIdentityBody = "Action=GetCallerIdentity&Version=2011-06-15"
 )
@@ -91,6 +92,26 @@ func (a *AWSAuth) LastCredentialSource() string {
 // This proof includes a signed AWS STS GetCallerIdentity request that proves access to AWS credentials.
 // The context parameter allows for cancellation of the proof generation.
 func (a *AWSAuth) GenerateAuthProof(ctx context.Context, cfg pkgconfigmodel.Reader, config *common.AuthConfig) (string, error) {
+	return a.generateAuthProof(ctx, cfg, config, nil)
+}
+
+// GenerateWorkloadAuthProof signs the workload grants and optional key binding
+// into the same STS proof used for intake. Ordinary intake proofs stay unchanged.
+func (a *AWSAuth) GenerateWorkloadAuthProof(ctx context.Context, cfg pkgconfigmodel.Reader, config *common.AuthConfig, request common.WorkloadTokenRequest) (string, error) {
+	if err := request.Validate(); err != nil {
+		return "", err
+	}
+	headers := http.Header{}
+	headers.Set("X-Ddog-Workload-Grants", strings.Join(request.Grants, " "))
+	if request.JWKThumbprint != "" {
+		headers.Set("X-Ddog-Workload-Jwk-Thumbprint", request.JWKThumbprint)
+	}
+	return a.generateAuthProof(ctx, cfg, config, headers)
+}
+
+var _ common.WorkloadProvider = (*AWSAuth)(nil)
+
+func (a *AWSAuth) generateAuthProof(ctx context.Context, cfg pkgconfigmodel.Reader, config *common.AuthConfig, headers http.Header) (string, error) {
 	// Check for context cancellation early
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -111,7 +132,7 @@ func (a *AWSAuth) GenerateAuthProof(ctx context.Context, cfg pkgconfigmodel.Read
 	}
 
 	// Use the credentials to generate the signing data
-	data, err := a.generateAwsAuthData(ctx, config.OrgUUID, credentials)
+	data, err := a.generateAwsAuthDataWithHeaders(ctx, config.OrgUUID, credentials, headers)
 	if err != nil {
 		return "", err
 	}
@@ -180,6 +201,11 @@ func credentialRemediation(source string, cfg pkgconfigmodel.Reader) string {
 
 func (a *AWSAuth) getConnectionParameters() (string, string, string) {
 	region := a.region
+	// AWS China has no global STS endpoint, so honor a China region from the environment
+	// (ex: AWS_REGION set by EKS IRSA). Other regions keep the global default below.
+	if r := a.resolveRegion(); region == "" && strings.HasPrefix(r, "cn-") {
+		region = r
+	}
 	var host string
 	// Default to the default global STS Host (see here: https://docs.aws.amazon.com/general/latest/gr/sts.html)
 	if region == "" {
@@ -187,10 +213,20 @@ func (a *AWSAuth) getConnectionParameters() (string, string, string) {
 		host = defaultStsHost
 	} else {
 		// If the region is not empty, use the regional STS host
-		host = fmt.Sprintf(regionalStsHost, region)
+		host = regionalStsHost(region)
 	}
 	stsFullURL := "https://" + host
 	return stsFullURL, region, host
+}
+
+// regionalStsHost returns the STS host for a region. AWS China regions (cn-*) are in the
+// aws-cn partition, whose endpoints use the amazonaws.com.cn domain. GovCloud regions
+// (us-gov-*) use amazonaws.com like commercial regions, so they take the default path.
+func regionalStsHost(region string) string {
+	if strings.HasPrefix(region, "cn-") {
+		return "sts." + region + ".amazonaws.com.cn"
+	}
+	return "sts." + region + ".amazonaws.com"
 }
 
 func (a *AWSAuth) getUserAgent() string {
@@ -198,6 +234,10 @@ func (a *AWSAuth) getUserAgent() string {
 }
 
 func (a *AWSAuth) generateAwsAuthData(ctx context.Context, orgUUID string, awsCredentials *creds.SecurityCredentials) (*signingData, error) {
+	return a.generateAwsAuthDataWithHeaders(ctx, orgUUID, awsCredentials, nil)
+}
+
+func (a *AWSAuth) generateAwsAuthDataWithHeaders(ctx context.Context, orgUUID string, awsCredentials *creds.SecurityCredentials, headers http.Header) (*signingData, error) {
 	if orgUUID == "" {
 		return nil, errors.New("missing org UUID")
 	}
@@ -222,6 +262,8 @@ func (a *AWSAuth) generateAwsAuthData(ctx context.Context, orgUUID string, awsCr
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
+
+	maps.Copy(req.Header, headers)
 
 	// Set required headers before signing
 	req.Header.Set(contentTypeHeader, applicationForm)
@@ -250,9 +292,7 @@ func (a *AWSAuth) generateAwsAuthData(ctx context.Context, orgUUID string, awsCr
 
 	// Extract headers from the signed request
 	headerMap := make(map[string][]string)
-	for key, values := range req.Header {
-		headerMap[key] = values
-	}
+	maps.Copy(headerMap, req.Header)
 	headerMap["Host"] = []string{host}
 
 	// Marshal headers to JSON

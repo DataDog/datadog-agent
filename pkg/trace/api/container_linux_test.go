@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/DataDog/datadog-agent/comp/core/tagger/origindetection"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
 	"github.com/DataDog/datadog-agent/pkg/trace/api/internal/header"
 	"github.com/DataDog/datadog-agent/pkg/trace/config"
@@ -105,7 +106,7 @@ func TestGetContainerID(t *testing.T) {
 	})
 
 	t.Run("ContainerID header with PID", func(t *testing.T) {
-		ctx := context.WithValue(context.Background(), ucredKey{}, &syscall.Ucred{Pid: containerPID})
+		ctx := context.WithValue(t.Context(), ucredKey{}, &syscall.Ucred{Pid: containerPID})
 		req, err := http.NewRequestWithContext(ctx, "GET", "http://example.com", nil)
 		if !assert.NoError(t, err) {
 			t.Fail()
@@ -203,7 +204,7 @@ func TestGetContainerID(t *testing.T) {
 		})
 	}
 	t.Run("LocalData header with PID", func(t *testing.T) {
-		ctx := context.WithValue(context.Background(), ucredKey{}, &syscall.Ucred{Pid: containerPID})
+		ctx := context.WithValue(t.Context(), ucredKey{}, &syscall.Ucred{Pid: containerPID})
 		req, err := http.NewRequestWithContext(ctx, "GET", "http://example.com", nil)
 		if !assert.NoError(t, err) {
 			t.Fail()
@@ -213,7 +214,7 @@ func TestGetContainerID(t *testing.T) {
 	})
 
 	t.Run("No header with an invalid PID", func(t *testing.T) {
-		ctx := context.WithValue(context.Background(), ucredKey{}, &syscall.Ucred{Pid: 2345})
+		ctx := context.WithValue(t.Context(), ucredKey{}, &syscall.Ucred{Pid: 2345})
 		req, err := http.NewRequestWithContext(ctx, "GET", "http://example.com", nil)
 		if !assert.NoError(t, err) {
 			t.Fail()
@@ -228,6 +229,37 @@ func TestGetContainerID(t *testing.T) {
 		}
 		assert.Equal(t, "", provider.GetContainerID(req.Context(), req.Header))
 	})
+}
+
+func TestGetContainerIDWithoutCgroups(t *testing.T) {
+	const containerID = "abcdef"
+	var got origindetection.OriginInfo
+	// A procRoot without a mounts file makes the cgroup reader creation fail.
+	provider := NewIDProvider(t.TempDir(), func(originInfo origindetection.OriginInfo) (string, error) {
+		got = originInfo
+		return containerID, nil
+	})
+
+	req, err := http.NewRequest("GET", "http://example.com", nil)
+	if !assert.NoError(t, err) {
+		t.FailNow()
+	}
+	req.Header.Add(header.ExternalData, "it-false,cn-app,pu-1234")
+	assert.Equal(t, containerID, provider.GetContainerID(req.Context(), req.Header))
+	assert.Equal(t, origindetection.ExternalData{ContainerName: "app", PodUID: "1234"}, got.ExternalData)
+}
+
+func TestGetContainerIDWithoutOrigin(t *testing.T) {
+	provider := NewIDProvider(t.TempDir(), func(origindetection.OriginInfo) (string, error) {
+		t.Fatal("the tagger must not be called without origin information")
+		return "", nil
+	})
+
+	req, err := http.NewRequest("GET", "http://example.com", nil)
+	if !assert.NoError(t, err) {
+		t.FailNow()
+	}
+	assert.Equal(t, "", provider.GetContainerID(req.Context(), req.Header))
 }
 
 func BenchmarkUDSCred(b *testing.B) {

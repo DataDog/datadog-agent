@@ -132,6 +132,16 @@ type Config struct {
 	// RawNetworkClassifierHandle defines the handle at which CWS should insert its Raw TC classifiers.
 	RawNetworkClassifierHandle uint16
 
+	// NetworkTCXEnabled defines if CWS should attach its TC classifiers with TCX, on kernels that support it.
+	NetworkTCXEnabled bool
+
+	// NetworkTCXSettleDelay is how long a new device that may be moved to another network namespace is left alone
+	// before its TCX links are attached
+	NetworkTCXSettleDelay time.Duration
+
+	// NetworkTCFilterSettings lists the settings set by the user that only apply to legacy tc filters.
+	NetworkTCFilterSettings []string
+
 	// NetworkFlowMonitorEnabled defines if the network flow monitor should be enabled.
 	NetworkFlowMonitorEnabled bool
 
@@ -160,7 +170,7 @@ type Config struct {
 	// NetworkRawPacketEnabled defines if the network raw packet is enabled
 	NetworkRawPacketEnabled bool
 
-	// NetworkRawPacketLimiterRate defines the rate at which raw packets should be sent to user space
+	// NetworkRawPacketLimiterRate defines the rate at which the raw packets matching each packet.filter rule should be sent to user space
 	NetworkRawPacketLimiterRate int
 
 	// NetworkRawPacketRestriction defines the global raw packet filter
@@ -197,6 +207,10 @@ type Config struct {
 	CapabilitiesMonitoringEnabled bool
 	// CapabilitiesMonitoringPeriod defines the period at which process capabilities usage events should be reported back to userspace
 	CapabilitiesMonitoringPeriod time.Duration
+	// CapabilitiesMonitoringHostUserNSEnabled reports whether capabilities monitoring can tell which capabilities were
+	// checked against the initial user namespace. It is set at startup from whether the capable and netlink_capable hooks
+	// are attached, never from the configuration.
+	CapabilitiesMonitoringHostUserNSEnabled bool
 
 	// SnapshotUsingListmount enables the use of listmount to take filesystem mount snapshots
 	SnapshotUsingListmount bool
@@ -227,6 +241,9 @@ func NewConfig() (*Config, error) {
 		NetworkClassifierPriority:             uint16(getInt("network.classifier_priority")),
 		NetworkClassifierHandle:               uint16(getInt("network.classifier_handle")),
 		RawNetworkClassifierHandle:            uint16(getInt("network.raw_classifier_handle")),
+		NetworkTCXEnabled:                     getBool("network.tcx.enabled"),
+		NetworkTCXSettleDelay:                 getDuration("network.tcx.settle_delay"),
+		NetworkTCFilterSettings:               configuredSettings("network.classifier_priority", "network.classifier_handle", "network.raw_classifier_handle"),
 		NetworkFlowMonitorPeriod:              getDuration("network.flow_monitor.period"),
 		NetworkFlowMonitorEnabled:             getBool("network.flow_monitor.enabled"),
 		NetworkFlowMonitorSKStorageEnabled:    getBool("network.flow_monitor.sk_storage.enabled"),
@@ -346,6 +363,18 @@ func getAllKeys(key string) (string, string) {
 func isConfigured(key string) bool {
 	deprecatedKey, newKey := getAllKeys(key)
 	return pkgconfigsetup.SystemProbe().IsConfigured(deprecatedKey) || pkgconfigsetup.SystemProbe().IsConfigured(newKey)
+}
+
+// configuredSettings returns the full names of the provided settings that are set by the user
+func configuredSettings(keys ...string) []string {
+	var configured []string
+	for _, key := range keys {
+		if isConfigured(key) {
+			_, newKey := getAllKeys(key)
+			configured = append(configured, newKey)
+		}
+	}
+	return configured
 }
 
 func getBool(key string) bool {

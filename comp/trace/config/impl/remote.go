@@ -32,7 +32,6 @@ func remote(c corecompcfg.Component, ipcAddress string, ipc ipc.Component, produ
 	return rc.NewGRPCClient(
 		ipcAddress,
 		pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()),
-		ipc.GetAuthToken(), // TODO IPC: GRPC client will be provided by the IPC component
 		ipc.GetTLSClientConfig(),
 		rc.WithAgent(rcClientName, version.AgentVersion),
 		rc.WithProducts(products...),
@@ -45,7 +44,6 @@ func mrfRemoteClient(ipcAddress string, ipc ipc.Component) (config.RemoteClient,
 	return rc.NewUnverifiedMRFGRPCClient(
 		ipcAddress,
 		pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()),
-		ipc.GetAuthToken(), // TODO IPC: GRPC client will be provided by the IPC component
 		ipc.GetTLSClientConfig(),
 		rc.WithAgent(rcClientName, version.AgentVersion),
 		rc.WithProducts(state.ProductAgentFailover),

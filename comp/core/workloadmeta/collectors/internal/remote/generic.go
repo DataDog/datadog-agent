@@ -212,6 +212,11 @@ func (c *GenericCollector) Run() {
 
 		if c.stream == nil {
 			if err := c.startWorkloadmetaStream(noTimeout); err != nil {
+				// The collector context is canceled when the Agent stops.
+				if c.ctx.Err() != nil {
+					log.Debugf("stopped trying to start stream: %s", err)
+					return
+				}
 				log.Warnf("error received trying to start stream: %s", err)
 				continue
 			}
@@ -225,9 +230,12 @@ func (c *GenericCollector) Run() {
 		if recvWithoutTimeout {
 			response, err = c.stream.Recv()
 		} else {
+			// A receive that times out runs on while the loop replaces
+			// c.stream, so it reads a copy.
+			stream := c.stream
 			err = grpcutil.DoWithTimeout(func() error {
 				var err error
-				response, err = c.stream.Recv()
+				response, err = stream.Recv()
 				return err
 			}, streamRecvTimeout)
 		}
@@ -244,7 +252,13 @@ func (c *GenericCollector) Run() {
 
 			if err != io.EOF {
 				telemetry.RemoteClientErrors.Inc(c.CollectorID)
-				log.Warnf("error received from remote workloadmeta: %s", err)
+				// The collector context is canceled when the Agent stops, which
+				// makes Recv fail with codes.Canceled: that is not a stream error.
+				if c.ctx.Err() != nil {
+					log.Debugf("remote workloadmeta stream closed on stop: %s", err)
+				} else {
+					log.Warnf("error received from remote workloadmeta: %s", err)
+				}
 			}
 
 			// A stream that outlived the longest delay restarts the delays, as a

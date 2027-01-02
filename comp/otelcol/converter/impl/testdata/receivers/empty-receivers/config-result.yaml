@@ -26,16 +26,13 @@ extensions:
   datadog/user-defined:
 
 processors:
-  cumulativetodelta/dd-autoconfigured:
+  cumulative_to_delta/dd-autoconfigured:
   infraattributes/user-defined:
   filter/drop-prometheus-internal-metrics/dd-autoconfigured:
-    metrics:
-      exclude:
-        match_type: regexp
-        metric_names:
-          - ^scrape_.*$
-          - ^up$
-          - ^promhttp_metric_handler_errors_total$
+    metric_conditions:
+      - IsMatch(metric.name, "^scrape_.*$")
+      - IsMatch(metric.name, "^up$")
+      - IsMatch(metric.name, "^promhttp_metric_handler_errors_total$")
 
 service:
     extensions: [pprof/user-defined, zpages/user-defined, health_check/user-defined, ddflare/user-defined, datadog/user-defined]
@@ -44,7 +41,7 @@ service:
             processors: [infraattributes/user-defined]
             exporters: [datadog]
         metrics:
-            processors: [infraattributes/user-defined, cumulativetodelta/dd-autoconfigured]
+            processors: [infraattributes/user-defined, cumulative_to_delta/dd-autoconfigured]
             exporters: [datadog]
         logs:
             processors: [infraattributes/user-defined]
@@ -52,4 +49,4 @@ service:
         metrics/dd-autoconfigured/datadog:
             receivers: [prometheus/dd-autoconfigured]
             exporters: [datadog]
-            processors: [filter/drop-prometheus-internal-metrics/dd-autoconfigured, cumulativetodelta/dd-autoconfigured]
+            processors: [filter/drop-prometheus-internal-metrics/dd-autoconfigured, cumulative_to_delta/dd-autoconfigured]

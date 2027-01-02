@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
@@ -67,6 +67,11 @@ var (
 		withArch(e2eos.Ubuntu2404, e2eos.AMD64Arch),
 		withArch(e2eos.RedHat9, e2eos.AMD64Arch),
 	}
+	// ansibleUnsupportedFlavors only ship Python 2, which Ansible no longer supports.
+	ansibleUnsupportedFlavors = []e2eos.Descriptor{
+		e2eos.AmazonLinux2,
+		e2eos.CentOS7,
+	}
 	packagesTestsWithSkippedFlavors = []packageTestsWithSkippedFlavors{
 		{t: testAgent},
 		{t: testDDOT, skippedInstallationMethods: []InstallMethodOption{InstallMethodAnsible}},
@@ -98,21 +103,11 @@ func shouldRunFlavor(onlyFlavors []e2eos.Descriptor, flavor e2eos.Descriptor) bo
 	if len(onlyFlavors) == 0 {
 		return true
 	}
-	for _, f := range onlyFlavors {
-		if f == flavor {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(onlyFlavors, flavor)
 }
 
 func shouldSkipInstallMethod(methods []InstallMethodOption, method InstallMethodOption) bool {
-	for _, m := range methods {
-		if m == method {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(methods, method)
 }
 
 func TestPackages(t *testing.T) {
@@ -149,6 +144,9 @@ func TestPackages(t *testing.T) {
 			}
 			// TODO: remove once ansible+suse is fully supported
 			if flavor.Flavor == e2eos.Suse && method == InstallMethodAnsible {
+				continue
+			}
+			if method == InstallMethodAnsible && shouldSkipFlavor(ansibleUnsupportedFlavors, flavor) {
 				continue
 			}
 
@@ -228,13 +226,6 @@ func (s *packageBaseSuite) disableUnattendedUpgrades() {
 	}
 }
 
-func (s *packageBaseSuite) RunInstallScriptProdOci(params ...string) error {
-	env := map[string]string{}
-	installScriptPackageManagerEnv(env, s.arch)
-	_, err := s.Env().RemoteHost.Execute(strings.Join(params, " ")+" bash -c \"$(curl -L https://dd-agent.s3.amazonaws.com/scripts/install_script_agent7.sh)\"", client.WithEnvVariables(env))
-	return err
-}
-
 func (s *packageBaseSuite) RunInstallScriptWithError(params ...string) error {
 	_, err := s.Env().RemoteHost.Execute(strings.Join(params, " ")+" bash -c \"$(curl -L https://dd-agent.s3.amazonaws.com/scripts/install_script_agent7.sh)\"", client.WithEnvVariables(InstallScriptEnv(s.arch)))
 	return err
@@ -250,29 +241,16 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 		err := s.RunInstallScriptWithError(params...)
 		require.NoErrorf(s.T(), err, "installer not properly installed. logs: \n%s\n%s", s.Env().RemoteHost.MustExecute("cat /tmp/datadog-installer-stdout.log || true"), s.Env().RemoteHost.MustExecute("cat /tmp/datadog-installer-stderr.log || true"))
 	case InstallMethodAnsible:
-		if (s.os.Flavor == e2eos.AmazonLinux && s.os.Version == e2eos.AmazonLinux2.Version) ||
-			(s.os.Flavor == e2eos.CentOS && s.os.Version == e2eos.CentOS7.Version) {
-			s.T().Skip("Ansible doesn't install support Python2 anymore")
-		}
 		// Install the datadog.dd collection with the pre-baked ansible, then install the agent
 		ansiblePrefix := s.ansiblePathPrefix(s.os)
 		collectionVersion := os.Getenv("E2E_DATADOG_DD_COLLECTION_VERSION")
 		if collectionVersion == "" {
 			collectionVersion = "6.5.0"
 		}
-		for i := 0; i < 3; i++ {
-			collectionInstallCmd := fmt.Sprintf("%sansible-galaxy collection install -vvv datadog.dd:%s", ansiblePrefix, collectionVersion)
-			if _, err := s.Env().RemoteHost.Execute(collectionInstallCmd); err == nil {
-				break
-			}
-			if i == 2 {
-				s.Require().FailNow("failed to install ansible-galaxy collection after 3 attempts")
-			}
-			time.Sleep(time.Second)
-		}
+		s.installDatadogCollection(ansiblePrefix, collectionVersion)
 
 		// Write the playbook. InstallScriptEnv sets datadog_installer_registry to the
-		// pipeline OCI registry (installtesting.datad0g.com.internal.dda-testing.com), which
+		// pipeline OCI registry (installtesting.datad0g.com), which
 		// the role passes as DD_INSTALLER_REGISTRY_URL_INSTALLER_PACKAGE to install-ssi.sh.
 		// The script URL is overridden via -e (extra vars beat set_fact) so ansible fetches
 		// the pipeline-specific install-ssi.sh from S3 instead of the production script.
@@ -289,6 +267,118 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 	default:
 		s.Require().FailNow("unsupported install method")
 	}
+}
+
+// datadogCollectionSourceSHA256 pins the sha256 of the datadog.dd collection
+// source archive, by version. The installer e2e tests download the archive from
+// the E2E artifact bucket (s3://agent-e2e-s3-bucket/fleet/) instead of
+// contacting Ansible Galaxy or GitHub (incidents 65288 and 65305). The bucket
+// archive is uploaded from the GitHub tag by the upload-datadog-dd-collection
+// workflow. When Renovate bumps collectionVersion, the deps-tidy workflow pins the
+// new archive's sha256 in this map and the upload-datadog-dd-collection
+// workflow publishes it on main after merge. If the versioned object is not in
+// the bucket yet (e.g. a Renovate bump PR before the workflow runs on main), the
+// tests fall back to the checksum-pinned GitHub source archive. A version used
+// through E2E_DATADOG_DD_COLLECTION_VERSION needs its sha256 pinned by hand.
+var datadogCollectionSourceSHA256 = map[string]string{
+	"6.5.0": "f98262e6cab2f255888f9ba89e5c3f3bd822682c8a903220eff9c0d45dca6255",
+}
+
+// datadogCollectionSourceKey is the S3 key of the vendored datadog.dd source
+// archive for version, in the E2E artifact bucket.
+func datadogCollectionSourceKey(version string) string {
+	return fmt.Sprintf("fleet/ansible-collections-Datadog-%s.tar.gz", version)
+}
+
+// installDatadogCollection installs version of the datadog.dd Ansible collection
+// with the pre-baked ansible, from the source archive vendored in the E2E
+// artifact bucket: the host checks it against the pinned sha256, builds it and
+// force-installs it with --no-deps (the collection has no Ansible dependencies,
+// so ansible-galaxy never contacts Galaxy). --force ensures a same-version
+// collection pre-baked in /usr/share/ansible/collections does not make
+// ansible-galaxy skip the install; the user path shadows the system one.
+func (s *packageBaseSuite) installDatadogCollection(ansiblePrefix, version string) {
+	checksum, ok := datadogCollectionSourceSHA256[version]
+	if !ok {
+		s.Require().FailNowf("failed to install the datadog.dd collection",
+			"datadogCollectionSourceSHA256 has no sha256 for datadog.dd %s: pin the sha256 of its GitHub source archive (run `dda inv -- -e renovate.refresh-ansible-collection-hash`) and upload the archive to s3://agent-e2e-s3-bucket/%s (run the upload-datadog-dd-collection workflow from main)", version, datadogCollectionSourceKey(version))
+	}
+
+	key := datadogCollectionSourceKey(version)
+	archive := "/tmp/" + key[strings.LastIndex(key, "/")+1:]
+	if err := s.Env().RemoteHost.HostArtifactClient.Get(key, archive); err != nil {
+		s.T().Logf(
+			"downloading %s from the E2E artifact bucket failed (%v); falling back to the checksum-pinned GitHub source archive",
+			key, err,
+		)
+		if _, githubErr := s.Env().RemoteHost.Execute(datadogCollectionFromGitHubCmd(ansiblePrefix, version, checksum)); githubErr != nil {
+			s.Require().FailNowf("failed to install the datadog.dd collection",
+				"downloading %s from the E2E artifact bucket failed: %v\nGitHub source archive fallback failed:\n%v", key, err, githubErr)
+		}
+		return
+	}
+
+	_, err := s.Env().RemoteHost.Execute(datadogCollectionFromSourceCmd(ansiblePrefix, version, archive, checksum))
+	s.Require().NoErrorf(err, "building and installing the datadog.dd %s collection from %s", version, archive)
+}
+
+// datadogCollectionFromGitHubCmd is the fallback when the versioned archive is
+// not in the E2E artifact bucket yet (e.g. a Renovate bump PR, where the upload
+// workflow only runs on main after merge). It downloads the checksum-pinned
+// GitHub source archive, checks it against checksum, then builds and installs
+// the collection. Tags have no "v" prefix, "v<version>" is only a fallback, and
+// tasks/renovate.py tries the same URLs in the same order. The collection has
+// no Ansible dependencies, hence --no-deps, which also keeps ansible-galaxy
+// from contacting Galaxy. --force installs into the user collection path even
+// when a same-version collection is pre-baked in /usr/share/ansible/collections
+// on the AMI; the user path shadows the system one.
+func datadogCollectionFromGitHubCmd(ansiblePrefix, version, checksum string) string {
+	return fmt.Sprintf(`set -e
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+fetch() {
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL --retry 3 -o "$2" "$1"
+	else
+		wget -nv --tries=3 -O "$2" "$1"
+	fi
+}
+fetched=
+for tag in %[2]s v%[2]s; do
+	url="https://github.com/ansible-collections/Datadog/archive/refs/tags/$tag.tar.gz"
+	echo "Downloading $url"
+	if fetch "$url" "$dir/source.tar.gz"; then
+		fetched=1
+		break
+	fi
+done
+if [ -z "$fetched" ]; then
+	echo "could not download the datadog.dd %[2]s source from GitHub" >&2
+	exit 1
+fi
+echo "%[3]s  $dir/source.tar.gz" | sha256sum -c -
+mkdir "$dir/source"
+tar -xzf "$dir/source.tar.gz" -C "$dir/source" --strip-components=1
+%[1]sansible-galaxy collection build --output-path "$dir" "$dir/source"
+%[1]sansible-galaxy collection install -vvv --force --no-deps "$dir/datadog-dd-%[2]s.tar.gz"
+`, ansiblePrefix, version, checksum)
+}
+
+// datadogCollectionFromSourceCmd returns a shell command that checks the
+// datadog.dd source archive downloaded from the E2E artifact bucket against
+// checksum, then builds and installs the collection. tasks/renovate.py pins the
+// sha256 of the same upstream archive that the upload-datadog-dd-collection
+// workflow vendors in the bucket.
+func datadogCollectionFromSourceCmd(ansiblePrefix, version, archive, checksum string) string {
+	return fmt.Sprintf(`set -e
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+echo "%[4]s  %[3]s" | sha256sum -c -
+mkdir "$dir/source"
+tar -xzf "%[3]s" -C "$dir/source" --strip-components=1
+%[1]sansible-galaxy collection build --output-path "$dir" "$dir/source"
+%[1]sansible-galaxy collection install -vvv --force --no-deps "$dir/datadog-dd-%[2]s.tar.gz"
+`, ansiblePrefix, version, archive, checksum)
 }
 
 func envForceInstall(pkg string) string {
@@ -348,7 +438,7 @@ func (s *packageBaseSuite) setupFakeIntake() {
 
 // ansiblePathPrefix returns the directory holding the ansible console scripts
 // pre-baked into the flavor's e2e AMI. AmazonLinux2 and CentOS7 are absent:
-// RunInstallScript skips InstallMethodAnsible for them before this is called.
+// TestPackages never runs InstallMethodAnsible on ansibleUnsupportedFlavors.
 func (s *packageBaseSuite) ansiblePathPrefix(flavor e2eos.Descriptor) string {
 	switch flavor.Flavor {
 	case e2eos.Ubuntu, e2eos.Debian:

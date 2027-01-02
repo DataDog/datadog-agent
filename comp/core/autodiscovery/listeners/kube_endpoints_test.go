@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	listv1 "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
@@ -97,12 +96,10 @@ func TestKubeEndpointServiceFilterTemplatesOverriddenChecks(t *testing.T) {
 
 func TestProcessEndpoints(t *testing.T) {
 	kep := &v1.Endpoints{
-		ObjectMeta: metav1.ObjectMeta{
-			ResourceVersion: "123",
-			UID:             types.UID("endpoints-uid"),
-			Name:            "myservice",
-			Namespace:       "default",
-		},
+		ResourceVersion: "123",
+		UID:             types.UID("endpoints-uid"),
+		Name:            "myservice",
+		Namespace:       "default",
 		Subsets: []v1.EndpointSubset{
 			{
 				Addresses: []v1.EndpointAddress{
@@ -185,22 +182,16 @@ func TestSubsetsDiffer(t *testing.T) {
 	}{
 		"Same resversion": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 			},
 			result: false,
 		},
 		"Change resversion, same subsets": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -215,9 +206,7 @@ func TestSubsetsDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-				},
+				ResourceVersion: "124",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -235,9 +224,7 @@ func TestSubsetsDiffer(t *testing.T) {
 		},
 		"Change IP": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -252,9 +239,7 @@ func TestSubsetsDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-				},
+				ResourceVersion: "124",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -272,9 +257,7 @@ func TestSubsetsDiffer(t *testing.T) {
 		},
 		"Change Hostname": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -289,9 +272,7 @@ func TestSubsetsDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-				},
+				ResourceVersion: "124",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -309,9 +290,7 @@ func TestSubsetsDiffer(t *testing.T) {
 		},
 		"Change port number": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -326,9 +305,7 @@ func TestSubsetsDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-				},
+				ResourceVersion: "124",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -346,9 +323,7 @@ func TestSubsetsDiffer(t *testing.T) {
 		},
 		"Remove IP": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -363,9 +338,7 @@ func TestSubsetsDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-				},
+				ResourceVersion: "124",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -382,9 +355,7 @@ func TestSubsetsDiffer(t *testing.T) {
 		},
 		"Remove port": {
 			first: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-				},
+				ResourceVersion: "123",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -399,9 +370,7 @@ func TestSubsetsDiffer(t *testing.T) {
 				},
 			},
 			second: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-				},
+				ResourceVersion: "124",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -432,9 +401,7 @@ func Test_isLockForLE(t *testing.T) {
 		{
 			name: "nominal case",
 			kep: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-				},
+				ResourceVersion: "124",
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -452,11 +419,9 @@ func Test_isLockForLE(t *testing.T) {
 		{
 			name: "lock",
 			kep: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Annotations: map[string]string{
-						"control-plane.alpha.kubernetes.io/leader": `{"holderIdentity":"gke-xx-vm","leaseDurationSeconds":15,"acquireTime":"2020-03-31T03:56:23Z","renewTime":"2020-04-30T21:27:47Z","leaderTransitions":10}`,
-					},
+				ResourceVersion: "124",
+				Annotations: map[string]string{
+					"control-plane.alpha.kubernetes.io/leader": `{"holderIdentity":"gke-xx-vm","leaseDurationSeconds":15,"acquireTime":"2020-03-31T03:56:23Z","renewTime":"2020-04-30T21:27:47Z","leaderTransitions":10}`,
 				},
 			},
 			want: true,
@@ -488,19 +453,17 @@ func TestHasFilterKubeEndpoints(t *testing.T) {
 		{
 			name: "metrics excluded is true",
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("test"),
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				UID:             types.UID("test"),
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -517,19 +480,17 @@ func TestHasFilterKubeEndpoints(t *testing.T) {
 		{
 			name: "metrics excluded is false",
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("test"),
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				UID:             types.UID("test"),
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -547,19 +508,17 @@ func TestHasFilterKubeEndpoints(t *testing.T) {
 		{
 			name: "metrics excluded is true with logs filter",
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("test"),
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				UID:             types.UID("test"),
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -577,19 +536,17 @@ func TestHasFilterKubeEndpoints(t *testing.T) {
 		{
 			name: "metrics excluded is false with logs filter",
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("test"),
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				UID:             types.UID("test"),
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -607,19 +564,17 @@ func TestHasFilterKubeEndpoints(t *testing.T) {
 		{
 			name: "global excluded is true",
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("test"),
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				UID:             types.UID("test"),
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -637,19 +592,17 @@ func TestHasFilterKubeEndpoints(t *testing.T) {
 		{
 			name: "metrics excluded is false",
 			ksvc: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					UID:             types.UID("test"),
-					Labels: map[string]string{
-						"tags.datadoghq.com/env":     "dev",
-						"tags.datadoghq.com/version": "1.0.0",
-						"tags.datadoghq.com/service": "my-http-service",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
-						"ad.datadoghq.com/service.init_configs": "[{}]",
-						"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
-					},
+				ResourceVersion: "123",
+				UID:             types.UID("test"),
+				Labels: map[string]string{
+					"tags.datadoghq.com/env":     "dev",
+					"tags.datadoghq.com/version": "1.0.0",
+					"tags.datadoghq.com/service": "my-http-service",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names":  "[\"http_check\"]",
+					"ad.datadoghq.com/service.init_configs": "[{}]",
+					"ad.datadoghq.com/service.instances":    "[{\"name\": \"My service\", \"url\": \"http://%%host%%\", \"timeout\": 1}]",
 				},
 				Spec: v1.ServiceSpec{
 					ClusterIP: "10.0.0.1",
@@ -694,11 +647,9 @@ func TestKubeEndpointsFiltering(t *testing.T) {
 		{
 			name: "normal endpoint: not excluded",
 			endpoint: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "normal-service",
-					Namespace: "default",
-					UID:       types.UID("normal-uid"),
-				},
+				Name:      "normal-service",
+				Namespace: "default",
+				UID:       types.UID("normal-uid"),
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -716,11 +667,9 @@ func TestKubeEndpointsFiltering(t *testing.T) {
 		{
 			name: "endpoint in excluded namespace: metrics excluded",
 			endpoint: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "service-in-excluded-ns",
-					Namespace: "excluded-namespace",
-					UID:       types.UID("excluded-ns-uid"),
-				},
+				Name:      "service-in-excluded-ns",
+				Namespace: "excluded-namespace",
+				UID:       types.UID("excluded-ns-uid"),
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -738,11 +687,9 @@ func TestKubeEndpointsFiltering(t *testing.T) {
 		{
 			name: "globally excluded endpoint",
 			endpoint: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "global-excluded",
-					Namespace: "default",
-					UID:       types.UID("global-excluded-uid"),
-				},
+				Name:      "global-excluded",
+				Namespace: "default",
+				UID:       types.UID("global-excluded-uid"),
 				Subsets: []v1.EndpointSubset{
 					{
 						Addresses: []v1.EndpointAddress{
@@ -760,15 +707,13 @@ func TestKubeEndpointsFiltering(t *testing.T) {
 		{
 			name: "endpoint with AD annotations: metrics excluded",
 			endpoint: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "ad-excluded",
-					Namespace: "default",
-					UID:       types.UID("ad-excluded-uid"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names": "[\"http_check\"]",
-						"ad.datadoghq.com/metrics_exclude":     "true",
-						"ad.datadoghq.com/exclude":             "false",
-					},
+				Name:      "ad-excluded",
+				Namespace: "default",
+				UID:       types.UID("ad-excluded-uid"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names": "[\"http_check\"]",
+					"ad.datadoghq.com/metrics_exclude":     "true",
+					"ad.datadoghq.com/exclude":             "false",
 				},
 				Subsets: []v1.EndpointSubset{
 					{
@@ -787,14 +732,12 @@ func TestKubeEndpointsFiltering(t *testing.T) {
 		{
 			name: "endpoint with AD annotations: metrics excluded",
 			endpoint: &v1.Endpoints{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "annotation-excluded",
-					Namespace: "default",
-					UID:       types.UID("annotation-excluded-uid"),
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names": "[\"http_check\"]",
-						"ad.datadoghq.com/exclude":             "true",
-					},
+				Name:      "annotation-excluded",
+				Namespace: "default",
+				UID:       types.UID("annotation-excluded-uid"),
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names": "[\"http_check\"]",
+					"ad.datadoghq.com/exclude":             "true",
 				},
 				Subsets: []v1.EndpointSubset{
 					{
@@ -844,6 +787,7 @@ func newEndpointsTestListener(t *testing.T, svc *v1.Service, kep *v1.Endpoints) 
 		filterStore:     workloadfilterfxmock.SetupMockFilter(t),
 		newService:      newCh,
 		delService:      delCh,
+		updService:      make(chan ServiceUpdate, 10),
 	}
 	return l, svcIndexer, newCh, delCh
 }
@@ -852,7 +796,7 @@ func newEndpointsTestListener(t *testing.T, svc *v1.Service, kep *v1.Endpoints) 
 // scrape annotations trigger endpoint service emission.
 func TestEndpointsServiceUpdatedPrometheusAnnotations(t *testing.T) {
 	kep := &v1.Endpoints{
-		ObjectMeta: metav1.ObjectMeta{Name: "nginx-svc", Namespace: "default", UID: types.UID("ep-uid")},
+		Name: "nginx-svc", Namespace: "default", UID: types.UID("ep-uid"),
 		Subsets: []v1.EndpointSubset{{
 			Addresses: []v1.EndpointAddress{{IP: "10.0.0.1"}, {IP: "10.0.0.2"}},
 			Ports:     []v1.EndpointPort{{Name: "metrics", Port: 9113}},
@@ -860,7 +804,7 @@ func TestEndpointsServiceUpdatedPrometheusAnnotations(t *testing.T) {
 	}
 
 	t.Run("annotation added", func(t *testing.T) {
-		svcOld := &v1.Service{ObjectMeta: metav1.ObjectMeta{Name: "nginx-svc", Namespace: "default", UID: "svc-uid"}}
+		svcOld := &v1.Service{Name: "nginx-svc", Namespace: "default", UID: "svc-uid"}
 		l, svcIndexer, newCh, _ := newEndpointsTestListener(t, svcOld, kep)
 
 		svcNew := svcOld.DeepCopy()
@@ -872,7 +816,7 @@ func TestEndpointsServiceUpdatedPrometheusAnnotations(t *testing.T) {
 	})
 
 	t.Run("scrape annotation value changed", func(t *testing.T) {
-		svcOld := &v1.Service{ObjectMeta: metav1.ObjectMeta{Name: "nginx-svc", Namespace: "default", UID: "svc-uid", Annotations: map[string]string{"prometheus.io/scrape": "false"}}}
+		svcOld := &v1.Service{Name: "nginx-svc", Namespace: "default", UID: "svc-uid", Annotations: map[string]string{"prometheus.io/scrape": "false"}}
 		l, svcIndexer, newCh, _ := newEndpointsTestListener(t, svcOld, kep)
 
 		svcNew := svcOld.DeepCopy()
@@ -882,4 +826,56 @@ func TestEndpointsServiceUpdatedPrometheusAnnotations(t *testing.T) {
 
 		require.Len(t, newCh, 2, "endpoint services should be emitted when scrape annotation value changes")
 	})
+}
+
+func TestSendEndpointsUpdate(t *testing.T) {
+	newSvc := make(chan Service, 4)
+	delSvc := make(chan Service, 4)
+	updSvc := make(chan ServiceUpdate, 4)
+
+	kept := &KubeEndpointService{entity: "kube_endpoint_uid://default/svc/10.0.0.1"}
+	gone := &KubeEndpointService{entity: "kube_endpoint_uid://default/svc/10.0.0.2"}
+	keptNew := &KubeEndpointService{entity: kept.entity, tags: []string{"env:staging"}}
+	added := &KubeEndpointService{entity: "kube_endpoint_uid://default/svc/10.0.0.3"}
+
+	sendEndpointsUpdate(newSvc, delSvc, updSvc, []*KubeEndpointService{kept, gone}, []*KubeEndpointService{keptNew, added})
+	close(newSvc)
+	close(delSvc)
+	close(updSvc)
+
+	var deleted, sent []Service
+	for svc := range delSvc {
+		deleted = append(deleted, svc)
+	}
+	for svc := range newSvc {
+		sent = append(sent, svc)
+	}
+	assert.Equal(t, []Service{gone}, deleted)
+	assert.Equal(t, []Service{added}, sent)
+	var updated []ServiceUpdate
+	for update := range updSvc {
+		updated = append(updated, update)
+	}
+	assert.Equal(t, []ServiceUpdate{{Old: kept, New: keptNew}}, updated)
+}
+
+func TestSendEndpointsUpdateKeepsFirstEndpointPerServiceID(t *testing.T) {
+	newSvc := make(chan Service, 4)
+	delSvc := make(chan Service, 4)
+	updSvc := make(chan ServiceUpdate, 4)
+
+	id := "kube_endpoint_uid://default/svc/10.0.0.1"
+	oldHTTP := &KubeEndpointService{entity: id, ports: []workloadmeta.ContainerPort{{Port: 80}}}
+	oldMetrics := &KubeEndpointService{entity: id, ports: []workloadmeta.ContainerPort{{Port: 9090}}}
+	newHTTP := &KubeEndpointService{entity: id, ports: []workloadmeta.ContainerPort{{Port: 80}}, tags: []string{"env:staging"}}
+	newMetrics := &KubeEndpointService{entity: id, ports: []workloadmeta.ContainerPort{{Port: 9090}}, tags: []string{"env:staging"}}
+
+	sendEndpointsUpdate(newSvc, delSvc, updSvc, []*KubeEndpointService{oldHTTP, oldMetrics}, []*KubeEndpointService{newHTTP, newMetrics})
+
+	assert.Empty(t, newSvc)
+	assert.Empty(t, delSvc)
+	require.Len(t, updSvc, 1)
+	update := <-updSvc
+	assert.Same(t, oldHTTP, update.Old)
+	assert.Same(t, newHTTP, update.New)
 }

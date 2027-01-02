@@ -282,6 +282,9 @@ func NewCachedDevicePluginClient(client DevicePluginClient, timeout time.Duratio
 
 // Close closes the client and all the underlying clients to the device plugin sockets
 func (c *CachedDevicePluginClient) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	c.client.Close()
 }
 

@@ -360,12 +360,11 @@ func (*GetConfigParams) Descriptor() ([]byte, []int) {
 }
 
 type SecurityConfigMessage struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	RuntimeEnabled      bool                   `protobuf:"varint,1,opt,name=RuntimeEnabled,proto3" json:"RuntimeEnabled,omitempty"`
-	FIMEnabled          bool                   `protobuf:"varint,2,opt,name=FIMEnabled,proto3" json:"FIMEnabled,omitempty"`
-	ActivityDumpEnabled bool                   `protobuf:"varint,3,opt,name=ActivityDumpEnabled,proto3" json:"ActivityDumpEnabled,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	RuntimeEnabled bool                   `protobuf:"varint,1,opt,name=RuntimeEnabled,proto3" json:"RuntimeEnabled,omitempty"`
+	FIMEnabled     bool                   `protobuf:"varint,2,opt,name=FIMEnabled,proto3" json:"FIMEnabled,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SecurityConfigMessage) Reset() {
@@ -408,13 +407,6 @@ func (x *SecurityConfigMessage) GetRuntimeEnabled() bool {
 func (x *SecurityConfigMessage) GetFIMEnabled() bool {
 	if x != nil {
 		return x.FIMEnabled
-	}
-	return false
-}
-
-func (x *SecurityConfigMessage) GetActivityDumpEnabled() bool {
-	if x != nil {
-		return x.ActivityDumpEnabled
 	}
 	return false
 }
@@ -1635,6 +1627,7 @@ type EnvironmentStatus struct {
 	UseMmapableMaps bool                   `protobuf:"varint,4,opt,name=UseMmapableMaps,proto3" json:"UseMmapableMaps,omitempty"`
 	UseRingBuffer   bool                   `protobuf:"varint,5,opt,name=UseRingBuffer,proto3" json:"UseRingBuffer,omitempty"`
 	UseFentry       bool                   `protobuf:"varint,6,opt,name=UseFentry,proto3" json:"UseFentry,omitempty"`
+	UseTCX          bool                   `protobuf:"varint,7,opt,name=UseTCX,proto3" json:"UseTCX,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1707,6 +1700,13 @@ func (x *EnvironmentStatus) GetUseRingBuffer() bool {
 func (x *EnvironmentStatus) GetUseFentry() bool {
 	if x != nil {
 		return x.UseFentry
+	}
+	return false
+}
+
+func (x *EnvironmentStatus) GetUseTCX() bool {
+	if x != nil {
+		return x.UseTCX
 	}
 	return false
 }
@@ -1836,158 +1836,6 @@ func (x *DumpDiscardersMessage) GetDumpFilename() string {
 	return ""
 }
 
-type StorageRequestParams struct {
-	state                    protoimpl.MessageState `protogen:"open.v1"`
-	LocalStorageDirectory    string                 `protobuf:"bytes,1,opt,name=LocalStorageDirectory,proto3" json:"LocalStorageDirectory,omitempty"`
-	LocalStorageFormats      []string               `protobuf:"bytes,2,rep,name=LocalStorageFormats,proto3" json:"LocalStorageFormats,omitempty"`
-	LocalStorageCompression  bool                   `protobuf:"varint,3,opt,name=LocalStorageCompression,proto3" json:"LocalStorageCompression,omitempty"`
-	RemoteStorageFormats     []string               `protobuf:"bytes,4,rep,name=RemoteStorageFormats,proto3" json:"RemoteStorageFormats,omitempty"`
-	RemoteStorageCompression bool                   `protobuf:"varint,5,opt,name=RemoteStorageCompression,proto3" json:"RemoteStorageCompression,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
-}
-
-func (x *StorageRequestParams) Reset() {
-	*x = StorageRequestParams{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[35]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageRequestParams) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageRequestParams) ProtoMessage() {}
-
-func (x *StorageRequestParams) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[35]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageRequestParams.ProtoReflect.Descriptor instead.
-func (*StorageRequestParams) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{35}
-}
-
-func (x *StorageRequestParams) GetLocalStorageDirectory() string {
-	if x != nil {
-		return x.LocalStorageDirectory
-	}
-	return ""
-}
-
-func (x *StorageRequestParams) GetLocalStorageFormats() []string {
-	if x != nil {
-		return x.LocalStorageFormats
-	}
-	return nil
-}
-
-func (x *StorageRequestParams) GetLocalStorageCompression() bool {
-	if x != nil {
-		return x.LocalStorageCompression
-	}
-	return false
-}
-
-func (x *StorageRequestParams) GetRemoteStorageFormats() []string {
-	if x != nil {
-		return x.RemoteStorageFormats
-	}
-	return nil
-}
-
-func (x *StorageRequestParams) GetRemoteStorageCompression() bool {
-	if x != nil {
-		return x.RemoteStorageCompression
-	}
-	return false
-}
-
-type ActivityDumpParams struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Timeout           string                 `protobuf:"bytes,1,opt,name=Timeout,proto3" json:"Timeout,omitempty"`
-	DifferentiateArgs bool                   `protobuf:"varint,2,opt,name=DifferentiateArgs,proto3" json:"DifferentiateArgs,omitempty"`
-	Storage           *StorageRequestParams  `protobuf:"bytes,3,opt,name=Storage,proto3" json:"Storage,omitempty"`
-	ContainerID       string                 `protobuf:"bytes,4,opt,name=ContainerID,proto3" json:"ContainerID,omitempty"`
-	CGroupID          string                 `protobuf:"bytes,5,opt,name=CGroupID,proto3" json:"CGroupID,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
-}
-
-func (x *ActivityDumpParams) Reset() {
-	*x = ActivityDumpParams{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[36]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ActivityDumpParams) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ActivityDumpParams) ProtoMessage() {}
-
-func (x *ActivityDumpParams) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[36]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ActivityDumpParams.ProtoReflect.Descriptor instead.
-func (*ActivityDumpParams) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{36}
-}
-
-func (x *ActivityDumpParams) GetTimeout() string {
-	if x != nil {
-		return x.Timeout
-	}
-	return ""
-}
-
-func (x *ActivityDumpParams) GetDifferentiateArgs() bool {
-	if x != nil {
-		return x.DifferentiateArgs
-	}
-	return false
-}
-
-func (x *ActivityDumpParams) GetStorage() *StorageRequestParams {
-	if x != nil {
-		return x.Storage
-	}
-	return nil
-}
-
-func (x *ActivityDumpParams) GetContainerID() string {
-	if x != nil {
-		return x.ContainerID
-	}
-	return ""
-}
-
-func (x *ActivityDumpParams) GetCGroupID() string {
-	if x != nil {
-		return x.CGroupID
-	}
-	return ""
-}
-
 type MetadataMessage struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	AgentVersion      string                 `protobuf:"bytes,1,opt,name=AgentVersion,proto3" json:"AgentVersion,omitempty"`
@@ -2014,7 +1862,7 @@ type MetadataMessage struct {
 
 func (x *MetadataMessage) Reset() {
 	*x = MetadataMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[37]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2026,7 +1874,7 @@ func (x *MetadataMessage) String() string {
 func (*MetadataMessage) ProtoMessage() {}
 
 func (x *MetadataMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[37]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2039,7 +1887,7 @@ func (x *MetadataMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetadataMessage.ProtoReflect.Descriptor instead.
 func (*MetadataMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{37}
+	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *MetadataMessage) GetAgentVersion() string {
@@ -2156,478 +2004,6 @@ func (x *MetadataMessage) GetCGroupManager() string {
 	return ""
 }
 
-type StorageRequestMessage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Type          string                 `protobuf:"bytes,1,opt,name=Type,proto3" json:"Type,omitempty"`
-	Format        string                 `protobuf:"bytes,2,opt,name=Format,proto3" json:"Format,omitempty"`
-	Compression   bool                   `protobuf:"varint,3,opt,name=Compression,proto3" json:"Compression,omitempty"`
-	File          string                 `protobuf:"bytes,4,opt,name=File,proto3" json:"File,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StorageRequestMessage) Reset() {
-	*x = StorageRequestMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[38]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageRequestMessage) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageRequestMessage) ProtoMessage() {}
-
-func (x *StorageRequestMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[38]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageRequestMessage.ProtoReflect.Descriptor instead.
-func (*StorageRequestMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{38}
-}
-
-func (x *StorageRequestMessage) GetType() string {
-	if x != nil {
-		return x.Type
-	}
-	return ""
-}
-
-func (x *StorageRequestMessage) GetFormat() string {
-	if x != nil {
-		return x.Format
-	}
-	return ""
-}
-
-func (x *StorageRequestMessage) GetCompression() bool {
-	if x != nil {
-		return x.Compression
-	}
-	return false
-}
-
-func (x *StorageRequestMessage) GetFile() string {
-	if x != nil {
-		return x.File
-	}
-	return ""
-}
-
-type ActivityDumpMessage struct {
-	state         protoimpl.MessageState    `protogen:"open.v1"`
-	Host          string                    `protobuf:"bytes,1,opt,name=Host,proto3" json:"Host,omitempty"`
-	Source        string                    `protobuf:"bytes,2,opt,name=Source,proto3" json:"Source,omitempty"`
-	Service       string                    `protobuf:"bytes,3,opt,name=Service,proto3" json:"Service,omitempty"`
-	Tags          []string                  `protobuf:"bytes,4,rep,name=Tags,proto3" json:"Tags,omitempty"`
-	Storage       []*StorageRequestMessage  `protobuf:"bytes,5,rep,name=Storage,proto3" json:"Storage,omitempty"`
-	Metadata      *MetadataMessage          `protobuf:"bytes,6,opt,name=Metadata,proto3" json:"Metadata,omitempty"`
-	Error         string                    `protobuf:"bytes,7,opt,name=Error,proto3" json:"Error,omitempty"`
-	DNSNames      []string                  `protobuf:"bytes,8,rep,name=DNSNames,proto3" json:"DNSNames,omitempty"`
-	Stats         *ActivityTreeStatsMessage `protobuf:"bytes,9,opt,name=Stats,proto3" json:"Stats,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ActivityDumpMessage) Reset() {
-	*x = ActivityDumpMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[39]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ActivityDumpMessage) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ActivityDumpMessage) ProtoMessage() {}
-
-func (x *ActivityDumpMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[39]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ActivityDumpMessage.ProtoReflect.Descriptor instead.
-func (*ActivityDumpMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{39}
-}
-
-func (x *ActivityDumpMessage) GetHost() string {
-	if x != nil {
-		return x.Host
-	}
-	return ""
-}
-
-func (x *ActivityDumpMessage) GetSource() string {
-	if x != nil {
-		return x.Source
-	}
-	return ""
-}
-
-func (x *ActivityDumpMessage) GetService() string {
-	if x != nil {
-		return x.Service
-	}
-	return ""
-}
-
-func (x *ActivityDumpMessage) GetTags() []string {
-	if x != nil {
-		return x.Tags
-	}
-	return nil
-}
-
-func (x *ActivityDumpMessage) GetStorage() []*StorageRequestMessage {
-	if x != nil {
-		return x.Storage
-	}
-	return nil
-}
-
-func (x *ActivityDumpMessage) GetMetadata() *MetadataMessage {
-	if x != nil {
-		return x.Metadata
-	}
-	return nil
-}
-
-func (x *ActivityDumpMessage) GetError() string {
-	if x != nil {
-		return x.Error
-	}
-	return ""
-}
-
-func (x *ActivityDumpMessage) GetDNSNames() []string {
-	if x != nil {
-		return x.DNSNames
-	}
-	return nil
-}
-
-func (x *ActivityDumpMessage) GetStats() *ActivityTreeStatsMessage {
-	if x != nil {
-		return x.Stats
-	}
-	return nil
-}
-
-type ActivityDumpListParams struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ActivityDumpListParams) Reset() {
-	*x = ActivityDumpListParams{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[40]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ActivityDumpListParams) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ActivityDumpListParams) ProtoMessage() {}
-
-func (x *ActivityDumpListParams) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[40]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ActivityDumpListParams.ProtoReflect.Descriptor instead.
-func (*ActivityDumpListParams) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{40}
-}
-
-type ActivityDumpListMessage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Dumps         []*ActivityDumpMessage `protobuf:"bytes,1,rep,name=Dumps,proto3" json:"Dumps,omitempty"`
-	Error         string                 `protobuf:"bytes,2,opt,name=Error,proto3" json:"Error,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ActivityDumpListMessage) Reset() {
-	*x = ActivityDumpListMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[41]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ActivityDumpListMessage) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ActivityDumpListMessage) ProtoMessage() {}
-
-func (x *ActivityDumpListMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[41]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ActivityDumpListMessage.ProtoReflect.Descriptor instead.
-func (*ActivityDumpListMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{41}
-}
-
-func (x *ActivityDumpListMessage) GetDumps() []*ActivityDumpMessage {
-	if x != nil {
-		return x.Dumps
-	}
-	return nil
-}
-
-func (x *ActivityDumpListMessage) GetError() string {
-	if x != nil {
-		return x.Error
-	}
-	return ""
-}
-
-type ActivityDumpStopParams struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=Name,proto3" json:"Name,omitempty"`
-	ContainerID   string                 `protobuf:"bytes,2,opt,name=ContainerID,proto3" json:"ContainerID,omitempty"`
-	CGroupID      string                 `protobuf:"bytes,3,opt,name=CGroupID,proto3" json:"CGroupID,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ActivityDumpStopParams) Reset() {
-	*x = ActivityDumpStopParams{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[42]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ActivityDumpStopParams) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ActivityDumpStopParams) ProtoMessage() {}
-
-func (x *ActivityDumpStopParams) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[42]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ActivityDumpStopParams.ProtoReflect.Descriptor instead.
-func (*ActivityDumpStopParams) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{42}
-}
-
-func (x *ActivityDumpStopParams) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *ActivityDumpStopParams) GetContainerID() string {
-	if x != nil {
-		return x.ContainerID
-	}
-	return ""
-}
-
-func (x *ActivityDumpStopParams) GetCGroupID() string {
-	if x != nil {
-		return x.CGroupID
-	}
-	return ""
-}
-
-type ActivityDumpStopMessage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Error         string                 `protobuf:"bytes,1,opt,name=Error,proto3" json:"Error,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ActivityDumpStopMessage) Reset() {
-	*x = ActivityDumpStopMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[43]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ActivityDumpStopMessage) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ActivityDumpStopMessage) ProtoMessage() {}
-
-func (x *ActivityDumpStopMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[43]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ActivityDumpStopMessage.ProtoReflect.Descriptor instead.
-func (*ActivityDumpStopMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{43}
-}
-
-func (x *ActivityDumpStopMessage) GetError() string {
-	if x != nil {
-		return x.Error
-	}
-	return ""
-}
-
-type TranscodingRequestParams struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	ActivityDumpFile string                 `protobuf:"bytes,1,opt,name=ActivityDumpFile,proto3" json:"ActivityDumpFile,omitempty"`
-	Storage          *StorageRequestParams  `protobuf:"bytes,2,opt,name=Storage,proto3" json:"Storage,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
-}
-
-func (x *TranscodingRequestParams) Reset() {
-	*x = TranscodingRequestParams{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[44]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *TranscodingRequestParams) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*TranscodingRequestParams) ProtoMessage() {}
-
-func (x *TranscodingRequestParams) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[44]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use TranscodingRequestParams.ProtoReflect.Descriptor instead.
-func (*TranscodingRequestParams) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{44}
-}
-
-func (x *TranscodingRequestParams) GetActivityDumpFile() string {
-	if x != nil {
-		return x.ActivityDumpFile
-	}
-	return ""
-}
-
-func (x *TranscodingRequestParams) GetStorage() *StorageRequestParams {
-	if x != nil {
-		return x.Storage
-	}
-	return nil
-}
-
-type TranscodingRequestMessage struct {
-	state         protoimpl.MessageState   `protogen:"open.v1"`
-	Error         string                   `protobuf:"bytes,1,opt,name=Error,proto3" json:"Error,omitempty"`
-	Storage       []*StorageRequestMessage `protobuf:"bytes,2,rep,name=Storage,proto3" json:"Storage,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *TranscodingRequestMessage) Reset() {
-	*x = TranscodingRequestMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[45]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *TranscodingRequestMessage) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*TranscodingRequestMessage) ProtoMessage() {}
-
-func (x *TranscodingRequestMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[45]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use TranscodingRequestMessage.ProtoReflect.Descriptor instead.
-func (*TranscodingRequestMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{45}
-}
-
-func (x *TranscodingRequestMessage) GetError() string {
-	if x != nil {
-		return x.Error
-	}
-	return ""
-}
-
-func (x *TranscodingRequestMessage) GetStorage() []*StorageRequestMessage {
-	if x != nil {
-		return x.Storage
-	}
-	return nil
-}
-
 type ActivityDumpStreamMessage struct {
 	state         protoimpl.MessageState   `protogen:"open.v1"`
 	Selector      *WorkloadSelectorMessage `protobuf:"bytes,1,opt,name=Selector,proto3" json:"Selector,omitempty"`
@@ -2639,7 +2015,7 @@ type ActivityDumpStreamMessage struct {
 
 func (x *ActivityDumpStreamMessage) Reset() {
 	*x = ActivityDumpStreamMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[46]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2651,7 +2027,7 @@ func (x *ActivityDumpStreamMessage) String() string {
 func (*ActivityDumpStreamMessage) ProtoMessage() {}
 
 func (x *ActivityDumpStreamMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[46]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2664,7 +2040,7 @@ func (x *ActivityDumpStreamMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityDumpStreamMessage.ProtoReflect.Descriptor instead.
 func (*ActivityDumpStreamMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{46}
+	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ActivityDumpStreamMessage) GetSelector() *WorkloadSelectorMessage {
@@ -2698,7 +2074,7 @@ type WorkloadSelectorMessage struct {
 
 func (x *WorkloadSelectorMessage) Reset() {
 	*x = WorkloadSelectorMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[47]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2710,7 +2086,7 @@ func (x *WorkloadSelectorMessage) String() string {
 func (*WorkloadSelectorMessage) ProtoMessage() {}
 
 func (x *WorkloadSelectorMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[47]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2723,7 +2099,7 @@ func (x *WorkloadSelectorMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadSelectorMessage.ProtoReflect.Descriptor instead.
 func (*WorkloadSelectorMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{47}
+	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *WorkloadSelectorMessage) GetName() string {
@@ -2740,66 +2116,6 @@ func (x *WorkloadSelectorMessage) GetTag() string {
 	return ""
 }
 
-type LastAnomalyTimestampMessage struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	EventType         string                 `protobuf:"bytes,1,opt,name=EventType,proto3" json:"EventType,omitempty"`
-	Timestamp         string                 `protobuf:"bytes,2,opt,name=Timestamp,proto3" json:"Timestamp,omitempty"`
-	IsStableEventType bool                   `protobuf:"varint,3,opt,name=IsStableEventType,proto3" json:"IsStableEventType,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
-}
-
-func (x *LastAnomalyTimestampMessage) Reset() {
-	*x = LastAnomalyTimestampMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[48]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *LastAnomalyTimestampMessage) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*LastAnomalyTimestampMessage) ProtoMessage() {}
-
-func (x *LastAnomalyTimestampMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[48]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use LastAnomalyTimestampMessage.ProtoReflect.Descriptor instead.
-func (*LastAnomalyTimestampMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{48}
-}
-
-func (x *LastAnomalyTimestampMessage) GetEventType() string {
-	if x != nil {
-		return x.EventType
-	}
-	return ""
-}
-
-func (x *LastAnomalyTimestampMessage) GetTimestamp() string {
-	if x != nil {
-		return x.Timestamp
-	}
-	return ""
-}
-
-func (x *LastAnomalyTimestampMessage) GetIsStableEventType() bool {
-	if x != nil {
-		return x.IsStableEventType
-	}
-	return false
-}
-
 type InstanceMessage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ContainerID   string                 `protobuf:"bytes,1,opt,name=ContainerID,proto3" json:"ContainerID,omitempty"`
@@ -2811,7 +2127,7 @@ type InstanceMessage struct {
 
 func (x *InstanceMessage) Reset() {
 	*x = InstanceMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[49]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2823,7 +2139,7 @@ func (x *InstanceMessage) String() string {
 func (*InstanceMessage) ProtoMessage() {}
 
 func (x *InstanceMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[49]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2836,7 +2152,7 @@ func (x *InstanceMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstanceMessage.ProtoReflect.Descriptor instead.
 func (*InstanceMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{49}
+	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *InstanceMessage) GetContainerID() string {
@@ -2877,7 +2193,7 @@ type ActivityTreeStatsMessage struct {
 
 func (x *ActivityTreeStatsMessage) Reset() {
 	*x = ActivityTreeStatsMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[50]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2889,7 +2205,7 @@ func (x *ActivityTreeStatsMessage) String() string {
 func (*ActivityTreeStatsMessage) ProtoMessage() {}
 
 func (x *ActivityTreeStatsMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[50]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2902,7 +2218,7 @@ func (x *ActivityTreeStatsMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityTreeStatsMessage.ProtoReflect.Descriptor instead.
 func (*ActivityTreeStatsMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{50}
+	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ActivityTreeStatsMessage) GetProcessNodesCount() int64 {
@@ -2968,71 +2284,18 @@ func (x *ActivityTreeStatsMessage) GetCapabilityNodesCount() int64 {
 	return 0
 }
 
-type EventTypeState struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	LastAnomalyNano   uint64                 `protobuf:"varint,1,opt,name=last_anomaly_nano,json=lastAnomalyNano,proto3" json:"last_anomaly_nano,omitempty"`
-	EventProfileState string                 `protobuf:"bytes,2,opt,name=event_profile_state,json=eventProfileState,proto3" json:"event_profile_state,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
-}
-
-func (x *EventTypeState) Reset() {
-	*x = EventTypeState{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[51]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *EventTypeState) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*EventTypeState) ProtoMessage() {}
-
-func (x *EventTypeState) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[51]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use EventTypeState.ProtoReflect.Descriptor instead.
-func (*EventTypeState) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{51}
-}
-
-func (x *EventTypeState) GetLastAnomalyNano() uint64 {
-	if x != nil {
-		return x.LastAnomalyNano
-	}
-	return 0
-}
-
-func (x *EventTypeState) GetEventProfileState() string {
-	if x != nil {
-		return x.EventProfileState
-	}
-	return ""
-}
-
 type ProfileContextMessage struct {
-	state          protoimpl.MessageState     `protogen:"open.v1"`
-	FirstSeen      uint64                     `protobuf:"varint,1,opt,name=first_seen,json=firstSeen,proto3" json:"first_seen,omitempty"`
-	LastSeen       uint64                     `protobuf:"varint,2,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
-	EventTypeState map[string]*EventTypeState `protobuf:"bytes,3,rep,name=event_type_state,json=eventTypeState,proto3" json:"event_type_state,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Tags           []string                   `protobuf:"bytes,4,rep,name=tags,proto3" json:"tags,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	FirstSeen     uint64                 `protobuf:"varint,1,opt,name=first_seen,json=firstSeen,proto3" json:"first_seen,omitempty"`
+	LastSeen      uint64                 `protobuf:"varint,2,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
+	Tags          []string               `protobuf:"bytes,4,rep,name=tags,proto3" json:"tags,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ProfileContextMessage) Reset() {
 	*x = ProfileContextMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[52]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3044,7 +2307,7 @@ func (x *ProfileContextMessage) String() string {
 func (*ProfileContextMessage) ProtoMessage() {}
 
 func (x *ProfileContextMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[52]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3057,7 +2320,7 @@ func (x *ProfileContextMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProfileContextMessage.ProtoReflect.Descriptor instead.
 func (*ProfileContextMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{52}
+	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ProfileContextMessage) GetFirstSeen() uint64 {
@@ -3074,13 +2337,6 @@ func (x *ProfileContextMessage) GetLastSeen() uint64 {
 	return 0
 }
 
-func (x *ProfileContextMessage) GetEventTypeState() map[string]*EventTypeState {
-	if x != nil {
-		return x.EventTypeState
-	}
-	return nil
-}
-
 func (x *ProfileContextMessage) GetTags() []string {
 	if x != nil {
 		return x.Tags
@@ -3089,32 +2345,20 @@ func (x *ProfileContextMessage) GetTags() []string {
 }
 
 type SecurityProfileMessage struct {
-	state                   protoimpl.MessageState   `protogen:"open.v1"`
-	LoadedInKernel          bool                     `protobuf:"varint,1,opt,name=LoadedInKernel,proto3" json:"LoadedInKernel,omitempty"`
-	LoadedInKernelTimestamp string                   `protobuf:"bytes,2,opt,name=LoadedInKernelTimestamp,proto3" json:"LoadedInKernelTimestamp,omitempty"`
-	Selector                *WorkloadSelectorMessage `protobuf:"bytes,3,opt,name=Selector,proto3" json:"Selector,omitempty"`
-	ProfileCookie           uint64                   `protobuf:"varint,4,opt,name=ProfileCookie,proto3" json:"ProfileCookie,omitempty"`
-	EventTypes              []string                 `protobuf:"bytes,5,rep,name=EventTypes,proto3" json:"EventTypes,omitempty"`
-	// Deprecated: Marked as deprecated in pkg/security/proto/api/api.proto.
-	LastAnomalies []*LastAnomalyTimestampMessage `protobuf:"bytes,6,rep,name=LastAnomalies,proto3" json:"LastAnomalies,omitempty"`
-	Instances     []*InstanceMessage             `protobuf:"bytes,7,rep,name=Instances,proto3" json:"Instances,omitempty"`
-	// Deprecated: Marked as deprecated in pkg/security/proto/api/api.proto.
-	Status string `protobuf:"bytes,8,opt,name=Status,proto3" json:"Status,omitempty"`
-	// Deprecated: Marked as deprecated in pkg/security/proto/api/api.proto.
-	Version  string           `protobuf:"bytes,9,opt,name=Version,proto3" json:"Version,omitempty"`
-	Metadata *MetadataMessage `protobuf:"bytes,10,opt,name=Metadata,proto3" json:"Metadata,omitempty"`
-	// Deprecated: Marked as deprecated in pkg/security/proto/api/api.proto.
-	Tags               []string                          `protobuf:"bytes,11,rep,name=Tags,proto3" json:"Tags,omitempty"`
-	Stats              *ActivityTreeStatsMessage         `protobuf:"bytes,12,opt,name=Stats,proto3" json:"Stats,omitempty"`
-	ProfileGlobalState string                            `protobuf:"bytes,13,opt,name=ProfileGlobalState,proto3" json:"ProfileGlobalState,omitempty"`
-	ProfileContexts    map[string]*ProfileContextMessage `protobuf:"bytes,14,rep,name=profile_contexts,json=profileContexts,proto3" json:"profile_contexts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state           protoimpl.MessageState            `protogen:"open.v1"`
+	Selector        *WorkloadSelectorMessage          `protobuf:"bytes,3,opt,name=Selector,proto3" json:"Selector,omitempty"`
+	EventTypes      []string                          `protobuf:"bytes,5,rep,name=EventTypes,proto3" json:"EventTypes,omitempty"`
+	Instances       []*InstanceMessage                `protobuf:"bytes,7,rep,name=Instances,proto3" json:"Instances,omitempty"`
+	Metadata        *MetadataMessage                  `protobuf:"bytes,10,opt,name=Metadata,proto3" json:"Metadata,omitempty"`
+	Stats           *ActivityTreeStatsMessage         `protobuf:"bytes,12,opt,name=Stats,proto3" json:"Stats,omitempty"`
+	ProfileContexts map[string]*ProfileContextMessage `protobuf:"bytes,14,rep,name=profile_contexts,json=profileContexts,proto3" json:"profile_contexts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SecurityProfileMessage) Reset() {
 	*x = SecurityProfileMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[53]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3126,7 +2370,7 @@ func (x *SecurityProfileMessage) String() string {
 func (*SecurityProfileMessage) ProtoMessage() {}
 
 func (x *SecurityProfileMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[53]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3139,21 +2383,7 @@ func (x *SecurityProfileMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecurityProfileMessage.ProtoReflect.Descriptor instead.
 func (*SecurityProfileMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{53}
-}
-
-func (x *SecurityProfileMessage) GetLoadedInKernel() bool {
-	if x != nil {
-		return x.LoadedInKernel
-	}
-	return false
-}
-
-func (x *SecurityProfileMessage) GetLoadedInKernelTimestamp() string {
-	if x != nil {
-		return x.LoadedInKernelTimestamp
-	}
-	return ""
+	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *SecurityProfileMessage) GetSelector() *WorkloadSelectorMessage {
@@ -3163,24 +2393,9 @@ func (x *SecurityProfileMessage) GetSelector() *WorkloadSelectorMessage {
 	return nil
 }
 
-func (x *SecurityProfileMessage) GetProfileCookie() uint64 {
-	if x != nil {
-		return x.ProfileCookie
-	}
-	return 0
-}
-
 func (x *SecurityProfileMessage) GetEventTypes() []string {
 	if x != nil {
 		return x.EventTypes
-	}
-	return nil
-}
-
-// Deprecated: Marked as deprecated in pkg/security/proto/api/api.proto.
-func (x *SecurityProfileMessage) GetLastAnomalies() []*LastAnomalyTimestampMessage {
-	if x != nil {
-		return x.LastAnomalies
 	}
 	return nil
 }
@@ -3192,33 +2407,9 @@ func (x *SecurityProfileMessage) GetInstances() []*InstanceMessage {
 	return nil
 }
 
-// Deprecated: Marked as deprecated in pkg/security/proto/api/api.proto.
-func (x *SecurityProfileMessage) GetStatus() string {
-	if x != nil {
-		return x.Status
-	}
-	return ""
-}
-
-// Deprecated: Marked as deprecated in pkg/security/proto/api/api.proto.
-func (x *SecurityProfileMessage) GetVersion() string {
-	if x != nil {
-		return x.Version
-	}
-	return ""
-}
-
 func (x *SecurityProfileMessage) GetMetadata() *MetadataMessage {
 	if x != nil {
 		return x.Metadata
-	}
-	return nil
-}
-
-// Deprecated: Marked as deprecated in pkg/security/proto/api/api.proto.
-func (x *SecurityProfileMessage) GetTags() []string {
-	if x != nil {
-		return x.Tags
 	}
 	return nil
 }
@@ -3230,13 +2421,6 @@ func (x *SecurityProfileMessage) GetStats() *ActivityTreeStatsMessage {
 	return nil
 }
 
-func (x *SecurityProfileMessage) GetProfileGlobalState() string {
-	if x != nil {
-		return x.ProfileGlobalState
-	}
-	return ""
-}
-
 func (x *SecurityProfileMessage) GetProfileContexts() map[string]*ProfileContextMessage {
 	if x != nil {
 		return x.ProfileContexts
@@ -3246,14 +2430,13 @@ func (x *SecurityProfileMessage) GetProfileContexts() map[string]*ProfileContext
 
 type SecurityProfileListParams struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	IncludeCache  bool                   `protobuf:"varint,1,opt,name=IncludeCache,proto3" json:"IncludeCache,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SecurityProfileListParams) Reset() {
 	*x = SecurityProfileListParams{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[54]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3265,7 +2448,7 @@ func (x *SecurityProfileListParams) String() string {
 func (*SecurityProfileListParams) ProtoMessage() {}
 
 func (x *SecurityProfileListParams) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[54]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3278,14 +2461,7 @@ func (x *SecurityProfileListParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecurityProfileListParams.ProtoReflect.Descriptor instead.
 func (*SecurityProfileListParams) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{54}
-}
-
-func (x *SecurityProfileListParams) GetIncludeCache() bool {
-	if x != nil {
-		return x.IncludeCache
-	}
-	return false
+	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{42}
 }
 
 type SecurityProfileListMessage struct {
@@ -3298,7 +2474,7 @@ type SecurityProfileListMessage struct {
 
 func (x *SecurityProfileListMessage) Reset() {
 	*x = SecurityProfileListMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[55]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3310,7 +2486,7 @@ func (x *SecurityProfileListMessage) String() string {
 func (*SecurityProfileListMessage) ProtoMessage() {}
 
 func (x *SecurityProfileListMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[55]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3323,7 +2499,7 @@ func (x *SecurityProfileListMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecurityProfileListMessage.ProtoReflect.Descriptor instead.
 func (*SecurityProfileListMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{55}
+	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *SecurityProfileListMessage) GetProfiles() []*SecurityProfileMessage {
@@ -3349,7 +2525,7 @@ type SecurityProfileSaveParams struct {
 
 func (x *SecurityProfileSaveParams) Reset() {
 	*x = SecurityProfileSaveParams{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[56]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3361,7 +2537,7 @@ func (x *SecurityProfileSaveParams) String() string {
 func (*SecurityProfileSaveParams) ProtoMessage() {}
 
 func (x *SecurityProfileSaveParams) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[56]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3374,7 +2550,7 @@ func (x *SecurityProfileSaveParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecurityProfileSaveParams.ProtoReflect.Descriptor instead.
 func (*SecurityProfileSaveParams) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{56}
+	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *SecurityProfileSaveParams) GetSelector() *WorkloadSelectorMessage {
@@ -3394,7 +2570,7 @@ type SecurityProfileSaveMessage struct {
 
 func (x *SecurityProfileSaveMessage) Reset() {
 	*x = SecurityProfileSaveMessage{}
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[57]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3406,7 +2582,7 @@ func (x *SecurityProfileSaveMessage) String() string {
 func (*SecurityProfileSaveMessage) ProtoMessage() {}
 
 func (x *SecurityProfileSaveMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_security_proto_api_api_proto_msgTypes[57]
+	mi := &file_pkg_security_proto_api_api_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3419,7 +2595,7 @@ func (x *SecurityProfileSaveMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecurityProfileSaveMessage.ProtoReflect.Descriptor instead.
 func (*SecurityProfileSaveMessage) Descriptor() ([]byte, []int) {
-	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{57}
+	return file_pkg_security_proto_api_api_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *SecurityProfileSaveMessage) GetError() string {
@@ -3461,13 +2637,12 @@ const file_pkg_security_proto_api_api_proto_rawDesc = "" +
 	"\x05error\x18\x01 \x01(\tR\x05error\x12\"\n" +
 	"\fDumpFilename\x18\x02 \x01(\tR\fDumpFilename\x12$\n" +
 	"\rGraphFilename\x18\x03 \x01(\tR\rGraphFilename\"\x11\n" +
-	"\x0fGetConfigParams\"\x91\x01\n" +
+	"\x0fGetConfigParams\"e\n" +
 	"\x15SecurityConfigMessage\x12&\n" +
 	"\x0eRuntimeEnabled\x18\x01 \x01(\bR\x0eRuntimeEnabled\x12\x1e\n" +
 	"\n" +
 	"FIMEnabled\x18\x02 \x01(\bR\n" +
-	"FIMEnabled\x120\n" +
-	"\x13ActivityDumpEnabled\x18\x03 \x01(\bR\x13ActivityDumpEnabled\"A\n" +
+	"FIMEnabledJ\x04\b\x03\x10\x04\"A\n" +
 	"\fFilterReport\x121\n" +
 	"\tApprovers\x18\x01 \x03(\v2\x13.api.ApproverReportR\tApprovers\"C\n" +
 	"\x14RuleSetReportMessage\x12+\n" +
@@ -3541,31 +2716,20 @@ const file_pkg_security_proto_api_api_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2\x18.api.ScopedVariableStoreR\x05value:\x028\x01J\x04\b\x04\x10\x05\"h\n" +
 	"\x15ConstantFetcherStatus\x12\x1a\n" +
 	"\bFetchers\x18\x01 \x03(\tR\bFetchers\x123\n" +
-	"\x06Values\x18\x02 \x03(\v2\x1b.api.ConstantValueAndSourceR\x06Values\"\xff\x01\n" +
+	"\x06Values\x18\x02 \x03(\v2\x1b.api.ConstantValueAndSourceR\x06Values\"\x97\x02\n" +
 	"\x11EnvironmentStatus\x12\x1a\n" +
 	"\bWarnings\x18\x01 \x03(\tR\bWarnings\x128\n" +
 	"\tConstants\x18\x02 \x01(\v2\x1a.api.ConstantFetcherStatusR\tConstants\x12&\n" +
 	"\x0eKernelLockdown\x18\x03 \x01(\tR\x0eKernelLockdown\x12(\n" +
 	"\x0fUseMmapableMaps\x18\x04 \x01(\bR\x0fUseMmapableMaps\x12$\n" +
 	"\rUseRingBuffer\x18\x05 \x01(\bR\rUseRingBuffer\x12\x1c\n" +
-	"\tUseFentry\x18\x06 \x01(\bR\tUseFentry\"2\n" +
+	"\tUseFentry\x18\x06 \x01(\bR\tUseFentry\x12\x16\n" +
+	"\x06UseTCX\x18\a \x01(\bR\x06UseTCX\"2\n" +
 	"\x12DirectSenderStatus\x12\x1c\n" +
 	"\tEndpoints\x18\x01 \x03(\tR\tEndpoints\"\x16\n" +
 	"\x14DumpDiscardersParams\";\n" +
 	"\x15DumpDiscardersMessage\x12\"\n" +
-	"\fDumpFilename\x18\x01 \x01(\tR\fDumpFilename\"\xa8\x02\n" +
-	"\x14StorageRequestParams\x124\n" +
-	"\x15LocalStorageDirectory\x18\x01 \x01(\tR\x15LocalStorageDirectory\x120\n" +
-	"\x13LocalStorageFormats\x18\x02 \x03(\tR\x13LocalStorageFormats\x128\n" +
-	"\x17LocalStorageCompression\x18\x03 \x01(\bR\x17LocalStorageCompression\x122\n" +
-	"\x14RemoteStorageFormats\x18\x04 \x03(\tR\x14RemoteStorageFormats\x12:\n" +
-	"\x18RemoteStorageCompression\x18\x05 \x01(\bR\x18RemoteStorageCompression\"\xcf\x01\n" +
-	"\x12ActivityDumpParams\x12\x18\n" +
-	"\aTimeout\x18\x01 \x01(\tR\aTimeout\x12,\n" +
-	"\x11DifferentiateArgs\x18\x02 \x01(\bR\x11DifferentiateArgs\x123\n" +
-	"\aStorage\x18\x03 \x01(\v2\x19.api.StorageRequestParamsR\aStorage\x12 \n" +
-	"\vContainerID\x18\x04 \x01(\tR\vContainerID\x12\x1a\n" +
-	"\bCGroupID\x18\x05 \x01(\tR\bCGroupID\"\x95\x04\n" +
+	"\fDumpFilename\x18\x01 \x01(\tR\fDumpFilename\"\x95\x04\n" +
 	"\x0fMetadataMessage\x12\"\n" +
 	"\fAgentVersion\x18\x01 \x01(\tR\fAgentVersion\x12 \n" +
 	"\vAgentCommit\x18\x02 \x01(\tR\vAgentCommit\x12$\n" +
@@ -3583,49 +2747,14 @@ const file_pkg_security_proto_api_api_proto_rawDesc = "" +
 	"\x04Size\x18\r \x01(\x04R\x04Size\x12$\n" +
 	"\rSerialization\x18\x0e \x01(\tR\rSerialization\x12\x1a\n" +
 	"\bCGroupID\x18\x0f \x01(\tR\bCGroupID\x12(\n" +
-	"\rCGroupManager\x18\x10 \x01(\tB\x02\x18\x01R\rCGroupManager\"y\n" +
-	"\x15StorageRequestMessage\x12\x12\n" +
-	"\x04Type\x18\x01 \x01(\tR\x04Type\x12\x16\n" +
-	"\x06Format\x18\x02 \x01(\tR\x06Format\x12 \n" +
-	"\vCompression\x18\x03 \x01(\bR\vCompression\x12\x12\n" +
-	"\x04File\x18\x04 \x01(\tR\x04File\"\xbe\x02\n" +
-	"\x13ActivityDumpMessage\x12\x12\n" +
-	"\x04Host\x18\x01 \x01(\tR\x04Host\x12\x16\n" +
-	"\x06Source\x18\x02 \x01(\tR\x06Source\x12\x18\n" +
-	"\aService\x18\x03 \x01(\tR\aService\x12\x12\n" +
-	"\x04Tags\x18\x04 \x03(\tR\x04Tags\x124\n" +
-	"\aStorage\x18\x05 \x03(\v2\x1a.api.StorageRequestMessageR\aStorage\x120\n" +
-	"\bMetadata\x18\x06 \x01(\v2\x14.api.MetadataMessageR\bMetadata\x12\x14\n" +
-	"\x05Error\x18\a \x01(\tR\x05Error\x12\x1a\n" +
-	"\bDNSNames\x18\b \x03(\tR\bDNSNames\x123\n" +
-	"\x05Stats\x18\t \x01(\v2\x1d.api.ActivityTreeStatsMessageR\x05Stats\"\x18\n" +
-	"\x16ActivityDumpListParams\"_\n" +
-	"\x17ActivityDumpListMessage\x12.\n" +
-	"\x05Dumps\x18\x01 \x03(\v2\x18.api.ActivityDumpMessageR\x05Dumps\x12\x14\n" +
-	"\x05Error\x18\x02 \x01(\tR\x05Error\"j\n" +
-	"\x16ActivityDumpStopParams\x12\x12\n" +
-	"\x04Name\x18\x01 \x01(\tR\x04Name\x12 \n" +
-	"\vContainerID\x18\x02 \x01(\tR\vContainerID\x12\x1a\n" +
-	"\bCGroupID\x18\x03 \x01(\tR\bCGroupID\"/\n" +
-	"\x17ActivityDumpStopMessage\x12\x14\n" +
-	"\x05Error\x18\x01 \x01(\tR\x05Error\"{\n" +
-	"\x18TranscodingRequestParams\x12*\n" +
-	"\x10ActivityDumpFile\x18\x01 \x01(\tR\x10ActivityDumpFile\x123\n" +
-	"\aStorage\x18\x02 \x01(\v2\x19.api.StorageRequestParamsR\aStorage\"g\n" +
-	"\x19TranscodingRequestMessage\x12\x14\n" +
-	"\x05Error\x18\x01 \x01(\tR\x05Error\x124\n" +
-	"\aStorage\x18\x02 \x03(\v2\x1a.api.StorageRequestMessageR\aStorage\"\x81\x01\n" +
+	"\rCGroupManager\x18\x10 \x01(\tB\x02\x18\x01R\rCGroupManager\"\x81\x01\n" +
 	"\x19ActivityDumpStreamMessage\x128\n" +
 	"\bSelector\x18\x01 \x01(\v2\x1c.api.WorkloadSelectorMessageR\bSelector\x12\x16\n" +
 	"\x06Header\x18\x02 \x01(\fR\x06Header\x12\x12\n" +
 	"\x04Data\x18\x03 \x01(\fR\x04Data\"?\n" +
 	"\x17WorkloadSelectorMessage\x12\x12\n" +
 	"\x04Name\x18\x01 \x01(\tR\x04Name\x12\x10\n" +
-	"\x03Tag\x18\x02 \x01(\tR\x03Tag\"\x87\x01\n" +
-	"\x1bLastAnomalyTimestampMessage\x12\x1c\n" +
-	"\tEventType\x18\x01 \x01(\tR\tEventType\x12\x1c\n" +
-	"\tTimestamp\x18\x02 \x01(\tR\tTimestamp\x12,\n" +
-	"\x11IsStableEventType\x18\x03 \x01(\bR\x11IsStableEventType\"c\n" +
+	"\x03Tag\x18\x02 \x01(\tR\x03Tag\"c\n" +
 	"\x0fInstanceMessage\x12 \n" +
 	"\vContainerID\x18\x01 \x01(\tR\vContainerID\x12\x12\n" +
 	"\x04Tags\x18\x02 \x03(\tR\x04Tags\x12\x1a\n" +
@@ -3639,42 +2768,27 @@ const file_pkg_security_proto_api_api_proto_rawDesc = "" +
 	"\x0eIMDSNodesCount\x18\x06 \x01(\x03R\x0eIMDSNodesCount\x12,\n" +
 	"\x11SyscallNodesCount\x18\a \x01(\x03R\x11SyscallNodesCount\x12&\n" +
 	"\x0eFlowNodesCount\x18\b \x01(\x03R\x0eFlowNodesCount\x122\n" +
-	"\x14CapabilityNodesCount\x18\t \x01(\x03R\x14CapabilityNodesCount\"n\n" +
-	"\x10event_type_state\x12*\n" +
-	"\x11last_anomaly_nano\x18\x01 \x01(\x04R\x0flastAnomalyNano\x12.\n" +
-	"\x13event_profile_state\x18\x02 \x01(\tR\x11eventProfileState\"\x9b\x02\n" +
+	"\x14CapabilityNodesCount\x18\t \x01(\x03R\x14CapabilityNodesCount\"m\n" +
 	"\x15ProfileContextMessage\x12\x1d\n" +
 	"\n" +
 	"first_seen\x18\x01 \x01(\x04R\tfirstSeen\x12\x1b\n" +
-	"\tlast_seen\x18\x02 \x01(\x04R\blastSeen\x12X\n" +
-	"\x10event_type_state\x18\x03 \x03(\v2..api.ProfileContextMessage.EventTypeStateEntryR\x0eeventTypeState\x12\x12\n" +
-	"\x04tags\x18\x04 \x03(\tR\x04tags\x1aX\n" +
-	"\x13EventTypeStateEntry\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x12+\n" +
-	"\x05value\x18\x02 \x01(\v2\x15.api.event_type_stateR\x05value:\x028\x01\"\xa0\x06\n" +
-	"\x16SecurityProfileMessage\x12&\n" +
-	"\x0eLoadedInKernel\x18\x01 \x01(\bR\x0eLoadedInKernel\x128\n" +
-	"\x17LoadedInKernelTimestamp\x18\x02 \x01(\tR\x17LoadedInKernelTimestamp\x128\n" +
-	"\bSelector\x18\x03 \x01(\v2\x1c.api.WorkloadSelectorMessageR\bSelector\x12$\n" +
-	"\rProfileCookie\x18\x04 \x01(\x04R\rProfileCookie\x12\x1e\n" +
+	"\tlast_seen\x18\x02 \x01(\x04R\blastSeen\x12\x12\n" +
+	"\x04tags\x18\x04 \x03(\tR\x04tagsJ\x04\b\x03\x10\x04\"\xfa\x03\n" +
+	"\x16SecurityProfileMessage\x128\n" +
+	"\bSelector\x18\x03 \x01(\v2\x1c.api.WorkloadSelectorMessageR\bSelector\x12\x1e\n" +
 	"\n" +
 	"EventTypes\x18\x05 \x03(\tR\n" +
-	"EventTypes\x12J\n" +
-	"\rLastAnomalies\x18\x06 \x03(\v2 .api.LastAnomalyTimestampMessageB\x02\x18\x01R\rLastAnomalies\x122\n" +
-	"\tInstances\x18\a \x03(\v2\x14.api.InstanceMessageR\tInstances\x12\x1a\n" +
-	"\x06Status\x18\b \x01(\tB\x02\x18\x01R\x06Status\x12\x1c\n" +
-	"\aVersion\x18\t \x01(\tB\x02\x18\x01R\aVersion\x120\n" +
+	"EventTypes\x122\n" +
+	"\tInstances\x18\a \x03(\v2\x14.api.InstanceMessageR\tInstances\x120\n" +
 	"\bMetadata\x18\n" +
-	" \x01(\v2\x14.api.MetadataMessageR\bMetadata\x12\x16\n" +
-	"\x04Tags\x18\v \x03(\tB\x02\x18\x01R\x04Tags\x123\n" +
-	"\x05Stats\x18\f \x01(\v2\x1d.api.ActivityTreeStatsMessageR\x05Stats\x12.\n" +
-	"\x12ProfileGlobalState\x18\r \x01(\tR\x12ProfileGlobalState\x12[\n" +
+	" \x01(\v2\x14.api.MetadataMessageR\bMetadata\x123\n" +
+	"\x05Stats\x18\f \x01(\v2\x1d.api.ActivityTreeStatsMessageR\x05Stats\x12[\n" +
 	"\x10profile_contexts\x18\x0e \x03(\v20.api.SecurityProfileMessage.ProfileContextsEntryR\x0fprofileContexts\x1a^\n" +
 	"\x14ProfileContextsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x120\n" +
-	"\x05value\x18\x02 \x01(\v2\x1a.api.ProfileContextMessageR\x05value:\x028\x01\"?\n" +
-	"\x19SecurityProfileListParams\x12\"\n" +
-	"\fIncludeCache\x18\x01 \x01(\bR\fIncludeCache\"k\n" +
+	"\x05value\x18\x02 \x01(\v2\x1a.api.ProfileContextMessageR\x05value:\x028\x01J\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
+	"J\x04\b\v\x10\fJ\x04\b\r\x10\x0e\"!\n" +
+	"\x19SecurityProfileListParamsJ\x04\b\x01\x10\x02\"k\n" +
 	"\x1aSecurityProfileListMessage\x127\n" +
 	"\bProfiles\x18\x01 \x03(\v2\x1b.api.SecurityProfileMessageR\bProfiles\x12\x14\n" +
 	"\x05Error\x18\x02 \x01(\tR\x05Error\"U\n" +
@@ -3685,7 +2799,7 @@ const file_pkg_security_proto_api_api_proto_rawDesc = "" +
 	"\x04File\x18\x02 \x01(\tR\x04File2\xb3\x01\n" +
 	"\x13SecurityModuleEvent\x12G\n" +
 	"\x0eGetEventStream\x12\x16.google.protobuf.Empty\x1a\x19.api.SecurityEventMessage\"\x000\x01\x12S\n" +
-	"\x15GetActivityDumpStream\x12\x16.google.protobuf.Empty\x1a\x1e.api.ActivityDumpStreamMessage\"\x000\x012\xbe\t\n" +
+	"\x15GetActivityDumpStream\x12\x16.google.protobuf.Empty\x1a\x1e.api.ActivityDumpStreamMessage\"\x000\x012\xff\x06\n" +
 	"\x11SecurityModuleCmd\x12W\n" +
 	"\x10DumpProcessCache\x12\x1b.api.DumpProcessCacheParams\x1a$.api.SecurityDumpProcessCacheMessage\"\x00\x12?\n" +
 	"\tGetConfig\x12\x14.api.GetConfigParams\x1a\x1a.api.SecurityConfigMessage\"\x00\x120\n" +
@@ -3695,11 +2809,7 @@ const file_pkg_security_proto_api_api_proto_rawDesc = "" +
 	"\x0eReloadPolicies\x12\x19.api.ReloadPoliciesParams\x1a .api.ReloadPoliciesResultMessage\"\x00\x12R\n" +
 	"\x11GetLoadedPolicies\x12\x1c.api.GetLoadedPoliciesParams\x1a\x1d.api.GetLoadedPoliciesMessage\"\x00\x12[\n" +
 	"\x14DumpNetworkNamespace\x12\x1f.api.DumpNetworkNamespaceParams\x1a .api.DumpNetworkNamespaceMessage\"\x00\x12I\n" +
-	"\x0eDumpDiscarders\x12\x19.api.DumpDiscardersParams\x1a\x1a.api.DumpDiscardersMessage\"\x00\x12C\n" +
-	"\fDumpActivity\x12\x17.api.ActivityDumpParams\x1a\x18.api.ActivityDumpMessage\"\x00\x12P\n" +
-	"\x11ListActivityDumps\x12\x1b.api.ActivityDumpListParams\x1a\x1c.api.ActivityDumpListMessage\"\x00\x12O\n" +
-	"\x10StopActivityDump\x12\x1b.api.ActivityDumpStopParams\x1a\x1c.api.ActivityDumpStopMessage\"\x00\x12U\n" +
-	"\x12TranscodingRequest\x12\x1d.api.TranscodingRequestParams\x1a\x1e.api.TranscodingRequestMessage\"\x00\x12Y\n" +
+	"\x0eDumpDiscarders\x12\x19.api.DumpDiscardersParams\x1a\x1a.api.DumpDiscardersMessage\"\x00\x12Y\n" +
 	"\x14ListSecurityProfiles\x12\x1e.api.SecurityProfileListParams\x1a\x1f.api.SecurityProfileListMessage\"\x00\x12X\n" +
 	"\x13SaveSecurityProfile\x12\x1e.api.SecurityProfileSaveParams\x1a\x1f.api.SecurityProfileSaveMessage\"\x002\xac\x01\n" +
 	"\x10SecurityAgentAPI\x12B\n" +
@@ -3718,7 +2828,7 @@ func file_pkg_security_proto_api_api_proto_rawDescGZIP() []byte {
 	return file_pkg_security_proto_api_api_proto_rawDescData
 }
 
-var file_pkg_security_proto_api_api_proto_msgTypes = make([]protoimpl.MessageInfo, 62)
+var file_pkg_security_proto_api_api_proto_msgTypes = make([]protoimpl.MessageInfo, 49)
 var file_pkg_security_proto_api_api_proto_goTypes = []any{
 	(*SecurityEventMessage)(nil),            // 0: api.SecurityEventMessage
 	(*DumpProcessCacheParams)(nil),          // 1: api.DumpProcessCacheParams
@@ -3755,38 +2865,25 @@ var file_pkg_security_proto_api_api_proto_goTypes = []any{
 	(*DirectSenderStatus)(nil),              // 32: api.DirectSenderStatus
 	(*DumpDiscardersParams)(nil),            // 33: api.DumpDiscardersParams
 	(*DumpDiscardersMessage)(nil),           // 34: api.DumpDiscardersMessage
-	(*StorageRequestParams)(nil),            // 35: api.StorageRequestParams
-	(*ActivityDumpParams)(nil),              // 36: api.ActivityDumpParams
-	(*MetadataMessage)(nil),                 // 37: api.MetadataMessage
-	(*StorageRequestMessage)(nil),           // 38: api.StorageRequestMessage
-	(*ActivityDumpMessage)(nil),             // 39: api.ActivityDumpMessage
-	(*ActivityDumpListParams)(nil),          // 40: api.ActivityDumpListParams
-	(*ActivityDumpListMessage)(nil),         // 41: api.ActivityDumpListMessage
-	(*ActivityDumpStopParams)(nil),          // 42: api.ActivityDumpStopParams
-	(*ActivityDumpStopMessage)(nil),         // 43: api.ActivityDumpStopMessage
-	(*TranscodingRequestParams)(nil),        // 44: api.TranscodingRequestParams
-	(*TranscodingRequestMessage)(nil),       // 45: api.TranscodingRequestMessage
-	(*ActivityDumpStreamMessage)(nil),       // 46: api.ActivityDumpStreamMessage
-	(*WorkloadSelectorMessage)(nil),         // 47: api.WorkloadSelectorMessage
-	(*LastAnomalyTimestampMessage)(nil),     // 48: api.LastAnomalyTimestampMessage
-	(*InstanceMessage)(nil),                 // 49: api.InstanceMessage
-	(*ActivityTreeStatsMessage)(nil),        // 50: api.ActivityTreeStatsMessage
-	(*EventTypeState)(nil),                  // 51: api.event_type_state
-	(*ProfileContextMessage)(nil),           // 52: api.ProfileContextMessage
-	(*SecurityProfileMessage)(nil),          // 53: api.SecurityProfileMessage
-	(*SecurityProfileListParams)(nil),       // 54: api.SecurityProfileListParams
-	(*SecurityProfileListMessage)(nil),      // 55: api.SecurityProfileListMessage
-	(*SecurityProfileSaveParams)(nil),       // 56: api.SecurityProfileSaveParams
-	(*SecurityProfileSaveMessage)(nil),      // 57: api.SecurityProfileSaveMessage
-	nil,                                     // 58: api.ScopedVariableStore.KeyValuesEntry
-	nil,                                     // 59: api.Status.ScopedVariablesEntry
-	nil,                                     // 60: api.ProfileContextMessage.EventTypeStateEntry
-	nil,                                     // 61: api.SecurityProfileMessage.ProfileContextsEntry
-	(*timestamppb.Timestamp)(nil),           // 62: google.protobuf.Timestamp
-	(*emptypb.Empty)(nil),                   // 63: google.protobuf.Empty
+	(*MetadataMessage)(nil),                 // 35: api.MetadataMessage
+	(*ActivityDumpStreamMessage)(nil),       // 36: api.ActivityDumpStreamMessage
+	(*WorkloadSelectorMessage)(nil),         // 37: api.WorkloadSelectorMessage
+	(*InstanceMessage)(nil),                 // 38: api.InstanceMessage
+	(*ActivityTreeStatsMessage)(nil),        // 39: api.ActivityTreeStatsMessage
+	(*ProfileContextMessage)(nil),           // 40: api.ProfileContextMessage
+	(*SecurityProfileMessage)(nil),          // 41: api.SecurityProfileMessage
+	(*SecurityProfileListParams)(nil),       // 42: api.SecurityProfileListParams
+	(*SecurityProfileListMessage)(nil),      // 43: api.SecurityProfileListMessage
+	(*SecurityProfileSaveParams)(nil),       // 44: api.SecurityProfileSaveParams
+	(*SecurityProfileSaveMessage)(nil),      // 45: api.SecurityProfileSaveMessage
+	nil,                                     // 46: api.ScopedVariableStore.KeyValuesEntry
+	nil,                                     // 47: api.Status.ScopedVariablesEntry
+	nil,                                     // 48: api.SecurityProfileMessage.ProfileContextsEntry
+	(*timestamppb.Timestamp)(nil),           // 49: google.protobuf.Timestamp
+	(*emptypb.Empty)(nil),                   // 50: google.protobuf.Empty
 }
 var file_pkg_security_proto_api_api_proto_depIdxs = []int32{
-	62, // 0: api.SecurityEventMessage.Timestamp:type_name -> google.protobuf.Timestamp
+	49, // 0: api.SecurityEventMessage.Timestamp:type_name -> google.protobuf.Timestamp
 	10, // 1: api.FilterReport.Approvers:type_name -> api.ApproverReport
 	7,  // 2: api.RuleSetReportMessage.Filters:type_name -> api.FilterReport
 	11, // 3: api.ApproverReport.Approvers:type_name -> api.Approvers
@@ -3795,79 +2892,61 @@ var file_pkg_security_proto_api_api_proto_depIdxs = []int32{
 	8,  // 6: api.GetRuleSetReportMessage.RuleSetReportMessage:type_name -> api.RuleSetReportMessage
 	24, // 7: api.PolicyStatus.Status:type_name -> api.RuleStatus
 	26, // 8: api.SECLVariableStateList.Variables:type_name -> api.SECLVariableState
-	58, // 9: api.ScopedVariableStore.KeyValues:type_name -> api.ScopedVariableStore.KeyValuesEntry
+	46, // 9: api.ScopedVariableStore.KeyValues:type_name -> api.ScopedVariableStore.KeyValuesEntry
 	31, // 10: api.Status.Environment:type_name -> api.EnvironmentStatus
 	23, // 11: api.Status.SelfTests:type_name -> api.SelfTestsStatus
 	25, // 12: api.Status.PoliciesStatus:type_name -> api.PolicyStatus
 	32, // 13: api.Status.DirectSenderStatus:type_name -> api.DirectSenderStatus
 	26, // 14: api.Status.GlobalVariables:type_name -> api.SECLVariableState
-	59, // 15: api.Status.ScopedVariables:type_name -> api.Status.ScopedVariablesEntry
+	47, // 15: api.Status.ScopedVariables:type_name -> api.Status.ScopedVariablesEntry
 	22, // 16: api.ConstantFetcherStatus.Values:type_name -> api.ConstantValueAndSource
 	30, // 17: api.EnvironmentStatus.Constants:type_name -> api.ConstantFetcherStatus
-	35, // 18: api.ActivityDumpParams.Storage:type_name -> api.StorageRequestParams
-	38, // 19: api.ActivityDumpMessage.Storage:type_name -> api.StorageRequestMessage
-	37, // 20: api.ActivityDumpMessage.Metadata:type_name -> api.MetadataMessage
-	50, // 21: api.ActivityDumpMessage.Stats:type_name -> api.ActivityTreeStatsMessage
-	39, // 22: api.ActivityDumpListMessage.Dumps:type_name -> api.ActivityDumpMessage
-	35, // 23: api.TranscodingRequestParams.Storage:type_name -> api.StorageRequestParams
-	38, // 24: api.TranscodingRequestMessage.Storage:type_name -> api.StorageRequestMessage
-	47, // 25: api.ActivityDumpStreamMessage.Selector:type_name -> api.WorkloadSelectorMessage
-	60, // 26: api.ProfileContextMessage.event_type_state:type_name -> api.ProfileContextMessage.EventTypeStateEntry
-	47, // 27: api.SecurityProfileMessage.Selector:type_name -> api.WorkloadSelectorMessage
-	48, // 28: api.SecurityProfileMessage.LastAnomalies:type_name -> api.LastAnomalyTimestampMessage
-	49, // 29: api.SecurityProfileMessage.Instances:type_name -> api.InstanceMessage
-	37, // 30: api.SecurityProfileMessage.Metadata:type_name -> api.MetadataMessage
-	50, // 31: api.SecurityProfileMessage.Stats:type_name -> api.ActivityTreeStatsMessage
-	61, // 32: api.SecurityProfileMessage.profile_contexts:type_name -> api.SecurityProfileMessage.ProfileContextsEntry
-	53, // 33: api.SecurityProfileListMessage.Profiles:type_name -> api.SecurityProfileMessage
-	47, // 34: api.SecurityProfileSaveParams.Selector:type_name -> api.WorkloadSelectorMessage
-	27, // 35: api.ScopedVariableStore.KeyValuesEntry.value:type_name -> api.SECLVariableStateList
-	28, // 36: api.Status.ScopedVariablesEntry.value:type_name -> api.ScopedVariableStore
-	51, // 37: api.ProfileContextMessage.EventTypeStateEntry.value:type_name -> api.event_type_state
-	52, // 38: api.SecurityProfileMessage.ProfileContextsEntry.value:type_name -> api.ProfileContextMessage
-	63, // 39: api.SecurityModuleEvent.GetEventStream:input_type -> google.protobuf.Empty
-	63, // 40: api.SecurityModuleEvent.GetActivityDumpStream:input_type -> google.protobuf.Empty
-	1,  // 41: api.SecurityModuleCmd.DumpProcessCache:input_type -> api.DumpProcessCacheParams
-	5,  // 42: api.SecurityModuleCmd.GetConfig:input_type -> api.GetConfigParams
-	21, // 43: api.SecurityModuleCmd.GetStatus:input_type -> api.GetStatusParams
-	19, // 44: api.SecurityModuleCmd.RunSelfTest:input_type -> api.RunSelfTestParams
-	13, // 45: api.SecurityModuleCmd.GetRuleSetReport:input_type -> api.GetRuleSetReportParams
-	15, // 46: api.SecurityModuleCmd.ReloadPolicies:input_type -> api.ReloadPoliciesParams
-	17, // 47: api.SecurityModuleCmd.GetLoadedPolicies:input_type -> api.GetLoadedPoliciesParams
-	3,  // 48: api.SecurityModuleCmd.DumpNetworkNamespace:input_type -> api.DumpNetworkNamespaceParams
-	33, // 49: api.SecurityModuleCmd.DumpDiscarders:input_type -> api.DumpDiscardersParams
-	36, // 50: api.SecurityModuleCmd.DumpActivity:input_type -> api.ActivityDumpParams
-	40, // 51: api.SecurityModuleCmd.ListActivityDumps:input_type -> api.ActivityDumpListParams
-	42, // 52: api.SecurityModuleCmd.StopActivityDump:input_type -> api.ActivityDumpStopParams
-	44, // 53: api.SecurityModuleCmd.TranscodingRequest:input_type -> api.TranscodingRequestParams
-	54, // 54: api.SecurityModuleCmd.ListSecurityProfiles:input_type -> api.SecurityProfileListParams
-	56, // 55: api.SecurityModuleCmd.SaveSecurityProfile:input_type -> api.SecurityProfileSaveParams
-	0,  // 56: api.SecurityAgentAPI.SendEvent:input_type -> api.SecurityEventMessage
-	46, // 57: api.SecurityAgentAPI.SendActivityDumpStream:input_type -> api.ActivityDumpStreamMessage
-	0,  // 58: api.SecurityModuleEvent.GetEventStream:output_type -> api.SecurityEventMessage
-	46, // 59: api.SecurityModuleEvent.GetActivityDumpStream:output_type -> api.ActivityDumpStreamMessage
-	2,  // 60: api.SecurityModuleCmd.DumpProcessCache:output_type -> api.SecurityDumpProcessCacheMessage
-	6,  // 61: api.SecurityModuleCmd.GetConfig:output_type -> api.SecurityConfigMessage
-	29, // 62: api.SecurityModuleCmd.GetStatus:output_type -> api.Status
-	20, // 63: api.SecurityModuleCmd.RunSelfTest:output_type -> api.SecuritySelfTestResultMessage
-	14, // 64: api.SecurityModuleCmd.GetRuleSetReport:output_type -> api.GetRuleSetReportMessage
-	16, // 65: api.SecurityModuleCmd.ReloadPolicies:output_type -> api.ReloadPoliciesResultMessage
-	18, // 66: api.SecurityModuleCmd.GetLoadedPolicies:output_type -> api.GetLoadedPoliciesMessage
-	4,  // 67: api.SecurityModuleCmd.DumpNetworkNamespace:output_type -> api.DumpNetworkNamespaceMessage
-	34, // 68: api.SecurityModuleCmd.DumpDiscarders:output_type -> api.DumpDiscardersMessage
-	39, // 69: api.SecurityModuleCmd.DumpActivity:output_type -> api.ActivityDumpMessage
-	41, // 70: api.SecurityModuleCmd.ListActivityDumps:output_type -> api.ActivityDumpListMessage
-	43, // 71: api.SecurityModuleCmd.StopActivityDump:output_type -> api.ActivityDumpStopMessage
-	45, // 72: api.SecurityModuleCmd.TranscodingRequest:output_type -> api.TranscodingRequestMessage
-	55, // 73: api.SecurityModuleCmd.ListSecurityProfiles:output_type -> api.SecurityProfileListMessage
-	57, // 74: api.SecurityModuleCmd.SaveSecurityProfile:output_type -> api.SecurityProfileSaveMessage
-	63, // 75: api.SecurityAgentAPI.SendEvent:output_type -> google.protobuf.Empty
-	63, // 76: api.SecurityAgentAPI.SendActivityDumpStream:output_type -> google.protobuf.Empty
-	58, // [58:77] is the sub-list for method output_type
-	39, // [39:58] is the sub-list for method input_type
-	39, // [39:39] is the sub-list for extension type_name
-	39, // [39:39] is the sub-list for extension extendee
-	0,  // [0:39] is the sub-list for field type_name
+	37, // 18: api.ActivityDumpStreamMessage.Selector:type_name -> api.WorkloadSelectorMessage
+	37, // 19: api.SecurityProfileMessage.Selector:type_name -> api.WorkloadSelectorMessage
+	38, // 20: api.SecurityProfileMessage.Instances:type_name -> api.InstanceMessage
+	35, // 21: api.SecurityProfileMessage.Metadata:type_name -> api.MetadataMessage
+	39, // 22: api.SecurityProfileMessage.Stats:type_name -> api.ActivityTreeStatsMessage
+	48, // 23: api.SecurityProfileMessage.profile_contexts:type_name -> api.SecurityProfileMessage.ProfileContextsEntry
+	41, // 24: api.SecurityProfileListMessage.Profiles:type_name -> api.SecurityProfileMessage
+	37, // 25: api.SecurityProfileSaveParams.Selector:type_name -> api.WorkloadSelectorMessage
+	27, // 26: api.ScopedVariableStore.KeyValuesEntry.value:type_name -> api.SECLVariableStateList
+	28, // 27: api.Status.ScopedVariablesEntry.value:type_name -> api.ScopedVariableStore
+	40, // 28: api.SecurityProfileMessage.ProfileContextsEntry.value:type_name -> api.ProfileContextMessage
+	50, // 29: api.SecurityModuleEvent.GetEventStream:input_type -> google.protobuf.Empty
+	50, // 30: api.SecurityModuleEvent.GetActivityDumpStream:input_type -> google.protobuf.Empty
+	1,  // 31: api.SecurityModuleCmd.DumpProcessCache:input_type -> api.DumpProcessCacheParams
+	5,  // 32: api.SecurityModuleCmd.GetConfig:input_type -> api.GetConfigParams
+	21, // 33: api.SecurityModuleCmd.GetStatus:input_type -> api.GetStatusParams
+	19, // 34: api.SecurityModuleCmd.RunSelfTest:input_type -> api.RunSelfTestParams
+	13, // 35: api.SecurityModuleCmd.GetRuleSetReport:input_type -> api.GetRuleSetReportParams
+	15, // 36: api.SecurityModuleCmd.ReloadPolicies:input_type -> api.ReloadPoliciesParams
+	17, // 37: api.SecurityModuleCmd.GetLoadedPolicies:input_type -> api.GetLoadedPoliciesParams
+	3,  // 38: api.SecurityModuleCmd.DumpNetworkNamespace:input_type -> api.DumpNetworkNamespaceParams
+	33, // 39: api.SecurityModuleCmd.DumpDiscarders:input_type -> api.DumpDiscardersParams
+	42, // 40: api.SecurityModuleCmd.ListSecurityProfiles:input_type -> api.SecurityProfileListParams
+	44, // 41: api.SecurityModuleCmd.SaveSecurityProfile:input_type -> api.SecurityProfileSaveParams
+	0,  // 42: api.SecurityAgentAPI.SendEvent:input_type -> api.SecurityEventMessage
+	36, // 43: api.SecurityAgentAPI.SendActivityDumpStream:input_type -> api.ActivityDumpStreamMessage
+	0,  // 44: api.SecurityModuleEvent.GetEventStream:output_type -> api.SecurityEventMessage
+	36, // 45: api.SecurityModuleEvent.GetActivityDumpStream:output_type -> api.ActivityDumpStreamMessage
+	2,  // 46: api.SecurityModuleCmd.DumpProcessCache:output_type -> api.SecurityDumpProcessCacheMessage
+	6,  // 47: api.SecurityModuleCmd.GetConfig:output_type -> api.SecurityConfigMessage
+	29, // 48: api.SecurityModuleCmd.GetStatus:output_type -> api.Status
+	20, // 49: api.SecurityModuleCmd.RunSelfTest:output_type -> api.SecuritySelfTestResultMessage
+	14, // 50: api.SecurityModuleCmd.GetRuleSetReport:output_type -> api.GetRuleSetReportMessage
+	16, // 51: api.SecurityModuleCmd.ReloadPolicies:output_type -> api.ReloadPoliciesResultMessage
+	18, // 52: api.SecurityModuleCmd.GetLoadedPolicies:output_type -> api.GetLoadedPoliciesMessage
+	4,  // 53: api.SecurityModuleCmd.DumpNetworkNamespace:output_type -> api.DumpNetworkNamespaceMessage
+	34, // 54: api.SecurityModuleCmd.DumpDiscarders:output_type -> api.DumpDiscardersMessage
+	43, // 55: api.SecurityModuleCmd.ListSecurityProfiles:output_type -> api.SecurityProfileListMessage
+	45, // 56: api.SecurityModuleCmd.SaveSecurityProfile:output_type -> api.SecurityProfileSaveMessage
+	50, // 57: api.SecurityAgentAPI.SendEvent:output_type -> google.protobuf.Empty
+	50, // 58: api.SecurityAgentAPI.SendActivityDumpStream:output_type -> google.protobuf.Empty
+	44, // [44:59] is the sub-list for method output_type
+	29, // [29:44] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_pkg_security_proto_api_api_proto_init() }
@@ -3881,7 +2960,7 @@ func file_pkg_security_proto_api_api_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pkg_security_proto_api_api_proto_rawDesc), len(file_pkg_security_proto_api_api_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   62,
+			NumMessages:   49,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

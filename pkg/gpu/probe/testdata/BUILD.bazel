@@ -1,0 +1,33 @@
+# gazelle:ignore
+
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+
+# Statically linked dummy CUDA runtime used by GPU KMT / functional tests.
+# Must not depend on host libc (alpine containers in the GPU test path).
+cc_binary(
+    name = "cudasample",
+    srcs = [
+        "common_functions.h",
+        "cudasample.c",
+    ],
+    # Disable optimization so stub CUDA calls in main are not inlined away from uprobes.
+    copts = ["-O0"],
+    linkopts = ["-static"],
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//visibility:public"],
+)
+
+# testdata/ is its own package because of the cc_binary above; //pkg/gpu/probe cannot glob it.
+# Keep :cudasample out of testdata_files: KMT packages //pkg/gpu/probe/testdata:cudasample
+# directly, while local non-GITLAB_CI test runs invoke clang -o testdata/cudasample and would
+# fail trying to overwrite a read-only Bazel runfile.
+filegroup(
+    name = "testdata_files",
+    srcs = [
+        "common_functions.h",
+        "cudarate.c",
+        "cudasample.c",
+        "pytorch_batched_kernels.ndjson",
+    ],
+    visibility = ["//pkg/gpu/probe:__pkg__"],
+)

@@ -9,8 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"slices"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -39,40 +41,51 @@ func init() {
 
 // SSHConnector implements Client using SSH
 type SSHConnector struct {
-	device *ncmconfig.DeviceInstance // Device configuration for authentication
+	ipAddress string
+	auth      *ncmconfig.AuthCredentials
 }
 
 var _ Connector = (*SSHConnector)(nil)
 
 // SSHConnection implements Connection over SSH
 type SSHConnection struct {
-	client *RetryingSSHClient
-	device *ncmconfig.DeviceInstance
-	prof   *profile.NCMProfile
+	client    *RetryingSSHClient
+	ipAddress string
+	prof      *profile.NCMProfile
+	// verifyCache holds the raw (unvalidated) results of non-interactive verify
+	// commands, keyed by command string, so profiles that share a verify command
+	// don't re-run it on the device.
+	verifyCache map[string]verifyResult
+}
+
+type verifyResult struct {
+	result *types.CommandResult
+	err    error
 }
 
 var _ Connection = (*SSHConnection)(nil)
 
 // NewSSHConnector creates a new SSH connector for the given device configuration
-func NewSSHConnector(device *ncmconfig.DeviceInstance) (Connector, error) {
-	if device.Auth.SSH != nil {
-		if err := ValidateSSHConfig(device.Auth.SSH); err != nil {
+func NewSSHConnector(ipAddress string, auth *ncmconfig.AuthCredentials) (Connector, error) {
+	if auth.SSH != nil {
+		if err := ValidateSSHConfig(auth.SSH); err != nil {
 			return nil, fmt.Errorf("error validating ssh client config: %w", err)
 		}
 	} else {
 		return nil, errors.New("missing ssh client config")
 	}
 	return &SSHConnector{
-		device: device,
+		ipAddress: ipAddress,
+		auth:      auth,
 	}, nil
 }
 
-func ConnectOverSSH(device *ncmconfig.DeviceInstance) (Connection, error) {
-	c, err := NewSSHConnector(device)
+func ConnectOverSSH(ctx context.Context, device *ncmconfig.DeviceInstance) (Connection, error) {
+	c, err := NewSSHConnector(device.IPAddress, &device.Auth)
 	if err != nil {
 		return nil, err
 	}
-	return c.Connect()
+	return c.Connect(ctx)
 }
 
 func buildHostKeyCallback(config *ncmconfig.SSHConfig) (ssh.HostKeyCallback, error) {
@@ -171,23 +184,23 @@ func (c *SSHConnection) SetProfile(profile *profile.NCMProfile) {
 }
 
 // Connect establishes a new SSH connection to the specified IP address using the provided authentication credentials
-func (c *SSHConnector) Connect() (Connection, error) {
-	client, err := NewRetryingSSHClient(func() (*ssh.Client, error) {
-		return connectToDevice(c.device)
+func (c *SSHConnector) Connect(ctx context.Context) (Connection, error) {
+	client, err := NewRetryingSSHClient(ctx, func(ctx context.Context) (*ssh.Client, error) {
+		return connectToHost(ctx, c.ipAddress, *c.auth)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &SSHConnection{
-		client: client,
-		device: c.device,
+		client:    client,
+		ipAddress: c.ipAddress,
 	}, nil
 }
 
-func (c *SSHConnection) PushConfig(ctx context.Context, rawConfig string) (*types.PushResult, types.RollbackError) {
+func (c *SSHConnection) PushConfig(ctx context.Context, rawConfig string) (*types.PushResult, types.TypedError) {
 
 	if c.prof == nil {
-		return nil, types.WrapErrorf(types.ErrNoProfile, "no device type provided for %q", c.device.IPAddress)
+		return nil, types.WrapErrorf(types.ErrNoProfile, "no device type provided for %q", c.ipAddress)
 	}
 	pc := c.prof.Commands.PushConfig
 	if !pc.CanPush() {
@@ -200,46 +213,82 @@ func (c *SSHConnection) PushConfig(ctx context.Context, rawConfig string) (*type
 		results.CopyConfig = append(results.CopyConfig, result)
 	}
 	if err != nil {
-		return results, types.WrapErrorf(types.ErrCopyFailed, "unable to copy config to device %q: %w", c.device.IPAddress, err)
+		return results, types.WrapErrorf(types.ErrCopyFailed, "unable to copy config to device %q: %w", c.ipAddress, err)
 	}
 	// Set the running configuration from the file
-	result, err = ExecuteCommand(ctx, c.client, pc.SetRunning)
+	result, err = c.execute(ctx, pc.SetRunning)
 	if result != nil {
 		results.SetRunning = append(results.SetRunning, result)
 	}
 	if err != nil {
-		return results, types.WrapErrorf(types.ErrSetRunningFailed, "error while pushing config to device %q: %w", c.device.IPAddress, err)
+		return results, types.WrapErrorf(types.ErrSetRunningFailed, "error while pushing config to device %q: %w", c.ipAddress, err)
 	}
 	if pc.SetStartup != nil {
 		// Set the startup configuration from the running config
-		result, err = ExecuteCommand(ctx, c.client, pc.SetStartup)
+		result, err = c.execute(ctx, pc.SetStartup)
 		if result != nil {
 			results.SetStartup = append(results.SetStartup, result)
 		}
 		if err != nil {
-			return results, types.WrapErrorf(types.ErrSetStartupFailed, "error while pushing config to device %q: %w", c.device.IPAddress, err)
+			return results, types.WrapErrorf(types.ErrSetStartupFailed, "error while pushing config to device %q: %w", c.ipAddress, err)
 		}
 	}
 	return results, nil
 }
 
-// Verify validates that the profile works as we expect it to
+// Verify validates that the profile works as we expect it to. If the device
+// couldn't be reached or the command couldn't be run, the returned error is a
+// types.TypedError of type ErrCannotConnect (a retryable failure). Any other
+// error means the device responded but the output did not match the profile.
+// The output of non-interactive verify commands is reused across calls on this
+// connection, so profiles with identical verify commands run it only once.
 func (c *SSHConnection) Verify(ctx context.Context) error {
 	if c.prof == nil {
-		return fmt.Errorf("no device type provided for %q", c.device.IPAddress)
+		return fmt.Errorf("no device type provided for %q", c.ipAddress)
 	}
 	cmd := c.prof.Commands.Verify
 	if cmd == nil {
 		return fmt.Errorf("no verify command for profile %q", c.prof.Name)
 	}
-	_, err := c.execute(ctx, cmd)
-	return err
+	if cmd.Interactive {
+		r, err := c.execute(ctx, cmd)
+		var typed types.TypedError
+		if err != nil && r == nil && (ctx.Err() != nil || (errors.As(err, &typed) && typed.Type() == types.ErrCannotConnect)) {
+			// The shell couldn't be started or the context ended; this says
+			// nothing about whether the profile matches.
+			return types.WrapErrorf(types.ErrCannotConnect, "unable to run verify command on %q: %w", c.ipAddress, err)
+		}
+		return err
+	}
+	vr, ok := c.verifyCache[cmd.Command]
+	if !ok {
+		r, transportErr, err := runMainDetailed(ctx, c.client, cmd)
+		if err == nil {
+			err = transportErr
+		}
+		vr = verifyResult{result: r, err: err}
+		// Don't cache context cancellation: it says nothing about the command.
+		if ctx.Err() == nil {
+			if c.verifyCache == nil {
+				c.verifyCache = map[string]verifyResult{}
+			}
+			c.verifyCache[cmd.Command] = vr
+		}
+	}
+	if vr.err != nil {
+		return types.WrapErrorf(types.ErrCannotConnect, "unable to run verify command on %q: %w", c.ipAddress, vr.err)
+	}
+	// Validate a copy: ValidateResult records its outcome on the result, and
+	// each profile has its own validator.
+	r := *vr.result
+	cmd.Validator.ValidateResult(&r)
+	return r.FormattedError()
 }
 
 // RetrieveRunningConfig retrieves the running configuration for the device connected via SSH
 func (c *SSHConnection) RetrieveRunningConfig(ctx context.Context) (*types.CommandResult, error) {
 	if c.prof == nil {
-		return nil, fmt.Errorf("no device type provided for %q", c.device.IPAddress)
+		return nil, fmt.Errorf("no device type provided for %q", c.ipAddress)
 	}
 	cmd := c.prof.Commands.GetRunning
 	if cmd == nil {
@@ -251,7 +300,7 @@ func (c *SSHConnection) RetrieveRunningConfig(ctx context.Context) (*types.Comma
 // RetrieveStartupConfig retrieves the startup configuration for the device connected via SSH
 func (c *SSHConnection) RetrieveStartupConfig(ctx context.Context) (*types.CommandResult, error) {
 	if c.prof == nil {
-		return nil, fmt.Errorf("no device type provided for %q", c.device.IPAddress)
+		return nil, fmt.Errorf("no device type provided for %q", c.ipAddress)
 	}
 	cmd := c.prof.Commands.GetStartup
 	if cmd == nil {
@@ -261,7 +310,7 @@ func (c *SSHConnection) RetrieveStartupConfig(ctx context.Context) (*types.Comma
 }
 
 func (c *SSHConnection) execute(ctx context.Context, cmd *profile.PlainCommand) (*types.CommandResult, error) {
-	return ExecuteCommand(ctx, c.client, cmd)
+	return ExecuteCommand(ctx, c, cmd)
 }
 
 // Close closes the SSH client connection
@@ -272,17 +321,16 @@ func (c *SSHConnection) Close() error {
 	return nil
 }
 
-// connectToDevice is a shorthand for connectToHost with parameters from the device
-func connectToDevice(device *ncmconfig.DeviceInstance) (*ssh.Client, error) {
-	return connectToHost(device.IPAddress, device.Auth, device.Auth.SSH)
-}
-
-// connectToHost establishes an SSH connection to the specified IP address using the provided authentication credentials
-func connectToHost(ipAddress string, auth ncmconfig.AuthCredentials, config *ncmconfig.SSHConfig) (*ssh.Client, error) {
-	if config == nil {
+// connectToHost establishes an SSH connection to the specified IP address using the provided authentication credentials.
+// The SSH timeout bounds the TCP connect and the SSH handshake together, and
+// ctx can cancel either. ssh.Dial only applies the timeout to the TCP connect,
+// so a server that accepts the connection but never answers the handshake
+// would otherwise block forever.
+func connectToHost(ctx context.Context, ipAddress string, auth ncmconfig.AuthCredentials) (*ssh.Client, error) {
+	if auth.SSH == nil {
 		return nil, fmt.Errorf("SSH configuration is required (host verification) but not provided for device %s", ipAddress)
 	}
-	callback, err := buildHostKeyCallback(config)
+	callback, err := buildHostKeyCallback(auth.SSH)
 	if err != nil {
 		return nil, err
 	}
@@ -291,22 +339,56 @@ func connectToHost(ipAddress string, auth ncmconfig.AuthCredentials, config *ncm
 		return nil, err
 	}
 	sshConfig := &ssh.ClientConfig{
-		User:            auth.Username,
-		Auth:            methods,
-		HostKeyCallback: callback,
-		Timeout:         config.Timeout,
-		Config: ssh.Config{
-			Ciphers:      config.Ciphers,
-			KeyExchanges: config.KeyExchanges,
-		},
-		HostKeyAlgorithms: config.HostKeyAlgorithms,
+		User:              auth.Username,
+		Auth:              methods,
+		HostKeyCallback:   callback,
+		Timeout:           auth.SSH.Timeout,
+		Ciphers:           auth.SSH.Ciphers,
+		KeyExchanges:      auth.SSH.KeyExchanges,
+		HostKeyAlgorithms: auth.SSH.HostKeyAlgorithms,
 	}
 
-	host := fmt.Sprintf("%s:%s", ipAddress, auth.Port)
-	client, err := ssh.Dial(auth.Protocol, host, sshConfig)
+	host := net.JoinHostPort(ipAddress, auth.Port)
+	dialer := net.Dialer{Timeout: auth.SSH.Timeout}
+	conn, err := dialer.DialContext(ctx, auth.Protocol, host)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to %s: %w", host, err)
 	}
 
-	return client, nil
+	// A zero timeout means no timeout of its own, as with ssh.Dial; ctx still applies.
+	var deadline time.Time
+	if auth.SSH.Timeout > 0 {
+		deadline = time.Now().Add(auth.SSH.Timeout)
+	}
+	if d, ok := ctx.Deadline(); ok && (deadline.IsZero() || d.Before(deadline)) {
+		deadline = d
+	}
+	// ssh.NewClientConn can't be canceled, but closing the connection makes
+	// its reads and writes fail.
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if err := conn.SetDeadline(deadline); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("failed to connect to %s: %w", host, err)
+	}
+	c, chans, reqs, err := ssh.NewClientConn(conn, host, sshConfig)
+	if err != nil {
+		_ = conn.Close()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+		}
+		return nil, fmt.Errorf("failed to connect to %s: %w", host, err)
+	}
+	// stop reports whether the close hook was prevented from running. If it
+	// already ran, the connection is closed even though the handshake finished.
+	if !stop() {
+		_ = c.Close()
+		return nil, fmt.Errorf("failed to connect to %s: %w", host, ctx.Err())
+	}
+	// The deadline only covers the handshake; the connection is long-lived.
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		_ = c.Close()
+		return nil, fmt.Errorf("failed to connect to %s: %w", host, err)
+	}
+	return ssh.NewClient(c, chans, reqs), nil
 }

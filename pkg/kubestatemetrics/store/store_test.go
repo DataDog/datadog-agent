@@ -48,11 +48,9 @@ func TestExtract(t *testing.T) {
 	ms := NewMetricsStore(genFunc, storeName)
 	for uid, name := range idsToAdd {
 		s := v1.Node{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:              name,
-				UID:               types.UID(uid),
-				CreationTimestamp: metav1.Unix(creationTs, 0),
-			},
+			Name:              name,
+			UID:               types.UID(uid),
+			CreationTimestamp: metav1.Unix(creationTs, 0),
 		}
 		err := ms.Add(&s)
 		if err != nil {
@@ -421,11 +419,9 @@ func TestReplace(t *testing.T) {
 	ms := NewMetricsStore(genFunc, storeName)
 	for uid, name := range idsToAdd {
 		s := v1.Node{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:              name,
-				UID:               types.UID(uid),
-				CreationTimestamp: metav1.Unix(creationTs, 0),
-			},
+			Name:              name,
+			UID:               types.UID(uid),
+			CreationTimestamp: metav1.Unix(creationTs, 0),
 		}
 		err := ms.Add(&s)
 		if err != nil {
@@ -443,11 +439,9 @@ func TestReplace(t *testing.T) {
 	// Create a smaller set of metrics to replace the existing metrics with. We want to make sure that metrics which
 	// are not defined in the new set are removed.
 	s := v1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "gke-charly-default-pool-6948dc89-4r7",
-			UID:               types.UID("8b136387-8a51-11ea-8546-42010a80022c"),
-			CreationTimestamp: metav1.Unix(creationTs, 0),
-		},
+		Name:              "gke-charly-default-pool-6948dc89-4r7",
+		UID:               types.UID("8b136387-8a51-11ea-8546-42010a80022c"),
+		CreationTimestamp: metav1.Unix(creationTs, 0),
 	}
 	replaceList := []interface{}{&s}
 	err := ms.Replace(replaceList, "")
@@ -467,7 +461,7 @@ func TestLastStoreSyncResourceVersion(t *testing.T) {
 	ms := NewMetricsStore(genFunc, "*v1.Node")
 	assert.Empty(t, ms.LastStoreSyncResourceVersion())
 
-	node := &v1.Node{ObjectMeta: metav1.ObjectMeta{UID: "uid1", ResourceVersion: "123"}}
+	node := &v1.Node{UID: "uid1", ResourceVersion: "123"}
 	require.NoError(t, ms.Add(node))
 	assert.Equal(t, "123", ms.LastStoreSyncResourceVersion())
 
@@ -483,7 +477,7 @@ func TestLastStoreSyncResourceVersion(t *testing.T) {
 	assert.Equal(t, "126", ms.LastStoreSyncResourceVersion())
 
 	// The resource version of the list wins over the ones of the listed objects
-	other := &v1.Node{ObjectMeta: metav1.ObjectMeta{UID: "uid2", ResourceVersion: "1"}}
+	other := &v1.Node{UID: "uid2", ResourceVersion: "1"}
 	require.NoError(t, ms.Replace([]interface{}{other}, "127"))
 	assert.Equal(t, "127", ms.LastStoreSyncResourceVersion())
 }

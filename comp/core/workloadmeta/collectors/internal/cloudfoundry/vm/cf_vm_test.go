@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"slices"
 	"testing"
-	"time"
 
 	"code.cloudfoundry.org/garden"
 	"code.cloudfoundry.org/garden/gardenfakes"
@@ -27,11 +26,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/clusteragent"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/version"
-)
-
-var (
-	waitFor = 10 * time.Second
-	tick    = 50 * time.Millisecond
 )
 
 var activeContainerWithoutProperties = gardenfakes.FakeContainer{
@@ -245,7 +239,7 @@ func TestStartError(t *testing.T) {
 		store:      workloadmetaStore,
 	}
 
-	err := c.Start(context.TODO(), workloadmetaStore)
+	err := c.Start(t.Context(), workloadmetaStore)
 	assert.Error(t, err)
 }
 
@@ -264,26 +258,10 @@ func TestPullNoContainers(t *testing.T) {
 		dcaEnabled: true,
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
 
-	// If pull sets a container in the store, the one here will be added after
-	// it because workloadmeta processes the events in order. Therefore, if we
-	// only see this container and no others when listing, it means Pull()
-	// didn't add anything.
-	workloadmetaStore.Set(
-		&workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container",
-			},
-		},
-	)
-
-	assert.Eventually(t, func() bool {
-		containers := workloadmetaStore.ListContainers()
-		return len(containers) == 1 && containers[0].ID == "test-container"
-	}, waitFor, tick)
+	assert.Empty(t, workloadmetaStore.ListContainers())
 }
 
 func TestPullActiveContainer(t *testing.T) {
@@ -306,13 +284,8 @@ func TestPullActiveContainer(t *testing.T) {
 		dcaEnabled: true,
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
-
-	require.Eventually(t, func() bool {
-		_, err := workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
-		return err == nil
-	}, waitFor, tick)
 
 	container, err := workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
 	require.NoError(t, err)
@@ -345,13 +318,8 @@ func TestPullStoppedContainer(t *testing.T) {
 		dcaEnabled: true,
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
-
-	require.Eventually(t, func() bool {
-		_, err := workloadmetaStore.GetContainer(stoppedContainer.Handle())
-		return err == nil
-	}, waitFor, tick)
 
 	container, err := workloadmetaStore.GetContainer(stoppedContainer.Handle())
 	require.NoError(t, err)
@@ -384,24 +352,20 @@ func TestPullDetectsDeletedContainers(t *testing.T) {
 		dcaEnabled: true,
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
 
-	require.Eventually(t, func() bool {
-		_, err := workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
-		return err == nil
-	}, waitFor, tick)
+	_, err = workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
+	require.NoError(t, err)
 
 	// remove containers
 	fakeGardenUtil.containers = nil
 
-	err = c.Pull(context.TODO())
+	err = c.Pull(t.Context())
 	require.NoError(t, err)
 
-	assert.Eventually(t, func() bool {
-		_, err := workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
-		return err != nil
-	}, waitFor, tick)
+	_, err = workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
+	assert.Error(t, err)
 }
 
 func TestPullAppNameWithDCA(t *testing.T) {
@@ -424,13 +388,8 @@ func TestPullAppNameWithDCA(t *testing.T) {
 		dcaEnabled: true,
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
-
-	require.Eventually(t, func() bool {
-		_, err := workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
-		return err == nil
-	}, waitFor, tick)
 
 	container, err := workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
 	require.NoError(t, err)
@@ -472,9 +431,9 @@ func TestPullDCAConnectionFailureDoesNotPanic(t *testing.T) {
 	// The first Pull triggers a failed cluster agent connection. A second Pull
 	// must not panic: before the fix, the failed connection poisoned the cached
 	// dcaClient field with a typed nil.
-	require.NoError(t, c.Pull(context.TODO()))
+	require.NoError(t, c.Pull(t.Context()))
 	require.NotPanics(t, func() {
-		require.NoError(t, c.Pull(context.TODO()))
+		require.NoError(t, c.Pull(t.Context()))
 	})
 }
 
@@ -499,13 +458,8 @@ func TestPullNoAppNameWithoutDCA(t *testing.T) {
 		dcaEnabled: false, // disabled DCA
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
-
-	require.Eventually(t, func() bool {
-		_, err := workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
-		return err == nil
-	}, waitFor, tick)
 
 	container, err := workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
 	require.NoError(t, err)
@@ -536,13 +490,8 @@ func TestPullAppNameWithGardenPropertiesWithoutDCA(t *testing.T) {
 		dcaEnabled: false, // disabled DCA
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	assert.NoError(t, err)
-
-	require.Eventually(t, func() bool {
-		_, err := workloadmetaStore.GetContainer(activeContainerWithProperties.Handle())
-		return err == nil
-	}, waitFor, tick)
 
 	container, err := workloadmetaStore.GetContainer(activeContainerWithProperties.Handle())
 	require.NoError(t, err)

@@ -7,7 +7,6 @@
 package ddi
 
 import (
-	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -147,7 +146,7 @@ func (s *ddiSuite) TestReadyConditions() {
 
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		resource, err := dynamicClient.Resource(ddiGVR).Namespace(testNamespace).Get(
-			context.Background(),
+			s.T().Context(),
 			ddiName,
 			metav1.GetOptions{},
 		)
@@ -167,7 +166,7 @@ func (s *ddiSuite) TestConfigurationUpdate() {
 	dynamicClient, err := dynamic.NewForConfig(s.Env().KubernetesCluster.KubernetesClient.K8sConfig)
 	require.NoError(s.T(), err)
 
-	ctx := context.Background()
+	ctx := s.T().Context()
 	resourceClient := dynamicClient.Resource(ddiGVR).Namespace(updateTestNamespace)
 	resource, err := resourceClient.Get(ctx, updateDDIName, metav1.GetOptions{})
 	require.NoError(s.T(), err)
@@ -322,14 +321,10 @@ func newDatadogInstrumentation(namespace, instrumentationName, service string) (
 	}
 
 	return &datadoghq.DatadogInstrumentation{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: datadoghq.GroupVersion.String(),
-			Kind:       "DatadogInstrumentation",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      instrumentationName,
-			Namespace: namespace,
-		},
+		APIVersion: datadoghq.GroupVersion.String(),
+		Kind:       "DatadogInstrumentation",
+		Name:       instrumentationName,
+		Namespace:  namespace,
 		Spec: datadoghq.DatadogInstrumentationSpec{
 			TargetRef: autoscalingv2.CrossVersionObjectReference{
 				APIVersion: "apps/v1",
@@ -348,11 +343,9 @@ func newDatadogInstrumentation(namespace, instrumentationName, service string) (
 				Logs: []datadoghq.DatadogInstrumentationLogConfig{
 					{
 						ContainerName: containerName,
-						DatadogInstrumentationLogFields: datadoghq.DatadogInstrumentationLogFields{
-							Service: service,
-							Source:  logSource,
-							Tags:    []string{testTag},
-						},
+						Service:       service,
+						Source:        logSource,
+						Tags:          []string{testTag},
 					},
 				},
 			},

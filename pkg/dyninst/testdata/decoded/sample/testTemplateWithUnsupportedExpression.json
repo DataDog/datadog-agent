@@ -77,13 +77,19 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "unsupportedExpression",
+            "message": "unsupported operation: foobar"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "{error: unsupported operation: foobar}",
+    "message": "{unsupported operation: foobar}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

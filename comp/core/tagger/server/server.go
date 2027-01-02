@@ -20,7 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/tagger/origindetection"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/proto"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -61,7 +61,7 @@ func (s *Server) TaggerStreamEntities(in *pb.StreamTagsRequest, out pb.AgentSecu
 	ticker := time.NewTicker(streamKeepAliveInterval)
 	defer ticker.Stop()
 
-	timeoutRefreshError := make(chan error)
+	timeoutRefreshError := make(chan error, 1)
 
 	go func() {
 		// The remote tagger client has a timeout that closes the
@@ -78,7 +78,7 @@ func (s *Server) TaggerStreamEntities(in *pb.StreamTagsRequest, out pb.AgentSecu
 				return
 
 			case <-ticker.C:
-				err = grpc.DoWithTimeout(func() error {
+				err := grpc.DoWithTimeout(func() error {
 					return out.Send(&pb.StreamTagsResponse{
 						Events: []*pb.StreamTagsEvent{},
 					})

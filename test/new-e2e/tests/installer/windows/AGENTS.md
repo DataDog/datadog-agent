@@ -92,8 +92,12 @@ after a failed upgrade.
 
 **`DatadogInstallerRunner`** (interface in `installer.go`) — wraps
 `datadog-installer.exe` subcommands executed on the remote host:
-`InstallPackage`, `StartExperiment`, `Status`, etc. plus `Install`/`Uninstall` for the MSI itself.
+`InstallPackage`, `Status`, etc. plus `Install`/`Uninstall` for the MSI itself.
 Access via `s.Installer()`.
+
+**`daemon.Client`** (from `tests/fleet/framework/daemon`) — runs `daemon`
+subcommands (catalog, package and config experiments) through the suite's
+installer binary, and waits for the daemon to stop. Access via `s.Daemon()`.
 
 **`DatadogInstallExe`** (in `install_script.go`) — runs `datadog-installer.exe
 setup` on the remote host. Access via `s.InstallScript()`.
@@ -109,16 +113,18 @@ Two agent versions are resolved at suite startup from environment variables:
 | Prefix | Role | Key env vars |
 |---|---|---|
 | `CURRENT_AGENT` | Agent built by the current pipeline | Assertions: `CURRENT_AGENT_ASSERT_VERSION`, `CURRENT_AGENT_ASSERT_PACKAGE_VERSION`. Resolution: `CURRENT_AGENT_PIPELINE` or `CURRENT_AGENT_SOURCE_VERSION` (falls back to `E2E_PIPELINE_ID`). |
-| `STABLE_AGENT` | Baseline for upgrade tests (default: 7.79.2) | Assertions: `STABLE_AGENT_ASSERT_VERSION`, `STABLE_AGENT_ASSERT_PACKAGE_VERSION`. Resolution: `STABLE_AGENT_SOURCE_VERSION` or `STABLE_AGENT_PIPELINE`. |
+| `STABLE_AGENT` | Baseline for upgrade tests. Required by suites that don't pin their own stable version; there is no default. CI sets it from `release.json` `last_stable::7`. | Assertions: `STABLE_AGENT_ASSERT_VERSION`, `STABLE_AGENT_ASSERT_PACKAGE_VERSION`. Resolution: `STABLE_AGENT_SOURCE_VERSION` or `STABLE_AGENT_PIPELINE`. Locally, `dda inv new-e2e-tests.setup-env` without `--prefix` exports them from `release.json`; add `--prefix STABLE_AGENT --build release --version <x.y.z>` for another release. |
 
 These are exactly the variables `dda inv new-e2e-tests.setup-env` emits.
 `getAgentVersionVars()` reads the `_ASSERT_*` pair (the `_ASSERT_VERSION` is
-required; locally the package version defaults to the version), and
-`WithArtifactOverrides(prefix)` reads the resolution vars plus per-artifact
-overrides (`<prefix>_OCI_URL` / `_OCI_PIPELINE` / `_OCI_VERSION`,
-`<prefix>_MSI_*`). Both MSI and OCI artifacts are resolved per version.
-`WithDevEnvOverrides(prefix)` applies these overrides locally but is a no-op in
-CI (when `CI` is set).
+required; locally the package version defaults to the version). The OCI package
+reads the resolution vars plus `<prefix>_OCI_URL` / `_OCI_PIPELINE` /
+`_OCI_VERSION` / `_OCI_REGISTRY` through `packages.Package.ApplyEnvOverrides`
+in `fleet/framework/packages` (`_OCI_AUTH` is no longer supported), and the MSI
+reads them plus `<prefix>_MSI_*` through `WithArtifactOverrides(prefix)` in
+`windows/common/agent`. Both artifacts are resolved per version.
+`ApplyDevEnvOverrides` and the MSI `WithDevEnvOverrides(prefix)` apply these
+overrides locally but are no-ops in CI (when `CI` is set).
 
 ## Running tests
 
@@ -176,7 +182,7 @@ have specific `needs` for the OCI artifacts they require.
    `deploy_*_oci` job to the `needs` list.
 
 4. **Use existing helpers.** Use `s.Installer()` for `datadog-installer.exe`
-   commands, `s.InstallScript()` for setup scripts, and the fluent assertions
+   commands, `s.Daemon()` for its `daemon` commands, `s.InstallScript()` for setup scripts, and the fluent assertions
    from `remote-host-assertions/` and `suite-assertions/`. Check
    `tests/windows/common/` for Go wrappers before writing one-off
    PowerShell commands.

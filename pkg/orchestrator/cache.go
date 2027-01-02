@@ -7,6 +7,7 @@ package orchestrator
 
 import (
 	"expvar"
+	"sync"
 	"time"
 
 	"github.com/patrickmn/go-cache"
@@ -37,6 +38,10 @@ var (
 	// KubernetesResourceCache provides an in-memory key:value store similar to memcached for kubernetes resources.
 	KubernetesResourceCache = NewKubernetesResourceCache()
 
+	// KubernetesManifestCache returns the cache of sent resources of the dedicated manifest pipeline. It is created on
+	// first use, so that an agent without that pipeline does not run its cleanup.
+	KubernetesManifestCache = sync.OnceValue(NewKubernetesResourceCache)
+
 	// Telemetry
 	tlmCacheHits   = telemetryimpl.GetCompatComponent().NewCounter("orchestrator", "cache_hits", []string{"orchestrator", "resource"}, "Number of cache hits")
 	tlmCacheMisses = telemetryimpl.GetCompatComponent().NewCounter("orchestrator", "cache_misses", []string{"orchestrator", "resource"}, "Number of cache misses")
@@ -66,18 +71,35 @@ func SkipKubernetesResource(uid types.UID, resourceVersion string, nodeType pkgo
 
 	if !hit {
 		KubernetesResourceCache.Set(cacheKey, resourceVersion, 0)
-		incCacheMiss(nodeType)
+		IncCacheMiss(nodeType)
 		return false
 	} else if value != resourceVersion {
-		incCacheMiss(nodeType)
+		IncCacheMiss(nodeType)
 		KubernetesResourceCache.Set(cacheKey, resourceVersion, 0)
 		return false
 	}
-	incCacheHit(nodeType)
+	IncCacheHit(nodeType)
 	return true
 }
 
-func incCacheHit(nodeType pkgorchestratormodel.NodeType) {
+// IsManifestSent reports whether the dedicated manifest pipeline already sent the manifest of a resource with this
+// version. The entries are per resource, because the cluster and the kube-system namespace share a UID.
+func IsManifestSent(resource string, uid types.UID, resourceVersion string) bool {
+	value, hit := KubernetesManifestCache().Get(manifestKey(resource, uid))
+	return hit && value == resourceVersion
+}
+
+// SetManifestSent records the version of a sent manifest of a resource.
+func SetManifestSent(resource string, uid types.UID, resourceVersion string) {
+	KubernetesManifestCache().Set(manifestKey(resource, uid), resourceVersion, 0)
+}
+
+func manifestKey(resource string, uid types.UID) string {
+	return resource + "/" + string(uid)
+}
+
+// IncCacheHit counts a cache hit of a resource, which the ECS check also counts for its own cache.
+func IncCacheHit(nodeType pkgorchestratormodel.NodeType) {
 	if nodeType.String() == "" {
 		log.Errorf("Unknown NodeType %v will not update cache hits", nodeType)
 		return
@@ -87,7 +109,8 @@ func incCacheHit(nodeType pkgorchestratormodel.NodeType) {
 	tlmCacheHits.Inc(nodeType.TelemetryTags()...)
 }
 
-func incCacheMiss(nodeType pkgorchestratormodel.NodeType) {
+// IncCacheMiss counts a cache miss of a resource, which the ECS check also counts for its own cache.
+func IncCacheMiss(nodeType pkgorchestratormodel.NodeType) {
 	if nodeType.String() == "" {
 		log.Errorf("Unknown NodeType %v will not update cache misses", nodeType)
 		return

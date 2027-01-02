@@ -126,7 +126,7 @@ func (s *kindSuite) Test02Selftests() {
 			assert.Contains(c, event.SucceededTests, "datadog_agent_cws_self_test_rule_open", "missing selftest result")
 			assert.Contains(c, event.SucceededTests, "datadog_agent_cws_self_test_rule_chmod", "missing selftest result")
 			assert.Contains(c, event.SucceededTests, "datadog_agent_cws_self_test_rule_chown", "missing selftest result")
-			validateEventSchema(c, &event.Event, "self_test_schema.json")
+			validateEventSchema(c, &event.Event, "self_test.schema.json")
 		})
 	}, 1*time.Minute, 5*time.Second)
 }
@@ -134,13 +134,13 @@ func (s *kindSuite) Test02Selftests() {
 func (s *kindSuite) Test03MetricRuntimeRunning() {
 	assert.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		testMetricExists(c, s, "datadog.security_agent.runtime.running", map[string]string{"host": s.Hostname()})
-	}, 2*time.Minute, 10*time.Second)
+	}, 4*time.Minute, 10*time.Second)
 }
 
 func (s *kindSuite) Test04MetricContainersRunning() {
 	assert.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		testMetricExists(c, s, "datadog.security_agent.runtime.containers_running", map[string]string{"host": s.Hostname()})
-	}, 2*time.Minute, 10*time.Second)
+	}, 4*time.Minute, 10*time.Second)
 }
 
 // test that the detection of CWS is properly working

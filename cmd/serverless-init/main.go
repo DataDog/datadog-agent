@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	logdef "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logfx "github.com/DataDog/datadog-agent/comp/core/log/fx"
+	schemanoopfx "github.com/DataDog/datadog-agent/comp/core/schema/fx-noop"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	secretsfx "github.com/DataDog/datadog-agent/comp/core/secrets/fx"
 	secretnooptypes "github.com/DataDog/datadog-agent/comp/core/secrets/noop-impl/types"
@@ -47,6 +49,10 @@ import (
 	haagentfx "github.com/DataDog/datadog-agent/comp/haagent/fx"
 	healthplatform "github.com/DataDog/datadog-agent/comp/healthplatform"
 	"github.com/DataDog/datadog-agent/comp/logs-library/processor"
+	runner "github.com/DataDog/datadog-agent/comp/metadata/runner/def"
+	runnerfx "github.com/DataDog/datadog-agent/comp/metadata/runner/fx"
+	serverlessdef "github.com/DataDog/datadog-agent/comp/metadata/serverlessinit/def"
+	serverlessinitfx "github.com/DataDog/datadog-agent/comp/metadata/serverlessinit/fx"
 	logscompression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/def"
 	logscompressionfx "github.com/DataDog/datadog-agent/comp/serializer/logscompression/fx"
 	metricscompressionfx "github.com/DataDog/datadog-agent/comp/serializer/metricscompression/fx"
@@ -54,6 +60,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafx "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx"
 	"github.com/DataDog/datadog-agent/pkg/aggregator"
+	"github.com/DataDog/datadog-agent/pkg/serializer"
 
 	"go.uber.org/fx"
 
@@ -61,10 +68,12 @@ import (
 	enhancedmetrics "github.com/DataDog/datadog-agent/cmd/serverless-init/enhanced-metrics"
 	"github.com/DataDog/datadog-agent/cmd/serverless-init/lifecycle"
 	serverlessInitTag "github.com/DataDog/datadog-agent/cmd/serverless-init/tag"
+	schemanoopimpl "github.com/DataDog/datadog-agent/comp/core/schema/noop-impl"
 	logsAgent "github.com/DataDog/datadog-agent/comp/logs/agent/def"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
+	logstypes "github.com/DataDog/datadog-agent/pkg/logs/types"
 	serverlessLogs "github.com/DataDog/datadog-agent/pkg/serverless/logs"
 	"github.com/DataDog/datadog-agent/pkg/serverless/metrics"
 	"github.com/DataDog/datadog-agent/pkg/serverless/otlp"
@@ -204,6 +213,9 @@ func preloadEarly() {
 	// the run are preserved.
 	setOverride("dogstatsd_flush_incomplete_buckets", true)
 
+	// Send the first metadata payload as soon as resource identity is known.
+	setOverride("inventories_first_run_delay", 0)
+
 	// Agent Data Plane (ADP) is a separate process serverless-init does not support.
 	setOverride("data_plane.enabled", false)
 	setOverride("data_plane.dogstatsd.enabled", false)
@@ -234,9 +246,16 @@ func setOverride(key string, val interface{}) {
 	}
 }
 
+func wrappedCommand() []string {
+	if len(os.Args) <= 1 {
+		return nil
+	}
+	return os.Args[1:]
+}
+
 // applyCloudServiceOverrides sets the config overrides that depend on the detected
 // cloud service. It must run after cloud service detection and before
-// fxutil.OneShot constructs the DogStatsD server, which reads them.
+// fxutil.OneShot constructs the DogStatsD server and the logs agent, which read them.
 func applyCloudServiceOverrides(cloudService cloudservice.CloudService) {
 	// AWS Lambda MicroVM flushes telemetry in its /suspend and /terminate hooks and
 	// then suspends or destroys the VM. That flush only waits for samples already
@@ -246,6 +265,62 @@ func applyCloudServiceOverrides(cloudService cloudservice.CloudService) {
 	if cloudService.GetOrigin() == cloudservice.MicroVMOrigin {
 		setOverride("dogstatsd_packet_buffer_flush_timeout", 1*time.Millisecond)
 	}
+
+	if cloudService.GetOrigin() == cloudservice.AppServiceOrigin {
+		applyAppServiceLogsDefaults(pkgconfigsetup.Datadog())
+	}
+}
+
+const (
+	unreliableMountEnabledKey = "logs_config.unreliable_mount.enabled"
+	fingerprintStrategyKey    = "logs_config.fingerprint_config.fingerprint_strategy"
+)
+
+// applyAppServiceLogsDefaults turns on logs_config.unreliable_mount.enabled
+// when no source of the configuration sets it. A configured value, false
+// included, stays.
+func applyAppServiceLogsDefaults(cfg model.Config) {
+	if !cfg.IsConfigured(unreliableMountEnabledKey) {
+		cfg.Set(unreliableMountEnabledKey, true, model.SourceAgentRuntime)
+		log.Debugf("serverless-init: App Service detected, setting %s=true", unreliableMountEnabledKey)
+	}
+
+	if cfg.GetBool(unreliableMountEnabledKey) &&
+		cfg.IsConfigured(fingerprintStrategyKey) &&
+		cfg.GetString(fingerprintStrategyKey) == string(logstypes.FingerprintStrategyDisabled) {
+		log.Warnf("serverless-init: %s is true and %s is %q. To fingerprint the log files on App Service, "+
+			"unset DD_LOGS_CONFIG_FINGERPRINT_CONFIG_FINGERPRINT_STRATEGY or set it to %q.",
+			unreliableMountEnabledKey, fingerprintStrategyKey, logstypes.FingerprintStrategyDisabled,
+			logstypes.FingerprintStrategyLineChecksum)
+	}
+}
+
+// loadEarlyConfig loads the configuration file and the proxy settings from the
+// environment into the global config. main() must call it before fxutil.OneShot,
+// because the Fx-constructed metrics forwarder reads the proxy settings when it
+// builds its HTTP transport.
+func loadEarlyConfig() {
+	// Load the config file early so that yaml-configured values (e.g.
+	// api_key, dogstatsd_tags, tags, extra_tags) are visible to the tag
+	// computation, the merge, and the api_key check below. The Fx config
+	// component loads the config again with the real secrets and delegated
+	// auth components. The noop implementations used here are consistent
+	// with the pattern in cmd/agent/common/import.go.
+	//
+	// Caveat: because this early load uses noop secrets, ENC[...] secret
+	// references inside yaml-configured `tags` / `extra_tags` are NOT
+	// resolved here, so metricTags below is snapshotted from this pre-secrets
+	// view. A later load that resolves them does not change metricTags.
+	if err := pkgconfigsetup.LoadDatadog(pkgconfigsetup.Datadog(), &secretnooptypes.SecretNoop{}, &delegatedauthnooptypes.DelegatedAuthNoop{}, &schemanoopimpl.SchemaNoop{}, false); err != nil {
+		log.Debugf("early config load error (non-fatal): %v", err)
+	}
+
+	// Load proxy settings (DD_PROXY_HTTP / DD_PROXY_HTTPS / DD_PROXY_NO_PROXY)
+	// before fxutil.OneShot. The metrics forwarder and its HTTP transport are
+	// built during Fx construction, and CreateHTTPTransport only installs a
+	// proxy function if the proxy settings are already in the config at that
+	// point. Without this call, metrics and sketches would bypass the proxy.
+	pkgconfigsetup.LoadProxyFromEnv(pkgconfigsetup.Datadog())
 }
 
 func main() {
@@ -255,22 +330,7 @@ func main() {
 	modeConf = mode.DetectMode()
 	setEnvWithoutOverride(modeConf.EnvDefaults)
 
-	// Load the config file early so that yaml-configured values (e.g.
-	// api_key, dogstatsd_tags, tags, extra_tags) are visible to the tag
-	// computation, the merge, and the api_key check below. setup() calls
-	// LoadDatadog again with the real Fx-injected components; that is
-	// intentional — the second call resolves secrets and applies any
-	// delegated-auth overrides. The noop implementations used here are
-	// consistent with the pattern in cmd/agent/common/import.go.
-	//
-	// Caveat: because this early load uses noop secrets, ENC[...] secret
-	// references inside yaml-configured `tags` / `extra_tags` are NOT
-	// resolved here, so metricTags below is snapshotted from this pre-secrets
-	// view. The second LoadDatadog in setup() resolves them for the config,
-	// but the already-snapshotted metricTags keep the raw values.
-	if err := pkgconfigsetup.LoadDatadog(pkgconfigsetup.Datadog(), &secretnooptypes.SecretNoop{}, &delegatedauthnooptypes.DelegatedAuthNoop{}); err != nil {
-		log.Debugf("early config load error (non-fatal): %v", err)
-	}
+	loadEarlyConfig()
 
 	cloudService := cloudservice.GetCloudServiceType()
 	log.Debugf("Detected cloud service: %s", cloudService.GetOrigin())
@@ -307,9 +367,6 @@ func main() {
 	// none of them use delegated auth (the only provider is AWS, ProviderAWS in
 	// comp/core/delegatedauth/api/cloudauth/config/config.go), so api_key cannot
 	// appear or change after this point.
-	//
-	// We only check the top-level api_key here. apm_config.api_key is
-	// checked separately inside setup() and is unaffected.
 	if configUtils.SanitizeAPIKey(pkgconfigsetup.Datadog().GetString("api_key")) == "" {
 		pkgconfigsetup.Datadog().Set("use_dogstatsd", false, model.SourceAgentRuntime)
 	}
@@ -323,8 +380,17 @@ func main() {
 	err := fxutil.OneShot(
 		run,
 		fx.Provide(func() cloudservice.CloudService { return cloudService }),
+		fx.Provide(func() serverlessdef.CloudServiceMetadataProvider { return cloudService }),
 		fx.Supply(tagConfig),
 		fx.Supply(metricTags),
+		fx.Supply(serverlessdef.Params{
+			Sidecar:        modeConf.SidecarMode,
+			Tags:           tagConfig.Tags,
+			WrappedCommand: wrappedCommand(),
+		}),
+		fx.Provide(func(d aggregator.Demultiplexer) serializer.MetricSerializer { return d.Serializer() }),
+		serverlessinitfx.Module(),
+		runnerfx.Module(),
 		delegatedauthfx.Module(),
 		healthplatform.Bundle(),
 		fx.Provide(func(config coreconfig.Component) healthprobeDef.Options {
@@ -338,6 +404,7 @@ func main() {
 		workloadmetafx.Module(workloadmeta.NewParams()),
 		fx.Supply(coreconfig.NewParams("")),
 		coreconfig.Module(),
+		schemanoopfx.Module(),
 		logscompressionfx.Module(),
 		metricscompressionfx.Module(),
 		filterlistfx.Module(),
@@ -369,8 +436,8 @@ func main() {
 
 // removing these unused dependencies will cause silent crash due to fx framework
 func run(
-	secretComp secrets.Component,
-	delegatedAuthComp delegatedauth.Component,
+	_ secrets.Component,
+	_ delegatedauth.Component,
 	_ healthprobeDef.Component,
 	tagger tagger.Component,
 	logsCompression logscompression.Component,
@@ -385,10 +452,12 @@ func run(
 	cloudService cloudservice.CloudService,
 	tagConfig tagConfiguration,
 	metricTags metrics.Tags,
+	_ runner.Component,
+	metadata serverlessdef.Component,
 ) error {
 	cloudService, logConfig, tracingCtx, metricAgent, logsAgent, enhancedMetricsCollector, enhancedMetricsEnabled := setup(
-		secretComp, delegatedAuthComp, modeConf, tagger, logsCompression, hostname,
-		cloudService, tagConfig, metricTags, demux,
+		modeConf, tagger, logsCompression, hostname,
+		cloudService, tagConfig, metricTags, demux, metadata,
 	)
 
 	err := cloudService.Run(modeConf, logConfig)
@@ -404,7 +473,9 @@ func run(
 	//   4. logs agent flushes any buffered records — bounded by
 	//      logsFlushTimeout (1.5 s).
 	//   5. run() returns; Fx OnStop hooks fire in reverse construction order,
-	//      and the metrics pipeline flushes itself (no external orchestration):
+	//      and the metrics pipeline flushes itself (no external orchestration).
+	//      The metadata stop hook, with its bounded identity wait, runs before
+	//      the metrics pipeline hooks:
 	//        5a. dsdServer.stop() — gated by dogstatsd_flush_incomplete_buckets
 	//            (set in preloadEarly) — closes stopChan; each worker flushes its
 	//            batcher (batcher.flush() → AggregateSamples → samplesChan push)
@@ -422,7 +493,7 @@ func run(
 	//            the drain and the flush are bounded together by
 	//            aggregator_stop_timeout (2 s).
 	//        5c. SharedForwarder.Stop() — drains in-flight HTTP transactions —
-	//            bounded by forwarder_stop_timeout (2 s).
+	//            bounded by forwarder_stop_timeout.
 	defer func() {
 		// Lines still in the channel have not reached the logs pipeline and may
 		// miss the exit flush.
@@ -456,8 +527,6 @@ func run(
 }
 
 func setup(
-	secretComp secrets.Component,
-	delegatedAuthComp delegatedauth.Component,
 	_ mode.Conf,
 	tagger tagger.Component,
 	compression logscompression.Component,
@@ -466,21 +535,12 @@ func setup(
 	tagConfig tagConfiguration,
 	metricTags metrics.Tags,
 	demux aggregator.Demultiplexer,
+	metadata serverlessdef.Component,
 ) (cloudservice.CloudService, *serverlessInitLog.Config, *cloudservice.TracingContext, *metrics.ServerlessMetricAgent, logsAgent.ServerlessLogsAgent, *enhancedmetrics.Collector, bool) {
 	tracelog.SetLogger(log.NewWrapper(3))
 
-	// load proxy settings
-	pkgconfigsetup.LoadProxyFromEnv(pkgconfigsetup.Datadog())
-
 	defaultSource := cloudService.GetDefaultLogsSource()
 	agentLogConfig := serverlessInitLog.CreateConfig(defaultSource, logsFlushTimeout)
-
-	// The datadog-agent requires Load to be called or it could
-	// panic down the line.
-	err := pkgconfigsetup.LoadDatadog(pkgconfigsetup.Datadog(), secretComp, delegatedAuthComp)
-	if err != nil {
-		log.Debugf("Error loading config: %v\n", err)
-	}
 
 	origin := cloudService.GetOrigin()
 	// Note: we do not modify tags for the LogsAgent.
@@ -492,14 +552,12 @@ func setup(
 
 	// When no API key is configured, skip trace agent initialization
 	// to avoid noisy error logs. The process wrapper and logs agent still function normally.
-	// Also check the deprecated apm_config.api_key, which the trace agent still honors.
 	// NOTE: the Fx-managed forwarder, demultiplexer and DogStatsD server are
 	// constructed and started unconditionally during fxutil.OneShot startup.
 	// Without an API key the forwarder will log HTTP errors, but the process
 	// continues to run (matching Core Agent behavior).
 	apiKey := configUtils.SanitizeAPIKey(pkgconfigsetup.Datadog().GetString("api_key"))
-	apmAPIKey := configUtils.SanitizeAPIKey(pkgconfigsetup.Datadog().GetString("apm_config.api_key"))
-	if apiKey == "" && apmAPIKey == "" {
+	if apiKey == "" {
 		log.Warnf("DD_API_KEY is not set; trace and metric collection are disabled. Set DD_API_KEY to enable monitoring.")
 		traceAgent := trace.NewNoopTraceAgent()
 		metricAgent := metrics.New(demux, metricTags)
@@ -525,6 +583,7 @@ func setup(
 					metricAgent.SetEnhancedUsageMetricTags(tags)
 				}),
 				BaseUsageMetricTags: metricTags.EnhancedUsageMetric,
+				Metadata:            metadata,
 			},
 		}
 		// Only MicroVM needs initialization without an API key: its Init starts the
@@ -539,7 +598,7 @@ func setup(
 	}
 
 	traceTags := serverlessInitTag.MakeTraceAgentTags(tagConfig.Tags)
-	traceAgent := setupTraceAgent(traceTags, tagConfig.ConfiguredTags, tagger, origin)
+	traceAgent := setupTraceAgent(traceTags, tagConfig.FunctionTags, tagger, origin)
 
 	metricAgent := metrics.New(demux, metricTags)
 
@@ -566,6 +625,7 @@ func setup(
 				metricAgent.SetEnhancedUsageMetricTags(tags)
 			}),
 			BaseUsageMetricTags: metricTags.EnhancedUsageMetric,
+			Metadata:            metadata,
 		},
 	}
 
@@ -581,6 +641,7 @@ func setup(
 
 	var enhancedMetricsCollector *enhancedmetrics.Collector
 	if enhancedMetricsEnabled {
+		var err error
 		enhancedMetricsCollector, err = enhancedmetrics.NewCollector(metricAgent, cloudService.GetSource(), cloudService.GetMetricPrefix(), cloudService.GetUsageMetricSuffix(), 3*time.Second)
 		if err != nil {
 			log.Warnf("Failed to initialize enhanced metrics collector: %v", err)
@@ -595,6 +656,10 @@ func setup(
 // tagConfiguration holds the various tag sets for telemetry.
 type tagConfiguration struct {
 	ConfiguredTags []string // tags derived from DD_TAGS and DD_EXTRA_TAGS
+
+	// tags derived from DD_TAGS and DD_EXTRA_TAGS, plus env, service, and version, sorted.
+	// sent with traces as function tags, which usage attribution reads.
+	FunctionTags []string
 
 	// tags derived from DD_TAGS and DD_EXTRA_TAGS, service, env, version, and tags derived from cloud service.
 	// for use on dogstatsd metrics, legacy enhanced metrics, logs, and traces.
@@ -614,6 +679,9 @@ func configureTags(cloudService cloudservice.CloudService) tagConfiguration {
 	cloudTags := cloudService.GetTags()
 
 	tags := serverlessTag.MergeWithOverwrite(baseTags, configuredTagsMap, cloudTags)
+
+	functionTags := serverlessTag.MapToArray(serverlessTag.MergeWithOverwrite(baseTags, configuredTagsMap))
+	slices.Sort(functionTags)
 
 	serverlessInitTag.SetVersionMode(tags, modeConf.TagVersionMode)
 
@@ -639,6 +707,7 @@ func configureTags(cloudService cloudservice.CloudService) tagConfiguration {
 
 	return tagConfiguration{
 		ConfiguredTags:          configuredTags,
+		FunctionTags:            functionTags,
 		Tags:                    tags,
 		EnhancedMetricTags:      enhancedMetricTags,
 		EnhancedUsageMetricTags: enhancedUsageMetricTags,
@@ -662,7 +731,7 @@ var serverlessProfileTags = []string{
 	"_dd.origin",
 }
 
-func setupTraceAgent(tags map[string]string, configuredTags []string, tagger tagger.Component, origin string) trace.ServerlessTraceAgent {
+func setupTraceAgent(tags map[string]string, functionTagList []string, tagger tagger.Component, origin string) trace.ServerlessTraceAgent {
 	profileTags := make(map[string]string)
 	for _, serverlessProfileTag := range serverlessProfileTags {
 		if value, ok := tags[serverlessProfileTag]; ok {
@@ -687,7 +756,7 @@ func setupTraceAgent(tags map[string]string, configuredTags []string, tagger tag
 	// rather than here because the AAS extension shares the same gate but doesn't go
 	// through StartServerlessTraceAgent. Treat that block as serverless-only despite
 	// its location in shared trace-agent config code.
-	functionTags := strings.Join(configuredTags, ",")
+	functionTags := strings.Join(functionTagList, ",")
 	traceAgent := trace.StartServerlessTraceAgent(trace.StartServerlessTraceAgentArgs{
 		Enabled:               pkgconfigsetup.Datadog().GetBool("apm_config.enabled"),
 		LoadConfig:            &trace.LoadConfig{Path: datadogConfigPath, Tagger: tagger},

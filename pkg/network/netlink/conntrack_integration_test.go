@@ -67,6 +67,26 @@ func TestConntrackExists(t *testing.T) {
 	testConntrackExists(t, udpLaddr.IP.String(), udpLaddr.Port, "udp", testNs, ctrks)
 }
 
+// TestStartServerTCPNsProbesFromNamespace checks that the readiness probe of
+// StartServerTCPNs dials from inside the namespace. A probe from the root
+// namespace would dial from 2.2.2.3, like the tests' clients, and could share
+// a 4-tuple with one of them.
+func TestStartServerTCPNsProbesFromNamespace(t *testing.T) {
+	ns := testutil.SetupCrossNsDNAT(t)
+
+	srv := nettestutil.StartServerTCPNs(t, net.ParseIP("2.2.2.4"), 0, ns)
+	defer srv.Close()
+	port := srv.(net.Listener).Addr().(*net.TCPAddr).Port
+
+	// the probe is the only connection to srv, and its conntrack entry stays
+	// for a while after it ends
+	out, err := nettestutil.RunCommand(fmt.Sprintf("ip netns exec %s conntrack -L -p tcp --dport %d", ns, port))
+	require.NoError(t, err)
+	// the original direction of the probe's entry, from 2.2.2.4 to the server
+	assert.Regexp(t, fmt.Sprintf(`src=2\.2\.2\.4 dst=2\.2\.2\.4 sport=\d+ dport=%d `, port), out)
+	assert.NotContains(t, out, "src=2.2.2.3 ")
+}
+
 func BenchmarkConntrackExists(b *testing.B) {
 	ns := testutil.SetupCrossNsDNAT(b)
 

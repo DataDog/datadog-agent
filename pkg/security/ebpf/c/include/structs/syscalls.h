@@ -8,12 +8,7 @@
 #include "events_context.h"
 #include "process.h"
 
-struct syscall_monitor_key_t {
-    u32 type;
-    u32 pid;
-};
-
-// syscall_usage_t is the per-process (tgid) state of the v2 syscall sampler. Each flag gets its
+// syscall_usage_t is the per-process (tgid) state of the syscall sampler. Each flag gets its
 // own field: the hot path and the ticker write them concurrently without atomics.
 // 200 bytes, so that a map element (with its 56 bytes header and key) fills 4 cache lines.
 struct syscall_usage_t {
@@ -29,20 +24,9 @@ struct syscall_usage_t {
 
 _Static_assert(sizeof(struct syscall_usage_t) == 200, "syscall_usage_t must stay 200 bytes");
 
-struct syscall_monitor_entry_t {
-    char syscalls[SYSCALL_ENCODING_TABLE_SIZE];
-    u64 last_sent;
-    u8 dirty;
-};
-
 struct syscalls_stats_t {
     s32 count;
     u32 active;
-};
-
-struct syscall_table_key_t {
-    u64 id;
-    u64 syscall_key;
 };
 
 struct syscall_cache_t {
@@ -175,6 +159,8 @@ struct syscall_cache_t {
             struct span_context_t span_context;
             struct go_labels_context_t go_labels;
             struct linux_binprm_t linux_binprm;
+            void *file_caps;
+            struct file_capabilities_t file_capabilities;
             u32 is_through_symlink;
         } exec;
 

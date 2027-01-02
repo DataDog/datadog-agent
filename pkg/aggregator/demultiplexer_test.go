@@ -170,6 +170,8 @@ func TestDemuxSerializerCreated(t *testing.T) {
 }
 
 func TestDemuxFlushAggregatorToSerializer(t *testing.T) {
+	// The process-wide health catalog can be running outside this test.
+	// Keep its component channels outside synctest bubbles too.
 	require := require.New(t)
 	var defaultCheckID checkid.ID // empty checkid.ID is the default sender ID
 
@@ -178,6 +180,8 @@ func TestDemuxFlushAggregatorToSerializer(t *testing.T) {
 	opts := demuxTestOptions()
 	opts.FlushInterval = time.Hour
 	deps := createDemuxDeps(t, opts, eventplatform.NewDefaultParams())
+	// Stop the dependency demultiplexer when the test finishes.
+	t.Cleanup(deps.Demultiplexer.Stop)
 	demux := initAgentDemultiplexer(deps.Log, deps.SharedForwarder, deps.OrchestratorFwd, opts, deps.EventPlatformFwd, deps.HaAgent, deps.Compressor, deps.Tagger, deps.FilterList, "")
 	demux.Aggregator().tlmContainerTagsEnabled = false
 	require.NotNil(demux)
@@ -191,12 +195,8 @@ func TestDemuxFlushAggregatorToSerializer(t *testing.T) {
 	sender.Count("my.third.check.metric", 42.0, "", []string{"team:agent-core", "dev:remeh"})
 	sender.Commit()
 
-	// we have to run the aggregator for it to process these samples, but we
-	// want to stop it to read its samplers information, which is never happening
-	// in real life but which can cause races during this unit test.
-	// we want to make sure the aggregator has time to process these samples
-	// in its select before shutting it down, unfortunately, there is no other
-	// way today than giving it some time to run
+	// Process queued samples before stopping. Stop waits for run to finish,
+	// so sampler state can be read without racing with aggregation.
 	go func() {
 		assert.Eventually(t, demux.aggregator.IsInputQueueEmpty, time.Second, time.Millisecond)
 		demux.aggregator.Stop()

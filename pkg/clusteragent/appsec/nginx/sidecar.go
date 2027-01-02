@@ -25,7 +25,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/utils/ptr"
 )
 
 // errCrossNamespaceConfigMap signals that the pod's --configmap arg references
@@ -91,8 +90,7 @@ func (n *nginxSidecarPattern) MutatePod(pod *corev1.Pod, ns string, client dynam
 
 	containerIdx, argIdx, cmNamespace, cmName, found, err := findControllerConfigMapArg(pod, ns)
 	if err != nil {
-		var skipped *appsecconfig.MutationSkippedReason
-		if errors.As(err, &skipped) {
+		if skipped, ok := errors.AsType[*appsecconfig.MutationSkippedReason](err); ok {
 			n.eventRecorder.recordCrossNamespaceConfigMapRefused(pod, err)
 			return appsecconfig.MutationSkipped, skipped
 		}
@@ -130,6 +128,9 @@ func (n *nginxSidecarPattern) MutatePod(pod *corev1.Pod, ns string, client dynam
 		// IngressClass name is not available during pod mutation; empty name is
 		// acceptable because the event message contains the ConfigMap name.
 		n.eventRecorder.recordConfigMapCreateFailed("", err)
+		if errors.Is(err, errForeignConfigMap) {
+			return appsecconfig.MutationSkipped, err
+		}
 		return appsecconfig.MutationError, fmt.Errorf("failed to create/update DD ConfigMap: %w", err)
 	}
 	// IngressClass name is not available during pod mutation; empty name is
@@ -139,10 +140,8 @@ func (n *nginxSidecarPattern) MutatePod(pod *corev1.Pod, ns string, client dynam
 
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{
 		Name: moduleVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{
-				SizeLimit: resource.NewScaledQuantity(50, resource.Mega),
-			},
+		EmptyDir: &corev1.EmptyDirVolumeSource{
+			SizeLimit: resource.NewScaledQuantity(50, resource.Mega),
 		},
 	})
 
@@ -296,18 +295,18 @@ func imageIsFullyQualified(image string) bool {
 // field unset so a custom image's own USER is honored.
 func buildInitContainer(image, moduleMountPath string, runAsUser, runAsGroup int64) corev1.Container {
 	sc := &corev1.SecurityContext{
-		RunAsNonRoot:             ptr.To(true),
-		AllowPrivilegeEscalation: ptr.To(false),
-		ReadOnlyRootFilesystem:   ptr.To(true),
+		RunAsNonRoot:             new(true),
+		AllowPrivilegeEscalation: new(false),
+		ReadOnlyRootFilesystem:   new(true),
 		Capabilities: &corev1.Capabilities{
 			Drop: []corev1.Capability{"ALL"},
 		},
 	}
 	if runAsUser >= 0 {
-		sc.RunAsUser = ptr.To(runAsUser)
+		sc.RunAsUser = new(runAsUser)
 	}
 	if runAsGroup >= 0 {
-		sc.RunAsGroup = ptr.To(runAsGroup)
+		sc.RunAsGroup = new(runAsGroup)
 	}
 	return corev1.Container{
 		Name:    initContainerName,

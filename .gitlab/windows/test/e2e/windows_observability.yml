@@ -28,13 +28,39 @@ new-e2e-netpath-windows:
 
 new-e2e-adp-preflight-mode-windows:
   extends: .new_e2e_template_needs_windows_x64
+  # Manual only: with data_plane.enabled on by default, preflight mode no longer runs where ADP is
+  # installed. The suite and the component are removed in a follow-up.
   rules:
-    - !reference [.on_adp_preflight_mode_or_e2e_changes]
     - !reference [.manual]
   variables:
     TARGETS: ./tests/agent-data-plane/preflight-mode
     TEAM: agent-data-plane
     EXTRA_PARAMS: --run "TestPreflightModeWindowsSuite"
+
+# Agent Data Plane startup on each supported Windows Server release (2016, 2019, 2022, 2025). Windows
+# Server 2016 has no native CNG HKDF, so it catches an ADP build that relies on a CNG algorithm that
+# only newer releases have.
+new-e2e-adp-windows-startup:
+  extends: .new_e2e_template_needs_windows_x64
+  rules:
+    - !reference [.on_adp_preflight_mode_or_e2e_changes]
+    - !reference [.manual]
+  variables:
+    TARGETS: ./tests/agent-data-plane/windows-startup
+    TEAM: agent-data-plane
+    EXTRA_PARAMS: --run "TestADPStartupWindowsServer"
+
+# Agent Data Plane startup on each supported Windows client release (10, 11). Windows client images
+# are only available on Azure, so this suite provisions its hosts there.
+new-e2e-adp-windows-client-startup:
+  extends: .new_e2e_template_needs_windows_x64
+  rules:
+    - !reference [.on_adp_preflight_mode_or_e2e_changes]
+    - !reference [.manual]
+  variables:
+    TARGETS: ./tests/agent-data-plane/windows-startup
+    TEAM: agent-data-plane
+    EXTRA_PARAMS: --run "TestADPStartupWindowsClient"
 
 new-e2e-alp-windows:
   extends: .new_e2e_template
@@ -48,8 +74,6 @@ new-e2e-alp-windows:
     TARGETS: ./tests/agent-log-pipelines
     TEAM: agent-log-pipelines
     EXTRA_PARAMS: --run "Windows"
-  # Temporary for #incident-44744
-  allow_failure: true
   retry: !reference [.retry_only_infra_failure, retry]
 
 new-e2e-cws-windows:
@@ -68,10 +92,8 @@ new-e2e-cws-windows:
     TEAM: csm-threats-agent
     EXTRA_PARAMS: --run "Windows"
     # Temporarily disable the test on FIPS pipeline, as remote-configuration is not available with FIPS Agent yet
+    # NOTE: Do not enable this on the e2e fips pipeline before remote config is available with fips
     # ON_NIGHTLY_FIPS: "true"
-  # Temporary, remove once we made sure the recent changes have no impact on the stability of these tests
-  # NOTE: Do not remove this from e2e fips pipeline before remote config is available with fips, you can re-enable on fips pipeline when this test does not rely on remote-configuration
-  allow_failure: true
   retry: !reference [.retry_only_infra_failure, retry]
 
 new-e2e-process-windows:

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	adtypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	workloadfilterfxmock "github.com/DataDog/datadog-agent/comp/core/workloadfilter/fx-mock"
@@ -64,14 +65,12 @@ func TestProcessEndpointSlice(t *testing.T) {
 	portNameStatus := "status"
 
 	slice := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "myservice-abc123",
-			Namespace:       "default",
-			ResourceVersion: "123",
-			UID:             types.UID("slice-uid"),
-			Labels: map[string]string{
-				"kubernetes.io/service-name": "myservice",
-			},
+		Name:            "myservice-abc123",
+		Namespace:       "default",
+		ResourceVersion: "123",
+		UID:             types.UID("slice-uid"),
+		Labels: map[string]string{
+			"kubernetes.io/service-name": "myservice",
 		},
 		Endpoints: []discv1.Endpoint{
 			{
@@ -158,10 +157,8 @@ func TestEndpointSlicesDiffer(t *testing.T) {
 	portName := "http"
 
 	testService := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "myservice",
-			Namespace: "default",
-		},
+		Name:      "myservice",
+		Namespace: "default",
 	}
 
 	listener := createTestListenerWithServices(t, testService)
@@ -173,33 +170,27 @@ func TestEndpointSlicesDiffer(t *testing.T) {
 	}{
 		"Same resource version": {
 			first: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 			},
 			second: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 			},
 			result: false,
 		},
 		"Different resource version, same endpoints": {
 			first: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -210,12 +201,10 @@ func TestEndpointSlicesDiffer(t *testing.T) {
 				},
 			},
 			second: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -229,12 +218,10 @@ func TestEndpointSlicesDiffer(t *testing.T) {
 		},
 		"Different IP address": {
 			first: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -242,12 +229,10 @@ func TestEndpointSlicesDiffer(t *testing.T) {
 				},
 			},
 			second: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -258,12 +243,10 @@ func TestEndpointSlicesDiffer(t *testing.T) {
 		},
 		"Remove endpoint": {
 			first: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -271,12 +254,10 @@ func TestEndpointSlicesDiffer(t *testing.T) {
 				},
 			},
 			second: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -286,12 +267,10 @@ func TestEndpointSlicesDiffer(t *testing.T) {
 		},
 		"Change port": {
 			first: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "123",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				ResourceVersion: "123",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -301,12 +280,10 @@ func TestEndpointSlicesDiffer(t *testing.T) {
 				},
 			},
 			second: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "124",
-					Namespace:       "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "myservice",
-					},
+				ResourceVersion: "124",
+				Namespace:       "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "myservice",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -329,12 +306,10 @@ func TestEndpointSlicesDiffer(t *testing.T) {
 
 func TestProcessEndpointSliceNilPorts(t *testing.T) {
 	slice := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "myservice-abc",
-			Namespace: "default",
-			Labels: map[string]string{
-				"kubernetes.io/service-name": "myservice",
-			},
+		Name:      "myservice-abc",
+		Namespace: "default",
+		Labels: map[string]string{
+			"kubernetes.io/service-name": "myservice",
 		},
 		Endpoints: []discv1.Endpoint{
 			{Addresses: []string{"10.0.0.1"}},
@@ -358,12 +333,10 @@ func TestProcessEndpointSliceConditions(t *testing.T) {
 	boolPtr := func(b bool) *bool { return &b }
 
 	slice := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "myservice-abc",
-			Namespace: "default",
-			Labels: map[string]string{
-				"kubernetes.io/service-name": "myservice",
-			},
+		Name:      "myservice-abc",
+		Namespace: "default",
+		Labels: map[string]string{
+			"kubernetes.io/service-name": "myservice",
 		},
 		Endpoints: []discv1.Endpoint{
 			// Ready
@@ -415,12 +388,10 @@ cel_workload_exclude:
 		{
 			name: "normal endpoint: not excluded",
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "normal-service-abc",
-					Namespace: "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "normal-service",
-					},
+				Name:      "normal-service-abc",
+				Namespace: "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "normal-service",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.1"}},
@@ -435,12 +406,10 @@ cel_workload_exclude:
 		{
 			name: "endpoint in excluded namespace: metrics excluded",
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "service-excluded-ns-abc",
-					Namespace: "excluded-namespace",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "service-in-excluded-ns",
-					},
+				Name:      "service-excluded-ns-abc",
+				Namespace: "excluded-namespace",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "service-in-excluded-ns",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.2"}},
@@ -455,17 +424,15 @@ cel_workload_exclude:
 		{
 			name: "endpoint with AD annotations: metrics excluded",
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "ad-excluded-abc",
-					Namespace: "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "ad-excluded",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names": "[\"http_check\"]",
-						"ad.datadoghq.com/metrics_exclude":     "true",
-						"ad.datadoghq.com/exclude":             "false",
-					},
+				Name:      "ad-excluded-abc",
+				Namespace: "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "ad-excluded",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names": "[\"http_check\"]",
+					"ad.datadoghq.com/metrics_exclude":     "true",
+					"ad.datadoghq.com/exclude":             "false",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.4"}},
@@ -480,16 +447,14 @@ cel_workload_exclude:
 		{
 			name: "endpoint with exclude annotation: globally excluded",
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "annotation-excluded-abc",
-					Namespace: "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "annotation-excluded",
-					},
-					Annotations: map[string]string{
-						"ad.datadoghq.com/service.check_names": "[\"http_check\"]",
-						"ad.datadoghq.com/exclude":             "true",
-					},
+				Name:      "annotation-excluded-abc",
+				Namespace: "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "annotation-excluded",
+				},
+				Annotations: map[string]string{
+					"ad.datadoghq.com/service.check_names": "[\"http_check\"]",
+					"ad.datadoghq.com/exclude":             "true",
 				},
 				Endpoints: []discv1.Endpoint{
 					{Addresses: []string{"10.0.0.5"}},
@@ -531,18 +496,14 @@ func TestEndpointSliceShouldEmit(t *testing.T) {
 		{
 			name: "targetAllEndpoints=true: always emit",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "no-annotations",
-					Namespace: "default",
-				},
+				Name:      "no-annotations",
+				Namespace: "default",
 			},
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "no-annotations-abc",
-					Namespace: "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "no-annotations",
-					},
+				Name:      "no-annotations-abc",
+				Namespace: "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "no-annotations",
 				},
 			},
 			targetAllEndpoints: true,
@@ -551,18 +512,14 @@ func TestEndpointSliceShouldEmit(t *testing.T) {
 		{
 			name: "targetAllEndpoints=false, no annotations and not tracked: don't emit",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "no-annotations",
-					Namespace: "default",
-				},
+				Name:      "no-annotations",
+				Namespace: "default",
 			},
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "no-annotations-abc",
-					Namespace: "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "no-annotations",
-					},
+				Name:      "no-annotations-abc",
+				Namespace: "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "no-annotations",
 				},
 			},
 			targetAllEndpoints: false,
@@ -572,21 +529,17 @@ func TestEndpointSliceShouldEmit(t *testing.T) {
 		{
 			name: "targetAllEndpoints=false, has checks annotation: emit",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "with-checks",
-					Namespace: "default",
-					Annotations: map[string]string{
-						"ad.datadoghq.com/endpoints.checks": `{"nginx": {...}}`,
-					},
+				Name:      "with-checks",
+				Namespace: "default",
+				Annotations: map[string]string{
+					"ad.datadoghq.com/endpoints.checks": `{"nginx": {...}}`,
 				},
 			},
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "with-checks-abc",
-					Namespace: "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "with-checks",
-					},
+				Name:      "with-checks-abc",
+				Namespace: "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "with-checks",
 				},
 			},
 			targetAllEndpoints: false,
@@ -595,21 +548,17 @@ func TestEndpointSliceShouldEmit(t *testing.T) {
 		{
 			name: "targetAllEndpoints=false, has instances annotation: emit",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "with-instances",
-					Namespace: "default",
-					Annotations: map[string]string{
-						"ad.datadoghq.com/endpoints.instances": `[{...}]`,
-					},
+				Name:      "with-instances",
+				Namespace: "default",
+				Annotations: map[string]string{
+					"ad.datadoghq.com/endpoints.instances": `[{...}]`,
 				},
 			},
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "with-instances-abc",
-					Namespace: "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "with-instances",
-					},
+				Name:      "with-instances-abc",
+				Namespace: "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "with-instances",
 				},
 			},
 			targetAllEndpoints: false,
@@ -618,21 +567,17 @@ func TestEndpointSliceShouldEmit(t *testing.T) {
 		{
 			name: "targetAllEndpoints=false, has prometheus annotations: emit",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "with-check-names",
-					Namespace: "default",
-					Annotations: map[string]string{
-						"prometheus.io/scrape": "true",
-					},
+				Name:      "with-check-names",
+				Namespace: "default",
+				Annotations: map[string]string{
+					"prometheus.io/scrape": "true",
 				},
 			},
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "with-check-names-abc",
-					Namespace: "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "with-check-names",
-					},
+				Name:      "with-check-names-abc",
+				Namespace: "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "with-check-names",
 				},
 			},
 			targetAllEndpoints: false,
@@ -641,18 +586,14 @@ func TestEndpointSliceShouldEmit(t *testing.T) {
 		{
 			name: "targetAllEndpoints=false, no annotations but tracked by a DDI CR: emit",
 			service: &v1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "tracked-svc",
-					Namespace: "default",
-				},
+				Name:      "tracked-svc",
+				Namespace: "default",
 			},
 			slice: &discv1.EndpointSlice{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "tracked-svc-abc",
-					Namespace: "default",
-					Labels: map[string]string{
-						"kubernetes.io/service-name": "tracked-svc",
-					},
+				Name:      "tracked-svc-abc",
+				Namespace: "default",
+				Labels: map[string]string{
+					"kubernetes.io/service-name": "tracked-svc",
 				},
 			},
 			targetAllEndpoints: false,
@@ -708,7 +649,7 @@ func (f *fakeServiceTracker) set(namespace, name string, tracked bool) {
 // newTrackerTestListener builds a listener backed by indexer-driven listers seeded with
 // svc and slice, wired to tracker and buffered new/del channels. The returned indexer
 // lets a test mutate the Service in the cache mid-run (mimicking an informer update).
-func newTrackerTestListener(t *testing.T, tracker adtypes.ServiceTracker, svc *v1.Service, slice *discv1.EndpointSlice) (*KubeEndpointSlicesListener, cache.Indexer, chan Service, chan Service) {
+func newTrackerTestListener(t *testing.T, tracker adtypes.ServiceTracker, svc *v1.Service, slice *discv1.EndpointSlice) (*KubeEndpointSlicesListener, cache.Indexer, chan Service, chan Service, chan ServiceUpdate) {
 	svcIndexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
 	require.NoError(t, svcIndexer.Add(svc))
 	sliceIndexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
@@ -716,6 +657,7 @@ func newTrackerTestListener(t *testing.T, tracker adtypes.ServiceTracker, svc *v
 
 	newCh := make(chan Service, 10)
 	delCh := make(chan Service, 10)
+	updCh := make(chan ServiceUpdate, 10)
 	l := &KubeEndpointSlicesListener{
 		endpointsBySlice:    make(map[types.UID][]*KubeEndpointService),
 		sliceToService:      make(map[types.UID]string),
@@ -725,24 +667,23 @@ func newTrackerTestListener(t *testing.T, tracker adtypes.ServiceTracker, svc *v
 		serviceTracker:      tracker,
 		newService:          newCh,
 		delService:          delCh,
+		updService:          updCh,
 	}
 	l.promInclAnnot = getPrometheusIncludeAnnotations()
-	return l, svcIndexer, newCh, delCh
+	return l, svcIndexer, newCh, delCh, updCh
 }
 
 // TestReconcileServiceOnTrackerChange verifies that when a Service's tracked-state
 // flips, the listener emits/removes the Service's endpoints without relying on EndpointSlice events.
 func TestReconcileServiceOnTrackerChange(t *testing.T) {
 	svc := &v1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: "mysvc", Namespace: "default"}, // unannotated
+		Name: "mysvc", Namespace: "default", // unannotated
 	}
 	slice := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "mysvc-abc",
-			Namespace: "default",
-			UID:       types.UID("slice-1"),
-			Labels:    map[string]string{"kubernetes.io/service-name": "mysvc"},
-		},
+		Name:      "mysvc-abc",
+		Namespace: "default",
+		UID:       types.UID("slice-1"),
+		Labels:    map[string]string{"kubernetes.io/service-name": "mysvc"},
 		Endpoints: []discv1.Endpoint{
 			{Addresses: []string{"10.0.0.1"}},
 			{Addresses: []string{"10.0.0.2"}},
@@ -750,7 +691,7 @@ func TestReconcileServiceOnTrackerChange(t *testing.T) {
 	}
 
 	tracker := &fakeServiceTracker{tracked: map[string]bool{}}
-	l, _, newCh, delCh := newTrackerTestListener(t, tracker, svc, slice)
+	l, _, newCh, delCh, _ := newTrackerTestListener(t, tracker, svc, slice)
 	// Subscribe as Listen() does, so tracker.set() drives the reconcile via the callback.
 	l.serviceTracker.NotifyOnChange(l.processServiceUpdate)
 
@@ -775,23 +716,20 @@ func TestReconcilesServiceOnUpdatedTags(t *testing.T) {
 	const envLabel = "tags.datadoghq.com/env"
 
 	// Unannotated Service carrying only a standard-tag label, tracked by a DDI CR.
-	svcOld := &v1.Service{ObjectMeta: metav1.ObjectMeta{
+	svcOld := &v1.Service{
 		Name:      "mysvc",
 		Namespace: "default",
-		Labels:    map[string]string{envLabel: "prod"},
-	}}
+		Labels:    map[string]string{envLabel: "prod"}}
 	slice := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "mysvc-abc",
-			Namespace: "default",
-			UID:       types.UID("slice-1"),
-			Labels:    map[string]string{"kubernetes.io/service-name": "mysvc"},
-		},
+		Name:      "mysvc-abc",
+		Namespace: "default",
+		UID:       types.UID("slice-1"),
+		Labels:    map[string]string{"kubernetes.io/service-name": "mysvc"},
 		Endpoints: []discv1.Endpoint{{Addresses: []string{"10.0.0.1"}}},
 	}
 
 	tracker := &fakeServiceTracker{tracked: map[string]bool{"default/mysvc": true}}
-	l, svcIndexer, newCh, delCh := newTrackerTestListener(t, tracker, svcOld, slice)
+	l, svcIndexer, newCh, delCh, updCh := newTrackerTestListener(t, tracker, svcOld, slice)
 
 	// Initial emission carries the current standard tags.
 	l.processServiceUpdate("default", "mysvc")
@@ -807,10 +745,15 @@ func TestReconcilesServiceOnUpdatedTags(t *testing.T) {
 
 	l.serviceUpdated(svcOld, svcNew)
 
-	// The stale endpoint is removed and re-emitted with the updated standard tags.
-	require.Len(t, delCh, 1, "stale endpoint should be removed")
-	require.Len(t, newCh, 1, "endpoint should be re-emitted")
-	newTags, err := (<-newCh).(*KubeEndpointService).GetTags()
+	// The endpoint is replaced by one with the updated standard tags.
+	require.Empty(t, delCh)
+	require.Empty(t, newCh)
+	require.Len(t, updCh, 1, "endpoint should be re-emitted")
+	update := <-updCh
+	oldTags, err := update.Old.GetTags()
+	require.NoError(t, err)
+	assert.Contains(t, oldTags, "env:prod")
+	newTags, err := update.New.GetTags()
 	require.NoError(t, err)
 	assert.Contains(t, newTags, "env:staging")
 	assert.NotContains(t, newTags, "env:prod")
@@ -820,12 +763,10 @@ func TestReconcilesServiceOnUpdatedTags(t *testing.T) {
 // scrape annotations trigger endpoint service emission.
 func TestEndpointSlicesServiceUpdatedPrometheusAnnotations(t *testing.T) {
 	slice := &discv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "nginx-svc-abc",
-			Namespace: "default",
-			UID:       types.UID("slice-1"),
-			Labels:    map[string]string{"kubernetes.io/service-name": "nginx-svc"},
-		},
+		Name:      "nginx-svc-abc",
+		Namespace: "default",
+		UID:       types.UID("slice-1"),
+		Labels:    map[string]string{"kubernetes.io/service-name": "nginx-svc"},
 		Endpoints: []discv1.Endpoint{
 			{Addresses: []string{"10.0.0.1"}},
 			{Addresses: []string{"10.0.0.2"}},
@@ -833,8 +774,8 @@ func TestEndpointSlicesServiceUpdatedPrometheusAnnotations(t *testing.T) {
 	}
 
 	t.Run("annotation added", func(t *testing.T) {
-		svcOld := &v1.Service{ObjectMeta: metav1.ObjectMeta{Name: "nginx-svc", Namespace: "default"}}
-		l, svcIndexer, newCh, _ := newTrackerTestListener(t, nil, svcOld, slice)
+		svcOld := &v1.Service{Name: "nginx-svc", Namespace: "default"}
+		l, svcIndexer, newCh, _, _ := newTrackerTestListener(t, nil, svcOld, slice)
 
 		svcNew := svcOld.DeepCopy()
 		svcNew.Annotations = map[string]string{"prometheus.io/scrape": "true"}
@@ -845,8 +786,8 @@ func TestEndpointSlicesServiceUpdatedPrometheusAnnotations(t *testing.T) {
 	})
 
 	t.Run("scrape annotation value changed", func(t *testing.T) {
-		svcOld := &v1.Service{ObjectMeta: metav1.ObjectMeta{Name: "nginx-svc", Namespace: "default", Annotations: map[string]string{"prometheus.io/scrape": "false"}}}
-		l, svcIndexer, newCh, _ := newTrackerTestListener(t, nil, svcOld, slice)
+		svcOld := &v1.Service{Name: "nginx-svc", Namespace: "default", Annotations: map[string]string{"prometheus.io/scrape": "false"}}
+		l, svcIndexer, newCh, _, _ := newTrackerTestListener(t, nil, svcOld, slice)
 
 		svcNew := svcOld.DeepCopy()
 		svcNew.Annotations["prometheus.io/scrape"] = "true"
@@ -854,5 +795,84 @@ func TestEndpointSlicesServiceUpdatedPrometheusAnnotations(t *testing.T) {
 		l.serviceUpdated(svcOld, svcNew)
 
 		require.Len(t, newCh, 2, "endpoint services should be emitted when scrape annotation value changes")
+	})
+}
+
+func TestEndpointSliceUpdatedWithNewUID(t *testing.T) {
+	svc := &v1.Service{Name: "mysvc", Namespace: "default"}
+	oldSlice := &discv1.EndpointSlice{
+		Name:            "mysvc-abc",
+		Namespace:       "default",
+		UID:             types.UID("slice-1"),
+		ResourceVersion: "1",
+		Labels:          map[string]string{"kubernetes.io/service-name": "mysvc"},
+		Endpoints:       []discv1.Endpoint{{Addresses: []string{"10.0.0.1"}}},
+	}
+	tracker := &fakeServiceTracker{tracked: map[string]bool{"default/mysvc": true}}
+	l, _, newCh, delCh, _ := newTrackerTestListener(t, tracker, svc, oldSlice)
+
+	l.createServiceFromSlice(oldSlice)
+	require.Len(t, newCh, 1)
+	oldEp := <-newCh
+
+	newSlice := oldSlice.DeepCopy()
+	newSlice.UID = types.UID("slice-2")
+	newSlice.ResourceVersion = "2"
+	newSlice.Endpoints = []discv1.Endpoint{{Addresses: []string{"10.0.0.2"}}}
+	l.endpointSliceUpdated(oldSlice, newSlice)
+
+	require.Len(t, delCh, 1)
+	assert.Same(t, oldEp, <-delCh)
+	require.Len(t, newCh, 1)
+	newEp, ok := (<-newCh).(*KubeEndpointService)
+	require.True(t, ok)
+	assert.Equal(t, map[string]string{"endpoint": "10.0.0.2"}, newEp.hosts)
+	assert.NotContains(t, l.endpointsBySlice, oldSlice.UID)
+	assert.Len(t, l.endpointsBySlice[newSlice.UID], 1)
+}
+
+func TestEndpointSliceAndServiceCallbacksAreSerialized(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const envLabel = "tags.datadoghq.com/env"
+		svcOld := &v1.Service{
+			Name:      "mysvc",
+			Namespace: "default",
+			Labels:    map[string]string{envLabel: "prod"}}
+		sliceOld := &discv1.EndpointSlice{
+			Name:            "mysvc-abc",
+			Namespace:       "default",
+			UID:             types.UID("slice-1"),
+			ResourceVersion: "1",
+			Labels:          map[string]string{"kubernetes.io/service-name": "mysvc"},
+			Endpoints:       []discv1.Endpoint{{Addresses: []string{"10.0.0.1"}}},
+		}
+		tracker := &fakeServiceTracker{tracked: map[string]bool{"default/mysvc": true}}
+		l, svcIndexer, newCh, _, _ := newTrackerTestListener(t, tracker, svcOld, sliceOld)
+		l.createServiceFromSlice(sliceOld)
+		require.Len(t, newCh, 1)
+		<-newCh
+
+		updCh := make(chan ServiceUpdate)
+		l.updService = updCh
+
+		sliceNew := sliceOld.DeepCopy()
+		sliceNew.ResourceVersion = "2"
+		port := int32(80)
+		sliceNew.Ports = []discv1.EndpointPort{{Port: &port}}
+		go l.endpointSliceUpdated(sliceOld, sliceNew)
+		synctest.Wait()
+
+		svcNew := svcOld.DeepCopy()
+		svcNew.Labels[envLabel] = "staging"
+		require.NoError(t, svcIndexer.Update(svcNew))
+		go l.serviceUpdated(svcOld, svcNew)
+
+		first := <-updCh
+		second := <-updCh
+		assert.Same(t, first.New, second.Old, "the second update must replace the service the first one sent")
+		tags, err := second.New.GetTags()
+		require.NoError(t, err)
+		assert.Contains(t, tags, "env:staging")
+		assert.Same(t, second.New, l.endpointsBySlice[sliceOld.UID][0])
 	})
 }

@@ -53,12 +53,15 @@ func Resolve(tpl integration.Config, svc listeners.Service) (integration.Config,
 		MetricsExcluded: svc.HasFilter(filter.MetricsFilter),
 		LogsExcluded:    svc.HasFilter(filter.LogsFilter),
 		ImageName:       svc.GetImageName(),
-		Discovery:       tpl.Discovery,
+		// Endpoint checks dispatched by the Cluster Agent carry the namespace of their
+		// Service, while the pod service they bind to on the node reports none.
+		PodNamespace: tpl.PodNamespace,
+		Discovery:    tpl.Discovery,
 	}
 	copy(resolvedConfig.InitConfig, tpl.InitConfig)
 	copy(resolvedConfig.Instances, tpl.Instances)
 
-	if namespace, err := svc.GetExtraConfig("namespace"); err == nil {
+	if namespace, err := svc.GetExtraConfig("namespace"); err == nil && namespace != "" {
 		resolvedConfig.PodNamespace = namespace
 	}
 

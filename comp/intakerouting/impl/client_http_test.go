@@ -24,8 +24,13 @@ import (
 )
 
 // newTestClient returns a client that sends every request to srv, whatever its host, so tests can
-// use real Datadog hostnames.
+// use real Datadog hostnames. Its pre-flight checks use the default path.
 func newTestClient(t *testing.T, srv *httptest.Server) *httpRoutingClient {
+	return newTestClientWithPreflightPath(t, srv, defaultPreflightPath)
+}
+
+// newTestClientWithPreflightPath is newTestClient with the pre-flight path given by the test.
+func newTestClientWithPreflightPath(t *testing.T, srv *httptest.Server, preflightPath string) *httpRoutingClient {
 	addr := srv.Listener.Addr().String()
 	tlsConfig := srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
 	// The test certificate is issued for example.com.
@@ -38,7 +43,7 @@ func newTestClient(t *testing.T, srv *httptest.Server) *httpRoutingClient {
 		TLSClientConfig: tlsConfig,
 	}
 	t.Cleanup(transport.CloseIdleConnections)
-	return newHTTPRoutingClientWithTransport(transport)
+	return newHTTPRoutingClientWithTransport(transport, preflightPath)
 }
 
 // hostOf returns the host a request was sent to, without the trailing dot of FQDN sites.
@@ -49,7 +54,7 @@ func hostOf(r *http.Request) string {
 func TestQueryRequest(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)
-		assert.Equal(t, "api.us3.datadoghq.com", hostOf(r))
+		assert.Equal(t, "config.us3.datadoghq.com", hostOf(r))
 		assert.Equal(t, routingPath, r.URL.Path)
 		assert.Empty(t, r.URL.RawQuery, "the query does not select telemetry types")
 		assert.Equal(t, testKey, r.Header.Get(apiKeyHeader))
@@ -59,7 +64,7 @@ func TestQueryRequest(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res := newTestClient(t, srv).query(context.Background(), "us3.datadoghq.com", testKey)
+	res := newTestClient(t, srv).query(t.Context(), "us3.datadoghq.com", testKey)
 	require.NoError(t, res.err)
 	assert.Equal(t, statusSuccess, res.status)
 	assert.Equal(t, map[intakerouting.TelemetryType]routeAnswer{
@@ -115,7 +120,7 @@ func TestQueryResponses(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			res := newTestClient(t, srv).query(context.Background(), "datadoghq.com", testKey)
+			res := newTestClient(t, srv).query(t.Context(), "datadoghq.com", testKey)
 			assert.Equal(t, tc.expectedStatus, res.status)
 			assert.Equal(t, tc.code, res.code)
 			assert.Equal(t, tc.expectedRoutes, res.routes)
@@ -135,7 +140,7 @@ func TestQueryTransportErrors(t *testing.T) {
 		defer srv.Close()
 		defer close(release)
 
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		defer cancel()
 		res := newTestClient(t, srv).query(ctx, "datadoghq.com", testKey)
 		assert.Equal(t, statusTimeout, res.status)
@@ -146,7 +151,7 @@ func TestQueryTransportErrors(t *testing.T) {
 		client := newTestClient(t, srv)
 		srv.Close()
 
-		res := client.query(context.Background(), "datadoghq.com", testKey)
+		res := client.query(t.Context(), "datadoghq.com", testKey)
 		assert.Equal(t, statusNetworkError, res.status)
 		assert.Error(t, res.err)
 	})
@@ -162,27 +167,27 @@ func TestQueryRedirects(t *testing.T) {
 	}{
 		{
 			name:           "to an official Datadog host",
-			location:       "https://api.us5.datadoghq.com/final",
+			location:       "https://config.us5.datadoghq.com/final",
 			expectedStatus: statusSuccess,
-			expectedHosts:  []string{"api.datadoghq.com", "api.us5.datadoghq.com"},
+			expectedHosts:  []string{"config.datadoghq.com", "config.us5.datadoghq.com"},
 		},
 		{
 			name:           "to another domain",
-			location:       "https://api.example.com/final",
+			location:       "https://config.example.com/final",
 			expectedStatus: statusHTTPError,
-			expectedHosts:  []string{"api.datadoghq.com"},
+			expectedHosts:  []string{"config.datadoghq.com"},
 		},
 		{
 			name:           "to plain HTTP",
-			location:       "http://api.us5.datadoghq.com/final",
+			location:       "http://config.us5.datadoghq.com/final",
 			expectedStatus: statusHTTPError,
-			expectedHosts:  []string{"api.datadoghq.com"},
+			expectedHosts:  []string{"config.datadoghq.com"},
 		},
 		{
 			name:           "too many",
-			location:       "https://api.us5.datadoghq.com/loop",
+			location:       "https://config.us5.datadoghq.com/loop",
 			expectedStatus: statusHTTPError,
-			expectedHosts:  []string{"api.datadoghq.com", "api.us5.datadoghq.com", "api.us5.datadoghq.com", "api.us5.datadoghq.com"},
+			expectedHosts:  []string{"config.datadoghq.com", "config.us5.datadoghq.com", "config.us5.datadoghq.com", "config.us5.datadoghq.com"},
 		},
 	}
 	for _, tc := range tests {
@@ -198,14 +203,14 @@ func TestQueryRedirects(t *testing.T) {
 				case "/final":
 					_, _ = w.Write([]byte(answer))
 				case "/loop":
-					http.Redirect(w, r, "https://api.us5.datadoghq.com/loop", http.StatusFound)
+					http.Redirect(w, r, "https://config.us5.datadoghq.com/loop", http.StatusFound)
 				default:
 					http.Redirect(w, r, tc.location, http.StatusFound)
 				}
 			}))
 			defer srv.Close()
 
-			res := newTestClient(t, srv).query(context.Background(), "datadoghq.com", testKey)
+			res := newTestClient(t, srv).query(t.Context(), "datadoghq.com", testKey)
 			assert.Equal(t, tc.expectedStatus, res.status, "%v", res.err)
 			mu.Lock()
 			defer mu.Unlock()
@@ -234,23 +239,96 @@ func TestPreflightRequest(t *testing.T) {
 			var hits []string
 			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits = append(hits, r.URL.Path)
+				assert.Equal(t, http.MethodGet, r.Method)
 				assert.Equal(t, tc.expectedHost, r.Host)
+				// The API key is only sent in the header, never in the URL.
 				assert.Equal(t, testKey, r.Header.Get(apiKeyHeader))
+				assert.Empty(t, r.URL.RawQuery)
+				assert.True(t, strings.HasPrefix(r.Header.Get("User-Agent"), "datadog-agent/"))
 				if tc.code == http.StatusFound {
-					http.Redirect(w, r, "https://"+otherEnhancedHost+"/probe", tc.code)
+					http.Redirect(w, r, "https://"+otherEnhancedHost+defaultPreflightPath, tc.code)
 					return
 				}
 				w.WriteHeader(tc.code)
 			}))
 			defer srv.Close()
 
-			err := newTestClient(t, srv).preflight(context.Background(), tc.endpoint, testKey)
+			err := newTestClient(t, srv).preflight(t.Context(), tc.endpoint, testKey)
 			if tc.expectError {
 				assert.Error(t, err)
 			} else {
 				assert.NoError(t, err)
 			}
-			assert.Equal(t, []string{preflightPath}, hits)
+			assert.Equal(t, []string{"/api/v1/validate"}, hits)
+		})
+	}
+}
+
+func TestPreflightCustomPath(t *testing.T) {
+	tests := []struct {
+		name            string
+		path            string
+		expectedRawPath string
+	}{
+		{"plain", "/probe", "/probe"},
+		{"escaped", "/a%2Fb/c%20d", "/a%2Fb/c%20d"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits []string
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits = append(hits, r.URL.EscapedPath())
+				assert.Empty(t, r.URL.RawQuery)
+				assert.Equal(t, testKey, r.Header.Get(apiKeyHeader))
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			path, err := parsePreflightPath(tc.path)
+			require.NoError(t, err)
+			err = newTestClientWithPreflightPath(t, srv, path).preflight(t.Context(), enhancedEndpoint, testKey)
+			require.NoError(t, err)
+			assert.Equal(t, []string{tc.expectedRawPath}, hits)
+		})
+	}
+}
+
+func TestParsePreflightPath(t *testing.T) {
+	valid := []struct {
+		path     string
+		expected string
+	}{
+		{"/api/v1/validate", "/api/v1/validate"},
+		{"/", "/"},
+		{"/probe/", "/probe/"},
+		{"/a%2Fb", "/a%2Fb"},
+		{"/a b", "/a%20b"},
+	}
+	for _, tc := range valid {
+		t.Run(tc.path, func(t *testing.T) {
+			path, err := parsePreflightPath(tc.path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, path)
+		})
+	}
+
+	invalid := []string{
+		"",
+		"api/v1/validate",
+		" /api/v1/validate",
+		"/api/v1/validate ",
+		"https://acme.agent-http-intake.logs.datadoghq.com/api/v1/validate",
+		"//acme.agent-http-intake.logs.datadoghq.com/api/v1/validate",
+		"/api/v1/validate?api_key=x",
+		"/api/v1/validate?",
+		"/api/v1/validate#x",
+		"/api/v1/validate\n",
+		"/a%zzb",
+	}
+	for _, p := range invalid {
+		t.Run(p, func(t *testing.T) {
+			_, err := parsePreflightPath(p)
+			assert.Error(t, err)
 		})
 	}
 }

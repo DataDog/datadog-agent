@@ -7,60 +7,13 @@
 package fx
 
 import (
-	"time"
-
-	"go.uber.org/fx"
-
-	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm"
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/handler"
-	ndmsnmp "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/snmp"
-	providertypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/types"
-	"github.com/DataDog/datadog-agent/comp/core/config"
-	log "github.com/DataDog/datadog-agent/comp/core/log/def"
-	rctypes "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/types"
-	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
-	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
+	rcconfigimpl "github.com/DataDog/datadog-agent/comp/ndm/rcconfig/impl"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
-
-const enabledConfigKey = "network_devices.remote_config.enabled"
-
-func newProvider(cfg config.Component, logComp log.Component, ad autodiscovery.Component) (rctypes.ListenerProvider, error) {
-	return newListener(cfg, logComp, ad)
-}
-
-// configProviderAdder is the one autodiscovery method this package needs.
-type configProviderAdder interface {
-	AddConfigProvider(providertypes.ConfigProvider, bool, time.Duration)
-}
-
-func newListener(cfg config.Component, logComp log.Component, ad configProviderAdder) (rctypes.ListenerProvider, error) {
-	var listener rctypes.ListenerProvider
-	if !configutils.IsRemoteConfigEnabled(cfg) || !cfg.GetBool(enabledConfigKey) {
-		// A zero ListenerProvider subscribes to nothing.
-		return listener, nil
-	}
-
-	provider, err := ndm.NewProvider(logComp, []handler.Handler{
-		ndmsnmp.NewHandler(cfg, logComp),
-	})
-	if err != nil {
-		return listener, err
-	}
-
-	// false, 0: the provider streams its changes rather than being polled.
-	ad.AddConfigProvider(provider, false, 0)
-
-	listener.ListenerProvider = rctypes.RCListener{
-		data.ProductNDMConfig: provider.Update,
-	}
-	return listener, nil
-}
 
 // Module registers the NDM Remote Configuration provider and listener.
 func Module() fxutil.Module {
 	return fxutil.Component(
-		fx.Provide(newProvider),
+		fxutil.ProvideComponentConstructor(rcconfigimpl.NewComponent),
 	)
 }

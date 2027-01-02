@@ -58,10 +58,8 @@ func TestClusterProcessor_fillClusterResourceVersion(t *testing.T) {
 func TestClusterProcessor_getKubeSystemCreationTimeStamp(t *testing.T) {
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 	kubeSystemNS := &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "kube-system",
-			CreationTimestamp: creationTime,
-		},
+		Name:              "kube-system",
+		CreationTimestamp: creationTime,
 	}
 
 	client := fake.NewClientset(kubeSystemNS)
@@ -79,10 +77,8 @@ func TestClusterProcessor_Process_Success(t *testing.T) {
 	// Create kube-system namespace for cluster creation timestamp
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 	kubeSystemNS := &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "kube-system",
-			CreationTimestamp: creationTime,
-		},
+		Name:              "kube-system",
+		CreationTimestamp: creationTime,
 	}
 
 	// Create fake client
@@ -103,23 +99,22 @@ func TestClusterProcessor_Process_Success(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process nodes
 	processor := NewClusterProcessor()
-	result, processed, err := processor.Process(ctx, []*corev1.Node{node1, node2, node3})
+	result, listed, processed, err := processor.Process(ctx, []*corev1.Node{node1, node2, node3})
 
 	// Assertions
 	require.NoError(t, err)
+	assert.Equal(t, 1, listed)
 	assert.Equal(t, 1, processed)
 	assert.Len(t, result.MetadataMessages, 1)
 	assert.Len(t, result.ManifestMessages, 1)
@@ -195,10 +190,8 @@ func TestClusterProcessor_ExtendedResources(t *testing.T) {
 	// Create kube-system namespace
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 	kubeSystemNS := &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "kube-system",
-			CreationTimestamp: creationTime,
-		},
+		Name:              "kube-system",
+		CreationTimestamp: creationTime,
 	}
 
 	client := fake.NewClientset(node, kubeSystemNS)
@@ -214,21 +207,20 @@ func TestClusterProcessor_ExtendedResources(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	processor := NewClusterProcessor()
-	result, processed, err := processor.Process(ctx, []*corev1.Node{node})
+	result, listed, processed, err := processor.Process(ctx, []*corev1.Node{node})
 
 	require.NoError(t, err)
+	assert.Equal(t, 1, listed)
 	assert.Equal(t, 1, processed)
 
 	metaMsg := result.MetadataMessages[0].(*model.CollectorCluster)
@@ -250,11 +242,9 @@ func TestClusterProcessor_ExtendedResources(t *testing.T) {
 
 func createTestClusterNode(name, kubeletVersion, cpu, memory, pods string) *corev1.Node {
 	return &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            name,
-			UID:             types.UID(name),
-			ResourceVersion: "1",
-		},
+		Name:            name,
+		UID:             types.UID(name),
+		ResourceVersion: "1",
 		Status: corev1.NodeStatus{
 			NodeInfo: corev1.NodeSystemInfo{
 				KubeletVersion: kubeletVersion,

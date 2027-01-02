@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,8 @@ import (
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/datadog/featuregates"
 
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	datadogconfig "github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/datadogconfig"
+	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/serializerexporter/internal/metadata"
 	"github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/inframetadata"
 	"github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/otlp/attributes"
 	otlpmetrics "github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/otlp/metrics"
@@ -229,6 +232,22 @@ func checkAndCastConfig(c component.Config, logger *zap.Logger) (*ExporterConfig
 	return cfg, nil
 }
 
+// warnIgnoredHistogramOptions warns about histogram settings that native OTel histograms do not apply.
+func warnIgnoredHistogramOptions(logger *zap.Logger, cfg datadogconfig.HistogramConfig) {
+	var ignored []string
+	if cfg.Mode == datadogconfig.HistogramModeCounters || cfg.Mode == datadogconfig.HistogramModeNoBuckets {
+		ignored = append(ignored, "metrics::histograms::mode="+string(cfg.Mode))
+	}
+	if cfg.SendAggregations {
+		ignored = append(ignored, "metrics::histograms::send_aggregation_metrics")
+	}
+	if len(ignored) > 0 {
+		logger.Warn(fmt.Sprintf("Ignoring %s: with feature gate %s, OTel histograms are sent as native histograms; "+
+			"query the count, sum, min and max of the histogram metric instead",
+			strings.Join(ignored, ", "), nativeOTelHistogramsGate.ID()))
+	}
+}
+
 // createMetricsExporter creates a new metrics exporter.
 func (f *factory) createMetricExporter(ctx context.Context, params exp.Settings, c component.Config) (exp.Metrics, error) {
 	cfg, err := checkAndCastConfig(c, params.Logger)
@@ -275,12 +294,26 @@ func (f *factory) createMetricExporter(ctx context.Context, params exp.Settings,
 		}
 		if domains := agentSerializer.SketchesV2Domains(); len(domains) > 0 {
 			return nil, fmt.Errorf("feature gate %s needs the v3 distributions intake for every metrics destination, but these use v2: %s; "+
-				"set them to true in use_v3_api.distributions.endpoints, and do not use zlib compression or Observability Pipelines Worker for metrics",
+				"set use_v3_api.distributions.enabled to datadog_only (Datadog URLs) or true (all URLs), or set each of them to true in "+
+				"use_v3_api.distributions.endpoints, and do not use zlib compression or Observability Pipelines Worker for metrics",
 				nativeOTelHistogramsGate.ID(), strings.Join(domains, ", "))
 		}
 		newTranslator = minimalTranslatorFromConfig
+		warnIgnoredHistogramOptions(params.Logger, cfg.Metrics.Metrics.HistConfig)
 	}
-	tr, err := newTranslator(params.TelemetrySettings, attributesTranslator, cfg.Metrics.Metrics, hostGetter, f.statsIn, f.options...)
+	options := f.options
+	var metadataSubmitter *metadata.Submitter
+	if metricMetadataGate.IsEnabled() {
+		if cfg.API.AppKey == "" {
+			return nil, fmt.Errorf("feature gate %s needs api::app_key", metricMetadataGate.ID())
+		}
+		metadataSubmitter, err = metadata.NewSubmitter(params.TelemetrySettings, cfg.HTTPConfig, cfg.Metrics.Metrics.Endpoint, string(cfg.API.Key), string(cfg.API.AppKey))
+		if err != nil {
+			return nil, err
+		}
+		options = append(slices.Clip(options), otlpmetrics.WithMetricMetadata())
+	}
+	tr, err := newTranslator(params.TelemetrySettings, attributesTranslator, cfg.Metrics.Metrics, hostGetter, f.statsIn, options...)
 	if err != nil {
 		return nil, fmt.Errorf("incorrect OTLP metrics configuration: %w", err)
 	}
@@ -305,6 +338,7 @@ func (f *factory) createMetricExporter(ctx context.Context, params exp.Settings,
 		return nil, err
 	}
 	newExp.hostTags = f.hostTags
+	newExp.metadataSubmitter = metadataSubmitter
 
 	exporter, err := exporterhelper.NewMetrics(ctx, params, cfg, newExp.ConsumeMetrics,
 		exporterhelper.WithQueue(cfg.QueueBatchConfig),
@@ -312,6 +346,12 @@ func (f *factory) createMetricExporter(ctx context.Context, params exp.Settings,
 		exporterhelper.WithRetry(cfg.RetryConfig),
 		// the metrics remapping code mutates data
 		exporterhelper.WithCapabilities(consumer.Capabilities{MutatesData: true}),
+		exporterhelper.WithStart(func(ctx context.Context, host component.Host) error {
+			if metadataSubmitter == nil {
+				return nil
+			}
+			return metadataSubmitter.Start(ctx, host)
+		}),
 		exporterhelper.WithShutdown(func(ctx context.Context) error {
 			if cfg.ShutdownFunc != nil {
 				err = cfg.ShutdownFunc(ctx)
@@ -322,6 +362,9 @@ func (f *factory) createMetricExporter(ctx context.Context, params exp.Settings,
 			if ownedForwarder != nil {
 				ownedForwarder.Stop()
 			}
+			if metadataSubmitter != nil {
+				return metadataSubmitter.Shutdown(ctx)
+			}
 			return nil
 		}),
 	)
@@ -329,9 +372,9 @@ func (f *factory) createMetricExporter(ctx context.Context, params exp.Settings,
 		return nil, err
 	}
 
-	var rttSettings resourcetotelemetry.Settings
+	var rttConfig resourcetotelemetry.Config
 	if cfg.Metrics.Metrics.ExporterConfig.ResourceAttributesAsTags {
-		rttSettings.Included = []string{"*"}
+		rttConfig.Included = []string{"*"}
 	}
-	return resourcetotelemetry.WrapMetricsExporter(rttSettings, exporter), nil
+	return resourcetotelemetry.WrapMetricsExporter(rttConfig, exporter), nil
 }

@@ -17,7 +17,7 @@ import (
 	api "github.com/DataDog/datadog-agent/comp/api/api/def"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
@@ -44,6 +44,11 @@ type Payload struct {
 	Hostname  string                 `json:"hostname"`
 	Timestamp int64                  `json:"timestamp"`
 	Metadata  map[string]interface{} `json:"system_probe_metadata"`
+}
+
+// PayloadType implements marshaler.TypedJSONMarshaler
+func (p *Payload) PayloadType() marshaler.MetadataPayloadType {
+	return marshaler.MetadataPayloadTypeSystemProbe
 }
 
 // MarshalJSON serialization a Payload to JSON
@@ -167,7 +172,7 @@ func (sb *systemprobe) getConfigLayers() map[string]interface{} {
 	return metadata
 }
 
-func (sb *systemprobe) getPayload() marshaler.JSONMarshaler {
+func (sb *systemprobe) getPayload() marshaler.TypedJSONMarshaler {
 	return &Payload{
 		Hostname:  sb.hostname,
 		Timestamp: time.Now().UnixNano(),

@@ -1,6 +1,11 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("//bazel/rules/ebpf:ebpf.bzl", "ebpf_prog")
 
+exports_files(
+    ["COPYING"],
+    visibility = ["//visibility:public"],
+)
+
 _HDRS = glob(["*.h"])
 
 cc_library(
@@ -14,6 +19,18 @@ filegroup(
     name = "ebpf_c_headers_files",
     srcs = _HDRS,
     visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "c_sources",
+    srcs = glob(
+        [
+            "*.c",
+            "*.h",
+        ],
+        exclude = ["bpf_helpers.h"],
+    ),
+    visibility = ["//pkg/ebpf:__pkg__"],
 )
 
 ebpf_prog(

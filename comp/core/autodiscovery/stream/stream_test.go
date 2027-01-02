@@ -8,13 +8,15 @@ package stream
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"testing/synctest"
 
 	"google.golang.org/grpc/metadata"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
+	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	noopautoconfig "github.com/DataDog/datadog-agent/comp/core/autodiscovery/noopimpl"
 	autodiscoveryscheduler "github.com/DataDog/datadog-agent/comp/core/autodiscovery/scheduler"
@@ -84,7 +86,7 @@ func setupTestConfig(t *testing.T, sendErr error) (chan error, chan autodiscover
 		},
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 
 	out := &outMock{
 		send: func(resp *pb.AutodiscoveryStreamResponse) error {
@@ -164,5 +166,48 @@ func TestConfig(t *testing.T) {
 		<-sendChan
 
 		require.ErrorIs(t, <-configErrChan, sendError)
+	})
+}
+
+func TestExclusionChangeThroughController(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var sent []*pb.Config
+		s := &scheduler{
+			out: &outMock{
+				send: func(resp *pb.AutodiscoveryStreamResponse) error {
+					mu.Lock()
+					defer mu.Unlock()
+					sent = append(sent, resp.Configs...)
+					return nil
+				},
+				ctx: t.Context(),
+			},
+			done: make(chan error, 1),
+		}
+
+		controller := autodiscoveryscheduler.NewControllerAndStart()
+		defer controller.Stop()
+		controller.Register("remote", s, false)
+
+		included := integration.Config{Name: "redis", ADIdentifiers: []string{"redis"}}
+		excluded := included
+		excluded.LogsExcluded = true
+
+		controller.ApplyChanges(integration.ConfigChanges{Schedule: []integration.Config{included}})
+		synctest.Wait()
+		controller.ApplyChanges(integration.ConfigChanges{
+			Unschedule: []integration.Config{included},
+			Schedule:   []integration.Config{excluded},
+		})
+		synctest.Wait()
+
+		mu.Lock()
+		defer mu.Unlock()
+		require.Len(t, sent, 3)
+		require.Equal(t, pb.ConfigEventType_UNSCHEDULE, sent[1].EventType)
+		require.False(t, sent[1].LogsExcluded)
+		require.Equal(t, pb.ConfigEventType_SCHEDULE, sent[2].EventType)
+		require.True(t, sent[2].LogsExcluded)
 	})
 }

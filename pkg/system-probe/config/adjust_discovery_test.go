@@ -8,6 +8,8 @@ package config
 import (
 	"testing"
 
+	schemanoopimpl "github.com/DataDog/datadog-agent/comp/core/schema/noop-impl"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -282,7 +284,7 @@ func TestAdjustDiscovery_EnablesNetworkTracerModule(t *testing.T) {
 	_ = mock.NewSystemProbe(t)
 	t.Setenv("DD_DISCOVERY_SERVICE_MAP_ENABLED", "true")
 
-	cfg, err := New("", "")
+	cfg, err := New("", "", &schemanoopimpl.SchemaNoop{})
 	require.NoError(t, err)
 	assert.True(t, cfg.ModuleIsEnabled(types.NetworkTracerModule))
 }

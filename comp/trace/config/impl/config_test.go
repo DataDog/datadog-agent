@@ -42,8 +42,10 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	configmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/config/utils"
 
 	traceconfigdef "github.com/DataDog/datadog-agent/comp/trace/config/def"
 	traceconfig "github.com/DataDog/datadog-agent/pkg/trace/config"
@@ -96,13 +98,48 @@ func TestParseRepaceRules(t *testing.T) {
 		{Name: "http.url", Pattern: "guid", Repl: "[REDACTED]"},
 		{Name: "custom.tag", Pattern: "(/foo/bar/).*", Repl: "${1}extra"},
 	}
-	err := compileReplaceRules(rules)
+	compiled, err := compileReplaceRules(rules)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range rules {
+	assert.Equal(rules, compiled)
+	for _, r := range compiled {
 		assert.Equal(r.Pattern, r.Re.String())
 	}
+}
+
+// TestCompileReplaceRulesDropsEnv tests that rules named "env" are dropped, as replace
+// rules must not change the env used for sampling and stats.
+func TestCompileReplaceRulesDropsEnv(t *testing.T) {
+	t.Run("env rules are dropped", func(t *testing.T) {
+		rules := []*traceconfig.ReplaceRule{
+			{Name: "http.url", Pattern: "guid", Repl: "[REDACTED]"},
+			{Name: "env", Pattern: ".*", Repl: "myenv"},
+			{Name: "*", Pattern: "secret", Repl: "?"},
+			{Name: "env", Pattern: "prod", Repl: "production"},
+		}
+		compiled, err := compileReplaceRules(rules)
+		require.NoError(t, err)
+		require.Len(t, compiled, 2)
+		assert.Equal(t, "http.url", compiled[0].Name)
+		assert.Equal(t, "*", compiled[1].Name)
+		for _, r := range compiled {
+			assert.Equal(t, r.Pattern, r.Re.String())
+		}
+	})
+
+	t.Run("only env rules", func(t *testing.T) {
+		compiled, err := compileReplaceRules([]*traceconfig.ReplaceRule{{Name: "env", Pattern: ".*", Repl: "myenv"}})
+		require.NoError(t, err)
+		assert.Empty(t, compiled)
+	})
+
+	t.Run("invalid env rules still fail", func(t *testing.T) {
+		_, err := compileReplaceRules([]*traceconfig.ReplaceRule{{Name: "env", Pattern: "(", Repl: "myenv"}})
+		assert.Error(t, err)
+		_, err = compileReplaceRules([]*traceconfig.ReplaceRule{{Name: "env", Repl: "myenv"}})
+		assert.Error(t, err)
+	})
 }
 
 // TestSplitTag tests various split-tagging scenarios
@@ -319,7 +356,7 @@ func TestConfigHostname(t *testing.T) {
 			func(t testing.TB, app *fx.App) {
 				require.NotNil(t, app)
 
-				ctx := context.Background()
+				ctx := t.Context()
 				err := app.Start(ctx)
 				defer app.Stop(ctx)
 
@@ -851,13 +888,14 @@ func TestFullYamlConfig(t *testing.T) {
 	assert.True(t, cfg.OTLPReceiver.SpanNameAsResourceName)
 	assert.Equal(t, map[string]string{"a": "b", "and:colons": "in:values", "c": "d", "with.dots": "in.side"}, cfg.OTLPReceiver.SpanNameRemappings)
 
+	firstKey, secondKey, thirdKey := 0, 1, 2
 	assert.ElementsMatch(t, []*traceconfig.Endpoint{
 		{Host: "https://datadog.unittests", APIKey: "api_key_test"},
-		{Host: "https://my1.endpoint.com", APIKey: "apikey1"},
-		{Host: "https://my1.endpoint.com", APIKey: "apikey2"},
-		{Host: "https://my2.endpoint.eu", APIKey: "apikey3", NoProxy: true},
-		{Host: "https://my2.endpoint.eu", APIKey: "apikey4", NoProxy: true},
-		{Host: "https://my2.endpoint.eu", APIKey: "apikey5", NoProxy: true},
+		{Host: "https://my1.endpoint.com", APIKey: "apikey1", APIKeyConfigIndex: &firstKey},
+		{Host: "https://my1.endpoint.com", APIKey: "apikey2", APIKeyConfigIndex: &secondKey},
+		{Host: "https://my2.endpoint.eu", APIKey: "apikey3", NoProxy: true, APIKeyConfigIndex: &firstKey},
+		{Host: "https://my2.endpoint.eu", APIKey: "apikey4", NoProxy: true, APIKeyConfigIndex: &secondKey},
+		{Host: "https://my2.endpoint.eu", APIKey: "apikey5", NoProxy: true, APIKeyConfigIndex: &thirdKey},
 	}, cfg.Endpoints)
 	// apm_config.traces_send_to_main_endpoint defaults to true: the writers use every endpoint.
 	assert.False(t, cfg.SkipMainEndpoint)
@@ -940,7 +978,7 @@ func TestFileLoggingDisabled(t *testing.T) {
 }
 
 func TestUndocumentedYamlConfig(t *testing.T) {
-	config := buildConfigComponentFromYAML(t, true, "./testdata/undocumented.yaml")
+	config, coreConfig := buildConfigComponentAndCoreFromYAML(t, true, "./testdata/undocumented.yaml")
 	cfg := config.Object()
 
 	require.NotNil(t, cfg)
@@ -963,6 +1001,8 @@ func TestUndocumentedYamlConfig(t *testing.T) {
 	// Assert Trace Writer
 	assert.Equal(t, 1, cfg.TraceWriter.ConnectionLimit)
 	assert.Equal(t, 2, cfg.TraceWriter.QueueSize)
+	assert.Equal(t, 0.5, cfg.TraceWriter.FlushPeriodSeconds)
+	assert.True(t, coreConfig.IsKnown("apm_config.trace_writer.flush_period_seconds"))
 	assert.Equal(t, 5, cfg.StatsWriter.ConnectionLimit)
 	assert.Equal(t, 6, cfg.StatsWriter.QueueSize)
 	// analysis legacy
@@ -1098,6 +1138,17 @@ func TestLoadEnv(t *testing.T) {
 
 		assert.NotNil(t, cfg)
 		assert.Equal(t, "123", cfg.Endpoints[0].APIKey)
+	})
+
+	env = "DD_APP_KEY"
+	t.Run(env, func(t *testing.T) {
+		t.Setenv(env, " 456 ")
+
+		config := buildConfigComponentFromYAML(t, true, "./testdata/full.yaml")
+		cfg := config.Object()
+
+		assert.NotNil(t, cfg)
+		assert.Equal(t, "456", cfg.EVPProxy.ApplicationKey)
 	})
 
 	env = "DD_SITE"
@@ -1291,9 +1342,29 @@ func TestLoadEnv(t *testing.T) {
 			Pattern: "pattern2",
 			Repl:    "replace2",
 		}
-		compileReplaceRules([]*traceconfig.ReplaceRule{rule1, rule2})
+		_, err := compileReplaceRules([]*traceconfig.ReplaceRule{rule1, rule2})
+		require.NoError(t, err)
 		assert.Contains(t, cfg.ReplaceTags, rule1)
 		assert.Contains(t, cfg.ReplaceTags, rule2)
+	})
+
+	t.Run(env+" drops env rules", func(t *testing.T) {
+		t.Setenv(env, `[{"name":"env","pattern":".*","repl":"myenv"},{"name":"name2","pattern":"pattern2","repl":"replace2"}]`)
+
+		c := buildConfigComponentFromYAML(t, true, "./testdata/full.yaml")
+
+		cfg := c.Object()
+
+		assert.NotNil(t, cfg)
+		for _, r := range cfg.ReplaceTags {
+			assert.NotEqual(t, "env", r.Name)
+		}
+		assert.Contains(t, cfg.ReplaceTags, &traceconfig.ReplaceRule{
+			Name:    "name2",
+			Pattern: "pattern2",
+			Re:      regexp.MustCompile("pattern2"),
+			Repl:    "replace2",
+		})
 	})
 
 	env = "DD_APM_FILTER_TAGS_REQUIRE"
@@ -1515,9 +1586,10 @@ func TestLoadEnv(t *testing.T) {
 
 		assert.NotNil(t, cfg)
 
-		assert.Contains(t, cfg.Endpoints, &traceconfig.Endpoint{APIKey: "key1", Host: "url1"})
-		assert.Contains(t, cfg.Endpoints, &traceconfig.Endpoint{APIKey: "key2", Host: "url1"})
-		assert.Contains(t, cfg.Endpoints, &traceconfig.Endpoint{APIKey: "key3", Host: "url2"})
+		firstKey, secondKey := 0, 1
+		assert.Contains(t, cfg.Endpoints, &traceconfig.Endpoint{APIKey: "key1", Host: "url1", APIKeyConfigIndex: &firstKey})
+		assert.Contains(t, cfg.Endpoints, &traceconfig.Endpoint{APIKey: "key2", Host: "url1", APIKeyConfigIndex: &secondKey})
+		assert.Contains(t, cfg.Endpoints, &traceconfig.Endpoint{APIKey: "key3", Host: "url2", APIKeyConfigIndex: &firstKey})
 	})
 
 	env = "DD_APM_PROFILING_DD_URL"
@@ -2208,6 +2280,44 @@ func TestSetMaxMemCPU(t *testing.T) {
 	})
 }
 
+func TestPeerTagsK8sScope(t *testing.T) {
+	t.Run("default outside Kubernetes", func(t *testing.T) {
+		env.SetFeatures(t)
+		cfg := buildConfigComponent(t, true).Object()
+		assert.True(t, cfg.PeerTagsK8sScope)
+		assert.Nil(t, cfg.KubeClusterUID)
+	})
+	t.Run("default in Kubernetes", func(t *testing.T) {
+		env.SetFeatures(t, env.Kubernetes)
+		cfg := buildConfigComponent(t, true).Object()
+		assert.True(t, cfg.PeerTagsK8sScope)
+		assert.NotNil(t, cfg.KubeClusterUID)
+	})
+	t.Run("disabled", func(t *testing.T) {
+		env.SetFeatures(t, env.Kubernetes)
+		cfg := buildConfigComponentFromOverrides(t, true, map[string]interface{}{
+			"apm_config.peer_tags_k8s_scope.enabled": false,
+		}).Object()
+		assert.False(t, cfg.PeerTagsK8sScope)
+		assert.Nil(t, cfg.KubeClusterUID)
+	})
+	t.Run("DD_APM_PEER_TAGS_K8S_SCOPE_ENABLED", func(t *testing.T) {
+		env.SetFeatures(t, env.Kubernetes)
+		t.Setenv("DD_APM_PEER_TAGS_K8S_SCOPE_ENABLED", "false")
+		cfg := buildConfigComponent(t, true).Object()
+		assert.False(t, cfg.PeerTagsK8sScope)
+		assert.Nil(t, cfg.KubeClusterUID)
+	})
+	t.Run("peer tags aggregation disabled", func(t *testing.T) {
+		env.SetFeatures(t, env.Kubernetes)
+		cfg := buildConfigComponentFromOverrides(t, true, map[string]interface{}{
+			"apm_config.peer_tags_aggregation": false,
+		}).Object()
+		assert.True(t, cfg.PeerTagsK8sScope)
+		assert.Nil(t, cfg.KubeClusterUID)
+	})
+}
+
 func TestPeerTagsAggregation(t *testing.T) {
 
 	t.Run("default-enabled", func(t *testing.T) {
@@ -2587,6 +2697,37 @@ func TestOnUpdateAPIKeyCallback(t *testing.T) {
 	assert.Equal(t, 1, n)
 }
 
+func TestOnUpdateApplicationKey(t *testing.T) {
+	// NewComponent rather than the mock: the mock skips the OnUpdate subscription under test.
+	coreConfig := configcomp.NewMock(t)
+	coreConfig.SetInTest("hostname", "testhostname")
+	coreConfig.SetInTest("api_key", "apikey")
+	coreConfig.SetInTest("app_key", "first_app_key")
+	pkgconfigsetup.LoadProxyFromEnv(coreConfig)
+	taggerComponent := fxutil.Test[taggermock.Mock](t,
+		fx.Provide(func() configcomp.Component { return coreConfig }),
+		fx.Provide(func() logdef.Component { return logmock.New(t) }),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+		noopTelemetry.Module(),
+		taggerfxmock.MockModule(),
+	)
+
+	provides, err := NewComponent(Requires{
+		Params: traceconfigdef.Params{FailIfAPIKeyMissing: false},
+		Config: coreConfig,
+		Tagger: taggerComponent,
+		IPC:    ipcmock.New(t),
+	})
+	require.NoError(t, err)
+	configC := provides.Comp.(*cfg)
+	require.Equal(t, "first_app_key", configC.EVPProxy.ApplicationKey)
+
+	coreConfig.Set("app_key", " rotated_app_key ", configmodel.SourceAgentRuntime)
+
+	// Sanitized like the API key, so a key pasted with whitespace still works after rotation.
+	assert.Equal(t, "rotated_app_key", configC.EVPProxy.ApplicationKey)
+}
+
 func TestSetConfigHandlerLogLevel(t *testing.T) {
 	config := buildConfigComponent(t, true)
 
@@ -2643,6 +2784,34 @@ func buildConfigComponentAndCoreFromYAML(t *testing.T, setHostnameInConfig bool,
 
 	coreConfig := configcomp.NewMockFromYAMLFile(t, yamlPath)
 	return buildComponent(t, setHostnameInConfig, coreConfig), coreConfig
+}
+
+func TestSiteIsNormalized(t *testing.T) {
+	config := buildConfigComponentFromOverrides(t, true, map[string]interface{}{"site": " US5.DatadogHQ.com\n"})
+	cfg := config.Object()
+	require.NotNil(t, cfg)
+
+	assert.Equal(t, "us5.datadoghq.com", cfg.Site)
+}
+
+func TestOPMValidateURL(t *testing.T) {
+	for name, tt := range map[string]struct {
+		settings map[string]interface{}
+		expected string
+	}{
+		"default site":     {nil, "https://api.datadoghq.com./api/v2/validate"},
+		"configured site":  {map[string]interface{}{"site": "us5.datadoghq.com"}, "https://api.us5.datadoghq.com./api/v2/validate"},
+		"dd_url on a site": {map[string]interface{}{"dd_url": "https://app.datadoghq.eu"}, "https://api.datadoghq.eu/api/v2/validate"},
+		"dd_url proxy":     {map[string]interface{}{"dd_url": "https://proxy.example.com:3834"}, "https://proxy.example.com:3834/api/v2/validate"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := buildConfigComponentFromOverrides(t, true, tt.settings)
+			cfg := config.Object()
+			require.NotNil(t, cfg)
+
+			assert.Equal(t, tt.expected, cfg.OPMValidateURL)
+		})
+	}
 }
 
 func buildConfigComponentFromOverrides(t *testing.T, setHostnameInConfig bool, settings map[string]interface{}) Component {
@@ -3124,4 +3293,98 @@ func TestAcquireHostnameFallbackEUDM(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAppendEndpointsHoldsPendingDelegatedAuth(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("apm_config.additional_endpoints", map[string][]string{
+		"https://trace.agent.second-org.datadoghq.com": {"00000000000000000000000000000001", "DELA[org-uuid-1, aws]"},
+		"https://trace.agent.third-org.datadoghq.com":  {"DELA[org-uuid-2, aws]", "DELA[org-uuid-3, aws]"},
+	})
+
+	var endpoints []*traceconfig.Endpoint
+	endpoints = appendEndpoints(endpoints, "apm_config.additional_endpoints")
+
+	var real, pending int
+	for _, e := range endpoints {
+		assert.False(t, utils.IsDelaDirective(e.APIKey), "a directive must never ship as an API key")
+		if e.HasPendingDelegatedAuth {
+			pending++
+			assert.Empty(t, e.APIKey)
+		} else {
+			real++
+		}
+	}
+	assert.Equal(t, 1, real, "static key on the mixed domain is kept")
+	assert.Equal(t, 3, pending, "one pending marker per directive, so two orgs sharing a host both ship")
+}
+
+func TestAppendEndpointsPendingMarkerForUnenrolledKey(t *testing.T) {
+	// The telemetry setting is not yet enrolled for delegated-auth write-back; a directive
+	// there must still never ship as an API key.
+	cfg := configmock.New(t)
+	cfg.SetInTest("apm_config.telemetry.additional_endpoints", map[string][]string{
+		"https://telemetry.agent.second-org.datadoghq.com": {"DELA[org-uuid-1, aws]"},
+	})
+
+	var endpoints []*traceconfig.Endpoint
+	endpoints = appendEndpoints(endpoints, "apm_config.telemetry.additional_endpoints")
+
+	require.Len(t, endpoints, 1)
+	assert.Empty(t, endpoints[0].APIKey)
+	assert.True(t, endpoints[0].HasPendingDelegatedAuth)
+	assert.Nil(t, endpoints[0].APIKeyConfigIndex)
+}
+
+func TestOnAdditionalEndpointsUpdatePreservesKeySlots(t *testing.T) {
+	core := configcomp.NewMock(t)
+	const host = "https://trace.agent.second-org.datadoghq.com"
+	core.SetInTest("apm_config.additional_endpoints", map[string][]string{
+		host: {"DELA[org-uuid-1, aws]", " static-key ", " first-key "},
+	})
+	c := traceconfig.New()
+	c.DDAgentBin = "/not/exist"
+	require.NoError(t, applyDatadogConfig(c, core))
+	require.NotNil(t, c.OnAdditionalEndpointsUpdate)
+	require.Len(t, c.Endpoints, 4)
+	assert.Nil(t, c.Endpoints[0].APIKeyConfigIndex)
+	for index, endpoint := range c.Endpoints[1:] {
+		require.NotNil(t, endpoint.APIKeyConfigIndex)
+		assert.Equal(t, index, *endpoint.APIKeyConfigIndex)
+	}
+	assert.True(t, c.Endpoints[1].HasPendingDelegatedAuth)
+	assert.Equal(t, "static-key", c.Endpoints[2].APIKey)
+	assert.Equal(t, "first-key", c.Endpoints[3].APIKey)
+
+	var got [][]string
+	c.OnAdditionalEndpointsUpdate(func(gotHost string, apiKeys []string) {
+		assert.Equal(t, host, gotHost)
+		got = append(got, apiKeys)
+	})
+	assert.Equal(t, "DELA[org-uuid-1, aws]", core.GetStringMapStringSlice("apm_config.additional_endpoints")[host][0])
+	core.Set("apm_config.additional_endpoints", map[string][]string{
+		host: {"resolved-key", " static-key ", " rotated-key "},
+	}, configmodel.SourceSecret)
+
+	assert.Equal(t, [][]string{{"", "static-key", "first-key"}, {"resolved-key", "static-key", "rotated-key"}}, got)
+}
+
+func TestOnAdditionalEndpointsUpdateReconcilesResolvedKey(t *testing.T) {
+	core := configcomp.NewMock(t)
+	const host = "https://trace.agent.second-org.datadoghq.com"
+	core.SetInTest("apm_config.additional_endpoints", map[string][]string{host: {"first-key"}})
+	c := traceconfig.New()
+	c.DDAgentBin = "/not/exist"
+	require.NoError(t, applyDatadogConfig(c, core))
+	require.Len(t, c.Endpoints, 2)
+	require.NotNil(t, c.Endpoints[1].APIKeyConfigIndex)
+	assert.Zero(t, *c.Endpoints[1].APIKeyConfigIndex)
+	assert.False(t, c.Endpoints[1].HasPendingDelegatedAuth)
+
+	// Rotation can happen after the snapshot but before a writer subscribes.
+	core.Set("apm_config.additional_endpoints", map[string][]string{host: {"current-key"}}, configmodel.SourceSecret)
+	var got [][]string
+	c.OnAdditionalEndpointsUpdate(func(_ string, keys []string) { got = append(got, keys) })
+	core.Set("apm_config.additional_endpoints", map[string][]string{host: {"rotated-key"}}, configmodel.SourceSecret)
+	assert.Equal(t, [][]string{{"current-key"}, {"rotated-key"}}, got)
 }

@@ -197,6 +197,7 @@ api_key:
 ## On Windows, the core Agent starts the Windows service `dd-procmgr-service` when this option is true.
 ## On Linux, dd-procmgrd is started by systemd (`datadog-agent-procmgr.service` linked to the main Agent unit);
 ## This setting is ignored on Linux and does not enable or disable the systemd unit.
+## On macOS, dd-procmgrd always runs as the LaunchDaemon `com.datadoghq.procmgr`. This setting is not yet supported there.
 #
 # process_manager:
 
@@ -204,6 +205,7 @@ api_key:
 #   # @env DD_PROCESS_MANAGER_ENABLED - boolean - optional - default: true
 #   # When true (Windows only), the core Agent starts the dd-procmgr-service Windows service.
 #   # On Linux, the process manager daemon is started by systemd; this option is ignored.
+#   # On macOS, dd-procmgrd always runs (LaunchDaemon com.datadoghq.procmgr). This option is not yet supported there.
 #
 #   enabled: true
 
@@ -329,6 +331,31 @@ api_key:
 #     # @param endpoints - object - optional - default: {}
 #     # @env DD_USE_V3_API_SERIES_ENDPOINTS - JSON object of string to string - optional - default: {}
 #     # Per-URL override map for non-distribution metrics intake version. The URL
+#     # must match exactly what was configured under `dd_url` or `additional_endpoints`.
+#     # Accepted values:
+#     #   - true: v3 for every destination except Observability Pipelines Worker.
+#     #   - datadog_only: v3 only when the destination URL is a Datadog endpoint.
+#     #   - false: v2 everywhere.
+#
+#     endpoints: {}
+
+#   # @param distributions - custom object - optional
+#   # Controls the use of the v3 metrics intake for distribution metrics.
+#
+#   distributions:
+
+#     # @param enabled - string - optional - default: "datadog_only"
+#     # @env DD_USE_V3_API_DISTRIBUTIONS_ENABLED - string - optional - default: "datadog_only"
+#     # Global default for the distribution metrics intake version. Accepted values:
+#     #   - true: v3 for every destination except Observability Pipelines Worker.
+#     #   - datadog_only: v3 only when the destination URL is a Datadog endpoint.
+#     #   - false: v2 everywhere.
+#
+#     enabled: "datadog_only"
+
+#     # @param endpoints - object - optional - default: {}
+#     # @env DD_USE_V3_API_DISTRIBUTIONS_ENDPOINTS - JSON object of string to string - optional - default: {}
+#     # Per-URL override map for distribution metrics intake version. The URL
 #     # must match exactly what was configured under `dd_url` or `additional_endpoints`.
 #     # Accepted values:
 #     #   - true: v3 for every destination except Observability Pipelines Worker.
@@ -596,17 +623,61 @@ api_key:
 
 ## @param gpu - custom object - optional
 ## Configuration for GPU Monitoring on non-containerized Linux hosts.
-## Both this section and the gpu_monitoring section in system-probe.yaml must be configured.
+## NVIDIA kernel-level monitoring also requires gpu_monitoring in system-probe.yaml.
+## AMD sysfs monitoring does not require system-probe.
 #
 # gpu:
+
+#   # @param resources - custom object - optional
+#   # GPU inventory publication settings.
+#
+#   resources:
+
+#     # @param enabled - boolean - optional - default: false
+#     # @env DD_GPU_RESOURCES_ENABLED - boolean - optional - default: false
+#     # Publish physical NVIDIA GPU inventory.
+#
+#     enabled: false
+
+#     # @param ttl - string - optional - default: "15m"
+#     # @env DD_GPU_RESOURCES_TTL - string - optional - default: "15m"
+#     # How long GPU inventory remains available without an update.
+#     # TTL cannot be shorter than three collection intervals. If it is,
+#     # it is automatically modified to satisfy that restriction.
+#
+#     ttl: "15m"
 
 #   # @param enabled - boolean - optional - default: false
 #   # @env DD_GPU_ENABLED - boolean - optional - default: false
 #   # Set to true to enable the GPU check in the core Agent.
 #   # Required for GPU monitoring on non-containerized Linux hosts.
-#   # Must be used together with gpu_monitoring.enabled: true in system-probe.yaml.
+#   # Enable gpu_monitoring.enabled in system-probe.yaml for NVIDIA kernel-level metrics.
+#   # AMD sysfs metrics require only the core Agent.
+#   # On Linux Agents with NVML support, enabling GPU Monitoring delays readiness
+#   # until NVML initializes or gpu.readiness_timeout expires (one minute by default).
 #
 #   enabled: false
+
+#   # @param legacy_host_metadata - boolean - optional - default: false
+#   # @env DD_GPU_LEGACY_HOST_METADATA - boolean - optional - default: false
+#   # Set to true to enable the deprecated legacy GPU host metadata payload.
+#   # Inventory metadata collection must also be enabled.
+#
+#   legacy_host_metadata: false
+
+#   # @param readiness_timeout - duration - optional - default: "1m"
+#   # @env DD_GPU_READINESS_TIMEOUT - duration - optional - default: "1m"
+#   # How long the core Agent waits for NVML initialization before reporting GPU
+#   # readiness when gpu.enabled is true. Applies to Linux Agents with NVML support.
+#   # The timeout starts during Agent startup, even if the GPU check is not scheduled.
+#   # It also expires during GPU reset windows, even while GPU collection is paused.
+#   # Hosts without working NVML, including AMD-only hosts, wait for the full timeout
+#   # on every Agent restart. The health probe can take up to 15 additional seconds
+#   # to report readiness. This does not affect liveness or ongoing GPU health checks.
+#   # Use a duration such as 30s or 2m. Set to 0s or a negative duration to disable
+#   # this readiness delay.
+#
+#   readiness_timeout: "1m"
 
 #   # @param legacy_sm_active - boolean - optional - default: false
 #   # @env DD_GPU_LEGACY_SM_ACTIVE - boolean - optional - default: false
@@ -615,6 +686,14 @@ api_key:
 #   # reported as both gpu.sm_active and gpu.sm_utilization.
 #
 #   legacy_sm_active: false
+
+#   # @param prefer_gr_engine_sm_active - boolean - optional - default: false
+#   # @env DD_GPU_PREFER_GR_ENGINE_SM_ACTIVE - boolean - optional - default: false
+#   # gpu.sm_active falls back to the GPM GR engine activity (the same value as gpu.gr_engine_active)
+#   # when no other source is available. Set to true to report it with priority over the sampling and
+#   # eBPF sources. This source is not used if gpu.legacy_sm_active is enabled.
+#
+#   prefer_gr_engine_sm_active: false
 
 #   # @param nccl - custom object - optional
 #   # NCCL collective communication metrics. When enabled, the Agent listens on a
@@ -654,6 +733,90 @@ api_key:
 #   # Set to 0 to report on every check run.
 #
 #   static_metrics_reporting_interval: "15s"
+
+#   # @param jobs - custom object - optional
+#   # Identify the training job a GPU workload belongs to. The Agent reads the
+#   # configured pod label, pod annotation, or environment variable and attaches
+#   # its value as a tag on GPU metrics.
+#
+#   jobs:
+
+#     # @param run - custom object - optional
+#     # Where to find the unique ID of a single training run.
+#
+#     run:
+
+#       # @param key - string - optional - default: ""
+#       # @env DD_GPU_JOBS_RUN_KEY - string - optional - default: ""
+#       # Name of the pod label, pod annotation, or environment variable holding
+#       # the run ID, for example _RAY_SUBMISSION_ID. Leave empty to disable run tagging.
+#
+#       key: ""
+
+#       # @param type - string - optional - default: "label"
+#       # @env DD_GPU_JOBS_RUN_TYPE - string - optional - default: "label"
+#       # Where key is read from: a pod `label`, a pod `annotation`, or an `env`
+#       # (environment variable of the process using the GPU).
+#
+#       type: "label"
+
+#     # @param group - custom object - optional
+#     # Where to find the ID of the group of related training runs.
+#
+#     group:
+
+#       # @param key - string - optional - default: ""
+#       # @env DD_GPU_JOBS_GROUP_KEY - string - optional - default: ""
+#       # Name of the pod label, pod annotation, or environment variable holding
+#       # the group ID, for example example/job-group-annotation. Leave empty to
+#       # disable group tagging.
+#
+#       key: ""
+
+#       # @param type - string - optional - default: "label"
+#       # @env DD_GPU_JOBS_GROUP_TYPE - string - optional - default: "label"
+#       # Where key is read from: a pod `label`, a pod `annotation`, or an `env`
+#       # (environment variable of the process using the GPU).
+#
+#       type: "label"
+
+#   # @param kai_scheduler - custom object - optional
+#   # Support for workloads scheduled by KAI Scheduler, which lets several pods
+#   # share one GPU. A pod asking for a fraction of a GPU does not request
+#   # `nvidia.com/gpu`, so the GPU it uses cannot be identified from the pod's
+#   # own resource requests; the assignment is read from the reservation pod KAI
+#   # creates for the shared GPU.
+#
+#   kai_scheduler:
+
+#     # @param enabled - boolean - optional - default: false
+#     # @env DD_GPU_KAI_SCHEDULER_ENABLED - boolean - optional - default: false
+#     # Set to true to report which GPU each KAI Scheduler fractional workload
+#     # is using, the fraction of it assigned to the workload and the memory
+#     # of that fraction (`gpu.device.sharing_fraction`,
+#     # `gpu.device.sharing_memory`, `gpu_sharing_mode:kai-fraction`).
+#
+#     enabled: false
+
+#   # @param tracing - custom object - optional
+#   # Configure the tracers injected into GPU workloads. The fields match an
+#   # apm_config.instrumentation.targets entry of Single Step Instrumentation.
+#
+#   tracing:
+
+#     # @param enabled - boolean - optional - default: false
+#     # @env DD_GPU_TRACING_ENABLED - boolean - optional - default: false
+#     # Set to true to inject tracers into GPU workloads.
+#
+#     enabled: false
+
+#     # @param tracer_versions - object - optional - default: {'c': '0'}
+#     # @env DD_GPU_TRACING_TRACER_VERSIONS - JSON object - optional - default: {'c': '0'}
+#     # Map of tracer language to the tracer version to inject, for example c: "0.24.0".
+#     # Defaults to the latest major version 0 of the C tracer.
+#
+#     tracer_versions:
+#       c: "0.24.0"
 
 ## @param azure_metadata_timeout - integer - optional - default: 300
 ## @env DD_AZURE_METADATA_TIMEOUT - integer - optional - default: 300
@@ -1085,6 +1248,25 @@ api_key:
 #
 #     sample_rate: 0.1
 
+#   # @param autoscaler_tags - custom object - optional
+#   # Settings for tagging workloads with the autoscalers that target them.
+#
+#   autoscaler_tags:
+
+#     # @param enabled - boolean - optional - default: false
+#     # @env DD_CLUSTER_AGENT_AUTOSCALER_TAGS_ENABLED - boolean - optional - default: false
+#     # Set to true to make the Cluster Agent collect which workloads
+#     # (Deployments, StatefulSets and Argo Rollouts) are targeted by an
+#     # autoscaler (HorizontalPodAutoscaler, VerticalPodAutoscaler,
+#     # WatermarkPodAutoscaler, DatadogPodAutoscaler or KEDA), and expose it
+#     # as the kube_autoscaler_kind tag (horizontalpodautoscaler,
+#     # verticalpodautoscaler, watermarkpodautoscaler, datadogpodautoscaler,
+#     # keda) on their pods, containers and KSM metrics. The Cluster Agent
+#     # needs permissions to list and watch these autoscaler resources. It
+#     # also collects pods, which uses more memory on large clusters.
+#
+#     enabled: false
+
 #################################
 ## Cluster check Configuration ##
 #################################
@@ -1350,6 +1532,14 @@ api_key:
 #
 #   auto_instrumentation:
 
+#     # @param excluded_containers - list of strings - optional - default: []
+#     # @env DD_ADMISSION_CONTROLLER_AUTO_INSTRUMENTATION_EXCLUDED_CONTAINERS - comma-separated list of strings - optional - default: []
+#     # Additional container names to exclude from APM library and tracing configuration injection.
+#     # Names are exact matches. The built-in istio-proxy exclusion always applies.
+#     # Agent connection settings, socket mounts, and standard tags are unaffected.
+#
+#     excluded_containers: ["envoy", "log-router"]
+
 #     # @param init_resources - custom object - optional
 #     # CPU and Memory resources of the init containers.
 #
@@ -1611,10 +1801,45 @@ api_key:
 #
 #   enabled: true
 
+#   # @param api_key - string - required
+#   # @env DD_PRIVATE_ACTION_RUNNER_API_KEY - string - optional - default: ""
+#   # API key used to enroll the Private Action Runner and check its enrollment permission.
+#   # When empty, uses the Agent's api_key. A non-empty value selects API-key enrollment
+#   # even when the Agent uses workload identity federation. Does not change the API key
+#   # used for Agent telemetry or Remote Configuration.
+#
+#   api_key: ""
+
+#   # @param site - string - optional - default: ""
+#   # @env DD_PRIVATE_ACTION_RUNNER_SITE - string - optional - default: ""
+#   # Datadog site used for the Private Action Runner API and runner URN region.
+#   # When empty, uses the Agent's site. Set to datadoghq.com for US1.
+#   # Does not change the site used for Agent telemetry or Remote Configuration.
+#
+#   site: ""
+
+#   # @param par_dd_url - string - optional - default: ""
+#   # @env DD_PRIVATE_ACTION_RUNNER_PAR_DD_URL - string - optional - default: ""
+#   # Override the Private Action Runner API base URL. Takes precedence over
+#   # private_action_runner.site for routing, without changing the runner URN region.
+#
+#   par_dd_url: ""
+
 #   # @param self_enroll - boolean - optional - default: true
 #   # @env DD_PRIVATE_ACTION_RUNNER_SELF_ENROLL - boolean - optional - default: true
 #   # Automatically enroll the Private Action Runner on startup.
-#   # Requires an app_key with Actions API Enable and the following permissions:
+#   # When primary intake WIF is configured through delegated_auth.org_uuid and
+#   # private_action_runner.api_key is empty,
+#   # use its mapping's PAR enrollment permission. A saved identity is replaced
+#   # when its WIF organization or site differs or is missing. The replacement
+#   # gets a new runner ID and private key. Cluster Agent replicas share the
+#   # replacement through the identity Secret. Failed enrollment stops PAR
+#   # startup without changing the saved identity or falling back to API-key
+#   # enrollment. Later restarts reuse the identity while the WIF organization
+#   # and site match.
+#   # Otherwise, use the configured API-key enrollment mode.
+#   # API-key and application-key enrollment (api_key_only_enrollment: false)
+#   # requires an app_key with Actions API Enable and the following permissions:
 #   #   - Connection Write
 #   #   - Private Action Write
 #
@@ -1622,7 +1847,11 @@ api_key:
 
 #   # @param task_concurrency - integer - optional - default: 5
 #   # @env DD_PRIVATE_ACTION_RUNNER_TASK_CONCURRENCY - integer - optional - default: 5
-#   # Maximum number of actions that can be executed concurrently.
+#   # Maximum number of actions that a single runner can execute concurrently.
+#   # Increase task_concurrency to reduce queue delays during bursts of actions.
+#   # For actions with low resource usage, values up to 100 are generally safe.
+#   # Choose a value based on the actions' resource requirements and the runner's
+#   # available resources.
 #
 #   task_concurrency: 5
 
@@ -1635,6 +1864,9 @@ api_key:
 #   # @param actions_allowlist - list of strings - optional - default: []
 #   # @env DD_PRIVATE_ACTION_RUNNER_ACTIONS_ALLOWLIST - comma-separated list of strings - optional - default: []
 #   # List of actions that the Private Action Runner is allowed to execute.
+#   # A trailing wildcard allows all actions within an integration or sub-bundle,
+#   # for example com.datadoghq.kubernetes.* or com.datadoghq.gitlab.*.
+#   # Wildcards require an integration name; com.datadoghq.* and * are not supported.
 #   # See http://docs.datadoghq.com/actions/private_actions/use_private_actions#change-the-allowlist-of-a-runner
 #   # for the list of available actions.
 #
@@ -1650,6 +1882,44 @@ api_key:
 #
 #   default_actions_enabled: true
 
+#   # @param kubernetes_remediations_enabled - boolean - optional - default: false
+#   # @env DD_PRIVATE_ACTION_RUNNER_KUBERNETES_REMEDIATIONS_ENABLED - boolean - optional - default: false
+#   # Add a predefined set of Kubernetes remediation actions to the runner's
+#   # effective allowlist independently of default_actions_enabled.
+#   # Requires the corresponding Kubernetes RBAC permissions.
+#
+#   kubernetes_remediations_enabled: false
+
+#   # @param credentials - custom object - optional
+#   # Named credentials available to Private Action Runner tasks.
+#
+#   credentials:
+
+#     # @param values - object - optional - default: {}
+#     # @env DD_PRIVATE_ACTION_RUNNER_CREDENTIALS_VALUES - JSON object - optional - default: {}
+#     # Named credentials with a required value field supporting ENC[...] secrets.
+#     # allowed_actions accepts case-sensitive action names or wildcards such as
+#     # com.datadoghq.mongodb.*. Connection tests and other supporting actions are
+#     # inferred from allowed integrations, as with the runner's actions_allowlist.
+#     # allowed_http_domains limits use to HTTP actions
+#     # whose initial destination matches a case-insensitive hostname, IP address,
+#     # or *.example.com subdomain pattern (excluding the parent domain).
+#     # Omitted restriction lists are unrestricted; empty lists deny all; null is invalid.
+#     # Restrictions apply during credential resolution, not to redirects or secret
+#     # loading. All referenced credentials' restrictions and runner allowlists apply.
+#
+#     values:
+#       api_token:
+#         value: ENC[api_token]
+#         allowed_actions:
+#           - com.datadoghq.http.*
+#         allowed_http_domains:
+#           - api.example.com
+#       mongodb_password:
+#         value: ENC[mongodb_password]
+#         allowed_actions:
+#           - com.datadoghq.mongodb.*
+
 #   # @param http_timeout_seconds - integer - optional - default: 30
 #   # @env DD_PRIVATE_ACTION_RUNNER_HTTP_TIMEOUT_SECONDS - integer - optional - default: 30
 #   # Maximum time in seconds for HTTP actions before timing out. Must be > 1.
@@ -1658,7 +1928,9 @@ api_key:
 
 #   # @param http_allowlist - list of strings - optional - default: []
 #   # @env DD_PRIVATE_ACTION_RUNNER_HTTP_ALLOWLIST - comma-separated list of strings - optional - default: []
-#   # List of allowed domains for HTTP actions. Supports glob pattern. Example : ["datadoghq.com", "*.datadoghq.com"]
+#   # Deprecated: use domain_allowlist instead, which replaces this setting when set.
+#   # List of allowed domains for HTTP actions, used only while domain_allowlist is
+#   # unset. Supports glob pattern. Example : ["datadoghq.com", "*.datadoghq.com"]
 #
 #   http_allowlist: []
 
@@ -1667,6 +1939,19 @@ api_key:
 #   # Allow HTTP actions to reach cloud instance metadata service (IMDS) endpoints.
 #
 #   http_allow_imds_endpoint: false
+
+#   # @param domain_allowlist - list of strings - optional - default: []
+#   # @env DD_PRIVATE_ACTION_RUNNER_DOMAIN_ALLOWLIST - comma-separated list of strings - optional - default: []
+#   # Optional list of domains that Private Action Runner actions may reach. Each entry
+#   # is a hostname, an IP address, or a *.domain pattern matching any subdomain, for
+#   # example ["api.example.com", "*.example.com"]; other entries are ignored with a
+#   # warning. Entries match the hostname of every request and redirect,
+#   # case-insensitively. When explicitly set, including to an empty list, only
+#   # matching domains are allowed and http_allowlist is ignored. When unset, HTTP
+#   # actions use http_allowlist and other actions may reach any domain. GitLab,
+#   # MongoDB and Temporal actions do not enforce it yet.
+#
+#   domain_allowlist: []
 
 #   # @param kubernetes_allowed_custom_resources - list of strings - optional - default: []
 #   # @env DD_PRIVATE_ACTION_RUNNER_KUBERNETES_ALLOWED_CUSTOM_RESOURCES - comma-separated list of strings or JSON array of strings - optional - default: []
@@ -1697,3 +1982,27 @@ api_key:
 #     #  sensitive to forward to Datadog telemetry.
 #
 #     disable_detailed_telemetry: false
+
+## @param security_agent - custom object - optional
+## Settings specific to the security Agent process.
+#
+# security_agent:
+
+#   # @param log_level - string - optional - default: ""
+#   # @env DD_SECURITY_AGENT_LOG_LEVEL - string - optional - default: ""
+#   # Overrides the global `log_level` for the security Agent only.
+#   # Leave empty to use the global `log_level`.
+#
+#   log_level: ""
+
+## @param system_probe - custom object - optional
+## system-probe settings the core Agent owns and streams to system-probe.
+#
+# system_probe:
+
+#   # @param log_level - string - optional - default: ""
+#   # @env DD_SYSTEM_PROBE_LOG_LEVEL - string - optional - default: ""
+#   # Overrides the global `log_level` for system-probe only.
+#   # Leave empty to use the global `log_level`.
+#
+#   log_level: ""

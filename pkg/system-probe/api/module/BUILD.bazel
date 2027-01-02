@@ -53,8 +53,15 @@ go_library(
 
 dd_agent_go_test(
     name = "module_test",
-    srcs = ["router_test.go"],
+    srcs = [
+        "loader_linux_test.go",
+        "loader_test.go",
+        "router_test.go",
+    ],
     embed = [":module"],
     gotags_sets = [["bpf"]],
-    deps = ["@com_github_stretchr_testify//require"],
+    deps = [
+        "//pkg/system-probe/config/types",
+        "@com_github_stretchr_testify//require",
+    ],
 )

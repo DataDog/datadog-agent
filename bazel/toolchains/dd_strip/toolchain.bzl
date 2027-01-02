@@ -11,10 +11,20 @@ Toolchains:
   /usr/bin/dsymutil, the way rewrite_rpath hardcodes /usr/bin/otool)
 """
 
+TreeStripperInfo = provider(
+    doc = "Toolchain provider for a tree stripping tool.",
+    fields = {
+        "executable": "Executable (FilesToRun) to execute the tool.",
+        "args": "Arguments to be prepended to common arguments.",
+        "tools": "Tools needed to run the tool.",
+    },
+)
+
 def _dd_strip_toolchain_impl(ctx):
     return [
         platform_common.ToolchainInfo(
             driver = ctx.attr.driver[DefaultInfo].files_to_run,
+            tree_driver = ctx.attr.driver[TreeStripperInfo] if TreeStripperInfo in ctx.attr.driver else None,
             debug_is_directory = ctx.attr.debug_is_directory,
         ),
     ]
@@ -30,7 +40,9 @@ dd_strip_toolchain = rule(
     directory output instead of a file.""",
     attrs = {
         "driver": attr.label(
-            doc = "An executable accepting <input> <stripped-out> <debug-out> arguments.",
+            doc = """An executable accepting <input> <stripped-out> <debug-out> arguments.
+
+            An optional TreeStripperInfo provider allows the toolchain to also perform stripping on `TreeArtifact`s""",
             cfg = "exec",
             executable = True,
             allow_files = True,

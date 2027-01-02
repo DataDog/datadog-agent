@@ -19,6 +19,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
 func TestPrintCheckExecutionStatus_ExactMatch(t *testing.T) {
@@ -337,4 +338,46 @@ func TestRenderClusterChecksInstancesAlignedWithColors(t *testing.T) {
 	column := strings.Index(lines[header], "Avg exec")
 	assert.Equal(t, column, strings.Index(lines[header+1], "1.2s"))
 	assert.Equal(t, column, strings.Index(lines[header+2], "0s"))
+}
+
+func TestGetClusterChecksDisabled(t *testing.T) {
+	configmock.New(t).SetInTest("cluster_checks.enabled", false)
+
+	var text bytes.Buffer
+	require.NoError(t, GetClusterChecks(&text, ClusterChecksOptions{}, nil))
+	assert.Equal(t, "Cluster-checks are not enabled\n", text.String())
+
+	var jsonOut bytes.Buffer
+	require.NoError(t, GetClusterChecks(&jsonOut, ClusterChecksOptions{JSON: true}, nil))
+	assert.Empty(t, jsonOut.String())
+}
+
+func TestRenderEndpointsChecks(t *testing.T) {
+	configs := []integration.Config{
+		{Name: "redisdb", NodeName: "node-b", Provider: "kubernetes-endpoints", Source: "kube_endpoints:redis", Instances: []integration.Data{integration.Data("host: a"), integration.Data("host: b")}},
+		{Name: "nginx", NodeName: "node-a", Provider: "kubernetes-endpoints", Source: "kube_endpoints:nginx", Instances: []integration.Data{integration.Data("url: c")}},
+	}
+
+	var b bytes.Buffer
+	renderEndpointsChecks(&b, configs, "", false)
+	out := b.String()
+	assert.Regexp(t, `===== 2 Pod-backed Endpoints-Checks scheduled =====\nCheck\s+Instance ID \(unresolved\)\s+Node\s+Source\n`, out)
+	assert.Regexp(t, `nginx\s+nginx:\w+\s+node-a\s+kube_endpoints:nginx\nredisdb\s+redisdb:\w+\s+node-b\s+kube_endpoints:redis\nredisdb\s+redisdb:\w+\s+node-b\s+kube_endpoints:redis\n$`, out)
+	assert.NotContains(t, out, "host: a")
+
+	b.Reset()
+	renderEndpointsChecks(&b, configs, "nginx", false)
+	assert.Contains(t, b.String(), "nginx:")
+	assert.NotContains(t, b.String(), "redisdb")
+
+	b.Reset()
+	renderEndpointsChecks(&b, configs, "", true)
+	out = b.String()
+	assert.Contains(t, out, "=== redisdb check ===")
+	assert.Contains(t, out, "host: a")
+	assert.Contains(t, out, "State: dispatched to node-b")
+
+	b.Reset()
+	renderEndpointsChecks(&b, nil, "", false)
+	assert.Equal(t, "\n===== 0 Pod-backed Endpoints-Checks scheduled =====\n", b.String())
 }

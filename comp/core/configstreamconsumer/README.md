@@ -102,7 +102,7 @@ func configstreamFxOptions() fx.Option {
 - **Core agent**: configstream component (always on by default) and RAR enabled (`remote_agent.registry.enabled: true`).
 - **Consumer opt-in**: Set `remote_agent.configstream.consumer.enabled: true` on the remote agent to enable this component.
 - **RAR**: Remote agent must register with RAR before subscribing; pass `session_id` via gRPC metadata (supply fixed `SessionID` or `SessionIDProvider` with `WaitSessionID(ctx) (string, error)`).
-- **IPC**: mTLS and auth token for gRPC (same as other core-agent IPC).
+- **IPC**: mTLS for gRPC (same as other core-agent IPC).
 - **`model.Writer`**: `config.Component` must be explicitly provided as `model.Writer` in the same FX scope. Streamed settings are written using the same source the core agent assigned (e.g. `SourceDefault`, `SourceFile`, `SourceEnvVar`), preserving the original priority semantics on the remote process.
 
 ## Telemetry

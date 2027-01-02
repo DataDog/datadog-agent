@@ -56,35 +56,36 @@ type FileField struct {
 
 // StructField represents a structure field for which an accessor will be generated
 type StructField struct {
-	Name             string
-	Prefix           string
-	Struct           string
-	BasicType        string
-	ReturnType       string
-	IsArray          bool
-	IsLength         bool
-	IsRootDomain     bool
-	Event            string
-	Handler          string
-	Helper           bool // specify the handler as just a helper and not a real resolver. It means that this handler won't be called by the ResolveFields function
-	SkipADResolution bool
-	OrigType         string
-	IsOrigTypePtr    bool
-	Iterator         *StructField
-	Weight           int64
-	CommentText      string
-	OpOverrides      []string
-	Check            string
-	SetHandler       string
-	Alias            string
-	AliasPrefix      string
-	GettersOnly      bool
-	GenGetters       bool
-	Ref              string
-	RestrictedTo     []string
-	IsIterator       bool
-	ReadOnly         bool
-	DefaultValue     string
+	Name                          string
+	Prefix                        string
+	Struct                        string
+	BasicType                     string
+	ReturnType                    string
+	IsArray                       bool
+	IsLength                      bool
+	IsRootDomain                  bool
+	IsDict                        bool // a `map[string]string` dictionary, only evaluated at a key: `process.env["PATH"]`
+	Event                         string
+	Handler                       string
+	Helper                        bool // specify the handler as just a helper and not a real resolver. It means that this handler won't be called by the ResolveFields function
+	SkipSecurityProfileResolution bool
+	OrigType                      string
+	IsOrigTypePtr                 bool
+	Iterator                      *StructField
+	Weight                        int64
+	CommentText                   string
+	OpOverrides                   []string
+	Check                         string
+	SetHandler                    string
+	Alias                         string
+	AliasPrefix                   string
+	GettersOnly                   bool
+	GenGetters                    bool
+	Ref                           string
+	RestrictedTo                  []string
+	IsIterator                    bool
+	ReadOnly                      bool
+	DefaultValue                  string
 }
 
 // GetEvaluatorType returns the evaluator type name
@@ -106,6 +107,11 @@ func (sf *StructField) GetEvaluatorType() string {
 		evaluatorType = "eval.CIDREvaluator"
 		if sf.Iterator != nil || (sf.IsArray && !sf.IsLength) {
 			evaluatorType = "eval.CIDRArrayEvaluator"
+		}
+	} else if sf.IsDict {
+		evaluatorType = "eval.StringMapEvaluator"
+		if sf.Iterator != nil {
+			evaluatorType = "eval.StringMapArrayEvaluator"
 		}
 	} else {
 		evaluatorType = "eval.StringEvaluator"
@@ -137,6 +143,8 @@ func (sf *StructField) GetDefaultReturnValue() string {
 			return "[]net.IPNet{}"
 		}
 		return "net.IPNet{}"
+	} else if sf.IsDict {
+		return "nil"
 	} else if sf.Iterator != nil || sf.IsArray {
 		return "[]string{}"
 	}
@@ -151,6 +159,8 @@ func (sf *StructField) GetDefaultScalarReturnValue() string {
 		return "false"
 	} else if sf.ReturnType == "net.IPNet" {
 		return "net.IPNet{}"
+	} else if sf.IsDict {
+		return "nil"
 	}
 	return `""`
 }
@@ -174,6 +184,8 @@ func (sf *StructField) GetCacheName() string {
 		return "BoolCache"
 	case "net.IPNet":
 		return "IPNetCache"
+	case "map[string]string":
+		return "StringMapCache"
 	default:
 		panic(fmt.Sprintf("no cache name defined for return type '%s'", sf.ReturnType))
 	}

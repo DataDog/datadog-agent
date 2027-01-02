@@ -32,7 +32,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const dockerImageIDPrefix = "docker-pullable://"
@@ -90,6 +89,7 @@ func ParseKubeletPods(pods []*kubelet.Pod, collectEphemeralContainers bool, stor
 			ephemeralContainerStatuses = convertContainerStatuses(pod.Status.EphemeralContainers)
 		}
 
+		podInitContainers = orderPodContainers(pod.Spec.InitContainers, podInitContainers)
 		podContainers = orderPodContainers(pod.Spec.Containers, podContainers)
 
 		GPUVendors := getGPUVendorsFromContainers(initContainerEvents, containerEvents)
@@ -127,13 +127,11 @@ func ParseKubeletPods(pods []*kubelet.Pod, collectEphemeralContainers bool, stor
 		}
 
 		entity := &workloadmeta.KubernetesPod{
-			EntityID: podID,
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        podMeta.Name,
-				Namespace:   podMeta.Namespace,
-				Annotations: podMeta.Annotations,
-				Labels:      podMeta.Labels,
-			},
+			EntityID:                   podID,
+			Name:                       podMeta.Name,
+			Namespace:                  podMeta.Namespace,
+			Annotations:                podMeta.Annotations,
+			Labels:                     podMeta.Labels,
 			Owners:                     owners,
 			PersistentVolumeClaimNames: pod.GetPersistentVolumeClaimNames(),
 			InitContainers:             podInitContainers,
@@ -156,6 +154,9 @@ func ParseKubeletPods(pods []*kubelet.Pod, collectEphemeralContainers bool, stor
 			NodeName:                   pod.Spec.NodeName,
 			HostIP:                     pod.Status.HostIP,
 			HostNetwork:                pod.Spec.HostNetwork,
+			HostPID:                    pod.Spec.HostPID,
+			HostIPC:                    pod.Spec.HostIPC,
+			HostUsers:                  pod.Spec.HostUsers,
 			InitContainerStatuses:      convertContainerStatuses(pod.Status.InitContainers),
 			ContainerStatuses:          convertContainerStatuses(pod.Status.Containers),
 			EphemeralContainerStatuses: ephemeralContainerStatuses,
@@ -292,16 +293,15 @@ func parsePodContainers(
 			})
 		}
 
+		// The kubelet API reports no container creation time.
 		containerState := workloadmeta.ContainerState{}
 		if st := container.State.Running; st != nil {
 			containerState.Running = true
 			containerState.Status = workloadmeta.ContainerStatusRunning
 			containerState.StartedAt = st.StartedAt
-			containerState.CreatedAt = st.StartedAt // CreatedAt not available
 		} else if st := container.State.Terminated; st != nil {
 			containerState.Running = false
 			containerState.Status = workloadmeta.ContainerStatusStopped
-			containerState.CreatedAt = st.StartedAt
 			containerState.StartedAt = st.StartedAt
 			containerState.FinishedAt = st.FinishedAt
 		}
@@ -318,15 +318,11 @@ func parsePodContainers(
 			Source: workloadmeta.SourceNodeOrchestrator,
 			Type:   workloadmeta.EventTypeSet,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   containerID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name: container.Name,
-					Labels: map[string]string{
-						kubernetes.CriContainerNamespaceLabel: pod.Metadata.Namespace,
-					},
+				Kind: workloadmeta.KindContainer,
+				ID:   containerID,
+				Name: container.Name,
+				Labels: map[string]string{
+					kubernetes.CriContainerNamespaceLabel: pod.Metadata.Namespace,
 				},
 				Image:                      image,
 				EnvVars:                    env,
@@ -474,7 +470,14 @@ func extractEnvFromSpec(envSpec []kubelet.EnvVar) map[string]string {
 		ok := true
 		runtimeVal := e.Value
 		if runtimeVal != "" {
-			runtimeVal, ok = expansion.Expand(runtimeVal, mappingFunc)
+			var err error
+			runtimeVal, ok, err = expansion.ExpandWithLimit(runtimeVal, mappingFunc, containers.MaxEnvVarValueLen)
+			if err != nil {
+				// Drop the variable so later references to it stay unresolved.
+				log.Debugf("ignoring env var %q: %s", e.Name, err)
+				delete(env, e.Name)
+				continue
+			}
 		}
 
 		// Ignore environment variables that failed to expand
@@ -535,7 +538,7 @@ func extractResources(spec *kubelet.ContainerSpec, status *kubelet.ContainerStat
 	if cpuReq, found := requests[kubelet.ResourceCPU]; found {
 		resources.CPURequest = kubernetes.FormatCPURequests(cpuReq)
 		if cpuReq.MilliValue()%1000 == 0 {
-			resources.RequestedWholeCores = pointer.Ptr(true)
+			resources.RequestedWholeCores = new(true)
 		}
 	}
 

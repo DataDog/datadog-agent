@@ -16,7 +16,7 @@ import (
 	api "github.com/DataDog/datadog-agent/comp/api/api/def"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	hostgpu "github.com/DataDog/datadog-agent/comp/metadata/hostgpu/def"
@@ -63,6 +63,11 @@ type Payload struct {
 	UUID      string           `json:"uuid"`
 }
 
+// PayloadType implements marshaler.TypedJSONMarshaler
+func (p *Payload) PayloadType() marshaler.MetadataPayloadType {
+	return marshaler.MetadataPayloadTypeHostGPU
+}
+
 // MarshalJSON serialization a Payload to JSON
 func (p *Payload) MarshalJSON() ([]byte, error) {
 	type PayloadAlias Payload
@@ -107,6 +112,7 @@ func NewComponent(deps Requires) Provides {
 		data:     &hostGPUMetadata{},
 	}
 	gh.InventoryPayload = util.CreateInventoryPayload(deps.Config, deps.Log, deps.Serializer, gh.getPayload, flareFileName)
+	gh.Enabled = gh.Enabled && deps.Config.GetBool("gpu.legacy_host_metadata")
 
 	return Provides{
 		Comp:          gh,
@@ -149,7 +155,7 @@ func (gh *gpuHost) fillData() {
 	}
 }
 
-func (gh *gpuHost) getPayload() marshaler.JSONMarshaler {
+func (gh *gpuHost) getPayload() marshaler.TypedJSONMarshaler {
 	gh.fillData()
 
 	if len(gh.data.Devices) == 0 {

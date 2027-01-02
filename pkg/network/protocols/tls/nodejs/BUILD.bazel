@@ -1,8 +1,21 @@
 load("@rules_go//go:def.bzl", "go_library")
 
+filegroup(
+    name = "testdata",
+    srcs = [
+        "testdata/certs/.keep",
+        "testdata/docker-compose.yml",
+        "testdata/docker-compose-ubuntu.yml",
+        "testdata/package.json",
+        "testdata/server.js",
+    ],
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
 go_library(
     name = "nodejs",
     srcs = ["nodejs.go"],
+    data = [":testdata"],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/tls/nodejs",
     visibility = ["//visibility:public"],
     deps = [

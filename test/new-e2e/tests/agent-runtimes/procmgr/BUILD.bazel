@@ -5,6 +5,7 @@ dd_agent_go_test(
     srcs = [
         "par_procmgr_win_test.go",
         "process_procmgr_win_test.go",
+        "procmgr_aio_docker_test.go",
         "procmgr_common_test.go",
         "procmgr_nix_test.go",
         "procmgr_win_test.go",
@@ -21,8 +22,10 @@ dd_agent_go_test(
         "//test/e2e-framework/testing/components",
         "//test/e2e-framework/testing/e2e",
         "//test/e2e-framework/testing/environments",
+        "//test/e2e-framework/testing/provisioners/aws/docker",
         "//test/e2e-framework/testing/provisioners/aws/host",
         "//test/e2e-framework/testing/utils/e2e/client/agentclient",
+        "//test/new-e2e/tests/agent-metric-pipelines/common",
         "//test/new-e2e/tests/privateactionrunner",
         "//test/new-e2e/tests/windows/common",
         "//test/new-e2e/tests/windows/common/agent",

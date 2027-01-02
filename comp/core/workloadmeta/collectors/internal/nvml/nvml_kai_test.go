@@ -8,6 +8,7 @@
 package nvml
 
 import (
+	"context"
 	"maps"
 	"os"
 	"path/filepath"
@@ -164,16 +165,12 @@ func (p fixturePod) toWorkloadmetaPod(t *testing.T) *workloadmeta.KubernetesPod 
 	require.NoError(t, err, "fixture pod %s has an unparseable creationTimestamp %q", p.Metadata.Name, p.Metadata.CreationTimestamp)
 
 	return &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   p.Metadata.UID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        p.Metadata.Name,
-			Namespace:   p.Metadata.Namespace,
-			Labels:      p.Metadata.Labels,
-			Annotations: p.Metadata.Annotations,
-		},
+		Kind:              workloadmeta.KindKubernetesPod,
+		ID:                p.Metadata.UID,
+		Name:              p.Metadata.Name,
+		Namespace:         p.Metadata.Namespace,
+		Labels:            p.Metadata.Labels,
+		Annotations:       p.Metadata.Annotations,
 		Phase:             p.Status.Phase,
 		CreationTimestamp: createdAt,
 		Containers:        toOrchestrator(p.Status.ContainerStatuses),
@@ -205,7 +202,7 @@ func kaiFixtureDeviceCache(uuids ...string) *fakeDeviceCache {
 	devices := make([]ddnvml.Device, 0, len(uuids))
 	for _, uuid := range uuids {
 		devices = append(devices, &ddnvml.PhysicalDevice{
-			DeviceInfo:  ddnvml.DeviceInfo{UUID: uuid, Memory: kaiFixtureGPUMemory},
+			UUID: uuid, Memory: kaiFixtureGPUMemory,
 			MinorNumber: -1,
 		})
 	}
@@ -222,11 +219,9 @@ func storeWithPods(t *testing.T, pods ...*workloadmeta.KubernetesPod) workloadme
 		store.Set(pod)
 		for _, container := range slices.Concat(pod.Containers, pod.InitContainers) {
 			store.Set(&workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   container.ID,
-				},
-				EntityMeta: workloadmeta.EntityMeta{Name: container.Name},
+				Kind: workloadmeta.KindContainer,
+				ID:   container.ID,
+				Name: container.Name,
 			})
 		}
 	}
@@ -255,13 +250,14 @@ func newKAICollector(store workloadmeta.Component) *collector {
 		kaiAssignmentFailed:    newKAIAssignmentFailedCounter(noopsimpl.NewComponent()),
 		seenContainerGPUs:      make(map[string]struct{}),
 		publishedContainerGPUs: make(map[string][]string),
+		fetchNodeLabels:        staticNodeLabels(nil),
 	}
 }
 
 // containerGPUEvents runs createContainerGPUEvents the way Pull does, with the
 // KAI fractions resolved from the same device cache.
-func containerGPUEvents(c *collector, deviceCache ddnvml.DeviceCache) []workloadmeta.CollectorEvent {
-	return c.createContainerGPUEvents(deviceCache, c.resolveKAIFractions(deviceCache))
+func containerGPUEvents(ctx context.Context, c *collector, deviceCache ddnvml.DeviceCache) []workloadmeta.CollectorEvent {
+	return c.createContainerGPUEvents(deviceCache, c.resolveKAIFractions(deviceCache), c.resolveTimeSlices(ctx))
 }
 
 // setGPUDeviceIDs indexes the GPUDeviceIDs published by a pull, by container ID.
@@ -362,9 +358,9 @@ func TestKAIGPUShares(t *testing.T) {
 		requestKey    = kaiContainerAnnotationPrefix + containerName + kaiGPUMemoryRequestSuffix
 	)
 	deviceCache := &fakeDeviceCache{devices: []ddnvml.Device{
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: uuidA, Memory: kaiFixtureGPUMemory}},
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: uuidB, Memory: kaiFixtureGPUMemory}},
-		&ddnvml.PhysicalDevice{DeviceInfo: ddnvml.DeviceInfo{UUID: uuidNoMemory}},
+		&ddnvml.PhysicalDevice{UUID: uuidA, Memory: kaiFixtureGPUMemory},
+		&ddnvml.PhysicalDevice{UUID: uuidB, Memory: kaiFixtureGPUMemory},
+		&ddnvml.PhysicalDevice{UUID: uuidNoMemory},
 	}}
 	share := func(fraction float64, memoryMiB uint64) workloadmeta.GPUShare {
 		return workloadmeta.GPUShare{Fraction: fraction, Memory: memoryMiB << 20}
@@ -502,7 +498,7 @@ func TestKAIGPUShares(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			pod := &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{Name: "pod", Namespace: "ns", Annotations: test.annotations},
+				Name: "pod", Namespace: "ns", Annotations: test.annotations,
 			}
 
 			got := kaiGPUShares(pod, containerName, test.uuids, deviceCache)
@@ -631,13 +627,11 @@ func TestKAIFractionalGPUsDoesNotMarkADepartedGPUAsPending(t *testing.T) {
 // its group label and its GPU annotation.
 func reservationPod(name, group, uuid, phase string, createdAt time.Time) *workloadmeta.KubernetesPod {
 	return &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: name},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        name,
-			Namespace:   "kai-resource-reservation",
-			Labels:      map[string]string{kaiGPUGroupLabel: group},
-			Annotations: map[string]string{kaiReservationGPUAnnotation: uuid},
-		},
+		Kind: workloadmeta.KindKubernetesPod, ID: name,
+		Name:              name,
+		Namespace:         "kai-resource-reservation",
+		Labels:            map[string]string{kaiGPUGroupLabel: group},
+		Annotations:       map[string]string{kaiReservationGPUAnnotation: uuid},
 		Phase:             phase,
 		CreationTimestamp: createdAt,
 	}
@@ -769,7 +763,7 @@ func TestKAIGPUGroups(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			pod := &workloadmeta.KubernetesPod{
-				EntityMeta: workloadmeta.EntityMeta{Labels: test.labels},
+				Labels: test.labels,
 			}
 			require.Equal(t, test.want, kaiGPUGroups(pod))
 		})
@@ -926,7 +920,7 @@ func TestKAIFractionContainerID(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			pod := &workloadmeta.KubernetesPod{
-				EntityMeta:     workloadmeta.EntityMeta{Annotations: test.annotations},
+				Annotations:    test.annotations,
 				Containers:     test.containers,
 				InitContainers: test.initContainers,
 			}
@@ -941,9 +935,9 @@ func TestNewCollectorReadsKAISchedulerSetting(t *testing.T) {
 	store := testutil.GetWorkloadMetaMock(t)
 
 	cfg := config.NewMock(t)
-	require.False(t, newCollector(store, cfg, noopsimpl.NewComponent()).kaiSchedulerEnabled, "gpu.kai_scheduler.enabled must default to off")
+	require.False(t, newCollector(store, cfg, noopsimpl.NewComponent()).kaiSchedulerEnabled, "gpu.schedulers.kai.gpu_sharing.enabled must default to off")
 
-	cfg.SetInTest("gpu.kai_scheduler.enabled", true)
+	cfg.SetInTest("gpu.schedulers.kai.gpu_sharing.enabled", true)
 	require.True(t, newCollector(store, cfg, noopsimpl.NewComponent()).kaiSchedulerEnabled)
 }
 
@@ -951,7 +945,7 @@ func TestCreateContainerGPUEventsPublishesKAIFractions(t *testing.T) {
 	pods := allKAIFixturePods(t)
 	c := newKAICollector(storeWithPods(t, podSlice(pods)...))
 
-	published := setGPUDeviceIDs(t, containerGPUEvents(c, kaiFixtureDeviceCache()))
+	published := setGPUDeviceIDs(t, containerGPUEvents(t.Context(), c, kaiFixtureDeviceCache()))
 
 	// TestKAIFractionalGPUsFromFixtures asserts the mapping itself; this pins
 	// that it reaches the store as one event per fractional container, carrying
@@ -980,7 +974,7 @@ func TestCreateContainerGPUEventsPublishesKAIShares(t *testing.T) {
 	want := c.resolveKAIFractions(deviceCache).sharesByContainer
 
 	shares := make(map[string]map[string]workloadmeta.GPUShare)
-	for _, event := range containerGPUEvents(c, deviceCache) {
+	for _, event := range containerGPUEvents(t.Context(), c, deviceCache) {
 		if container, ok := event.Entity.(*workloadmeta.Container); ok && event.Type == workloadmeta.EventTypeSet {
 			shares[container.ID] = container.GPUShares
 		}
@@ -991,14 +985,12 @@ func TestCreateContainerGPUEventsPublishesKAIShares(t *testing.T) {
 
 func TestPullSetsSharingModeOfKAISharedGPUs(t *testing.T) {
 	reservationPod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "reservation-uid"},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "gpu-reservation-0",
-			Namespace:   "kai-resource-reservation",
-			Labels:      map[string]string{kaiGPUGroupLabel: "group-0"},
-			Annotations: map[string]string{kaiReservationGPUAnnotation: testutil.GPUUUIDs[0]},
-		},
-		Phase: "Running",
+		Kind: workloadmeta.KindKubernetesPod, ID: "reservation-uid",
+		Name:        "gpu-reservation-0",
+		Namespace:   "kai-resource-reservation",
+		Labels:      map[string]string{kaiGPUGroupLabel: "group-0"},
+		Annotations: map[string]string{kaiReservationGPUAnnotation: testutil.GPUUUIDs[0]},
+		Phase:       "Running",
 	}
 	sharingModes := func(t *testing.T, store workloadmeta.Component) []workloadmeta.GPUSharingMode {
 		var modes []workloadmeta.GPUSharingMode
@@ -1015,7 +1007,7 @@ func TestPullSetsSharingModeOfKAISharedGPUs(t *testing.T) {
 		store.Set(reservationPod)
 		cfg := config.NewMock(t)
 		cfg.SetInTest("gpu.enabled", true)
-		cfg.SetInTest("gpu.kai_scheduler.enabled", kaiEnabled)
+		cfg.SetInTest("gpu.schedulers.kai.gpu_sharing.enabled", kaiEnabled)
 		return newCollector(store, cfg, noopsimpl.NewComponent()), store
 	}
 
@@ -1044,7 +1036,7 @@ func TestCreateContainerGPUEventsSkipsKAIWhenDisabled(t *testing.T) {
 	c := newKAICollector(storeWithPods(t, podSlice(pods)...))
 	c.kaiSchedulerEnabled = false
 
-	require.Empty(t, containerGPUEvents(c, kaiFixtureDeviceCache()), "no events while the feature is off")
+	require.Empty(t, containerGPUEvents(t.Context(), c, kaiFixtureDeviceCache()), "no events while the feature is off")
 	require.Empty(t, c.seenContainerGPUs, "nothing claims while the feature is off")
 }
 
@@ -1056,7 +1048,7 @@ func TestCreateContainerGPUEventsKeepsAPartialKAIMapping(t *testing.T) {
 	c := newKAICollector(storeWithPods(t, podSlice(pods)...))
 	containerID := podContainerID(t, pods["frac-multi"])
 
-	published := setGPUDeviceIDs(t, containerGPUEvents(c, kaiFixtureDeviceCache()))
+	published := setGPUDeviceIDs(t, containerGPUEvents(t.Context(), c, kaiFixtureDeviceCache()))
 	require.Len(t, published[containerID], 2, "both of frac-multi's GPUs resolve first")
 
 	// One of the two reservation pods leaves the store, so its group goes back
@@ -1065,7 +1057,7 @@ func TestCreateContainerGPUEventsKeepsAPartialKAIMapping(t *testing.T) {
 	delete(degradedPods, kaiReservationPodOfFracMultiSecondGPU)
 	c.store = storeWithPods(t, podSlice(degradedPods)...)
 
-	degraded := setGPUDeviceIDs(t, containerGPUEvents(c, kaiFixtureDeviceCache()))
+	degraded := setGPUDeviceIDs(t, containerGPUEvents(t.Context(), c, kaiFixtureDeviceCache()))
 
 	assert.NotContains(t, degraded, containerID, "the shrunken set must not replace the published one")
 	assert.Equal(t, []string{kaiGPUSecondOfFracMulti, kaiGPUSharedByCUDAMulti}, c.publishedContainerGPUs[containerID],
@@ -1082,10 +1074,10 @@ func TestCreateContainerGPUEventsShrinksWhenAGPULeavesNVML(t *testing.T) {
 	c := newKAICollector(storeWithPods(t, podSlice(pods)...))
 	containerID := podContainerID(t, pods["frac-multi"])
 
-	published := setGPUDeviceIDs(t, containerGPUEvents(c, kaiFixtureDeviceCache()))
+	published := setGPUDeviceIDs(t, containerGPUEvents(t.Context(), c, kaiFixtureDeviceCache()))
 	require.Len(t, published[containerID], 2, "both of frac-multi's GPUs resolve first")
 
-	shrunk := setGPUDeviceIDs(t, containerGPUEvents(c,
+	shrunk := setGPUDeviceIDs(t, containerGPUEvents(t.Context(), c,
 		kaiFixtureDeviceCache(kaiGPUSharedByFracAAndB, kaiGPUOfFracC, kaiGPUSharedByCUDAMulti)))
 
 	assert.Equal(t, []string{kaiGPUSharedByCUDAMulti}, shrunk[containerID], "the departed GPU must leave the mapping")
@@ -1104,12 +1096,12 @@ func TestCreateContainerGPUEventsRetractsASingleFractionWhoseGPULeftNVML(t *test
 	c := newKAICollector(storeWithPods(t, podSlice(pods)...))
 	containerID := podContainerID(t, pods["frac-a"])
 
-	published := setGPUDeviceIDs(t, containerGPUEvents(c, kaiFixtureDeviceCache()))
+	published := setGPUDeviceIDs(t, containerGPUEvents(t.Context(), c, kaiFixtureDeviceCache()))
 	require.Equal(t, []string{kaiGPUSharedByFracAAndB}, published[containerID], "frac-a resolves first")
 
 	// Its GPU leaves NVML for good. The reservation pod is still in the store,
 	// so the group is accounted for rather than pending.
-	events := containerGPUEvents(c,
+	events := containerGPUEvents(t.Context(), c,
 		kaiFixtureDeviceCache(kaiGPUOfFracC, kaiGPUSharedByCUDAMulti, kaiGPUSecondOfFracMulti))
 
 	retracted := make(map[string]struct{}, len(events))
@@ -1136,7 +1128,7 @@ func TestCreateContainerGPUEventsRetractsKAIFraction(t *testing.T) {
 	pods := allKAIFixturePods(t)
 	c := newKAICollector(storeWithPods(t, podSlice(pods)...))
 
-	require.NotEmpty(t, containerGPUEvents(c, kaiFixtureDeviceCache()))
+	require.NotEmpty(t, containerGPUEvents(t.Context(), c, kaiFixtureDeviceCache()))
 
 	fracAContainerID := podContainerID(t, pods["frac-a"])
 	require.Contains(t, c.seenContainerGPUs, fracAContainerID)
@@ -1146,7 +1138,7 @@ func TestCreateContainerGPUEventsRetractsKAIFraction(t *testing.T) {
 	reservationsOnly := loadKAIFixturePods(t, "pods-kai-resource-reservation.yaml")
 	c.store = storeWithPods(t, podSlice(reservationsOnly)...)
 
-	events := containerGPUEvents(c, kaiFixtureDeviceCache())
+	events := containerGPUEvents(t.Context(), c, kaiFixtureDeviceCache())
 	require.NotEmpty(t, events, "the gone containers must be retracted")
 
 	retracted := make(map[string]struct{}, len(events))
@@ -1173,7 +1165,7 @@ func TestCreateContainerGPUEventsRetractsATerminatedKAIFraction(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			pods := allKAIFixturePods(t)
 			c := newKAICollector(storeWithPods(t, podSlice(pods)...))
-			require.NotEmpty(t, containerGPUEvents(c, kaiFixtureDeviceCache()))
+			require.NotEmpty(t, containerGPUEvents(t.Context(), c, kaiFixtureDeviceCache()))
 
 			fracAContainerID := podContainerID(t, pods["frac-a"])
 			fracBContainerID := podContainerID(t, pods["frac-b"])
@@ -1184,7 +1176,7 @@ func TestCreateContainerGPUEventsRetractsATerminatedKAIFraction(t *testing.T) {
 			c.store = storeWithPods(t, podSlice(pods)...)
 
 			var unset []string
-			for _, event := range containerGPUEvents(c, kaiFixtureDeviceCache()) {
+			for _, event := range containerGPUEvents(t.Context(), c, kaiFixtureDeviceCache()) {
 				if event.Type == workloadmeta.EventTypeUnset {
 					unset = append(unset, event.Entity.GetID().ID)
 				}
@@ -1220,7 +1212,7 @@ func TestCreateContainerGPUEventsMergesKAIWithDRA(t *testing.T) {
 	}
 	// frac-a's container also holds a DRA device.
 	store.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
 		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{{
 			Name:       nvidiaDRADriver,
 			CdiDevices: []string{"k8s.gpu.nvidia.com/claim=" + claimUID + "-gpu-0"},
@@ -1229,12 +1221,12 @@ func TestCreateContainerGPUEventsMergesKAIWithDRA(t *testing.T) {
 
 	deviceCache := kaiFixtureDeviceCache()
 	deviceCache.devices = append(deviceCache.devices, &ddnvml.PhysicalDevice{
-		DeviceInfo:  ddnvml.DeviceInfo{UUID: draUUID},
+		UUID:        draUUID,
 		MinorNumber: 0,
 	})
 
 	c := newKAICollector(store)
-	events := containerGPUEvents(c, deviceCache)
+	events := containerGPUEvents(t.Context(), c, deviceCache)
 	published := setGPUDeviceIDs(t, events)
 
 	require.ElementsMatch(t, []string{draUUID, kaiGPUSharedByFracAAndB}, published[containerID],
@@ -1262,14 +1254,12 @@ func TestKAIAssignmentFailedTelemetry(t *testing.T) {
 	fixtures := allKAIFixturePods(t)
 	fractionPod := func(name string, annotations map[string]string, containers ...string) *workloadmeta.KubernetesPod {
 		pod := &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: name},
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        name,
-				Namespace:   "kai-test",
-				Labels:      map[string]string{kaiGPUGroupLabel: fixtures["frac-a"].Labels[kaiGPUGroupLabel]},
-				Annotations: annotations,
-			},
-			Phase: podPhaseRunning,
+			Kind: workloadmeta.KindKubernetesPod, ID: name,
+			Name:        name,
+			Namespace:   "kai-test",
+			Labels:      map[string]string{kaiGPUGroupLabel: fixtures["frac-a"].Labels[kaiGPUGroupLabel]},
+			Annotations: annotations,
+			Phase:       podPhaseRunning,
 		}
 		for _, container := range containers {
 			pod.Containers = append(pod.Containers, workloadmeta.OrchestratorContainer{ID: name + "-" + container, Name: container})
@@ -1312,7 +1302,7 @@ func TestKAIAssignmentFailedTelemetry(t *testing.T) {
 		{name: "reservation pod without its GPU annotation yet", pods: []*workloadmeta.KubernetesPod{unannotated}},
 		{name: "named container not created yet", pods: withFixtures(notCreated)},
 		{name: "pod not managed by KAI", pods: withFixtures(&workloadmeta.KubernetesPod{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "plain"},
+			Kind: workloadmeta.KindKubernetesPod, ID: "plain",
 			Phase:      podPhaseRunning,
 			Containers: []workloadmeta.OrchestratorContainer{{ID: "plain-app", Name: "app"}, {ID: "plain-sidecar", Name: "sidecar"}},
 		})},
@@ -1358,7 +1348,7 @@ func TestKAIAssignmentFailedTelemetry(t *testing.T) {
 			c.kaiAssignmentFailed = newKAIAssignmentFailedCounter(tm)
 
 			for pull := 1; pull <= 2; pull++ {
-				containerGPUEvents(c, kaiFixtureDeviceCache())
+				containerGPUEvents(t.Context(), c, kaiFixtureDeviceCache())
 				want := map[string]float64{}
 				if test.reason != "" {
 					want[test.reason] = float64(pull * test.perPull)

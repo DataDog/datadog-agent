@@ -1,10 +1,12 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "internal",
     srcs = [
         "helpers.go",
         "imds_helpers.go",
+        "test_offline.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/util/aws/creds/internal",
     visibility = [
@@ -16,5 +18,15 @@ go_library(
         "//pkg/config/utils",
         "//pkg/util/http",
         "//pkg/util/log",
+    ],
+)
+
+dd_agent_go_test(
+    name = "internal_test",
+    srcs = ["test_offline_test.go"],
+    embed = [":internal"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

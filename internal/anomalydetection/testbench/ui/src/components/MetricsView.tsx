@@ -2,34 +2,17 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { ChartWithAnomalyDetails } from './ChartWithAnomalyDetails';
 import { SeriesTree } from './SeriesTree';
 import { api } from '../api/client';
-import type { SeriesData, SeriesInfo, ScenarioInfo, Point } from '../api/client';
+import type { SeriesData, SeriesInfo, Point } from '../api/client';
 import type { SeriesVariant } from './MetricsChart';
 import { getDetectorColorStable } from './MetricsChart';
 import type { TimeRange, PhaseMarker } from './ChartWithAnomalyDetails';
+import { ScenarioSelector } from './ScenarioSelector';
 import type { ObserverState, ObserverActions } from '../hooks/useObserver';
 import { MAIN_TAG_FILTER_KEYS } from '../constants';
 import { parseTagFilter, extractTagGroups, toggleTagInInput, matchesTagFilter } from '../filters';
 import { TagFilterGroups } from './TagFilterGroups';
 
-const INITIAL_METRIC_GROUPS = 5;
 const MAX_METRIC_GROUPS = 50;
-
-const AGGREGATION_TYPES = ['avg', 'count', 'sum'] as const;
-type AggregationType = typeof AGGREGATION_TYPES[number];
-
-function getBaseMetricName(name: string): string {
-  const match = name.match(/^(.+):(avg|sum|count)$/);
-  return match ? match[1] : name;
-}
-
-function getAggregationType(name: string): AggregationType | null {
-  const match = name.match(/:(avg|sum|count)$/);
-  return match ? (match[1] as AggregationType) : null;
-}
-
-function isPatternCounterBaseName(baseName: string): boolean {
-  return /^log\.log_pattern_extractor\.[0-9a-f]+\.count$/.test(baseName);
-}
 
 function getDetectorComponent(anomaly: { detectorName: string; detectorComponent?: string }): string {
   return anomaly.detectorComponent ?? anomaly.detectorName;
@@ -69,7 +52,7 @@ function cumulativeFromStart(points: Point[]): Point[] {
 interface MetricGroup {
   key: string;
   namespace: string;
-  baseName: string;
+  name: string;
   members: SeriesInfo[];
   virtual: boolean;
 }
@@ -104,8 +87,6 @@ export function MetricsView({
   const [selectedMetricTypes, setSelectedMetricTypes] = useState<Set<string>>(new Set());
   const [groupSeriesData, setGroupSeriesData] = useState<Map<string, SeriesData[]>>(new Map());
   const seriesDataCacheRef = useRef(new Map<string, SeriesData>());
-  const autoSelectedScenarioRef = useRef<string | null>(null);
-  const [aggregationType, setAggregationType] = useState<AggregationType>('avg');
   const [showAnomalyOnlyGroups, setShowAnomalyOnlyGroups] = useState(false);
   const [showAnomalyOnlySeriesLines, setShowAnomalyOnlySeriesLines] = useState(false);
   const [tagFilterInput, setTagFilterInput] = useState('');
@@ -167,11 +148,9 @@ export function MetricsView({
 
   // When LogView requests a jump to a specific series group, select it, then clear the request
   // so the same groupKey can be requested again (same pattern as requestedPatternFilter in LogView).
-  // Virtual series (pattern counts) use the :count aggregation, so switch to it.
   // Default to rate-sec view for pattern series.
   useEffect(() => {
     if (!requestedFocusedGroupKey) return;
-    setAggregationType('count');
     setSelectedGroups((prev) => new Set([...prev, requestedFocusedGroupKey]));
     if (getPatternHash(requestedFocusedGroupKey)) {
       setPatternViewMode((prev) => new Map([...prev, [requestedFocusedGroupKey, 'rate-sec']]));
@@ -206,7 +185,8 @@ export function MetricsView({
   const scenarios = state.scenarios ?? [];
   const components = state.components ?? [];
   const allSeries = state.series ?? [];
-  const allAnomalies = state.anomalies ?? [];
+  const allAnomalies = useMemo(() => state.anomalies ?? [], [state.anomalies]);
+  const useMetricPipeline = state.status?.serverConfig?.useMetricPipeline === true;
 
   const detectorComponents = useMemo(
     () => components.filter((c) => c.category === 'detector'),
@@ -220,8 +200,17 @@ export function MetricsView({
   );
 
   const anomalies = useMemo(
-    () => allAnomalies.filter((a) => enabledDetectors.has(getDetectorComponent(a))),
-    [allAnomalies, enabledDetectors]
+    () => useMetricPipeline
+      ? allAnomalies
+      : allAnomalies.filter((a) => enabledDetectors.has(getDetectorComponent(a))),
+    [allAnomalies, enabledDetectors, useMetricPipeline]
+  );
+
+  const visibleDetectors = useMemo(
+    () => useMetricPipeline
+      ? new Set(allAnomalies.map(getDetectorComponent))
+      : enabledDetectors,
+    [allAnomalies, enabledDetectors, useMetricPipeline]
   );
 
   // Map comp.name (detectorComponent) → detectorName used by the timeline for coloring
@@ -256,32 +245,20 @@ export function MetricsView({
   const filteredSeries = useMemo(
     () =>
       allSeries.filter((s) => {
-        if (selectedMetricTypes.size > 0 && !(s.metricTypes ?? []).some((type) => selectedMetricTypes.has(type))) {
-          return false;
-        }
-        const agg = getAggregationType(s.name);
-        const baseName = getBaseMetricName(s.name);
-        if (s.metricKind === 'counter') {
-          return agg === 'sum' || agg === 'avg' || agg === 'count';
-        }
-        if (isPatternCounterBaseName(baseName)) {
-          return agg === 'count';
-        }
-        return agg === aggregationType;
+        return selectedMetricTypes.size === 0 || (s.metricTypes ?? []).some((type) => selectedMetricTypes.has(type));
       }),
-    [allSeries, aggregationType, selectedMetricTypes]
+    [allSeries, selectedMetricTypes]
   );
 
   const allMetricGroups = useMemo(() => {
     const groups = new Map<string, MetricGroup>();
     allSeries.forEach((s) => {
-      const baseName = getBaseMetricName(s.name);
-      const key = `${s.namespace}/${baseName}`;
+      const key = `${s.namespace}/${s.name}`;
       if (!groups.has(key)) {
         groups.set(key, {
           key,
           namespace: s.namespace,
-          baseName,
+          name: s.name,
           members: [],
           virtual: s.virtual === true,
         });
@@ -289,7 +266,7 @@ export function MetricsView({
       groups.get(key)!.members.push(s);
     });
 
-    return Array.from(groups.values()).sort((a, b) => a.baseName.localeCompare(b.baseName));
+    return Array.from(groups.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [allSeries]);
 
   const allGroupByKey = useMemo(() => {
@@ -341,7 +318,7 @@ export function MetricsView({
       .sort((a, b) => {
         const countDiff = (anomalyCountByGroup.get(b.key) ?? 0) - (anomalyCountByGroup.get(a.key) ?? 0);
         if (countDiff !== 0) return countDiff;
-        return a.baseName.localeCompare(b.baseName);
+        return a.name.localeCompare(b.name);
       })
       .slice(0, MAX_METRIC_GROUPS)
       .map((g) => g.key),
@@ -362,8 +339,8 @@ export function MetricsView({
     () =>
       visibleGroups.map((g) => ({
         key: g.key,
-        name: g.baseName,
-        displayName: g.baseName,
+        name: g.name,
+        displayName: g.name,
         virtual: g.virtual,
         metricTypes: formatMetricTypes(g.members),
       })),
@@ -387,7 +364,6 @@ export function MetricsView({
     setSelectedGroups(new Set());
     setGroupSeriesData(new Map());
     seriesDataCacheRef.current = new Map();
-    autoSelectedScenarioRef.current = null;
     setSelectionScenario(state.activeScenario);
     onTimeRangeChange(null);
   }, [
@@ -395,14 +371,6 @@ export function MetricsView({
     selectionScenario,
     onTimeRangeChange,
   ]);
-
-  useEffect(() => {
-    if (!state.activeScenario || selectionScenario !== state.activeScenario ||
-        state.connectionState !== 'ready' || topAnomalousGroupKeys.length === 0 ||
-        autoSelectedScenarioRef.current === state.activeScenario) return;
-    autoSelectedScenarioRef.current = state.activeScenario;
-    setSelectedGroups(new Set(topAnomalousGroupKeys.slice(0, INITIAL_METRIC_GROUPS)));
-  }, [state.activeScenario, state.connectionState, selectionScenario, topAnomalousGroupKeys]);
 
   const canShowMoreMetrics = topAnomalousGroupKeys.some((key) => !selectedGroups.has(key));
 
@@ -478,7 +446,7 @@ export function MetricsView({
         className="bg-slate-800 border-r border-slate-700 overflow-y-auto"
         style={{ width: sidebarWidth }}
       >
-        <ScenarioSelector
+        <ScenarioSelector busy={state.connectionState === 'loading'}
           scenarios={scenarios}
           activeScenario={state.activeScenario}
           onLoadScenario={actions.loadScenario}
@@ -486,7 +454,7 @@ export function MetricsView({
 
         <div className="p-4 border-b border-slate-700">
           <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
-            Detectors
+            {useMetricPipeline ? 'metrics pipeline' : 'legacy pipeline'}
           </h2>
           <div className="space-y-1">
             {detectorComponents.map((comp) => {
@@ -571,26 +539,6 @@ export function MetricsView({
         )}
 
         <div className="p-4 border-b border-slate-700 space-y-3">
-          <div>
-            <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
-              Aggregation
-            </h2>
-            <div className="flex gap-1 flex-wrap">
-              {AGGREGATION_TYPES.map((type) => (
-                <button
-                  key={type}
-                  onClick={() => setAggregationType(type)}
-                  className={`text-xs px-2 py-1 rounded transition-colors ${
-                    aggregationType === type
-                      ? 'bg-purple-600 text-white'
-                      : 'bg-slate-700 text-slate-400 hover:bg-slate-600'
-                  }`}
-                >
-                  {type}
-                </button>
-              ))}
-            </div>
-          </div>
           {metricTypeOptions.length > 0 && (
             <div>
               <div className="flex items-center justify-between mb-2">
@@ -875,7 +823,7 @@ export function MetricsView({
                           anomalyMarkers={anomalyMarkers}
                           anomalies={seriesAnomalies}
                           correlationRanges={[]}
-                          enabledDetectors={enabledDetectors}
+                          enabledDetectors={visibleDetectors}
                           timeRange={timeRange}
                           onTimeRangeChange={onTimeRangeChange}
                           smoothLines={smoothLines}
@@ -986,7 +934,7 @@ export function MetricsView({
                               anomalyMarkers={anomalyMarkers}
                               anomalies={seriesAnomalies}
                               correlationRanges={[]}
-                              enabledDetectors={enabledDetectors}
+                              enabledDetectors={visibleDetectors}
                               timeRange={timeRange}
                               onTimeRangeChange={onTimeRangeChange}
                               smoothLines={smoothLines}
@@ -1012,9 +960,9 @@ export function MetricsView({
                         </div>
                         <span
                           className="text-[10px] text-slate-500 max-w-md text-center px-2"
-                          title="Counter metrics: sum of deltas per time bucket, displayed as a running total from scenario start. Gauges follow the aggregation control."
+                          title="Counter metrics: sum of deltas per time bucket, displayed as a running total from scenario start. Gauges show the stored average per time bucket."
                         >
-                          Counters: cumulative from start · Gauges: aggregation above
+                          Counters: cumulative from start · Gauges: avg per bucket
                         </span>
                       </div>
                       <div className="flex-1 border-t border-purple-800/50" />
@@ -1046,8 +994,7 @@ export function MetricsView({
                             seriesId: d.id,
                           }));
                           const primary = chartSeries[0];
-                          const chartTitleBase = getBaseMetricName(primary.name);
-                          const chartTitle = isCounterTelemetry ? `${chartTitleBase} (cumulative)` : primary.name;
+                          const chartTitle = isCounterTelemetry ? `${primary.name} (cumulative)` : primary.name;
                           return (
                             <ChartWithAnomalyDetails
                               key={groupKey}
@@ -1056,7 +1003,7 @@ export function MetricsView({
                               anomalyMarkers={anomalyMarkers}
                               anomalies={seriesAnomalies}
                               correlationRanges={[]}
-                              enabledDetectors={enabledDetectors}
+                              enabledDetectors={visibleDetectors}
                               timeRange={timeRange}
                               onTimeRangeChange={onTimeRangeChange}
                               smoothLines={smoothLines}
@@ -1095,52 +1042,6 @@ function MutedSeriesList({ series }: { series: string[] }) {
           +{rest} more
         </button>
       )}
-    </div>
-  );
-}
-
-function ScenarioSelector({
-  scenarios,
-  activeScenario,
-  onLoadScenario,
-}: {
-  scenarios: ScenarioInfo[];
-  activeScenario: string | null;
-  onLoadScenario: (name: string) => Promise<void>;
-}) {
-  return (
-    <div className="p-4 border-b border-slate-700">
-      <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
-        Scenarios
-      </h2>
-      <div className="space-y-1">
-        {scenarios.length === 0 ? (
-          <div className="text-sm text-slate-500">No scenarios found</div>
-        ) : (
-          scenarios.map((scenario) => (
-            <button
-              key={scenario.name}
-              onClick={() => onLoadScenario(scenario.name)}
-              className={`w-full text-left px-3 py-2 rounded text-sm transition-colors ${
-                activeScenario === scenario.name
-                  ? 'bg-purple-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              <div className="font-medium">{scenario.name}</div>
-              <div className="text-xs text-slate-400 mt-0.5">
-                {[
-                  scenario.hasParquet && 'parquet',
-                  scenario.hasLogs && 'logs',
-                  scenario.hasEvents && 'events',
-                ]
-                  .filter(Boolean)
-                  .join(', ') || 'empty'}
-              </div>
-            </button>
-          ))
-        )}
-      </div>
     </div>
   );
 }

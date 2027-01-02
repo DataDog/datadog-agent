@@ -3,8 +3,6 @@ datadog:
     processCollection: {{.ProcessCollection}}
     processDiscovery: {{.ProcessDiscoveryCollection}}
     containerCollection: {{.ContainerCollection}}
-  networkMonitoring:
-    enabled: {{.NetworkPerformanceMonitoring}}
   envDict:
     DD_CEL_WORKLOAD_EXCLUDE: |-
       [{"products":["metrics"],"rules":{"containers":["container.name.matches('nginx')"]}}]

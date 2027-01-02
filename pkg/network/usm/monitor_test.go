@@ -145,7 +145,7 @@ func (s *HTTPTestSuite) TestHTTPMonitorIntegrationSlowResponse() {
 			cfg.EnableHTTPMonitoring = true
 			cfg.HTTPMapCleanerInterval = time.Duration(tt.mapCleanerIntervalSeconds) * time.Second
 			cfg.HTTPIdleConnectionTTL = time.Duration(tt.httpIdleConnectionTTLSeconds) * time.Second
-			monitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+			monitor := setupUSMTLSMonitor(t, cfg)
 
 			slowResponseTimeout := time.Duration(tt.slowResponseTime) * time.Second
 			serverTimeout := slowResponseTimeout + time.Second
@@ -202,7 +202,7 @@ func (s *HTTPTestSuite) TestSanity() {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, keepAliveEnabled := range []bool{true, false} {
 				t.Run(testNameHelper("with keep alive", "without keep alive", keepAliveEnabled), func(t *testing.T) {
-					monitor := setupUSMTLSMonitor(t, getHTTPCfg(), useExistingConsumer)
+					monitor := setupUSMTLSMonitor(t, getHTTPCfg())
 
 					srvDoneFn := testutil.HTTPServer(t, tt.serverAddress, testutil.Options{EnableKeepAlive: keepAliveEnabled})
 					t.Cleanup(srvDoneFn)
@@ -715,7 +715,7 @@ func testConnectionStatesMap(t *testing.T, testParams connectionStatesMapTestCas
 	if testParams.skipCondition != nil {
 		testParams.skipCondition(t)
 	}
-	monitor := setupUSMTLSMonitor(t, testParams.cfg, useExistingConsumer)
+	monitor := setupUSMTLSMonitor(t, testParams.cfg)
 
 	serverConns := make([]net.Conn, 0)
 	t.Cleanup(func() {

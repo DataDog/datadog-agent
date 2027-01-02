@@ -108,6 +108,7 @@ dd_agent_go_test(
         "proc_linux_test.go",
         "proc_sid_test.go",
         "scrubber_test.go",
+        "tags_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":utils"],

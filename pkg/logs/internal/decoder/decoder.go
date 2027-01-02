@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
+	anomalydetectionconfig "github.com/DataDog/datadog-agent/comp/anomalydetection/config"
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	severityprovider "github.com/DataDog/datadog-agent/comp/logs/severityprovider/def"
@@ -71,6 +73,8 @@ type decoderImpl struct {
 	// pass a multiline pattern up from the line handler in order to surface it to the tailer.
 	// The tailer uses this to determine if a pattern should be reused when a file rotates.
 	detectedPattern *DetectedPattern
+	onStart         func() func()
+	onStop          func()
 }
 
 func (d *decoderImpl) InputChan() chan *message.Message {
@@ -138,7 +142,7 @@ func NewDecoderWithFraming(source *sources.ReplaceableSource, parser parsers.Par
 	baseBytes := message.TagMetadataBytes(source.Config().Tags, sourceCategory)
 	tokenizerMaxInputBytes, labelerMaxBytes := resolveTokenizerAndLabelerMaxInputBytes(source.Config().AutoMultiLineOptions, source.Config().ExperimentalAdaptiveSampling, source.Config().ExperimentalNoisyLogDetection)
 	tok := preprocessor.NewTokenizer(tokenizerMaxInputBytes)
-	lineHandler := buildLineHandler(source, multiLinePattern, tailerInfo, outputChan, detectedPattern, tok, labelerMaxBytes, baseBytes)
+	lineHandler, acquireScope := buildLineHandler(source, multiLinePattern, tailerInfo, outputChan, detectedPattern, tok, labelerMaxBytes, baseBytes)
 
 	var lineParser LineParser
 	if parser.SupportsPartialLine() {
@@ -149,7 +153,9 @@ func NewDecoderWithFraming(source *sources.ReplaceableSource, parser parsers.Par
 
 	framer := framer.NewFramer(lineParser.process, framing, maxMessageSize)
 
-	return New(inputChan, outputChan, framer, lineParser, lineHandler, detectedPattern)
+	dec := New(inputChan, outputChan, framer, lineParser, lineHandler, detectedPattern).(*decoderImpl)
+	dec.onStart = acquireScope
+	return dec
 }
 
 // resolveTokenizerAndLabelerMaxInputBytes computes the tokenizer and labeler byte windows.
@@ -196,6 +202,8 @@ const disabledSourcesConfigKey = "logs_config.experimental_adaptive_sampling.dis
 
 const (
 	smartSeverityProfilesEnabledConfigKey           = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled"
+	smartSeverityProfilesAllowServicesConfigKey     = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.allow_services"
+	smartSeverityProfilesBlockServicesConfigKey     = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.block_services"
 	smartSeverityProfilesMediumPassThroughConfigKey = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.pass_through"
 	smartSeverityProfilesMediumRateLimitConfigKey   = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit"
 	smartSeverityProfilesMediumBurstSizeConfigKey   = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size"
@@ -204,11 +212,8 @@ const (
 	smartSeverityProfilesHighBurstSizeConfigKey     = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.burst_size"
 )
 
-// resolveSmartSeverityProfiles builds the Low/Medium/High profile triple. Each field of
-// Medium/High cascades independently from the level below when left unconfigured (Low ->
-// Medium -> High), so no combination of partially-configured fields can leave a higher
-// severity level less permissive than the one below it.
-func resolveSmartSeverityProfiles(low preprocessor.SamplerProfile) [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile {
+// resolveSmartSeverityProfiles builds the Low/Medium/High profile triple with field-level overrides and Low -> Medium -> High cascade.
+func resolveSmartSeverityProfiles(low preprocessor.SamplerProfile, sourceOverrides *config.SourceSmartSeverityProfilesOptions) [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile {
 	cfg := pkgconfigsetup.Datadog()
 
 	profiles := [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile{
@@ -226,6 +231,9 @@ func resolveSmartSeverityProfiles(low preprocessor.SamplerProfile) [severityeven
 	if cfg.IsConfigured(smartSeverityProfilesMediumPassThroughConfigKey) {
 		profiles[severityeventsdef.SeverityMedium].PassThrough = cfg.GetBool(smartSeverityProfilesMediumPassThroughConfigKey)
 	}
+	if sourceOverrides != nil {
+		applySourceSmartSeverityProfile(&profiles[severityeventsdef.SeverityMedium], sourceOverrides.Medium)
+	}
 
 	// High starts from Medium's already-resolved profile, then applies its own
 	// overrides per field.
@@ -239,8 +247,26 @@ func resolveSmartSeverityProfiles(low preprocessor.SamplerProfile) [severityeven
 	if cfg.IsConfigured(smartSeverityProfilesHighPassThroughConfigKey) {
 		profiles[severityeventsdef.SeverityHigh].PassThrough = cfg.GetBool(smartSeverityProfilesHighPassThroughConfigKey)
 	}
+	if sourceOverrides != nil {
+		applySourceSmartSeverityProfile(&profiles[severityeventsdef.SeverityHigh], sourceOverrides.High)
+	}
 
 	return profiles
+}
+
+func applySourceSmartSeverityProfile(profile *preprocessor.SamplerProfile, override *config.SourceSmartSeverityProfileOptions) {
+	if override == nil {
+		return
+	}
+	if override.RateLimit != nil {
+		profile.RateLimit = *override.RateLimit
+	}
+	if override.BurstSize != nil {
+		profile.BurstSize = clampBurstSize(*override.BurstSize)
+	}
+	if override.PassThrough != nil {
+		profile.PassThrough = *override.PassThrough
+	}
 }
 
 // smartSeverityProfileWarningRegistry separates global validation from
@@ -253,18 +279,26 @@ type smartSeverityProfileWarningRegistry struct {
 }
 
 type smartSeveritySourceProfileKey struct {
-	rateLimit float64
-	burstSize float64
+	lowRateLimit    float64
+	lowBurstSize    float64
+	mediumRateLimit float64
+	mediumBurstSize float64
+	highRateLimit   float64
+	highBurstSize   float64
 }
 
 func newSmartSeverityProfileWarningRegistry() *smartSeverityProfileWarningRegistry {
 	return &smartSeverityProfileWarningRegistry{sources: make(map[smartSeveritySourceProfileKey]struct{})}
 }
 
-func (r *smartSeverityProfileWarningRegistry) markSourceProfile(profile preprocessor.SamplerProfile) bool {
+func (r *smartSeverityProfileWarningRegistry) markSourceProfile(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile) bool {
 	key := smartSeveritySourceProfileKey{
-		rateLimit: effectiveProfileLimit(profile.RateLimit, profile.PassThrough),
-		burstSize: effectiveProfileLimit(profile.BurstSize, profile.PassThrough),
+		lowRateLimit:    effectiveProfileLimit(profiles[severityeventsdef.SeverityLow].RateLimit, profiles[severityeventsdef.SeverityLow].PassThrough),
+		lowBurstSize:    effectiveProfileLimit(profiles[severityeventsdef.SeverityLow].BurstSize, profiles[severityeventsdef.SeverityLow].PassThrough),
+		mediumRateLimit: effectiveProfileLimit(profiles[severityeventsdef.SeverityMedium].RateLimit, profiles[severityeventsdef.SeverityMedium].PassThrough),
+		mediumBurstSize: effectiveProfileLimit(profiles[severityeventsdef.SeverityMedium].BurstSize, profiles[severityeventsdef.SeverityMedium].PassThrough),
+		highRateLimit:   effectiveProfileLimit(profiles[severityeventsdef.SeverityHigh].RateLimit, profiles[severityeventsdef.SeverityHigh].PassThrough),
+		highBurstSize:   effectiveProfileLimit(profiles[severityeventsdef.SeverityHigh].BurstSize, profiles[severityeventsdef.SeverityHigh].PassThrough),
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -288,7 +322,7 @@ func WarnGlobalSmartSeverityProfileDiscrepancies() {
 		RateLimit: pkgconfigsetup.Datadog().GetFloat64("logs_config.experimental_adaptive_sampling.rate_limit"),
 		BurstSize: pkgconfigsetup.Datadog().GetFloat64("logs_config.experimental_adaptive_sampling.burst_size"),
 	}
-	profiles := resolveSmartSeverityProfiles(low)
+	profiles := resolveSmartSeverityProfiles(low, nil)
 	smartSeverityProfileWarnings.warnGlobal(profiles, func(discrepancy string) {
 		log.Warnf("config adaptive sampler smart severity profiles: %s", discrepancy)
 	})
@@ -300,18 +334,28 @@ func (r *smartSeverityProfileWarningRegistry) warnGlobal(profiles [severityevent
 			warn(discrepancy)
 		}
 		if len(sourceSmartSeverityProfileDiscrepancies(profiles)) > 0 {
-			r.markSourceProfile(profiles[severityeventsdef.SeverityLow])
+			r.markSourceProfile(profiles)
 		}
 	})
 }
 
 func warnSourceSmartSeverityProfileDiscrepancies(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile, sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, sourceDetails string) {
-	if sourceAdaptiveSampling == nil || (sourceAdaptiveSampling.RateLimit == nil && sourceAdaptiveSampling.BurstSize == nil) {
+	if sourceAdaptiveSampling == nil {
+		return
+	}
+	hasProfileOverrides := sourceAdaptiveSampling.SmartSeverityProfiles != nil &&
+		(sourceAdaptiveSampling.SmartSeverityProfiles.Medium != nil || sourceAdaptiveSampling.SmartSeverityProfiles.High != nil)
+	if sourceAdaptiveSampling.RateLimit == nil && sourceAdaptiveSampling.BurstSize == nil && !hasProfileOverrides {
 		return
 	}
 
-	discrepancies := sourceSmartSeverityProfileDiscrepancies(profiles)
-	if len(discrepancies) == 0 || !smartSeverityProfileWarnings.markSourceProfile(profiles[severityeventsdef.SeverityLow]) {
+	var discrepancies []string
+	if hasProfileOverrides {
+		discrepancies = sourceFullSmartSeverityProfileDiscrepancies(profiles)
+	} else {
+		discrepancies = sourceSmartSeverityProfileDiscrepancies(profiles)
+	}
+	if len(discrepancies) == 0 || !smartSeverityProfileWarnings.markSourceProfile(profiles) {
 		return
 	}
 	for _, discrepancy := range discrepancies {
@@ -320,6 +364,9 @@ func warnSourceSmartSeverityProfileDiscrepancies(profiles [severityeventsdef.Num
 }
 
 func adaptiveSamplingSourceDetails(source *sources.LogSource) string {
+	if source == nil || source.Config == nil {
+		return "unknown source"
+	}
 	if source.Config.IntegrationSource != "" {
 		return fmt.Sprintf("log source %q, integration config %q (index %d)", source.Name, source.Config.IntegrationSource, source.Config.IntegrationSourceIndex)
 	}
@@ -327,6 +374,24 @@ func adaptiveSamplingSourceDetails(source *sources.LogSource) string {
 }
 
 func smartSeverityProfileDiscrepancies(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile) []string {
+	return profileDiscrepancies(
+		profiles,
+		"rate limits within logs_config.experimental_adaptive_sampling",
+		"burst sizes within logs_config.experimental_adaptive_sampling",
+		fmt.Sprintf("%s enabled but not %s", smartSeverityProfilesMediumPassThroughConfigKey, smartSeverityProfilesHighPassThroughConfigKey),
+	)
+}
+
+func sourceFullSmartSeverityProfileDiscrepancies(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile) []string {
+	return profileDiscrepancies(
+		profiles,
+		"rate limits",
+		"burst sizes",
+		"smart_severity_profiles.medium.pass_through enabled without smart_severity_profiles.high.pass_through",
+	)
+}
+
+func profileDiscrepancies(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile, rateLimitPrefix, burstSizePrefix, passThroughDiscrepancy string) []string {
 	low := profiles[severityeventsdef.SeverityLow]
 	medium := profiles[severityeventsdef.SeverityMedium]
 	high := profiles[severityeventsdef.SeverityHigh]
@@ -336,16 +401,16 @@ func smartSeverityProfileDiscrepancies(profiles [severityeventsdef.NumSeverityLe
 	mediumRateLimit := effectiveProfileLimit(medium.RateLimit, medium.PassThrough)
 	highRateLimit := effectiveProfileLimit(high.RateLimit, high.PassThrough)
 	if lowRateLimit > mediumRateLimit || mediumRateLimit > highRateLimit {
-		discrepancies = append(discrepancies, fmt.Sprintf("rate limits within logs_config.experimental_adaptive_sampling should be non-decreasing (low=%g, medium=%g, high=%g)", lowRateLimit, mediumRateLimit, highRateLimit))
+		discrepancies = append(discrepancies, fmt.Sprintf("%s should be non-decreasing (low=%g, medium=%g, high=%g)", rateLimitPrefix, lowRateLimit, mediumRateLimit, highRateLimit))
 	}
 	lowBurstSize := effectiveProfileLimit(low.BurstSize, low.PassThrough)
 	mediumBurstSize := effectiveProfileLimit(medium.BurstSize, medium.PassThrough)
 	highBurstSize := effectiveProfileLimit(high.BurstSize, high.PassThrough)
 	if lowBurstSize > mediumBurstSize || mediumBurstSize > highBurstSize {
-		discrepancies = append(discrepancies, fmt.Sprintf("burst sizes within logs_config.experimental_adaptive_sampling should be non-decreasing (low=%g, medium=%g, high=%g)", lowBurstSize, mediumBurstSize, highBurstSize))
+		discrepancies = append(discrepancies, fmt.Sprintf("%s should be non-decreasing (low=%g, medium=%g, high=%g)", burstSizePrefix, lowBurstSize, mediumBurstSize, highBurstSize))
 	}
 	if medium.PassThrough && !high.PassThrough {
-		discrepancies = append(discrepancies, fmt.Sprintf("%s enabled but not %s", smartSeverityProfilesMediumPassThroughConfigKey, smartSeverityProfilesHighPassThroughConfigKey))
+		discrepancies = append(discrepancies, passThroughDiscrepancy)
 	}
 	return discrepancies
 }
@@ -444,6 +509,17 @@ func resolveSamplerMode(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOpt
 }
 
 func resolveAdaptiveSamplerConfig(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, tok *preprocessor.Tokenizer, sourceDetails ...string) preprocessor.AdaptiveSamplerConfig {
+	return resolveAdaptiveSamplerConfigForService(sourceAdaptiveSampling, tok, "", sourceDetails...)
+}
+
+func isServiceInConfigList(key, service string) bool {
+	if service == "" {
+		return false
+	}
+	return slices.Contains(pkgconfigsetup.Datadog().GetStringSlice(key), service)
+}
+
+func resolveAdaptiveSamplerConfigForService(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, tok *preprocessor.Tokenizer, service string, sourceDetails ...string) preprocessor.AdaptiveSamplerConfig {
 	includeFilters, includeConfigured := resolveGlobalAdaptiveSamplerFilters("logs_config.experimental_adaptive_sampling.include", tok)
 	excludeFilters, _ := resolveGlobalAdaptiveSamplerFilters("logs_config.experimental_adaptive_sampling.exclude", tok)
 
@@ -489,15 +565,18 @@ func resolveAdaptiveSamplerConfig(sourceAdaptiveSampling *config.SourceAdaptiveS
 
 	c = validateAdaptiveSamplerConfig(c)
 
-	c.SmartSeverityProfilesEnabled = pkgconfigsetup.Datadog().GetBool(smartSeverityProfilesEnabledConfigKey)
-	if c.SmartSeverityProfilesEnabled {
-		WarnGlobalSmartSeverityProfileDiscrepancies()
-		c.Profiles = resolveSmartSeverityProfiles(preprocessor.SamplerProfile{RateLimit: c.RateLimit, BurstSize: c.BurstSize})
-		details := "unknown source"
-		if len(sourceDetails) > 0 {
-			details = sourceDetails[0]
-		}
-		warnSourceSmartSeverityProfileDiscrepancies(c.Profiles, sourceAdaptiveSampling, details)
+	details := "unknown source"
+	if len(sourceDetails) > 0 {
+		details = sourceDetails[0]
+	}
+
+	state, _ := resolveSmartSeverityForConfig(&config.LogsConfig{
+		Service:                      service,
+		ExperimentalAdaptiveSampling: sourceAdaptiveSampling,
+	}, details, true)
+	if state.Enabled {
+		c.SmartSeverityProfilesEnabled = true
+		c.Profiles = state.Profiles
 		c.SeverityProvider = severityprovider.Current
 	}
 
@@ -505,7 +584,11 @@ func resolveAdaptiveSamplerConfig(sourceAdaptiveSampling *config.SourceAdaptiveS
 }
 
 func resolveNoisyLogDetectionConfig(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, tok *preprocessor.Tokenizer) preprocessor.AdaptiveSamplerConfig {
-	c := resolveAdaptiveSamplerConfig(sourceAdaptiveSampling, tok)
+	return resolveNoisyLogDetectionConfigForService(sourceAdaptiveSampling, tok, "")
+}
+
+func resolveNoisyLogDetectionConfigForService(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, tok *preprocessor.Tokenizer, service string, sourceDetails ...string) preprocessor.AdaptiveSamplerConfig {
+	c := resolveAdaptiveSamplerConfigForService(sourceAdaptiveSampling, tok, service, sourceDetails...)
 	c.DetectionOnly = true
 	return c
 }
@@ -561,27 +644,243 @@ func resolveAdaptiveSamplerFilters(rules []*config.AdaptiveSamplingRule, tok *pr
 	return filters
 }
 
-func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regexp.Regexp, tailerInfo *status.InfoRegistry, outputChan chan *message.Message, detectedPattern *DetectedPattern, tok *preprocessor.Tokenizer, labelerMaxBytes int, baseBytesEstimate int) LineHandler {
+func resolveSmartSeverityForSource(src *sources.LogSource, emitWarnings bool) (preprocessor.SmartSeverityState, severityeventsdef.ScopeKey) {
+	var sourceCfg *config.LogsConfig
+	if src != nil {
+		sourceCfg = src.Config
+	}
+	return resolveSmartSeverityForConfig(sourceCfg, adaptiveSamplingSourceDetails(src), emitWarnings)
+}
+
+func resolveSmartSeverityForConfig(sourceCfg *config.LogsConfig, sourceDetails string, emitWarnings bool) (preprocessor.SmartSeverityState, severityeventsdef.ScopeKey) {
+	low := preprocessor.SamplerProfile{
+		RateLimit: pkgconfigsetup.Datadog().GetFloat64("logs_config.experimental_adaptive_sampling.rate_limit"),
+		BurstSize: clampBurstSize(pkgconfigsetup.Datadog().GetFloat64("logs_config.experimental_adaptive_sampling.burst_size")),
+	}
+
+	var sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions
+	var service string
+	if sourceCfg != nil {
+		sourceAdaptiveSampling = sourceCfg.ExperimentalAdaptiveSampling
+		service = sourceCfg.Service
+	}
+	if sourceAdaptiveSampling != nil {
+		if sourceAdaptiveSampling.RateLimit != nil {
+			low.RateLimit = *sourceAdaptiveSampling.RateLimit
+		}
+		if sourceAdaptiveSampling.BurstSize != nil {
+			low.BurstSize = clampBurstSize(*sourceAdaptiveSampling.BurstSize)
+		}
+	}
+
+	baseState := preprocessor.SmartSeverityState{
+		Profiles: [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile{
+			severityeventsdef.SeverityLow:    low,
+			severityeventsdef.SeverityMedium: low,
+			severityeventsdef.SeverityHigh:   low,
+		},
+	}
+
+	var sourceOverrides *config.SourceSmartSeverityProfilesOptions
+	if sourceAdaptiveSampling != nil {
+		sourceOverrides = sourceAdaptiveSampling.SmartSeverityProfiles
+	}
+
+	if !pkgconfigsetup.Datadog().GetBool(smartSeverityProfilesEnabledConfigKey) {
+		if emitWarnings && sourceOverrides != nil && (sourceOverrides.Enabled == nil || *sourceOverrides.Enabled) &&
+			((sourceOverrides.Enabled != nil && *sourceOverrides.Enabled) || sourceOverrides.Medium != nil || sourceOverrides.High != nil) {
+			log.Warnf("config adaptive sampler smart severity profiles for source-specific experimental_adaptive_sampling (%s): smart_severity_profiles overrides ignored because %s is false", sourceDetails, smartSeverityProfilesEnabledConfigKey)
+		}
+		return baseState, 0
+	}
+
+	optInOnly := anomalydetectionconfig.SmartSeverityProfilesOptInOnly(pkgconfigsetup.Datadog())
+	var smartSeverityEnabled bool
+	if optInOnly {
+		if sourceOverrides != nil && sourceOverrides.Enabled != nil {
+			smartSeverityEnabled = *sourceOverrides.Enabled
+		} else {
+			smartSeverityEnabled = isServiceInConfigList(smartSeverityProfilesAllowServicesConfigKey, service)
+		}
+		if !smartSeverityEnabled {
+			if emitWarnings && sourceOverrides != nil && sourceOverrides.Enabled == nil && (sourceOverrides.Medium != nil || sourceOverrides.High != nil) {
+				log.Warnf("config adaptive sampler smart severity profiles for source-specific experimental_adaptive_sampling (%s): profile overrides ignored because smart_severity_profiles.enabled is not true and service is not in allow_services while %s is true", sourceDetails, anomalydetectionconfig.SmartSeverityProfilesOptInOnlyConfigKey)
+			}
+			return baseState, 0
+		}
+	} else {
+		if sourceOverrides != nil && sourceOverrides.Enabled != nil {
+			smartSeverityEnabled = *sourceOverrides.Enabled
+		} else {
+			smartSeverityEnabled = !isServiceInConfigList(smartSeverityProfilesBlockServicesConfigKey, service)
+		}
+		if !smartSeverityEnabled {
+			return baseState, 0
+		}
+	}
+
+	var key severityeventsdef.ScopeKey
+	if optInOnly {
+		key = severityeventsdef.ScopeKeyForService(service)
+		if key == 0 {
+			if emitWarnings {
+				log.Warnf("config adaptive sampler smart severity profiles for source-specific experimental_adaptive_sampling (%s): skipped in opt_in_only mode because service is empty", sourceDetails)
+			}
+			return baseState, 0
+		}
+	}
+
+	if emitWarnings {
+		WarnGlobalSmartSeverityProfileDiscrepancies()
+	}
+	profiles := resolveSmartSeverityProfiles(low, sourceOverrides)
+	if emitWarnings {
+		warnSourceSmartSeverityProfileDiscrepancies(profiles, sourceAdaptiveSampling, sourceDetails)
+	}
+	return preprocessor.SmartSeverityState{
+		Enabled:  true,
+		Profiles: profiles,
+	}, key
+}
+
+// buildSmartSeverityCallbacks returns zero-alloc SeverityProvider and SmartSeverityResolver closures sharing the decoder-goroutine lastSource snapshot.
+func buildSmartSeverityCallbacks(source *sources.ReplaceableSource, initialSource *sources.LogSource) (func() (severityeventsdef.SeverityLevel, bool), func() (preprocessor.SmartSeverityState, bool)) {
+	lastSource := initialSource
+	getScope := func() severityeventsdef.ScopeKey {
+		if lastSource == nil || lastSource.Config == nil {
+			return 0
+		}
+		return severityeventsdef.ScopeKeyForService(lastSource.Config.Service)
+	}
+	provider := func() (severityeventsdef.SeverityLevel, bool) {
+		return severityprovider.CurrentForScope(getScope)
+	}
+	resolver := func() (preprocessor.SmartSeverityState, bool) {
+		if source == nil {
+			return preprocessor.SmartSeverityState{}, false
+		}
+		current := source.UnderlyingSource()
+		if current == lastSource {
+			return preprocessor.SmartSeverityState{}, false
+		}
+		lastSource = current
+		state, _ := resolveSmartSeverityForSource(current, true)
+		return state, true
+	}
+	return provider, resolver
+}
+
+type optInScopeLease struct {
+	mu      sync.Mutex
+	source  *sources.ReplaceableSource
+	active  bool
+	key     severityeventsdef.ScopeKey
+	release func()
+	unsub   func()
+}
+
+func (l *optInScopeLease) syncLocked() {
+	var newKey severityeventsdef.ScopeKey
+	if l.source != nil {
+		_, newKey = resolveSmartSeverityForSource(l.source.UnderlyingSource(), false)
+	}
+	if newKey == l.key {
+		return
+	}
+	if l.release != nil {
+		l.release()
+		l.release = nil
+	}
+	l.key = newKey
+	if newKey != 0 {
+		l.release = severityprovider.AcquireScope(newKey)
+	}
+}
+
+func (l *optInScopeLease) start() func() {
+	var unsub func()
+	if l.source != nil {
+		unsub = l.source.OnReplace(l.onReplace)
+	}
+	l.mu.Lock()
+	l.active = true
+	l.unsub = unsub
+	l.syncLocked()
+	l.mu.Unlock()
+	return l.stop
+}
+
+func (l *optInScopeLease) onReplace() {
+	l.mu.Lock()
+	if l.active {
+		l.syncLocked()
+	}
+	l.mu.Unlock()
+}
+
+func (l *optInScopeLease) stop() {
+	l.mu.Lock()
+	l.active = false
+	unsub := l.unsub
+	l.unsub = nil
+	if l.release != nil {
+		l.release()
+		l.release = nil
+	}
+	l.key = 0
+	l.mu.Unlock()
+	if unsub != nil {
+		unsub()
+	}
+}
+
+func configureAdaptiveSamplerSeverity(cfg *preprocessor.AdaptiveSamplerConfig, source *sources.ReplaceableSource, initialSource *sources.LogSource) func() func() {
+	if !pkgconfigsetup.Datadog().GetBool(smartSeverityProfilesEnabledConfigKey) {
+		return nil
+	}
+	cfg.SeverityProvider, cfg.SmartSeverityResolver = buildSmartSeverityCallbacks(source, initialSource)
+	if anomalydetectionconfig.SmartSeverityProfilesOptInOnly(pkgconfigsetup.Datadog()) {
+		return (&optInScopeLease{source: source}).start
+	}
+	return nil
+}
+
+func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regexp.Regexp, tailerInfo *status.InfoRegistry, outputChan chan *message.Message, detectedPattern *DetectedPattern, tok *preprocessor.Tokenizer, labelerMaxBytes int, baseBytesEstimate int) (LineHandler, func() func()) {
 	maxContentSize := config.MaxMessageSizeBytes(pkgconfigsetup.Datadog())
 	flushTimeout := config.AggregationTimeout(pkgconfigsetup.Datadog())
 
+	// directOutputFn is used by legacy handlers that bypass the Preprocessor.
+	directOutputFn := func(msg *message.Message) { outputChan <- msg }
+
+	initialSource := source.UnderlyingSource()
+	sourceConfig := initialSource.Config
+	hasMultiLineRule := false
+	for _, rule := range sourceConfig.ProcessingRules {
+		if rule.Type == config.MultiLine {
+			hasMultiLineRule = true
+			break
+		}
+	}
+	if !hasMultiLineRule && sourceConfig.LegacyAutoMultiLineEnabled(pkgconfigsetup.Datadog()) {
+		return getLegacyAutoMultilineHandler(directOutputFn, multiLinePattern, maxContentSize, source, detectedPattern, tailerInfo), nil
+	}
+
 	var sampler preprocessor.Sampler
-	sourceConfig := source.Config()
+	var acquireScope func() func()
 	switch resolveSamplerMode(sourceConfig.ExperimentalAdaptiveSampling, sourceConfig.ExperimentalNoisyLogDetection) {
 	case samplerAdaptiveSampling:
-		cfg := resolveAdaptiveSamplerConfig(sourceConfig.ExperimentalAdaptiveSampling, tok, adaptiveSamplingSourceDetails(source.UnderlyingSource()))
+		cfg := resolveAdaptiveSamplerConfigForService(sourceConfig.ExperimentalAdaptiveSampling, tok, sourceConfig.Service, adaptiveSamplingSourceDetails(initialSource))
 		cfg.IsSourceDisabled = buildIsSourceDisabled(source)
+		acquireScope = configureAdaptiveSamplerSeverity(&cfg, source, initialSource)
 		sampler = preprocessor.NewAdaptiveSampler(cfg, buildSourceTag(source), baseBytesEstimate)
 	case samplerNoisyLogDetection:
-		cfg := resolveNoisyLogDetectionConfig(sourceConfig.ExperimentalAdaptiveSampling, tok)
+		cfg := resolveNoisyLogDetectionConfigForService(sourceConfig.ExperimentalAdaptiveSampling, tok, sourceConfig.Service, adaptiveSamplingSourceDetails(initialSource))
 		cfg.IsSourceDisabled = buildIsSourceDisabled(source)
+		acquireScope = configureAdaptiveSamplerSeverity(&cfg, source, initialSource)
 		sampler = preprocessor.NewAdaptiveSampler(cfg, buildSourceTag(source), baseBytesEstimate)
 	default:
 		sampler = preprocessor.NewNoopSampler()
 	}
-
-	// directOutputFn is used by legacy handlers that bypass the Preprocessor.
-	directOutputFn := func(msg *message.Message) { outputChan <- msg }
 
 	// User-configured multiline regex — each line is matched against the regex to detect group
 	// boundaries; completed groups are emitted as a single combined message.
@@ -595,16 +894,13 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 	}
 
 	if lineHandler != nil {
-		return lineHandler
+		return lineHandler, acquireScope
 	}
 
 	// Priority order when no user-configured regex rule was set:
-	// 1. Legacy auto multiline (bypasses Preprocessor; outputs directly to outputChan)
-	// 2. Auto multiline with aggregation — combines detected groups into one message
-	// 3. Pass-through — tokenizes and samples every line individually
-	if source.Config().LegacyAutoMultiLineEnabled(pkgconfigsetup.Datadog()) {
-		return getLegacyAutoMultilineHandler(directOutputFn, multiLinePattern, maxContentSize, source, detectedPattern, tailerInfo)
-	} else if source.Config().AutoMultiLineEnabled(pkgconfigsetup.Datadog()) {
+	// 1. Auto multiline with aggregation — combines detected groups into one message
+	// 2. Pass-through — tokenizes and samples every line individually
+	if source.Config().AutoMultiLineEnabled(pkgconfigsetup.Datadog()) {
 		labeler := buildAutoMultilineLabeler(source.Config().AutoMultiLineOptions, source.Config().AutoMultiLineSamples, tailerInfo)
 		combiningAggregator := preprocessor.NewCombiningAggregator(maxContentSize,
 			pkgconfigsetup.Datadog().GetBool("logs_config.tag_truncated_logs"),
@@ -621,9 +917,9 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 		stackTraceParsers := resolveStackTraceParsers(source)
 		stackTraceAgg := preprocessor.NewStackTraceAggregatorFromNames(stackTraceParsers, maxContentSize,
 			pkgconfigsetup.Datadog().GetBool("logs_config.tag_multi_line_logs"))
-		return newPreprocessorHandler(combiningAggregator, tok, labeler, sampler, outputChan, jsonAgg, stackTraceAgg, flushTimeout, labelerMaxBytes)
+		return newPreprocessorHandler(combiningAggregator, tok, labeler, sampler, outputChan, jsonAgg, stackTraceAgg, flushTimeout, labelerMaxBytes), acquireScope
 	}
-	return newPreprocessorHandler(preprocessor.NewPassThroughAggregator(maxContentSize), tok, preprocessor.NewNoopLabeler(), sampler, outputChan, preprocessor.NewNoopJSONAggregator(), preprocessor.NewNoopStackTraceAggregator(), flushTimeout, 0)
+	return newPreprocessorHandler(preprocessor.NewPassThroughAggregator(maxContentSize), tok, preprocessor.NewNoopLabeler(), sampler, outputChan, preprocessor.NewNoopJSONAggregator(), preprocessor.NewNoopStackTraceAggregator(), flushTimeout, 0), acquireScope
 }
 
 // resolveStackTraceParsers returns the list of enabled stack trace parser
@@ -719,6 +1015,10 @@ func New(InputChan chan *message.Message, OutputChan chan *message.Message, fram
 
 // Start starts the Decoder
 func (d *decoderImpl) Start() {
+	if d.onStart != nil {
+		d.onStop = d.onStart()
+		d.onStart = nil
+	}
 	go d.run()
 }
 
@@ -738,6 +1038,9 @@ func (d *decoderImpl) run() {
 		d.framer.Flush()
 		d.lineParser.flush()
 		d.lineHandler.flush()
+		if d.onStop != nil {
+			d.onStop()
+		}
 		close(d.outputChan)
 	}()
 	for {

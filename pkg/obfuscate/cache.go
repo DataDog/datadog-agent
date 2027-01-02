@@ -50,25 +50,41 @@ func (c *measuredCache) statsLoop() {
 	}
 }
 
+// minQueryCost is the smallest cache budget, in bytes, that can hold one query:
+// the 320-byte fixed cost of an ObfuscatedQuery (see ObfuscatedQuery.Cost) plus
+// a 10-byte query.
+const minQueryCost = 330
+
 type cacheOptions struct {
 	On      bool
 	Statsd  StatsClient
 	MaxSize int64
+	Log     FullLogger
 }
 
 // newMeasuredCache returns a new measuredCache.
 func newMeasuredCache(opts cacheOptions) *measuredCache {
+	if opts.Log == nil {
+		opts.Log = noopLogger{}
+	}
 	if !opts.On {
 		// a nil *ristretto.Cache is a no-op cache
 		return &measuredCache{}
 	}
+	// Assuming the minimum query size is 10 bytes , the maximum number of queries
+	// that can be stored is calculated as opts.MaxSize / (10 + 320).
+	// The 320 bytes is the fixed size of the ObfuscatedQuery struct which is stored in the cache.
+	// Multiplying this maximum number by 10 (opts.MaxSize / 330 * 10) as per the ristretto documentation.
+	numCounters := opts.MaxSize / minQueryCost * 10
+	if numCounters < 1 {
+		// A budget below minQueryCost cannot hold a single entry: ristretto would
+		// reject every Set, and it refuses a zero NumCounters or MaxCost anyway.
+		opts.Log.Warnf("obfuscation query cache disabled: apm_config.obfuscation.cache.max_size must be at least %d bytes to hold a query, got %d", minQueryCost, opts.MaxSize)
+		return &measuredCache{}
+	}
 	cfg := &ristretto.Config{
-		MaxCost: opts.MaxSize,
-		// Assuming the minimum query size is 10 bytes , the maximum number of queries
-		// that can be stored is calculated as opts.MaxSize / (10 + 320).
-		// The 320 bytes is the fixed size of the ObfuscatedQuery struct which is stored in the cache.
-		// Multiplying this maximum number by 10 (opts.MaxSize / 330 * 10) as per the ristretto documentation.
-		NumCounters: int64(opts.MaxSize / 330 * 10),
+		MaxCost:     opts.MaxSize,
+		NumCounters: numCounters,
 		BufferItems: 64,   // default recommended value
 		Metrics:     true, // enable hit/miss counters
 	}

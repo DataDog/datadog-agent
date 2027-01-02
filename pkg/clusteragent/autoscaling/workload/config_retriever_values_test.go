@@ -24,7 +24,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestConfigRetriverAutoscalingValuesFollower(t *testing.T) {
@@ -52,14 +51,14 @@ func TestConfigRetriverAutoscalingValuesFollower(t *testing.T) {
 		Name:      "name1",
 		Horizontal: &kubeAutoscaling.WorkloadHorizontalValues{
 			Auto: &kubeAutoscaling.WorkloadHorizontalData{
-				Replicas: pointer.Ptr[int32](3),
+				Replicas: new(int32(3)),
 			},
 		},
 	}
 
 	// New Autoscaling values received, should store values in state
 	stateCallbackCalled := 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingValues,
 		map[string]state.RawConfig{
 			"foo1": buildAutoscalingValuesRawConfig(t, 1, value1),
@@ -124,11 +123,11 @@ func TestConfigRetriverAutoscalingValuesLeader(t *testing.T) {
 		Name:      "name1",
 		Horizontal: &kubeAutoscaling.WorkloadHorizontalValues{
 			Manual: &kubeAutoscaling.WorkloadHorizontalData{
-				Replicas: pointer.Ptr[int32](3),
+				Replicas: new(int32(3)),
 			},
 			// Validate that Manual has priority
 			Auto: &kubeAutoscaling.WorkloadHorizontalData{
-				Replicas: pointer.Ptr[int32](200),
+				Replicas: new(int32(200)),
 			},
 		},
 	}
@@ -156,7 +155,7 @@ func TestConfigRetriverAutoscalingValuesLeader(t *testing.T) {
 		},
 		Horizontal: &kubeAutoscaling.WorkloadHorizontalValues{
 			Auto: &kubeAutoscaling.WorkloadHorizontalData{
-				Replicas: pointer.Ptr[int32](6),
+				Replicas: new(int32(6)),
 			},
 		},
 	}
@@ -165,7 +164,7 @@ func TestConfigRetriverAutoscalingValuesLeader(t *testing.T) {
 		Name:      "name3",
 		Horizontal: &kubeAutoscaling.WorkloadHorizontalValues{
 			Auto: &kubeAutoscaling.WorkloadHorizontalData{
-				Replicas: pointer.Ptr[int32](5),
+				Replicas: new(int32(5)),
 			},
 		},
 		Vertical: &kubeAutoscaling.WorkloadVerticalValues{
@@ -218,7 +217,7 @@ func TestConfigRetriverAutoscalingValuesLeader(t *testing.T) {
 		Name:      "name4",
 		Horizontal: &kubeAutoscaling.WorkloadHorizontalValues{
 			Auto: &kubeAutoscaling.WorkloadHorizontalData{
-				Replicas: pointer.Ptr[int32](8),
+				Replicas: new(int32(8)),
 			},
 		},
 		Vertical: &kubeAutoscaling.WorkloadVerticalValues{
@@ -247,14 +246,14 @@ func TestConfigRetriverAutoscalingValuesLeader(t *testing.T) {
 		Name:      "name5",
 		Horizontal: &kubeAutoscaling.WorkloadHorizontalValues{
 			Auto: &kubeAutoscaling.WorkloadHorizontalData{
-				Replicas: pointer.Ptr[int32](10),
+				Replicas: new(int32(10)),
 			},
 		},
 	}
 
 	// Trigger update from Autoscaling values
 	stateCallbackCalled := 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingValues,
 		map[string]state.RawConfig{
 			"foo1": buildAutoscalingValuesRawConfig(t, 1, value1),
@@ -379,7 +378,7 @@ func TestConfigRetriverAutoscalingValuesLeader(t *testing.T) {
 	// Update some values, check that we are processing correctly
 	value1.Horizontal = nil
 	value3.Vertical = nil
-	value3.Horizontal.Auto.Replicas = pointer.Ptr[int32](6)
+	value3.Horizontal.Auto.Replicas = new(int32(6))
 	// Custom recommender: name5 now has vertical values, should be applied
 	value5.Vertical = &kubeAutoscaling.WorkloadVerticalValues{
 		Auto: &kubeAutoscaling.WorkloadVerticalData{
@@ -403,7 +402,7 @@ func TestConfigRetriverAutoscalingValuesLeader(t *testing.T) {
 
 	// Trigger update
 	stateCallbackCalled = 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingValues,
 		map[string]state.RawConfig{
 			"foo1": buildAutoscalingValuesRawConfig(t, 10, value1),
@@ -519,7 +518,7 @@ func TestConfigRetriverAutoscalingValuesLeader(t *testing.T) {
 
 	// Receive some incorrect values, should keep old values
 	stateCallbackCalled = 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingValues,
 		map[string]state.RawConfig{
 			"foo1": buildRawConfig(t, data.ProductContainerAutoscalingValues, 11, []byte(`{"foo"}`)),
@@ -633,7 +632,7 @@ func TestConfigRetriverAutoscalingValuesLeader(t *testing.T) {
 
 	// Deactvating autoscaling values, should clean-up values that are not present anymore (value1, value2)
 	stateCallbackCalled = 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingValues,
 		map[string]state.RawConfig{
 			"foo2": buildAutoscalingValuesRawConfig(t, 21, value2),
@@ -728,14 +727,14 @@ func TestConfigRetriverAutoscalingValuesReconcile(t *testing.T) {
 		Name:      "name1",
 		Horizontal: &kubeAutoscaling.WorkloadHorizontalValues{
 			Auto: &kubeAutoscaling.WorkloadHorizontalData{
-				Replicas: pointer.Ptr[int32](3),
+				Replicas: new(int32(3)),
 			},
 		},
 	}
 
 	// New Autoscaling values received, should store values in state but not update the store
 	stateCallbackCalled := 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingValues,
 		map[string]state.RawConfig{
 			"foo1": buildAutoscalingValuesRawConfig(t, 1, value1),
@@ -761,7 +760,7 @@ func TestConfigRetriverAutoscalingValuesReconcile(t *testing.T) {
 	isLeader = true
 	callbackTimestamp := testClock.Now()
 	stateCallbackCalled = 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingValues,
 		map[string]state.RawConfig{
 			"foo1": buildAutoscalingValuesRawConfig(t, 2, value1),

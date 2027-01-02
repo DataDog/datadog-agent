@@ -40,7 +40,7 @@ func TestNewGPUTarget(t *testing.T) {
 	enabled := gpuconfig.TracingConfig{Enabled: true, TracerVersions: map[string]string{"c": "0.24.0"}}
 	baseConfigs := []TracerConfig{
 		{Name: "DD_INJECT_NATIVE", Value: "always"},
-		{Name: "DD_TRACE_HOOK_MODULES", Value: "gpu"},
+		{Name: "DD_GPU_ENABLED", Value: "true"},
 	}
 
 	tests := map[string]struct {
@@ -209,7 +209,7 @@ gpu:
       type: annotation
 `
 	m := newMatchMutator(t, cfg, newMatchTestWmeta(t))
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ml", Labels: gpuPodLabels}}
+	pod := &corev1.Pod{Namespace: "ml", Labels: gpuPodLabels}
 
 	resolved := m.resolveTarget(pod)
 
@@ -224,7 +224,7 @@ gpu:
 	assert.Equal(t, "0", target.libraries[0].tag)
 	assert.Equal(t, []corev1.EnvVar{
 		{Name: "DD_INJECT_NATIVE", Value: "always"},
-		{Name: "DD_TRACE_HOOK_MODULES", Value: "gpu"},
+		{Name: "DD_GPU_ENABLED", Value: "true"},
 		fieldRefEnvVar(trainingRunIDEnvVar, "metadata.annotations['example/job-id']"),
 		fieldRefEnvVar(trainingGroupIDEnvVar, "metadata.annotations['example/task-name']"),
 	}, target.tracerEnvVars)
@@ -244,7 +244,7 @@ gpu:
       type: annotation
 `
 	m := newMatchMutator(t, cfg, newMatchTestWmeta(t))
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ml", Labels: gpuPodLabels}}
+	pod := &corev1.Pod{Namespace: "ml", Labels: gpuPodLabels}
 
 	resolved := m.resolveTarget(pod)
 
@@ -256,7 +256,7 @@ gpu:
 	require.False(t, target.blocked)
 	assert.Equal(t, []corev1.EnvVar{
 		{Name: "DD_INJECT_NATIVE", Value: "always"},
-		{Name: "DD_TRACE_HOOK_MODULES", Value: "gpu"},
+		{Name: "DD_GPU_ENABLED", Value: "true"},
 		{Name: "DD_TRAINING_RUN_ID", Value: "env:FOO"},
 		fieldRefEnvVar(trainingGroupIDEnvVar, "metadata.annotations['example/job-group-annotation']"),
 	}, target.tracerEnvVars)

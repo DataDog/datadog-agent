@@ -17,8 +17,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
-var GitAncestorOnMain = "main"
-
 // TestMain is the entry points for functional tests
 func TestMain(m *testing.M) {
 	flag.Parse()
@@ -39,7 +37,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	fmt.Printf("Using git ref %s as common ancestor between HEAD and main branch\n", GitAncestorOnMain)
+	fmt.Printf("Using git ref %s as common ancestor between HEAD and main branch\n", gitAncestorOnMain())
 
 	preTestsHook()
 	retCode := m.Run()

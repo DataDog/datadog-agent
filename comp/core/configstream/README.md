@@ -182,10 +182,9 @@ Build and run the standalone test client:
 # Build
 go build -o bin/config-stream-client ./cmd/config-stream-client
 
-# Run (requires running core-agent with RAR enabled and mTLS; use agent's IPC cert and auth token)
+# Run (requires running core-agent with RAR enabled and mTLS; use agent's IPC cert)
 ./bin/config-stream-client \
   --agent-cert-file /etc/datadog-agent/ipc_cert.pem \
-  --agent-auth-token-file /etc/datadog-agent/auth_token \
   --ipc-address localhost:5001 \
   --name my-test-client \
   --duration 60s

@@ -39,20 +39,16 @@ func newTestConfigMapReconciler(t *testing.T, objects ...runtime.Object) (*confi
 	)
 
 	config := appsecconfig.Config{
-		Product: appsecconfig.Product{
-			Nginx: appsecconfig.Nginx{
-				ModuleMountPath: "/modules_mount",
-			},
+		Nginx: appsecconfig.Nginx{
+			ModuleMountPath: "/modules_mount",
 		},
-		Injection: appsecconfig.Injection{
-			CommonLabels: map[string]string{
-				"app.kubernetes.io/part-of":    "datadog",
-				"app.kubernetes.io/component":  "datadog-appsec-injector",
-				"app.kubernetes.io/managed-by": "datadog-cluster-agent",
-			},
-			CommonAnnotations: map[string]string{
-				"annotation": "value",
-			},
+		CommonLabels: map[string]string{
+			"app.kubernetes.io/part-of":    "datadog",
+			"app.kubernetes.io/component":  "datadog-appsec-injector",
+			"app.kubernetes.io/managed-by": "datadog-cluster-agent",
+		},
+		CommonAnnotations: map[string]string{
+			"annotation": "value",
 		},
 	}
 
@@ -99,6 +95,9 @@ func TestReconcilerReconcile_Success(t *testing.T) {
 				"name":            ddName,
 				"namespace":       "ingress-nginx",
 				"resourceVersion": "1",
+				"labels": map[string]interface{}{
+					"app.kubernetes.io/managed-by": appsecconfig.ManagedByLabelValue,
+				},
 			},
 			"data": map[string]interface{}{
 				mainSnippetKey: "stale-main-snippet",

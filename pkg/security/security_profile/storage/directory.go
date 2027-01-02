@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/hashicorp/golang-lru/v2/simplelru"
-	"go.uber.org/atomic"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
 
@@ -36,8 +35,9 @@ import (
 const directoryPerm = fs.FileMode(0750)
 
 type profileEntry struct {
-	selector  cgroupModel.WorkloadSelector
-	filePaths []string // a same profile can be stored using multiple file formats
+	selector   cgroupModel.WorkloadSelector
+	shortImage string
+	filePaths  []string // a same profile can be stored using multiple file formats
 }
 
 // Directory is a local storage for security profiles
@@ -51,8 +51,38 @@ type Directory struct {
 	// profiles is a LRU cache that keeps track of profiles stored by the directory. Profiles are indexed by their name.
 	profiles *simplelru.LRU[string, *profileEntry]
 
-	// stats
-	deletedCount *atomic.Uint64
+	// deleteReason is the reason of the next deletion of a profile: max_profiles for the LRU, unless a caller removes
+	// an entry itself. Read and written under the write lock of profilesLock.
+	deleteReason string
+	// deleted counts the deleted profiles per workload and reason since the last telemetry, under the write lock of
+	// profilesLock
+	deleted map[deletedProfileKey]uint64
+}
+
+// the reasons a profile is deleted from the local storage
+const (
+	// deleteReasonMaxProfiles: the LRU evicted the profile, the directory holding its maximum number of profiles
+	deleteReasonMaxProfiles = "max_profiles"
+	// deleteReasonIncompatibleFormat: the profile was loaded and didn't match the current format
+	deleteReasonIncompatibleFormat = "incompatible_format"
+)
+
+// deletedProfileKey is the workload and the reason of the deleted profiles of the local storage
+type deletedProfileKey struct {
+	selector   cgroupModel.WorkloadSelector
+	shortImage string
+	reason     string
+}
+
+// onEvict removes the files of an entry leaving the LRU, and counts it. It is called with the write lock of
+// profilesLock held.
+func (d *Directory) onEvict(name string, entry *profileEntry) {
+	for _, filePath := range entry.filePaths {
+		if err := os.Remove(filePath); err != nil {
+			seclog.Errorf("failed to remove file [%s] for profile %s: %v", filePath, name, err)
+		}
+	}
+	d.deleted[deletedProfileKey{selector: entry.selector, shortImage: entry.shortImage, reason: d.deleteReason}]++
 }
 
 func createDir(dir string) error {
@@ -116,6 +146,9 @@ func profileNameFromFile(filename string) string {
 	return strings.TrimSuffix(filename, filepath.Ext(filename))
 }
 
+// ErrUnresolvedWorkloadSelector is returned when a profile has no container or cgroup ID, or lacks the matching image_name or service tag
+var ErrUnresolvedWorkloadSelector = errors.New("workload selector not resolved")
+
 type profileFile struct {
 	path  string
 	mTime time.Time
@@ -123,17 +156,13 @@ type profileFile struct {
 
 // NewDirectory creates a new Directory instance, loading the existing profiles from the provided directory path
 func NewDirectory(directoryPath string, maxProfiles int) (*Directory, error) {
-	deletedCount := atomic.NewUint64(0)
-	profiles, err := simplelru.NewLRU[string, *profileEntry](maxProfiles, func(deletedName string, entry *profileEntry) {
-		// This callback is expected to be called with profilesLock write-lock held
-		for _, filePath := range entry.filePaths {
-			if err := os.Remove(filePath); err != nil {
-				seclog.Errorf("failed to remove file [%s] for profile %s: %v", deletedName, filePath, err)
-			}
-		}
-
-		deletedCount.Inc()
-	})
+	d := &Directory{
+		directoryPath: directoryPath,
+		maxProfiles:   maxProfiles,
+		deleteReason:  deleteReasonMaxProfiles,
+		deleted:       make(map[deletedProfileKey]uint64),
+	}
+	profiles, err := simplelru.NewLRU[string, *profileEntry](maxProfiles, d.onEvict)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create LRU cache: %w", err)
 	}
@@ -186,35 +215,41 @@ func NewDirectory(directoryPath string, maxProfiles int) (*Directory, error) {
 		pProto, err := profile.LoadProtoFromFile(file.path)
 		if err != nil {
 			seclog.Warnf("failed to load profile from file [%s]: %s", file.path, err)
+			if errors.Is(err, profile.ErrDecodeProtobufProfile) {
+				_ = os.Remove(file.path)
+			}
 			continue
 		}
 		if pProto.Metadata == nil {
 			seclog.Warnf("profile loaded from file [%s] has no metadata", file.path)
+			_ = os.Remove(file.path)
 			continue
 		}
 		if pProto.Selector == nil {
 			seclog.Warnf("profile loaded from file [%s] has no selector", file.path)
+			_ = os.Remove(file.path)
 			continue
 		}
 
 		profiles.Add(pProto.Metadata.Name, &profileEntry{
-			selector:  cgroupModel.ProtoToWorkloadSelector(pProto.Selector),
-			filePaths: []string{file.path},
+			selector:   cgroupModel.ProtoToWorkloadSelector(pProto.Selector),
+			shortImage: profile.ShortImageFromProto(pProto),
+			filePaths:  []string{file.path},
 		})
 	}
 
-	return &Directory{
-		directoryPath: directoryPath,
-		maxProfiles:   maxProfiles,
-		profiles:      profiles,
-		deletedCount:  deletedCount,
-	}, nil
+	d.profiles = profiles
+	return d, nil
 }
 
 // Persist persists the provided profile to the directory
 func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, raw *bytes.Buffer) error {
 	if err := ValidateProfileName(p.Metadata.Name); err != nil {
 		return err
+	}
+	selector := p.GetWorkloadSelector()
+	if selector == nil {
+		return ErrUnresolvedWorkloadSelector
 	}
 
 	filename := fmt.Sprintf("%s.%s", p.Metadata.Name, request.Format.String())
@@ -262,22 +297,30 @@ func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, r
 
 	seclog.Infof("[%s] file for [%s] written at: [%s]", request.Format, p.GetSelectorStr(), filePath)
 
+	shortImage := p.ShortImage()
+
 	d.profilesLock.Lock()
 	entry, ok := d.profiles.Get(p.Metadata.Name)
 	if ok && !slices.Contains(entry.filePaths, filePath) { // the file can already exist if the profile was updated
 		entry.filePaths = append(entry.filePaths, filePath)
 	} else if !ok {
 		d.profiles.Add(p.Metadata.Name, &profileEntry{
-			selector:  *p.GetWorkloadSelector(),
-			filePaths: []string{filePath},
+			selector:   *selector,
+			shortImage: shortImage,
+			filePaths:  []string{filePath},
 		})
+	}
+	if ok && shortImage != "" {
+		entry.shortImage = shortImage
 	}
 	d.profilesLock.Unlock()
 
 	return nil
 }
 
-// Load loads the profile for the provided selector if it exists
+// Load loads the profile for the provided selector if it exists. A profile file of an older format is removed from
+// the disk and from the directory, and the next matching profile, if any, is tried: the profile is learned again,
+// and the new file replaces the old one.
 func (d *Directory) Load(wls *cgroupModel.WorkloadSelector, p *profile.Profile) (bool, error) {
 	if wls == nil {
 		return false, errors.New("no selector was provided")
@@ -287,24 +330,46 @@ func (d *Directory) Load(wls *cgroupModel.WorkloadSelector, p *profile.Profile) 
 		return false, errors.New("no profile was provided")
 	}
 
-	d.profilesLock.RLock()
-	defer d.profilesLock.RUnlock()
+	// write lock: a profile of an older format is removed
+	d.profilesLock.Lock()
+	defer d.profilesLock.Unlock()
 
-	for _, entry := range d.profiles.Values() {
-		if entry.selector.Match(*wls) {
-			for _, file := range entry.filePaths {
-				if !fileHasProfileExtension(file) {
-					continue
-				}
-
-				if err := p.Decode(file); err != nil {
-					return false, fmt.Errorf("failed to decode profile [%s]: %s", file, err)
-				}
-				return true, nil
-			}
+	for _, name := range d.profiles.Keys() {
+		entry, ok := d.profiles.Peek(name)
+		if !ok || !entry.selector.Match(*wls) {
+			continue
+		}
+		loaded, err := loadEntry(entry, p)
+		if errors.Is(err, profile.ErrIncompatibleProfile) {
+			// the validation runs before the decoding, so p is left untouched
+			seclog.Infof("removing the profile %s of the local storage, it is of an older format and is learned again: %v", name, err)
+			d.deleteReason = deleteReasonIncompatibleFormat
+			d.profiles.Remove(name)
+			d.deleteReason = deleteReasonMaxProfiles
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if loaded {
+			return true, nil
 		}
 	}
 
+	return false, nil
+}
+
+// loadEntry decodes the first profile file of entry into p
+func loadEntry(entry *profileEntry, p *profile.Profile) (bool, error) {
+	for _, file := range entry.filePaths {
+		if !fileHasProfileExtension(file) {
+			continue
+		}
+		if err := p.Decode(file); err != nil {
+			return false, fmt.Errorf("failed to decode profile [%s]: %w", file, err)
+		}
+		return true, nil
+	}
 	return false, nil
 }
 
@@ -325,7 +390,7 @@ func (d *Directory) SizesBySelector() map[cgroupModel.WorkloadSelector]int64 {
 	result := make(map[cgroupModel.WorkloadSelector]int64, len(selectorByName))
 	files, err := os.ReadDir(d.directoryPath)
 	if err != nil {
-		seclog.Warnf("couldn't list files in %s, %s metric may be inaccurate: %v", d.directoryPath, metrics.MetricSecurityProfileV2ProfileSize, err)
+		seclog.Warnf("couldn't list files in %s, %s metric may be inaccurate: %v", d.directoryPath, metrics.MetricSecurityProfileProfileSize, err)
 		return result
 	}
 
@@ -347,23 +412,37 @@ func (d *Directory) SizesBySelector() map[cgroupModel.WorkloadSelector]int64 {
 	return result
 }
 
-// GetStorageType returns the storage type
-func (d *Directory) GetStorageType() config.StorageType {
-	return config.LocalStorage
+// ShortImagesBySelector returns the short image of each stored profile that has one, keyed by workload selector
+func (d *Directory) ShortImagesBySelector() map[cgroupModel.WorkloadSelector]string {
+	d.profilesLock.RLock()
+	defer d.profilesLock.RUnlock()
+
+	result := make(map[cgroupModel.WorkloadSelector]string, d.profiles.Len())
+	for _, entry := range d.profiles.Values() {
+		if entry.shortImage != "" {
+			result[entry.selector] = entry.shortImage
+		}
+	}
+	return result
 }
 
-// SendTelemetry sends telemetry for the current storage
-func (d *Directory) SendTelemetry(sender statsd.ClientInterface) {
-	d.profilesLock.RLock()
-	// send the count of dumps stored locally
-	if count := d.profiles.Len(); count > 0 {
-		_ = sender.Gauge(metrics.MetricActivityDumpLocalStorageCount, float64(count), nil, 1.0)
-	}
-	d.profilesLock.RUnlock()
+// SendDeletedTelemetry sends the count of the profiles deleted from the local storage since the last call, per
+// workload and reason.
+func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface) {
+	d.profilesLock.Lock()
+	deleted := d.deleted
+	d.deleted = make(map[deletedProfileKey]uint64)
+	d.profilesLock.Unlock()
 
-	// send the count of recently deleted dumps
-	if count := d.deletedCount.Swap(0); count > 0 {
-		_ = sender.Count(metrics.MetricActivityDumpLocalStorageDeleted, int64(count), nil, 1.0)
+	for key, count := range deleted {
+		tags := []string{"reason:" + key.reason}
+		if key.selector.IsReady() {
+			tags = metrics.WithProfileShortImage(append(tags,
+				"profile_image_name:"+key.selector.Image,
+				"profile_image_tag:"+key.selector.Tag,
+			), key.shortImage)
+		}
+		_ = sender.Count(metrics.MetricSecurityProfileLocalStorageProfilesDeleted, int64(count), tags, 1.0)
 	}
 }
 
@@ -375,11 +454,11 @@ func compressWithGZip(filename string, rawBuf []byte) (*bytes.Buffer, error) {
 	zw.ModTime = time.Now()
 
 	if _, err := zw.Write(rawBuf); err != nil {
-		return nil, fmt.Errorf("couldn't compress activity dump: %w", err)
+		return nil, fmt.Errorf("couldn't compress security profile: %w", err)
 	}
 	// Closing the gzip stream also flushes it
 	if err := zw.Close(); err != nil {
-		return nil, fmt.Errorf("couldn't compress activity dump: %w", err)
+		return nil, fmt.Errorf("couldn't compress security profile: %w", err)
 	}
 
 	return &buf, nil

@@ -5,8 +5,6 @@
 - [How does the Host Profiler name services?](#how-does-the-host-profiler-name-services)
 - [Can I deploy the Host Profiler without the Datadog Agent or DDOT?](#can-i-deploy-the-host-profiler-without-the-datadog-agent-or-ddot)
 - [Why isn't host profiling included directly in DDOT?](#why-isnt-host-profiling-included-directly-in-ddot)
-- [How does the Host Profiler relate to OpenTelemetry?](#how-does-the-host-profiler-relate-to-opentelemetry)
-- [What does the Datadog Host Profiler distribution add?](#what-does-the-datadog-host-profiler-distribution-add)
 - [What overhead should I expect?](#what-overhead-should-i-expect)
 - [How do I configure resource requests and limits?](#how-do-i-configure-resource-requests-and-limits)
 - [Do I need debug symbols?](#do-i-need-debug-symbols)
@@ -14,7 +12,7 @@
 
 ## How does the Host Profiler name services?
 
-The Host Profiler determines each process's service name from the `OTEL_SERVICE_NAME` or `DD_SERVICE` environment variables.
+The Host Profiler determines each process's service name from the `DD_SERVICE` environment variable, then from the OpenTelemetry resource. That resource is the process context published by the OpenTelemetry SDK or, when there is none, the `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` environment variables.
 
 If neither variable is set, the profiler infers the service name from the binary name. For interpreted languages, this is the interpreter name, such as `java` or `python`. If multiple services share the same interpreter and do not set a service name, their profiles are grouped under the same inferred name.
 
@@ -26,7 +24,7 @@ env:
     value: my-service
 ```
 
-Set `DD_ENV` and `DD_VERSION` on your workloads for richer filtering in the Datadog Profiler UI. Support for equivalent metadata from `OTEL_RESOURCE_ATTRIBUTES` is in progress.
+Set `DD_ENV` and `DD_VERSION`, or `deployment.environment.name` and `service.version` in `OTEL_RESOURCE_ATTRIBUTES`, on your workloads for richer filtering in the Datadog Profiler UI.
 
 ## Can I deploy the Host Profiler without the Datadog Agent or DDOT?
 
@@ -39,28 +37,6 @@ You can run this Host Profiler DaemonSet alongside other Collector distributions
 Host-wide eBPF profiling requires elevated host access, such as `hostPID: true`, host kernel mounts, and eBPF-related Linux capabilities. Keeping the Host Profiler in a profiling-focused distribution avoids granting that access to a larger general-purpose Collector distribution and reduces the amount of code running with host-level privileges.
 
 This follows the upstream OpenTelemetry approach: the eBPF profiler is packaged as a dedicated distribution rather than being included directly in `otelcol-contrib`.
-
-## How does the Host Profiler relate to OpenTelemetry?
-
-The Host Profiler is built as an OpenTelemetry Collector distribution for host-wide eBPF profiling. It uses the [OpenTelemetry eBPF Profiler](https://github.com/open-telemetry/opentelemetry-ebpf-profiler) and exports profile telemetry to Datadog through OTLP HTTP.
-
-Datadog is a major contributor to the OpenTelemetry profiling ecosystem, including:
-
-- the OTLP Profiles signal, which reached alpha in April 2026. See the [OpenTelemetry profiles alpha announcement](https://opentelemetry.io/blog/2026/profiles-alpha/) and [KubeCon talk](https://youtu.be/TKp2snmgvtQ?si=lhQ-n7lREvPCqF6Y);
-- the [OpenTelemetry eBPF Profiler](https://github.com/open-telemetry/opentelemetry-ebpf-profiler);
-- OpenTelemetry specification work for [process](https://github.com/open-telemetry/opentelemetry-specification/pull/4719) and [thread](https://github.com/open-telemetry/opentelemetry-specification/pull/4947) context sharing, which supports trace-to-profile correlation.
-
-## What does the Datadog Host Profiler distribution add?
-
-The Datadog Host Profiler distribution packages upstream OpenTelemetry profiling components with Datadog integration and tested defaults.
-
-It provides:
-
-- native debug symbol upload to Datadog when symbols are available locally, so native frames for languages such as C, C++, and Rust can be symbolized without a separate CI symbol-upload setup;
-- curated defaults and components for Datadog export and container tagging;
-- a version tested at scale on thousands of hosts for overhead and stability.
-
-The long-term goal is to make these benefits available with upstream OpenTelemetry distributions directly. The preview distribution provides them out of the box today.
 
 ## What overhead should I expect?
 
@@ -108,12 +84,23 @@ DD_BETA_COMMANDS_ENABLED=1 datadog-ci elf-symbols upload /path/to/build/symbols/
 
 ## What security privileges does the Host Profiler require?
 
-The Host Profiler does not run as a privileged container.
+To profile processes across a node, the Host Profiler runs with `hostPID: true` and a minimal set of Linux capabilities. It never runs as a privileged container and does not require `CAP_SYS_ADMIN`. Instead, it drops all default capabilities and adds back only what is needed to:
 
-In Kubernetes, it runs as a host-level DaemonSet with `hostPID: true` so it can observe processes on the node. The deployment manifests add only the Linux capabilities required for eBPF-based host profiling.
+- load eBPF programs and attach perf events (`BPF`, `PERFMON`)
+- read process memory and mapped files (`SYS_PTRACE`, `DAC_READ_SEARCH`, `CHECKPOINT_RESTORE`)
+- read the kernel log (`SYSLOG`)
+- lock memory for eBPF maps and manage profiling resource limits (`IPC_LOCK`, `SYS_RESOURCE`)
 
-The deployment examples configure SELinux compatibility, seccomp, and AppArmor as follows:
+On SELinux-enabled nodes, the manifests use the `spc_t` type so SELinux does not block cross-process access. This is for compatibility and does not add SELinux confinement.
 
-- **SELinux** is configured with the `spc_t` super-privileged container type so that SELinux does not block the host and process access required by the Host Profiler. This type does not provide additional SELinux confinement. If `spc_t` is unavailable, replace it with an equivalent type supported by your distribution and security policy. The deployment guide or manifest for your deployment path shows where to configure this value.
-- **seccomp** restricts the syscalls the container can make beyond what those capabilities allow. The seccomp profile ships at `/etc/dd-host-profiler/seccomp.json` inside the image and is applied automatically in the Helm-based guides and the OpenTelemetry Operator guide. In the Datadog Operator preview path, seccomp is optional and must be provisioned manually if you want the extra hardening; a future Operator version is expected to configure it by default.
-- **AppArmor** is optional where available. The provided profile restricts which binaries the profiler can execute: only `objcopy`, used for symbol extraction, is permitted.
+### Built-in hardening
+
+Building on the upstream OpenTelemetry eBPF Profiler, the Datadog Host Profiler distribution and deployment guides ship additional defense-in-depth safeguards out of the box:
+
+- **System calls (seccomp):** Every deployment path installs and applies a deny-by-default seccomp profile that allows only the system calls the profiler needs.
+- **Non-root user:** The recommended configuration runs the container as a non-root user (UID `100`), removing write access to root-owned host files while keeping the Linux capabilities required for profiling.
+- **Read-only filesystem and no privilege escalation:** The container runs with `readOnlyRootFilesystem: true` and `allowPrivilegeEscalation: false`.
+- **Network access:** Listening endpoints are only reachable from within the pod, and ready-to-use `NetworkPolicy` and `CiliumNetworkPolicy` configurations are provided to restrict outbound traffic.
+- **Binary execution (optional AppArmor):** On nodes with AppArmor, the [provided AppArmor profile](apparmor-profile) restricts which binaries the container can execute.
+
+For deployment-specific settings, see the [Datadog Helm](bundled/helm.md), [Datadog Operator](bundled/operator.md), [OpenTelemetry Helm](standalone/helm.md), or [OpenTelemetry Operator](standalone/operator.md) guide.

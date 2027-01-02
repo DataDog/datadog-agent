@@ -6,8 +6,8 @@
 package orchestrator
 
 import (
-	"context"
 	_ "embed"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,20 +41,27 @@ func TestKindSuite(t *testing.T) {
 	t.Parallel()
 	options := []e2e.SuiteOption{
 		e2e.WithProvisioner(awskindvm.Provisioner(
-			awskindvm.WithRunOptions(
-				// TODO: Mirror Kubernetes component and workload images internally.
-				scenariokindvm.WithInternetAccess(),
-				scenariokindvm.WithDeployTestWorkload(),
-				scenariokindvm.WithPreAgentWorkloadApp(deployKubeAITestResource),
-				scenariokindvm.WithPreAgentWorkloadApp(deployKServeTestResource),
-				scenariokindvm.WithAgentOptions(
-					kubernetesagentparams.WithDualShipping(),
-					kubernetesagentparams.WithHelmValues(agentCustomValuesFmt),
-				),
-			),
+			awskindvm.WithRunOptions(kindSuiteRunOptions(
+				kubernetesagentparams.WithDualShipping(),
+				kubernetesagentparams.WithHelmValues(agentCustomValuesFmt),
+			)...),
 		)),
 	}
 	e2e.Run(t, &k8sSuite{}, options...)
+}
+
+// kindSuiteRunOptions returns the run options of TestKindSuite with the given Agent options.
+// Tests that redeploy the Agent with UpdateEnv must reuse them: dropping a workload makes
+// Pulumi delete it, and a pod stuck terminating then fails the update after 10 minutes.
+func kindSuiteRunOptions(agentOptions ...kubernetesagentparams.Option) []scenariokindvm.RunOption {
+	return []scenariokindvm.RunOption{
+		// TODO: Mirror Kubernetes component and workload images internally.
+		scenariokindvm.WithInternetAccess(),
+		scenariokindvm.WithDeployTestWorkload(),
+		scenariokindvm.WithPreAgentWorkloadApp(deployKubeAITestResource),
+		scenariokindvm.WithPreAgentWorkloadApp(deployKServeTestResource),
+		scenariokindvm.WithAgentOptions(agentOptions...),
+	}
 }
 
 func (suite *k8sSuite) TestRedisPod() {
@@ -101,12 +108,7 @@ func (suite *k8sSuite) TestAutoTeamTagCollection() {
 				return false
 			}
 			// Check that the team tag was auto-collected from the Redis deployment label
-			for _, tag := range payload.Deployment.Tags {
-				if tag == "team:container-integrations" {
-					return true
-				}
-			}
-			return false
+			return slices.Contains(payload.Deployment.Tags, "team:container-integrations")
 		},
 		message: "find redis deployment with auto-collected team tag",
 		timeout: defaultTimeout,
@@ -173,18 +175,16 @@ func (suite *k8sSuite) TestTerminatedResource() {
 	client := suite.Env().KubernetesCluster.KubernetesClient.K8sClient
 
 	// Check if the namespace exists, create it if not
-	if _, err := client.CoreV1().Namespaces().Get(context.Background(), namespace, metav1.GetOptions{}); err != nil {
-		_, err = client.CoreV1().Namespaces().Create(context.Background(), &corev1.Namespace{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: namespace,
-			},
+	if _, err := client.CoreV1().Namespaces().Get(suite.T().Context(), namespace, metav1.GetOptions{}); err != nil {
+		_, err = client.CoreV1().Namespaces().Create(suite.T().Context(), &corev1.Namespace{
+			Name: namespace,
 		}, metav1.CreateOptions{})
 		require.NoError(suite.T(), err)
 	}
 
 	// create a deployment
 	deploy := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: deploymentName},
+		Name: deploymentName,
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 			Selector: &metav1.LabelSelector{
@@ -200,7 +200,7 @@ func (suite *k8sSuite) TestTerminatedResource() {
 			},
 		},
 	}
-	_, err := client.AppsV1().Deployments(namespace).Create(context.Background(), deploy, metav1.CreateOptions{})
+	_, err := client.AppsV1().Deployments(namespace).Create(suite.T().Context(), deploy, metav1.CreateOptions{})
 	require.NoError(suite.T(), err)
 
 	// ensure the running deployment and pod are collected by the agent
@@ -226,7 +226,7 @@ func (suite *k8sSuite) TestTerminatedResource() {
 	}.Assert(suite.T(), suite.Env().FakeIntake.Client())
 
 	// delete the deployment
-	err = client.AppsV1().Deployments(namespace).Delete(context.Background(), deploymentName, metav1.DeleteOptions{})
+	err = client.AppsV1().Deployments(namespace).Delete(suite.T().Context(), deploymentName, metav1.DeleteOptions{})
 	require.NoError(suite.T(), err)
 
 	// ensure the terminated deployment and pod are collected by the agent

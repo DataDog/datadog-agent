@@ -31,7 +31,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -680,7 +680,7 @@ func TestDelegatedAuthWithoutWriteBackDropsWithoutAcking(t *testing.T) {
 	// A directive in a setting delegated auth never writes back: no key will ever arrive.
 	server.Destination.endpoint = config.NewEndpoint(
 		"DELA[some-org-uuid, aws]",
-		"database_monitoring.samples.additional_endpoints",
+		"unregistered.additional_endpoints",
 		server.Endpoint.Host,
 		server.Endpoint.Port,
 		config.EmptyPathPrefix,

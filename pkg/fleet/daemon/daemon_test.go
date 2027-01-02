@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -288,22 +289,22 @@ func newTestInstaller(t *testing.T) *testInstaller {
 		pm:         pm,
 		bm:         bm,
 	}
-	i.Start(context.Background())
+	i.Start(t.Context())
 	return i
 }
 
-func (i *testInstaller) Stop() {
-	i.daemonImpl.Stop(context.Background())
+func (i *testInstaller) Stop(ctx context.Context) {
+	i.daemonImpl.Stop(ctx)
 }
 
 func TestInstall(t *testing.T) {
 	i := newTestInstaller(t)
-	defer i.Stop()
+	defer i.Stop(t.Context())
 
 	testURL := "oci://example.com/test-package:1.0.0"
 	i.pm.On("Install", mock.Anything, testURL, []string(nil)).Return(nil).Once()
 
-	err := i.Install(context.Background(), testURL, nil)
+	err := i.Install(t.Context(), testURL, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -313,12 +314,12 @@ func TestInstall(t *testing.T) {
 
 func TestStartExperiment(t *testing.T) {
 	i := newTestInstaller(t)
-	defer i.Stop()
+	defer i.Stop(t.Context())
 
 	testURL := "oci://example.com/test-package:1.0.0"
 	i.bm.On("InstallExperiment", mock.Anything, mock.Anything, testURL).Return(nil).Once()
 
-	err := i.StartExperiment(context.Background(), testURL)
+	err := i.StartExperiment(t.Context(), testURL)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -328,12 +329,12 @@ func TestStartExperiment(t *testing.T) {
 
 func TestStopExperiment(t *testing.T) {
 	i := newTestInstaller(t)
-	defer i.Stop()
+	defer i.Stop(t.Context())
 
 	pkg := "test-package"
 	i.pm.On("RemoveExperiment", mock.Anything, pkg).Return(nil).Once()
 
-	err := i.StopExperiment(context.Background(), pkg)
+	err := i.StopExperiment(t.Context(), pkg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -343,12 +344,12 @@ func TestStopExperiment(t *testing.T) {
 
 func TestPromoteExperiment(t *testing.T) {
 	i := newTestInstaller(t)
-	defer i.Stop()
+	defer i.Stop(t.Context())
 
 	pkg := "test-package"
 	i.pm.On("PromoteExperiment", mock.Anything, pkg).Return(nil).Once()
 
-	err := i.PromoteExperiment(context.Background(), pkg)
+	err := i.PromoteExperiment(t.Context(), pkg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -358,7 +359,7 @@ func TestPromoteExperiment(t *testing.T) {
 
 func TestUpdateCatalog(t *testing.T) {
 	i := newTestInstaller(t)
-	defer i.Stop()
+	defer i.Stop(t.Context())
 
 	testPackage := Package{
 		Name:     "test-package",
@@ -381,7 +382,7 @@ func TestUpdateCatalog(t *testing.T) {
 
 func TestRemoteRequest(t *testing.T) {
 	i := newTestInstaller(t)
-	defer i.Stop()
+	defer i.Stop(t.Context())
 
 	testStablePackage := Package{
 		Name:    "test-package",
@@ -407,7 +408,7 @@ func TestRemoteRequest(t *testing.T) {
 		ID:            "test-request-1",
 		Method:        methodStartExperiment,
 		Package:       testExperimentPackage.Name,
-		ExpectedState: expectedState{InstallerVersion: version.AgentVersion, Stable: testStablePackage.Version, StableConfig: testStablePackage.Version, ClientID: i.rcc.GetClientID()},
+		ExpectedState: expectedState{Stable: testStablePackage.Version, StableConfig: testStablePackage.Version, ClientID: i.rcc.GetClientID()},
 		Params:        versionParamsJSON,
 	}
 	i.pm.On("State", mock.Anything, testStablePackage.Name).Return(repository.State{Stable: testStablePackage.Version}, nil).Once()
@@ -420,7 +421,7 @@ func TestRemoteRequest(t *testing.T) {
 		ID:            "test-request-2",
 		Method:        methodStopExperiment,
 		Package:       testExperimentPackage.Name,
-		ExpectedState: expectedState{InstallerVersion: version.AgentVersion, Stable: testStablePackage.Version, Experiment: testExperimentPackage.Version, StableConfig: testStablePackage.Version, ClientID: i.rcc.GetClientID()},
+		ExpectedState: expectedState{Stable: testStablePackage.Version, Experiment: testExperimentPackage.Version, StableConfig: testStablePackage.Version, ClientID: i.rcc.GetClientID()},
 	}
 	i.pm.On("State", mock.Anything, testStablePackage.Name).Return(repository.State{Stable: testStablePackage.Version, Experiment: testExperimentPackage.Version}, nil).Once()
 	i.pm.On("ConfigState", mock.Anything, testStablePackage.Name).Return(repository.State{Stable: testStablePackage.Version}, nil).Once()
@@ -432,7 +433,7 @@ func TestRemoteRequest(t *testing.T) {
 		ID:            "test-request-3",
 		Method:        methodPromoteExperiment,
 		Package:       testExperimentPackage.Name,
-		ExpectedState: expectedState{InstallerVersion: version.AgentVersion, Stable: testStablePackage.Version, Experiment: testExperimentPackage.Version, StableConfig: testStablePackage.Version, ClientID: i.rcc.GetClientID()},
+		ExpectedState: expectedState{Stable: testStablePackage.Version, Experiment: testExperimentPackage.Version, StableConfig: testStablePackage.Version, ClientID: i.rcc.GetClientID()},
 	}
 	i.pm.On("State", mock.Anything, testStablePackage.Name).Return(repository.State{Stable: testStablePackage.Version, Experiment: testExperimentPackage.Version}, nil).Once()
 	i.pm.On("ConfigState", mock.Anything, testStablePackage.Name).Return(repository.State{Stable: testStablePackage.Version}, nil).Once()
@@ -445,7 +446,7 @@ func TestRemoteRequest(t *testing.T) {
 
 func TestRemoteRequestClientIDCheckDisabled(t *testing.T) {
 	i := newTestInstaller(t)
-	defer i.Stop()
+	defer i.Stop(t.Context())
 
 	testStablePackage := Package{
 		Name:    "test-package",
@@ -472,7 +473,7 @@ func TestRemoteRequestClientIDCheckDisabled(t *testing.T) {
 		ID:            "test-request-disable-check",
 		Method:        methodStartExperiment,
 		Package:       testExperimentPackage.Name,
-		ExpectedState: expectedState{InstallerVersion: version.AgentVersion, Stable: testStablePackage.Version, StableConfig: testStablePackage.Version, ClientID: disableClientIDCheck},
+		ExpectedState: expectedState{Stable: testStablePackage.Version, StableConfig: testStablePackage.Version, ClientID: disableClientIDCheck},
 		Params:        versionParamsJSON,
 	}
 	i.pm.On("State", mock.Anything, testStablePackage.Name).Return(repository.State{Stable: testStablePackage.Version}, nil).Once()
@@ -487,85 +488,160 @@ func TestRemoteRequestClientIDCheckDisabled(t *testing.T) {
 }
 
 func TestRefreshStateRunningVersions(t *testing.T) {
-	// Setup test state
-	testPackageStates := map[string]repository.State{
-		"datadog-agent": {
-			Stable:     "7.50.0",
-			Experiment: "7.51.0",
-		},
-	}
-	testConfigStates := map[string]repository.State{
-		"datadog-agent": {
-			Stable:     "config-stable-1",
-			Experiment: "config-exp-1",
-		},
-	}
+	synctest.Test(t, func(t *testing.T) {
+		// Setup test state
+		testPackageStates := map[string]repository.State{
+			"datadog-agent": {
+				Stable:     "7.50.0",
+				Experiment: "7.51.0",
+			},
+		}
+		testConfigStates := map[string]repository.State{
+			"datadog-agent": {
+				Stable:     "config-stable-1",
+				Experiment: "config-exp-1",
+			},
+		}
 
-	// Create test components with our custom mocks
-	bm := &testBoostrapper{}
-	installExperimentFunc = bm.InstallExperiment
-	pm := &testPackageManager{}
-	pm.On("AvailableDiskSpace").Return(uint64(1000000000), nil)
-	pm.On("ConfigAndPackageStates", mock.Anything).Return(&repository.PackageStates{
-		States:       testPackageStates,
-		ConfigStates: testConfigStates,
-	}, nil)
-	rcc := newTestRemoteConfigClient(t)
-	rc := &remoteConfig{client: rcc}
-	taskDB, err := newTaskDB(filepath.Join(t.TempDir(), "tasks.db"))
-	require.NoError(t, err)
-	secretsPubKey, secretsPrivKey, err := box.GenerateKey(rand.Reader)
-	require.NoError(t, err)
+		// Create test components with our custom mocks
+		bm := &testBoostrapper{}
+		installExperimentFunc = bm.InstallExperiment
+		pm := &testPackageManager{}
+		pm.On("AvailableDiskSpace").Return(uint64(1000000000), nil)
+		pm.On("ConfigAndPackageStates", mock.Anything).Return(&repository.PackageStates{
+			States:       testPackageStates,
+			ConfigStates: testConfigStates,
+		}, nil)
+		rcc := newTestRemoteConfigClient(t)
+		rc := &remoteConfig{client: rcc}
+		taskDB, err := newTaskDB(filepath.Join(t.TempDir(), "tasks.db"))
+		require.NoError(t, err)
+		secretsPubKey, secretsPrivKey, err := box.GenerateKey(rand.Reader)
+		require.NoError(t, err)
 
-	testEnv := &env.Env{
-		RemoteUpdates: true,
-		ConfigID:      "test-config-id-123",
-	}
-	daemon := newDaemon(
-		rc,
-		func(_ *env.Env) installer.Installer { return pm },
-		testEnv,
-		taskDB,
-		30*time.Second,
-		1*time.Hour,
-		secretsPubKey,
-		secretsPrivKey,
-	)
-	i := &testInstaller{
-		daemonImpl: daemon,
-		rcc:        rcc,
-		pm:         pm,
-		bm:         bm,
-	}
-	i.Start(context.Background())
-	defer i.Stop()
+		testEnv := &env.Env{
+			RemoteUpdates: true,
+			ConfigID:      "test-config-id-123",
+		}
+		daemon := newDaemon(
+			rc,
+			func(_ *env.Env) installer.Installer { return pm },
+			testEnv,
+			taskDB,
+			30*time.Second,
+			1*time.Hour,
+			secretsPubKey,
+			secretsPrivKey,
+		)
+		i := &testInstaller{
+			daemonImpl: daemon,
+			rcc:        rcc,
+			pm:         pm,
+			bm:         bm,
+		}
+		i.Start(context.Background())
+		defer i.Stop(t.Context())
 
-	// Call refreshState to trigger the state update
-	i.daemonImpl.refreshState(context.Background())
+		// Call refreshState to trigger the state update
+		i.daemonImpl.refreshState(context.Background())
 
-	// Wait a bit for the state to be set
-	require.Eventually(t, func() bool {
+		// Wait a bit for the state to be set
+		require.Eventually(t, func() bool {
+			state := i.rcc.GetInstallerState()
+			return state != nil && len(state.Packages) > 0
+		}, 1*time.Second, 10*time.Millisecond)
+
+		// Get the state and verify RunningVersion and RunningConfigVersion are set correctly
 		state := i.rcc.GetInstallerState()
-		return state != nil && len(state.Packages) > 0
-	}, 1*time.Second, 10*time.Millisecond)
+		require.NotNil(t, state)
+		require.Len(t, state.Packages, 1)
 
-	// Get the state and verify RunningVersion and RunningConfigVersion are set correctly
-	state := i.rcc.GetInstallerState()
-	require.NotNil(t, state)
-	require.Len(t, state.Packages, 1)
+		pkg := state.Packages[0]
+		assert.Equal(t, "datadog-agent", pkg.Package)
+		assert.Equal(t, "7.50.0", pkg.StableVersion)
+		assert.Equal(t, "7.51.0", pkg.ExperimentVersion)
+		assert.Equal(t, "config-stable-1", pkg.StableConfigVersion)
+		assert.Equal(t, "config-exp-1", pkg.ExperimentConfigVersion)
+		assert.Equal(t, version.AgentPackageVersion, pkg.RunningVersion, "RunningVersion should be set to AgentPackageVersion")
+		// Every platform runs the experiment's configuration in a daemon of its own, so the config_id
+		// the daemon read at startup is the configuration it runs, on macOS too.
+		assert.Equal(t, "test-config-id-123", pkg.RunningConfigVersion, "RunningConfigVersion should be set to env.ConfigID")
+		assert.Equal(t, coat.ProcessStateUnknown, pkg.ProcessStates[coat.ServiceIDDDOT], "ddot process state should report unknown without a procmgr collector")
+		assert.Equal(t, state.SecretsPubKey, base64.StdEncoding.EncodeToString(secretsPubKey[:]))
 
-	pkg := state.Packages[0]
-	assert.Equal(t, "datadog-agent", pkg.Package)
-	assert.Equal(t, "7.50.0", pkg.StableVersion)
-	assert.Equal(t, "7.51.0", pkg.ExperimentVersion)
-	assert.Equal(t, "config-stable-1", pkg.StableConfigVersion)
-	assert.Equal(t, "config-exp-1", pkg.ExperimentConfigVersion)
-	assert.Equal(t, version.AgentPackageVersion, pkg.RunningVersion, "RunningVersion should be set to AgentPackageVersion")
-	assert.Equal(t, "test-config-id-123", pkg.RunningConfigVersion, "RunningConfigVersion should be set to env.ConfigID")
-	assert.Equal(t, coat.ProcessStateUnknown, pkg.ProcessStates[coat.ServiceIDDDOT], "ddot process state should report unknown without a procmgr collector")
-	assert.Equal(t, state.SecretsPubKey, base64.StdEncoding.EncodeToString(secretsPubKey[:]))
+		pm.AssertExpectations(t)
+	})
+}
 
-	pm.AssertExpectations(t)
+func TestRefreshStateRunningConfigVersion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// No experiment running. The second package has no config on disk.
+		testPackageStates := map[string]repository.State{
+			"datadog-agent":      {Stable: "7.50.0"},
+			"datadog-apm-inject": {Stable: "0.10.0"},
+		}
+		testConfigStates := map[string]repository.State{
+			"datadog-agent": {Stable: "config-stable-1"},
+		}
+
+		bm := &testBoostrapper{}
+		installExperimentFunc = bm.InstallExperiment
+		pm := &testPackageManager{}
+		pm.On("AvailableDiskSpace").Return(uint64(1000000000), nil)
+		pm.On("ConfigAndPackageStates", mock.Anything).Return(&repository.PackageStates{
+			States:       testPackageStates,
+			ConfigStates: testConfigStates,
+		}, nil)
+		rcc := newTestRemoteConfigClient(t)
+		rc := &remoteConfig{client: rcc}
+		taskDB, err := newTaskDB(filepath.Join(t.TempDir(), "tasks.db"))
+		require.NoError(t, err)
+		secretsPubKey, secretsPrivKey, err := box.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+
+		testEnv := &env.Env{
+			RemoteUpdates: true,
+			ConfigID:      "empty",
+		}
+		daemon := newDaemon(
+			rc,
+			func(_ *env.Env) installer.Installer { return pm },
+			testEnv,
+			taskDB,
+			30*time.Second,
+			1*time.Hour,
+			secretsPubKey,
+			secretsPrivKey,
+		)
+		i := &testInstaller{
+			daemonImpl: daemon,
+			rcc:        rcc,
+			pm:         pm,
+			bm:         bm,
+		}
+		i.Start(context.Background())
+		defer i.Stop(t.Context())
+
+		daemon.refreshState(context.Background())
+
+		require.Eventually(t, func() bool {
+			state := i.rcc.GetInstallerState()
+			return state != nil && len(state.Packages) > 0
+		}, 1*time.Second, 10*time.Millisecond)
+
+		state := i.rcc.GetInstallerState()
+		require.NotNil(t, state)
+		require.Len(t, state.Packages, 2)
+		running := map[string]string{}
+		for _, p := range state.Packages {
+			running[p.Package] = p.RunningConfigVersion
+		}
+		// The startup config_id on every platform; packages other than the Agent report none.
+		assert.Equal(t, "empty", running["datadog-agent"])
+		assert.Equal(t, "", running["datadog-apm-inject"])
+
+		pm.AssertExpectations(t)
+	})
 }
 
 func TestDecryptSecrets(t *testing.T) {

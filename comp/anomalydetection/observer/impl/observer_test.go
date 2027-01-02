@@ -14,6 +14,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPublishSeriesFreshness(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	engine := mustNewEngine(engineConfig{storage: newTimeSeriesStorage()})
+	engine.pendingFreshSeries.Store(2)
+	observer := &observerImpl{engine: engine, telemetry: newObserverTelemetry(telComp)}
+
+	observer.publishSeriesFreshness()
+
+	metricFamilies, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	var found bool
+	for _, family := range metricFamilies {
+		if family.GetName() == "observer__"+telemetrySeriesFresh {
+			require.Len(t, family.GetMetric(), 1)
+			require.Nil(t, family.GetMetric()[0].GetLabel())
+			require.Equal(t, 2.0, family.GetMetric()[0].GetCounter().GetValue())
+			found = true
+		}
+	}
+	require.True(t, found)
+	require.Zero(t, engine.pendingFreshSeries.Load())
+}
+
 func TestObserverResetActivatesScorerCorrelationWatcher(t *testing.T) {
 	filter, err := newDefaultMetricsFilterRules()
 	if err != nil {
@@ -21,7 +44,7 @@ func TestObserverResetActivatesScorerCorrelationWatcher(t *testing.T) {
 	}
 
 	obs := &observerImpl{
-		engine:       newEngine(engineConfig{storage: newTimeSeriesStorage()}),
+		engine:       mustNewEngine(engineConfig{storage: newTimeSeriesStorage()}),
 		catalog:      defaultCatalog(),
 		metricsCh:    make(chan observation, 1),
 		logsCh:       make(chan observation, 1),
@@ -47,7 +70,7 @@ func TestObserverResetActivatesScorerCorrelationWatcher(t *testing.T) {
 	storageCfg := DefaultStorageConfig()
 	storageCfg.TrackCorrelationHistory = true
 	storageCfg.TrackAnomalyHistory = true
-	obs.Reset(settings, storageCfg)
+	require.NoError(t, obs.Reset(settings, storageCfg))
 
 	scorer := obs.engine.scorer
 	if scorer == nil {
@@ -59,6 +82,43 @@ func TestObserverResetActivatesScorerCorrelationWatcher(t *testing.T) {
 	}
 }
 
+func TestObserverResetConfiguresLogTimeBuckets(t *testing.T) {
+	filter, err := newDefaultMetricsFilterRules()
+	require.NoError(t, err)
+	obs := &observerImpl{
+		engine:  mustNewEngine(engineConfig{storage: newTimeSeriesStorage()}),
+		catalog: defaultCatalog(), metricsCh: make(chan observation, 1),
+		logsCh: make(chan observation, 1), metricFilter: filter,
+	}
+	done := make(chan struct{})
+	go func() { obs.run(); close(done) }()
+	t.Cleanup(func() { close(obs.metricsCh); close(obs.logsCh); <-done })
+	buckets := DefaultLogCountBucketConfig()
+	buckets.Enabled = true
+	lmeCfg := DefaultLogMetricsExtractorConfig()
+	lmeCfg.MinClusterSizeBeforeEmit = 1
+	for _, test := range []struct {
+		config  *LogCountBucketConfig
+		enabled bool
+	}{
+		{&buckets, true}, {nil, true}, {&LogCountBucketConfig{}, false},
+	} {
+		require.NoError(t, obs.Reset(ComponentSettings{
+			LogCountBuckets: test.config,
+			configs:         map[string]any{LogMetricsExtractorName: lmeCfg},
+		}, StorageConfig{}))
+		obs.engine.IngestLog("logs", &logObs{timestampMs: 1000, content: "error request failed"})
+		obs.engine.Advance(10)
+		series := obs.engine.storage.AllSeries("log_metrics_extractor")
+		require.Len(t, series, 1)
+		if test.enabled {
+			require.Equal(t, []observerdef.Point{{Timestamp: 5, Value: 1}, {Timestamp: 10, Value: 0}}, series[0].Points)
+		} else {
+			require.Equal(t, []observerdef.Point{{Timestamp: 1, Value: 1}}, series[0].Points)
+		}
+	}
+}
+
 func TestSeriesDetectorAdapter_DoesNotReemitOutputsWithoutNewData(t *testing.T) {
 	storage := newTimeSeriesStorage()
 	storage.Add("ns", "cpu", 1.0, 100, nil)
@@ -67,13 +127,13 @@ func TestSeriesDetectorAdapter_DoesNotReemitOutputsWithoutNewData(t *testing.T) 
 		anomalies: []observerdef.Anomaly{{
 			Timestamp: 100,
 		}},
-	}, []observerdef.Aggregate{observerdef.AggregateAverage})
+	})
 
-	first := adapter.Detect(storage, 100)
+	first := adapter.Detect(storage, 100, observerdef.DetectionFilter{})
 	if len(first.Anomalies) != 1 {
 		t.Fatalf("expected 1 anomaly on first detect, got %d", len(first.Anomalies))
 	}
-	second := adapter.Detect(storage, 101)
+	second := adapter.Detect(storage, 101, observerdef.DetectionFilter{})
 	if len(second.Anomalies) != 0 {
 		t.Fatalf("expected 0 anomalies without new data, got %d", len(second.Anomalies))
 	}
@@ -87,16 +147,16 @@ func TestSeriesDetectorAdapter_ResetClearsVisibleCountCache(t *testing.T) {
 		anomalies: []observerdef.Anomaly{{
 			Timestamp: 100,
 		}},
-	}, []observerdef.Aggregate{observerdef.AggregateAverage})
+	})
 
-	first := adapter.Detect(storage, 100)
+	first := adapter.Detect(storage, 100, observerdef.DetectionFilter{})
 	if len(first.Anomalies) != 1 {
 		t.Fatalf("expected 1 anomaly on first detect, got %d", len(first.Anomalies))
 	}
 
 	adapter.Reset()
 
-	afterReset := adapter.Detect(storage, 100)
+	afterReset := adapter.Detect(storage, 100, observerdef.DetectionFilter{})
 	if len(afterReset.Anomalies) != 1 {
 		t.Fatalf("expected 1 anomaly after reset, got %d", len(afterReset.Anomalies))
 	}
@@ -108,7 +168,7 @@ func TestObserverPublishesSeriesCountOnAdvanceAndReplayBoundaries(t *testing.T) 
 	filter, err := newDefaultMetricsFilterRules()
 	require.NoError(t, err)
 	obs := &observerImpl{
-		engine:       newEngine(engineConfig{storage: newTimeSeriesStorage()}),
+		engine:       mustNewEngine(engineConfig{storage: newTimeSeriesStorage()}),
 		catalog:      defaultCatalog(),
 		metricsCh:    make(chan observation, 4),
 		logsCh:       make(chan observation, 4),
@@ -145,13 +205,13 @@ func TestObserverPublishesSeriesCountOnAdvanceAndReplayBoundaries(t *testing.T) 
 	requireSeriesCountTelemetry(t, telComp, 1)
 
 	// Replacing storage during reset clears the gauge immediately.
-	obs.Reset(ComponentSettings{}, DefaultStorageConfig())
+	require.NoError(t, obs.Reset(ComponentSettings{}, DefaultStorageConfig()))
 	requireSeriesCountTelemetry(t, telComp, 0)
 
 	// Replay publishes once at its completion, not when data is preloaded.
 	obs.engine.storage.Add("ns", "replayed", 1, 10, nil)
 	requireSeriesCountTelemetry(t, telComp, 0)
-	obs.ReplayStoredData()
+	require.NoError(t, obs.ReplayStoredData())
 	requireSeriesCountTelemetry(t, telComp, 1)
 
 	// The final stream flush publishes even when no advance is needed.
@@ -178,9 +238,13 @@ func requireSeriesCountTelemetry(t *testing.T, telemetryComp telemetry.Component
 	t.Fatalf("series-count telemetry gauge was not registered")
 }
 
-func TestBaselineCompletedCallbackSink_AccumulatesGroupsUntilAllBaselinesComplete(t *testing.T) {
+func TestBaselineCompletedCallbackSink_PublishesPerDetectorAndResetsAcrossRuns(t *testing.T) {
 	storage := newTimeSeriesStorage()
 	ref := storage.Add("ns", "cpu", 1.0, 100, nil).Ref
+	eng := mustNewEngine(engineConfig{
+		storage:  storage,
+		baseline: DefaultBaselineConfig(),
+	})
 
 	type callbackResult struct {
 		endSec int64
@@ -188,57 +252,67 @@ func TestBaselineCompletedCallbackSink_AccumulatesGroupsUntilAllBaselinesComplet
 	}
 	var callbacks []callbackResult
 	sink := &baselineCompletedCallbackSink{
-		engine: newEngine(engineConfig{storage: storage}),
+		engine: eng,
 		callback: func(endSec int64, groups []string) {
 			callbacks = append(callbacks, callbackResult{endSec: endSec, groups: groups})
 		},
 	}
 
-	// The first detector finds a metric-backed anomaly. The final detector
-	// finishes without finding any additional noisy series.
+	// The first detector finishes with a muted series while another detector is
+	// still dormant (allComplete == false). Its muted group must be published
+	// immediately rather than waiting for dormant routes.
 	sink.onEngineEvent(engineEvent{
-		kind: eventBaselineCompleted,
+		kind:      eventBaselineCompleted,
+		timestamp: 150,
 		baselineCompleted: &baselineCompletedEvent{
 			mutedRefs: []observerdef.SeriesRef{ref},
 		},
 	})
+	require.Len(t, callbacks, 1)
+	require.Equal(t, int64(150), callbacks[0].endSec)
+	require.Equal(t, []string{"ns/cpu"}, callbacks[0].groups)
+
+	// A second detector finishing in the same run publishes the cumulative union.
+	secondRef := storage.Add("ns", "disk", 1.0, 180, nil).Ref
 	sink.onEngineEvent(engineEvent{
 		kind:      eventBaselineCompleted,
 		timestamp: 200,
 		baselineCompleted: &baselineCompletedEvent{
+			mutedRefs:   []observerdef.SeriesRef{secondRef},
 			allComplete: true,
 		},
 	})
+	require.Len(t, callbacks, 2)
+	require.Equal(t, int64(200), callbacks[1].endSec)
+	require.Equal(t, []string{"ns/cpu", "ns/disk"}, callbacks[1].groups)
 
-	if len(callbacks) != 1 || callbacks[0].endSec != 200 {
-		t.Fatalf("callbacks = %v, want one callback at 200", callbacks)
-	}
-	if len(callbacks[0].groups) != 1 || callbacks[0].groups[0] != "ns/cpu" {
-		t.Fatalf("first callback groups = %v, want [ns/cpu]", callbacks[0].groups)
-	}
-
-	// A second replay must not inherit groups accumulated for the first one.
-	secondRef := storage.Add("ns", "memory", 1.0, 300, nil).Ref
-	sink.onEngineEvent(engineEvent{
-		kind: eventBaselineCompleted,
-		baselineCompleted: &baselineCompletedEvent{
-			mutedRefs: []observerdef.SeriesRef{secondRef},
-		},
-	})
+	// A second replay that never reaches allComplete must still reset its
+	// accumulated groups once the engine allocates a new baseline controller.
+	eng.Reset()
+	thirdRef := storage.Add("ns", "memory", 1.0, 300, nil).Ref
 	sink.onEngineEvent(engineEvent{
 		kind:      eventBaselineCompleted,
-		timestamp: 400,
+		timestamp: 350,
 		baselineCompleted: &baselineCompletedEvent{
-			allComplete: true,
+			mutedRefs: []observerdef.SeriesRef{thirdRef},
 		},
 	})
+	require.Len(t, callbacks, 3)
+	require.Equal(t, int64(350), callbacks[2].endSec)
+	require.Equal(t, []string{"ns/memory"}, callbacks[2].groups)
 
-	if len(callbacks) != 2 || callbacks[1].endSec != 400 {
-		t.Fatalf("callbacks = %v, want second callback at 400", callbacks)
-	}
-	if len(callbacks[1].groups) != 1 || callbacks[1].groups[0] != "ns/memory" {
-		t.Fatalf("second callback groups = %v, want [ns/memory]", callbacks[1].groups)
-	}
+	eng.Reset()
+	fourthRef := storage.Add("ns", "net", 1.0, 400, nil).Ref
+	sink.onEngineEvent(engineEvent{
+		kind:      eventBaselineCompleted,
+		timestamp: 450,
+		baselineCompleted: &baselineCompletedEvent{
+			mutedRefs: []observerdef.SeriesRef{fourthRef},
+		},
+	})
+	require.Len(t, callbacks, 4)
+	require.Equal(t, int64(450), callbacks[3].endSec)
+	require.Equal(t, []string{"ns/net"}, callbacks[3].groups)
 }
 
 type countingSeriesDetector struct {
@@ -282,9 +356,11 @@ func TestHandleQueuesIsolateMetricAndLogBursts(t *testing.T) {
 
 func TestObserverFlushProcessesBothQueues(t *testing.T) {
 	storage := newTimeSeriesStorage()
-	extractor := NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig())
+	lmeCfg := DefaultLogMetricsExtractorConfig()
+	lmeCfg.MinClusterSizeBeforeEmit = 1
+	extractor := NewLogMetricsExtractor(lmeCfg)
 	obs := &observerImpl{
-		engine: newEngine(engineConfig{
+		engine: mustNewEngine(engineConfig{
 			storage:    storage,
 			extractors: []observerdef.LogMetricsExtractor{extractor},
 		}),
@@ -317,9 +393,11 @@ func TestObserverRunDrainsRemainingQueue(t *testing.T) {
 		for _, remainingKind := range []string{"metrics", "logs"} {
 			t.Run(remainingKind+"_with_"+otherQueueState+"_other_queue", func(t *testing.T) {
 				storage := newTimeSeriesStorage()
-				extractor := NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig())
+				lmeCfg := DefaultLogMetricsExtractorConfig()
+				lmeCfg.MinClusterSizeBeforeEmit = 1
+				extractor := NewLogMetricsExtractor(lmeCfg)
 				obs := &observerImpl{
-					engine: newEngine(engineConfig{
+					engine: mustNewEngine(engineConfig{
 						storage:    storage,
 						extractors: []observerdef.LogMetricsExtractor{extractor},
 					}),

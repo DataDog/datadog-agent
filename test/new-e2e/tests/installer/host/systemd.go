@@ -142,12 +142,6 @@ func SystemdEvents() SystemdEventSequence {
 	return SystemdEventSequence{}
 }
 
-// Starting adds a "Starting" event to the sequence
-func (s SystemdEventSequence) Starting(unit string) SystemdEventSequence {
-	s.Events = append(s.Events, []SystemdEvent{{Unit: unit, Pattern: "Starting.*"}})
-	return s
-}
-
 // Started adds a "Started" event to the sequence
 func (s SystemdEventSequence) Started(unit string) SystemdEventSequence {
 	s.Events = append(s.Events, []SystemdEvent{{Unit: unit, Pattern: "Started.*"}})
@@ -172,25 +166,10 @@ func (s SystemdEventSequence) Failed(unit string) SystemdEventSequence {
 	return s
 }
 
-// Timed adds a "Timed" event to the sequence
-func (s SystemdEventSequence) Timed(unit string) SystemdEventSequence {
-	s.Events = append(s.Events, []SystemdEvent{{Unit: unit, Pattern: "Timed.*"}})
-	return s
-}
-
 // Skipped adds a "Skipped" event to the sequence
 func (s SystemdEventSequence) Skipped(unit string) SystemdEventSequence {
 	s.Events = append(s.Events, []SystemdEvent{{Unit: unit, Pattern: ".*skipped.*"}})
 	return s
-}
-
-// SkippedIf adds a "Skipped" event to the sequence if the condition is true
-func (s SystemdEventSequence) SkippedIf(unit string, condition bool) SystemdEventSequence {
-	if !condition {
-		return s
-	}
-
-	return s.Skipped(unit)
 }
 
 // SigtermTimed adds a "SigtermTimed" event to the sequence

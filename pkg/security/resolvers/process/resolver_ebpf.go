@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
@@ -34,6 +35,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
 	"github.com/DataDog/datadog-agent/pkg/security/otelprocessctx"
+	"github.com/DataDog/datadog-agent/pkg/security/otelthreadctx"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/config"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup"
@@ -67,9 +69,6 @@ const (
 	otelProcCtxQueueSize     = 10000
 	tryReparentMaxForkDepth  = 3  // max ancestor fork levels to check in TryReparentFromProcfs (execs not counted)
 	tryReparentMaxIterations = 64 // hard cap on total loop iterations in tryReparentFromProcfs to prevent hangs on ancestor cycles or long exec chains
-
-	// eksPodIdentityAgentBinary is the well-known binary name of the EKS Pod Identity Agent
-	eksPodIdentityAgentBinary = "eks-pod-identity-agent"
 )
 
 // EBPFResolver resolved process context
@@ -106,6 +105,15 @@ type EBPFResolver struct {
 	otelProcCtxQueue   chan uint32
 	otelProcCtxPending map[uint32]time.Time
 	otelProcCtxLock    sync.Mutex
+
+	// otelUpdates buffers tracer metadata and thread-local attribute key updates
+	// resolved by resolveOTelProcessContextLoop so they are applied on the
+	// event-loop goroutine via ApplyPendingOTelUpdates, keeping ProcessCacheEntry
+	// single-writer and avoiding data races with event consumers, serializers,
+	// and DeepCopy.
+	otelUpdatesLock sync.Mutex
+	otelUpdates     []otelTracerUpdate
+	hasOTelUpdates  atomic.Bool
 
 	// stats
 	hitsStats                    map[string]*atomic.Int64
@@ -206,6 +214,27 @@ func markExecChainExited(entry *model.ProcessCacheEntry, exitTime time.Time) {
 	}
 }
 
+// applyReparent snapshots inherited SECL variables, moves target's parent edge
+// to newParent, and updates cached PPid along entry's exec chain. If entryCache
+// holds a distinct head sharing the same exec-chain root (for example, when
+// reparenting a transient procfs entry or an ancestor's fork-root), that cached
+// head is synchronized as well. Must be called with the lock held.
+func (p *EBPFResolver) applyReparent(entry, target, newParent *model.ProcessCacheEntry) {
+	head := p.entryCache[entry.Pid]
+	syncHead := head != nil && head != entry && execChainRoot(head) == target
+	if p.preReparentCb != nil {
+		p.preReparentCb(entry)
+		if syncHead {
+			p.preReparentCb(head)
+		}
+	}
+	target.Reparent(newParent)
+	updateExecChainPPid(entry, newParent.Pid)
+	if syncHead {
+		updateExecChainPPid(head, newParent.Pid)
+	}
+}
+
 // reparentTo looks up newPPid in the cache (falling back to procfs) and
 // reparents entry's exec-chain root to the resolved parent. Metrics are tracked
 // via callpathTag. Must be called with the lock held.
@@ -230,11 +259,7 @@ func (p *EBPFResolver) reparentTo(entry *model.ProcessCacheEntry, newPPid uint32
 			p.reparentFailedStats[callpathTag].Inc()
 			return nil
 		}
-		if p.preReparentCb != nil {
-			p.preReparentCb(entry)
-		}
-		target.Reparent(newParent)
-		updateExecChainPPid(entry, newParent.Pid)
+		p.applyReparent(entry, target, newParent)
 		p.reparentSuccessStats[callpathTag].Inc()
 	} else {
 		p.reparentFailedStats[callpathTag].Inc()
@@ -271,11 +296,7 @@ func (p *EBPFResolver) resolveParentFromProcfs(entry *model.ProcessCacheEntry, c
 			p.reparentFailedStats[callpathTag].Inc()
 			return
 		}
-		if p.preReparentCb != nil {
-			p.preReparentCb(entry)
-		}
-		target.Reparent(newParent)
-		updateExecChainPPid(entry, newPPidU32)
+		p.applyReparent(entry, target, newParent)
 		p.reparentSuccessStats[callpathTag].Inc()
 	} else {
 		p.reparentFailedStats[callpathTag].Inc()
@@ -659,8 +680,7 @@ func (p *EBPFResolver) AddExecEntry(event *model.Event, cgroupContext model.CGro
 
 	var err error
 	if err := p.resolveNewProcessCacheEntry(event.ProcessCacheEntry); err != nil {
-		var errResolution *spath.ErrPathResolution
-		if errors.As(err, &errResolution) {
+		if _, ok := errors.AsType[*spath.ErrPathResolution](err); ok {
 			event.SetPathResolutionError(&event.ProcessCacheEntry.FileEvent, err)
 		}
 	} else {
@@ -721,7 +741,11 @@ func (p *EBPFResolver) enrichEventFromProcfs(entry *model.ProcessCacheEntry, pro
 		}
 
 		// log the error and insert anyway the entry with the pathnameStr. This will avoid later broken lineage detection.
-		seclog.Errorf("snapshot failed for %d: couldn't retrieve file info of `%s`(%s): %s ", proc.Pid, procExecPath, pathnameStr, err)
+		if errors.Is(err, syscall.ESRCH) {
+			seclog.Debugf("snapshot failed for %d: couldn't retrieve file info of `%s`(%s): %s ", proc.Pid, procExecPath, pathnameStr, err)
+		} else {
+			seclog.Errorf("snapshot failed for %d: couldn't retrieve file info of `%s`(%s): %s ", proc.Pid, procExecPath, pathnameStr, err)
+		}
 
 		// try to collect more information about the mount point
 		if seclog.DefaultLogger.IsDebugging() && p.mountResolver != nil {
@@ -742,8 +766,10 @@ func (p *EBPFResolver) enrichEventFromProcfs(entry *model.ProcessCacheEntry, pro
 		}
 	} else {
 		entry.FileEvent.FileFields = *info
+		entry.FileCapabilities = readFileCapabilitiesFromProcfs(procExecPath, info.Inode)
 	}
 
+	entry.ProcfsReadTime = time.Now()
 	setPathname(&entry.FileEvent, pathnameStr)
 
 	// force mount from procfs/snapshot
@@ -869,9 +895,7 @@ func (p *EBPFResolver) statFile(filename string) (uint64, []byte, error) {
 
 	// push to allocate the entry
 	fileFields := model.FileFields{
-		PathKey: model.PathKey{
-			Inode: stat.Ino,
-		},
+		Inode: stat.Ino,
 	}
 
 	data := make([]byte, model.FileFieldsSize)
@@ -1007,10 +1031,43 @@ func (p *EBPFResolver) insertForkEntry(entry *model.ProcessCacheEntry, inode uin
 			parent.Fork(entry)
 		} else {
 			entry.IsParentMissing = true
+			if entry.FileEvent.Inode != 0 && !entry.FileEvent.IsPathnameStrResolved && len(entry.FileEvent.PathnameStr) == 0 && len(entry.FileEvent.BasenameStr) == 0 {
+				if p.mountResolver != nil {
+					p.mountResolver.SetPidMntNs(entry.Pid, entry.MntNS)
+				}
+				if _, err := p.setProcessPath(&entry.FileEvent, entry); err != nil {
+					entry.FileEvent.IsPathnameStrResolved = false
+					entry.FileEvent.IsBasenameStrResolved = false
+					entry.FileEvent.PathResolutionError = nil
+				}
+			}
 		}
 	}
 
 	p.insertEntry(entry, cgroupContext, source)
+}
+
+// isMismatchedProcfsFallback reports whether entry comes from a /proc fallback
+// whose executable image does not match expectedInode for an exec occurring at
+// execTime: if the exec happened strictly after /proc was observed, entry
+// represents a legitimate earlier image (even if its creation hit a mismatch or
+// an intermediate exec was lost); otherwise it is mismatched when /proc already
+// disagreed with the event inode when entry was created, or when entry's
+// resolved inode disagrees with expectedInode.
+func isMismatchedProcfsFallback(entry *model.ProcessCacheEntry, expectedInode uint64, execTime time.Time) bool {
+	if entry.Source != model.ProcessCacheEntryFromProcFS {
+		return false
+	}
+	if !entry.ProcfsReadTime.IsZero() && !execTime.IsZero() && execTime.After(entry.ProcfsReadTime) {
+		return false
+	}
+	if entry.IsProcfsInodeMismatched {
+		return true
+	}
+	if expectedInode == 0 || entry.FileEvent.Inode == 0 || entry.FileEvent.Inode == expectedInode {
+		return false
+	}
+	return true
 }
 
 func (p *EBPFResolver) insertExecEntry(entry *model.ProcessCacheEntry, inode uint64, cgroupContext model.CGroupContext, source uint64) {
@@ -1019,6 +1076,64 @@ func (p *EBPFResolver) insertExecEntry(entry *model.ProcessCacheEntry, inode uin
 	}
 
 	prev := p.entryCache[entry.Pid]
+	if prev != nil && isMismatchedProcfsFallback(prev, inode, entry.ExecTime) {
+		// prev comes from a /proc fallback whose binary does not match the
+		// pre-exec image (for example, /proc was read after the process had
+		// already exec'd to a newer binary). Do not attach entry under prev,
+		// as that would invert the same-PID exec lineage. Skip any mismatched
+		// procfs fallback entries for this PID and link entry to the first
+		// trustworthy ancestor instead.
+		ancestor := prev
+		for iterations := 0; ancestor != nil && ancestor.Pid == entry.Pid && isMismatchedProcfsFallback(ancestor, inode, entry.ExecTime); iterations++ {
+			ancestor.StopExecution(entry.ExecTime)
+			ancestor = ancestor.Ancestor
+			if iterations >= tryReparentMaxIterations {
+				ancestor = nil
+				break
+			}
+		}
+
+		if ancestor != nil && ancestor.Pid == entry.Pid {
+			if inode != 0 && ancestor.FileEvent.Inode != inode {
+				entry.IsParentMissing = true
+				p.inodeErrStats[inodeErrTagExecParentMissing].Inc()
+			}
+
+			// check exec bomb, keep the ancestor entry and update it (only when the
+			// pre-exec inode is consistent so an A -> B -> A transition with a
+			// missing intermediate B is not collapsed into the earlier A entry)
+			if !entry.IsParentMissing && ancestor.Equals(entry) {
+				ancestor.ApplyExecTimeOf(entry)
+				p.entryCache[entry.Pid] = ancestor
+				return
+			}
+			ancestor.Exec(entry)
+		} else {
+			entry.IsParentMissing = true
+			p.inodeErrStats[inodeErrTagExecParentMissing].Inc()
+
+			if entry.PPid != 0 && entry.Pid != 1 && (ancestor == nil || ancestor.Pid != entry.PPid) {
+				if parent := p.entryCache[entry.PPid]; parent != nil && parent.Pid != entry.Pid {
+					ancestor = parent
+				}
+			}
+
+			if ancestor != nil {
+				// ancestor belongs to a different PID (the parent process);
+				// link without calling ancestor.Exec(entry) so we do not mark
+				// the parent process as having stopped executing.
+				entry.SetExecParent(ancestor)
+				entry.IsExecExec = false
+				entry.PPid = ancestor.Pid
+			} else {
+				entry.SetAsExec()
+			}
+		}
+
+		p.insertEntry(entry, cgroupContext, source)
+		return
+	}
+
 	if prev != nil {
 		if inode != 0 && prev.FileEvent.Inode != inode {
 			entry.IsParentMissing = true
@@ -1113,6 +1228,7 @@ func (p *EBPFResolver) setProcessPath(fileEvent *model.FileEvent, pce *model.Pro
 	onError := func(pathnameStr string, err error) (string, error) {
 		fileEvent.SetPathnameStr("")
 		fileEvent.SetBasenameStr("")
+		fileEvent.PathResolutionError = err
 
 		p.pathErrStats.Inc()
 
@@ -1202,12 +1318,12 @@ func (p *EBPFResolver) resolveFromCache(pid, tid uint32, inode uint64) *model.Pr
 // resolveNewProcessCacheEntry resolves the context fields of a new process cache entry parsed from kernel data
 func (p *EBPFResolver) resolveNewProcessCacheEntry(entry *model.ProcessCacheEntry) error {
 	if _, err := p.setProcessPath(&entry.FileEvent, entry); err != nil {
-		return &spath.ErrPathResolution{Err: fmt.Errorf("failed to resolve exec path: %w", err)}
+		return &spath.ErrPathResolution{Err: fmt.Errorf("failed to resolve exec path (pid=%d, comm=%q): %w", entry.Pid, entry.Comm, err)}
 	}
 
 	if entry.HasInterpreter() {
 		if _, err := p.setProcessPath(&entry.LinuxBinprm.FileEvent, entry); err != nil {
-			return &spath.ErrPathResolution{Err: fmt.Errorf("failed to resolve interpreter path: %w", err)}
+			return &spath.ErrPathResolution{Err: fmt.Errorf("failed to resolve interpreter path (pid=%d, comm=%q, exe=%q): %w", entry.Pid, entry.Comm, entry.FileEvent.PathnameStr, err)}
 		}
 	} else {
 		// mark it as resolved to avoid abnormal path later in the call flow
@@ -1544,9 +1660,14 @@ func (p *EBPFResolver) AddTracerMetadata(pid uint32, event *model.Event) error {
 
 // hasEntry reports whether pid has a process cache entry.
 func (p *EBPFResolver) hasEntry(pid uint32) bool {
+	return p.getEntry(pid) != nil
+}
+
+// getEntry returns pid's current process cache entry, or nil if absent.
+func (p *EBPFResolver) getEntry(pid uint32) *model.ProcessCacheEntry {
 	p.RLock()
 	defer p.RUnlock()
-	return p.entryCache[pid] != nil
+	return p.entryCache[pid]
 }
 
 // SnapshotTracer detects whether a process that started before the agent is
@@ -1622,13 +1743,13 @@ func (p *EBPFResolver) ResolveOTelProcessContext(pid uint32) {
 // Not safe for concurrent use.
 type OTelProcessContextSnapshot struct {
 	resolver *EBPFResolver
-	target   otelTargetProcess
+	target   *otelthreadctx.Target
 }
 
 // NewOTelProcessContextSnapshot returns a snapshot to resolve a walk's
 // processes through.
 func (p *EBPFResolver) NewOTelProcessContextSnapshot() *OTelProcessContextSnapshot {
-	return &OTelProcessContextSnapshot{resolver: p}
+	return &OTelProcessContextSnapshot{resolver: p, target: otelthreadctx.NewTarget(kernel.HostProc())}
 }
 
 // Resolve resolves the OTel process context of pid.
@@ -1637,11 +1758,13 @@ func (s *OTelProcessContextSnapshot) Resolve(pid uint32) {
 	if !p.config.SpanTrackingEnabled || p.otelTLSMap == nil {
 		return
 	}
-	if !p.hasEntry(pid) {
+	entry := p.getEntry(pid)
+	if entry == nil {
 		return
 	}
 
-	p.resolveAndUpdateOTelTLS(pid, &s.target)
+	p.resolveAndUpdateOTelTLS(pid, entry, s.target)
+	p.ApplyPendingOTelUpdates()
 }
 
 // resolveOTelProcessContextLoop drains otelProcCtxQueue and resolves each pid's
@@ -1651,7 +1774,7 @@ func (p *EBPFResolver) resolveOTelProcessContextLoop(ctx context.Context) {
 	// resolution's allocations, and this loop runs one for every process that
 	// publishes or updates an OTel process context. Owned by this goroutine,
 	// which is why it needs no synchronization.
-	target := new(otelTargetProcess)
+	target := otelthreadctx.NewTarget(kernel.HostProc())
 
 	for {
 		select {
@@ -1666,11 +1789,12 @@ func (p *EBPFResolver) resolveOTelProcessContextLoop(ctx context.Context) {
 			p.otelProcCtxLock.Unlock()
 			p.reportOTelProcCtxQueueLatency(queuedAt)
 
-			if !p.hasEntry(pid) {
+			entry := p.getEntry(pid)
+			if entry == nil {
 				p.countSpanCtx(spanCtxStepProcessCtx, spanCtxNoProcessEntry)
 				continue
 			}
-			p.resolveAndUpdateOTelTLS(pid, target)
+			p.resolveAndUpdateOTelTLS(pid, entry, target)
 		}
 	}
 }
@@ -1678,86 +1802,177 @@ func (p *EBPFResolver) resolveOTelProcessContextLoop(ctx context.Context) {
 // resolveAndUpdateOTelTLS resolves pid's OTel process context through target,
 // which it rebinds to pid: callers pass a target they own and reuse across
 // calls rather than one per resolution.
-func (p *EBPFResolver) resolveAndUpdateOTelTLS(pid uint32, target *otelTargetProcess) {
+func (p *EBPFResolver) resolveAndUpdateOTelTLS(pid uint32, entry *model.ProcessCacheEntry, target *otelthreadctx.Target) {
 	start := time.Now()
-	target.reset(pid)
+	target.Reset(pid)
 
-	procCtx, err := target.processContext()
-	if err != nil {
-		p.reportSpanCtxError(spanCtxStepProcessCtx, pid, err)
+	res, err := target.Resolve(otelTLSRegistry{resolver: p, entry: entry})
+	var stepErr *otelthreadctx.StepError
+	if err != nil && !errors.As(err, &stepErr) {
+		stepErr = &otelthreadctx.StepError{Step: otelthreadctx.StepLayout, Err: err}
+	}
+	if stepErr != nil && stepErr.Step == otelthreadctx.StepProcessContext {
+		p.reportSpanCtxError(spanCtxStepProcessCtx, pid, stepErr.Err)
 		return
 	}
-	if procCtx == nil {
-		// The process publishes no OTel process context at all.
+	if res.ProcessContext == nil {
 		return
 	}
 	p.countSpanCtx(spanCtxStepProcessCtx, spanCtxOK)
 	seclog.Debugf("read the OTel process context of pid %d", pid)
 
-	p.applyOTelTracerMetadata(pid, procCtx)
+	p.enqueueOTelTracerMetadata(pid, entry, res.ProcessContext)
 
-	attributeKeys, err := otelAttributeKeys(procCtx)
-	if err != nil {
-		p.reportSpanCtx(spanCtxStepOTelTLS, pid, err)
+	if stepErr != nil && stepErr.Step == otelthreadctx.StepAttributeKeys {
+		p.reportSpanCtx(spanCtxStepOTelTLS, pid, stepErr.Err)
 		return
 	}
-	p.attachOTelAttributeKeys(pid, attributeKeys)
-
-	value, lookupErr := p.otelTLSMap.LookupBytes(pid)
-	if lookupErr != nil {
-		seclog.Errorf("kernel map lookup error: %v", lookupErr)
-	}
-	if value == nil {
-		// Not registered yet: do the expensive ELF parse and register offsets for eBPF to read.
-		res, resolveErr := target.resolveTLSOffsets(procCtx)
-		if resolveErr == nil {
-			resolveErr = p.updateOTelTLS(pid, res)
-			p.reportOTelTLSLatency(start, true)
-		}
-		p.reportSpanCtx(spanCtxStepOTelTLS, pid, resolveErr)
-		return
+	// When LayoutResolved is true, otelTLSRegistry.Register already enqueued
+	// attributeKeys before inserting the layout into otelTLSMap.
+	if !res.LayoutResolved {
+		p.enqueueOTelAttributeKeys(pid, entry, res.AttributeKeys)
 	}
 
-	p.reportSpanCtx(spanCtxStepOTelTLS, pid, nil)
-	p.reportOTelTLSLatency(start, false)
+	var layoutErr error
+	if stepErr != nil {
+		layoutErr = stepErr.Err
+	}
+	p.reportSpanCtx(spanCtxStepOTelTLS, pid, layoutErr)
+	if layoutErr == nil || res.LayoutResolved {
+		p.reportOTelTLSLatency(start, res.LayoutResolved)
+	}
 }
 
-func (p *EBPFResolver) updateOTelTLS(pid uint32, res otelTLSResolution) error {
-	value := serializeOTelTLSValue(res)
-	if err := p.otelTLSMap.Put(pid, value); err != nil {
+// otelTracerUpdate carries a deferred Tracer update for a specific process
+// cache entry so mutations happen exclusively on the event-loop goroutine.
+type otelTracerUpdate struct {
+	pid           uint32
+	entry         *model.ProcessCacheEntry
+	tmeta         tracermetadatamodel.TracerMetadata
+	hasMetadata   bool
+	attributeKeys []string
+	hasAttrKeys   bool
+}
+
+// otelTLSRegistry stores layouts in the otel_tls map.
+type otelTLSRegistry struct {
+	resolver *EBPFResolver
+	entry    *model.ProcessCacheEntry
+}
+
+// Registered implements otelthreadctx.Registry.
+func (r otelTLSRegistry) Registered(pid uint32) bool {
+	value, err := r.resolver.otelTLSMap.LookupBytes(pid)
+	if err != nil {
+		seclog.Errorf("kernel map lookup error: %v", err)
+	}
+	return value != nil
+}
+
+// Register implements otelthreadctx.Registry.
+func (r otelTLSRegistry) Register(pid uint32, layout otelthreadctx.Layout, attributeKeys []string) error {
+	r.resolver.enqueueOTelAttributeKeys(pid, r.entry, attributeKeys)
+	if err := r.resolver.otelTLSMap.Put(pid, layout.Serialize()); err != nil {
 		return fmt.Errorf("%w: %w", errSpanCtxMapError, err)
 	}
-
 	return nil
 }
 
-// applyOTelTracerMetadata fills in the tracer metadata of tracers without a memfd (e.g. PHP).
-func (p *EBPFResolver) applyOTelTracerMetadata(pid uint32, procCtx otelprocessctx.ProcessContext) {
+func (p *EBPFResolver) enqueueOTelUpdate(u otelTracerUpdate) {
+	p.otelUpdatesLock.Lock()
+	p.otelUpdates = append(p.otelUpdates, u)
+	p.hasOTelUpdates.Store(true)
+	p.otelUpdatesLock.Unlock()
+}
+
+// enqueueOTelTracerMetadata queues tracer metadata for tracers without a memfd (e.g. PHP).
+func (p *EBPFResolver) enqueueOTelTracerMetadata(pid uint32, entry *model.ProcessCacheEntry, procCtx otelprocessctx.ProcessContext) {
 	tmeta := otelprocessctx.TracerMetadata(procCtx)
 	if tmeta.IsZero() {
 		return
 	}
 
+	p.enqueueOTelUpdate(otelTracerUpdate{
+		pid:         pid,
+		entry:       entry,
+		tmeta:       tmeta,
+		hasMetadata: true,
+	})
+}
+
+// enqueueOTelAttributeKeys queues the OTel attribute key names for pid.
+func (p *EBPFResolver) enqueueOTelAttributeKeys(pid uint32, entry *model.ProcessCacheEntry, attributeKeys []string) {
+	p.enqueueOTelUpdate(otelTracerUpdate{
+		pid:           pid,
+		entry:         entry,
+		attributeKeys: attributeKeys,
+		hasAttrKeys:   true,
+	})
+}
+
+// findEntryInExecChain returns target if it is head or one of head's same-PID
+// exec ancestors, or nil if target is not part of head's exec chain (e.g. PID
+// reuse after exit).
+func findEntryInExecChain(head, target *model.ProcessCacheEntry) *model.ProcessCacheEntry {
+	if head == nil || target == nil {
+		return nil
+	}
+	pid := head.Pid
+	for iterations, pc := 0, head; pc != nil && pc.Pid == pid; iterations, pc = iterations+1, pc.Ancestor {
+		if pc == target {
+			return pc
+		}
+		if iterations >= tryReparentMaxIterations {
+			break
+		}
+	}
+	return nil
+}
+
+// ApplyPendingOTelUpdates applies deferred OTel tracer metadata and thread-local
+// attribute key updates to process cache entries. Must be called from the
+// event-loop goroutine (or synchronously during Snapshot) so ProcessCacheEntry
+// mutations stay single-writer.
+func (p *EBPFResolver) ApplyPendingOTelUpdates() {
+	if !p.hasOTelUpdates.Load() {
+		return
+	}
+
+	p.otelUpdatesLock.Lock()
+	updates := p.otelUpdates
+	p.otelUpdates = nil
+	p.hasOTelUpdates.Store(false)
+	p.otelUpdatesLock.Unlock()
+
+	if len(updates) == 0 {
+		return
+	}
+
 	p.Lock()
-	if entry := p.entryCache[pid]; entry != nil && entry.Tracer.MetadataSource != model.TracerMetadataSourceMemfd {
-		entry.Tracer.Metadata = tmeta
-		entry.Tracer.MetadataSource = model.TracerMetadataSourceOTelProcessContext
+	for _, u := range updates {
+		entry := findEntryInExecChain(p.entryCache[u.pid], u.entry)
+		if entry == nil {
+			continue
+		}
+		if u.hasMetadata && entry.Tracer.MetadataSource != model.TracerMetadataSourceMemfd {
+			entry.Tracer.Metadata = u.tmeta
+			entry.Tracer.MetadataSource = model.TracerMetadataSourceOTelProcessContext
+		}
+		if u.hasAttrKeys {
+			entry.Tracer.ThreadlocalAttributeKeys = u.attributeKeys
+		}
 	}
 	p.Unlock()
 }
 
-// attachOTelAttributeKeys records the OTel attribute key names on pid.
-func (p *EBPFResolver) attachOTelAttributeKeys(pid uint32, attributeKeys []string) {
-	p.Lock()
-	if entry := p.entryCache[pid]; entry != nil {
-		entry.Tracer.ThreadlocalAttributeKeys = attributeKeys
-	}
-	p.Unlock()
-}
-
-// UpdateAWSSecurityCredentials updates the list of AWS Security Credentials
+// UpdateAWSSecurityCredentials records credentials received by the local requesting process.
 func (p *EBPFResolver) UpdateAWSSecurityCredentials(pid uint32, e *model.Event) {
-	if len(e.IMDS.AWS.SecurityCredentials.AccessKeyID) == 0 {
+	// An egress response belongs to its sender (potentially a local credential
+	// broker), not to the process receiving the credentials. Unknown recipients
+	// and directions must not enrich a process either.
+	if pid == 0 || e.IMDS.Type != model.IMDSResponseType ||
+		e.NetworkContext.NetworkDirection != uint32(model.Ingress) ||
+		len(e.IMDS.AWS.SecurityCredentials.AccessKeyID) == 0 {
 		return
 	}
 
@@ -1766,11 +1981,6 @@ func (p *EBPFResolver) UpdateAWSSecurityCredentials(pid uint32, e *model.Event) 
 
 	entry := p.entryCache[pid]
 	if entry == nil {
-		return
-	}
-
-	// skip the agent itself: attribute the key to the requester, not the broker
-	if e.IMDS.CredentialSource == uint32(model.CredentialSourceEKSPodIdentity) && path.Base(entry.FileEvent.PathnameStr) == eksPodIdentityAgentBinary {
 		return
 	}
 
@@ -1904,7 +2114,7 @@ func (p *EBPFResolver) syncKernelMaps(entry *model.ProcessCacheEntry) {
 	bootTime := p.timeResolver.GetBootTime()
 
 	// insert new entry in kernel maps
-	procCacheEntryB := make([]byte, 176)
+	procCacheEntryB := make([]byte, model.ProcCacheEntrySize)
 	_, err := entry.Process.MarshalProcCache(procCacheEntryB, bootTime)
 	if err != nil {
 		seclog.Errorf("couldn't marshal proc_cache entry: %s", err)
@@ -1933,6 +2143,26 @@ func (p *EBPFResolver) syncKernelMaps(entry *model.ProcessCacheEntry) {
 	}
 }
 
+const procfsDeletedSuffix = " (deleted)"
+
+// sameExecutableImage reports whether prev and current refer to the same
+// executable image, using currentInode (the inode read from /proc before any
+// sanitization). It supports regular paths, unlinked binaries, and fileless
+// (memfd) entries (whose /proc/<pid>/exe readlink carries a " (deleted)" suffix).
+func sameExecutableImage(prev, current *model.ProcessCacheEntry, currentInode uint64) bool {
+	if currentInode == 0 || prev.FileEvent.Inode != currentInode {
+		return false
+	}
+	prevPath := strings.TrimSuffix(prev.FileEvent.PathnameStr, procfsDeletedSuffix)
+	currPath := strings.TrimSuffix(current.FileEvent.PathnameStr, procfsDeletedSuffix)
+	if currPath != "" || prevPath != "" {
+		return prevPath == currPath
+	}
+	prevBase := strings.TrimSuffix(prev.FileEvent.BasenameStr, procfsDeletedSuffix)
+	currBase := strings.TrimSuffix(current.FileEvent.BasenameStr, procfsDeletedSuffix)
+	return currBase != "" && prevBase == currBase
+}
+
 // newEntryFromProcfs creates a new process cache entry by snapshotting /proc for the provided pid
 func (p *EBPFResolver) newEntryFromProcfs(proc *process.Process, filledProc *utils.FilledProcess, inode uint64, source uint64, newEntryCb func(*model.ProcessCacheEntry, error)) *model.ProcessCacheEntry {
 	pid := uint32(proc.Pid)
@@ -1949,17 +2179,56 @@ func (p *EBPFResolver) newEntryFromProcfs(proc *process.Process, filledProc *uti
 	// it may happen if the activity is from a process (same pid) that was replaced since then.
 	if inode != 0 {
 		if entry.FileEvent.Inode != inode {
-			seclog.Debugf("inode mismatch, using inode from pid context %d: %d != %d", pid, entry.FileEvent.Inode, inode)
+			procfsInode := entry.FileEvent.Inode
+			seclog.Debugf("inode mismatch, using inode from pid context %d: %d != %d", pid, procfsInode, inode)
 
 			entry.FileEvent.Inode = inode
+			// The current executable is not the image observed by the event.
+			entry.FileCapabilities = model.FileCapabilities{}
 			entry.IsParentMissing = true
+			entry.IsProcfsInodeMismatched = true
 			p.inodeErrStats[inodeErrTagProcfsMismatch].Inc()
+
+			// If /proc still reports the same executable image as the cached entry
+			// for this PID, the process did not exec; the triggering event carried
+			// a stale or mismatched inode. Return a transient entry linked to prev's
+			// ancestor without overwriting entryCache[pid], linking entry as a
+			// same-PID exec of prev, or emitting a synthetic related exec event.
+			if prev := p.entryCache[pid]; prev != nil && sameExecutableImage(prev, entry, procfsInode) {
+				entry.Source = source
+				if prev.Ancestor != nil {
+					if prev.IsExec {
+						entry.SetExecParent(prev.Ancestor)
+						entry.IsExecExec = prev.IsExecExec
+					} else {
+						entry.SetForkParent(prev.Ancestor)
+					}
+					if prev.Ancestor.Pid != entry.Pid {
+						entry.PPid = prev.Ancestor.Pid
+					} else if prev.PPid != 0 {
+						entry.PPid = prev.PPid
+					}
+				} else {
+					if prev.IsExec {
+						entry.SetAsExec()
+					}
+					if prev.PPid != 0 {
+						entry.PPid = prev.PPid
+					}
+				}
+				entry.CGroup = prev.CGroup
+				entry.Process.ContainerContext = prev.Process.ContainerContext
+				if p.userSessionResolver != nil {
+					p.userSessionResolver.HandleSSHUserSessionFromPCE(entry)
+				}
+				return entry
+			}
 		}
 	}
 
 	parent := p.entryCache[entry.PPid]
 	if parent != nil {
-		if parent.Equals(entry) {
+		if parent.EqualsForProcfs(entry) {
 			entry.SetForkParent(parent)
 		} else if prev := p.entryCache[pid]; prev != nil { // exec-exec
 			entry.SetExecParent(prev)

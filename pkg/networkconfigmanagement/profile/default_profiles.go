@@ -64,9 +64,10 @@ func MkRedaction(regex string, opts ...RedactionOption) RedactionRule {
 	return r
 }
 
-func WithSetup(cmds ...string) CmdOption {
+// InShell runs the command in an interactive shell; see PlainCommand.Interactive.
+func InShell() CmdOption {
 	return func(pc *PlainCommand) {
-		pc.SetupCommands = append(pc.SetupCommands, cmds...)
+		pc.Interactive = true
 	}
 }
 
@@ -83,6 +84,8 @@ const (
 	ProfileNXOS     ProfileName = "nxos"
 	ProfilePanOS    ProfileName = "pan-os"
 	ProfileTMOS     ProfileName = "tmos"
+	ProfileUniFi    ProfileName = "unifi"
+	ProfileUniFiOS  ProfileName = "unifi-os"
 )
 
 // DefaultProfiles is the built-in set of NCM device profiles, keyed by profile name.
@@ -149,7 +152,7 @@ var DefaultProfiles = Map{
 			GetRunning: MkCommand("more system:running-config",
 				Expect(`ASA Version \d+\.\d+\(\d+\)`),
 				ExpectNot(`(?i)(<---\s*More\s*--->|--More--)`),
-				WithSetup("terminal pager 0"),
+				InShell(),
 			),
 			GetVersion: MkCommand("show version"),
 		},
@@ -196,29 +199,46 @@ var DefaultProfiles = Map{
 		Redactions: []RedactionRule{
 			MkRedaction(`(?m)^(snmp-server community).*`),
 			MkRedaction(`(?m)^(snmp-server host \S+( vrf \S+)?( informs?)?( version (1|2c))?) +\S+( .*)?$`, WithReplacement("$1 <secret hidden>$6")),
-			MkRedaction(`(?m)^(username .+ (password|secret) \d) .+`),
-			MkRedaction(`(?m)^(enable (password|secret)( level \d+)? \d) .+`),
-			MkRedaction(`(?m)^( +(?:password|secret)) (?:\d )?\S+`),
-			MkRedaction(`(?m)^(.*wpa-psk ascii \d) (\S+)`),
-			MkRedaction(`(?m)^(.*key 7) (\d.+)`),
-			MkRedaction(`(?m)^(tacacs-server (.+ )?key) .+`),
-			MkRedaction(`(?m)^(crypto isakmp key) (\S+) (.*)`, WithReplacement("$1 <secret hidden> $3")),
-			MkRedaction(`(?m)^( +ip ospf message-digest-key \d+ md5) .+`),
-			MkRedaction(`(?m)^( +ip ospf authentication-key) .+`),
-			MkRedaction(`(?m)^( +neighbor \S+ password) .+`),
-			MkRedaction(`(?m)^( +vrrp \d+ authentication text) .+`),
-			MkRedaction(`(?m)^( +standby \d+ authentication) .{1,8}$`),
-			MkRedaction(`(?m)^( +standby \d+ authentication md5 key-string) .+?( timeout \d+)?$`, WithReplacement("$1 <secret hidden> $2")),
-			MkRedaction(`(?m)^( +key-string) .+`),
-			MkRedaction(`(?m)^((tacacs|radius) server [^\n]+\n( +[^\n]+\n)* +key) [^\n]+$`),
-			MkRedaction(`(?m)^( +ppp (chap|pap) password \d) .+`),
-			MkRedaction(`(?m)^( +security wpa psk set-key (?:ascii|hex) \d) (.*)$`),
-			MkRedaction(`(?m)^( +dot1x username \S+ password \d) (.*)$`),
-			MkRedaction(`(?m)^( +mgmtuser username \S+ password \d) (.*) (secret \d) (.*)$`, WithReplacement("$1 <secret hidden> $3 <secret hidden>")),
-			MkRedaction(`(?m)^( +client \S+ server-key \d) (.*)$`),
-			MkRedaction(`(?m)^( +domain-password) \S+ ?(.*)`, WithReplacement("$1 <secret hidden> $2")),
-			MkRedaction(`(?m)^( +pre-shared-key).*`),
+			MkRedaction(`(?m)^( *username .+ (?:password|secret)(?: \d)?) .+`), // indented under dot1x credentials and ezvpn
+			MkRedaction(`(?m)^(enable (?:password|secret)(?: level \d+)?(?: \d)?) .+`),
+			MkRedaction(`(?m)^( +(?:password|secret)(?: \d)?) \S+`),
+			MkRedaction(`(?m)^(.*wpa-psk (?:ascii|hex)(?: \d)?) (\S+)`),
+			MkRedaction(`(?m)^([^!].*key 7) (\d.+)`), // type 7 obfuscated secrets; skip `!` comment lines
+			MkRedaction(`(?m)^(ntp authentication-key \d+ \S+) \S+( \d)?$`, WithReplacement("$1 <secret hidden>$2")),
+			MkRedaction(`(?m)^((?:tacacs|radius)-server (?:.+ )?key(?: \d)?) .+`),
+			MkRedaction(`(?m)^(.*server-private \S+ (?:.+ )?key(?: \d)?) .+`),
+			MkRedaction(`(?m)^( +authentication (?:local|remote) pre-share key(?: \d)?) .+`),
+			MkRedaction(`(?m)^(crypto isakmp key(?: \d)?) \S+ (.*)`, WithReplacement("$1 <secret hidden> $2")),
+			MkRedaction(`(?m)^( +ip ospf message-digest-key \d+ md5(?: \d)?) .+`),
+			MkRedaction(`(?m)^( +ip ospf authentication-key(?: \d)?) .+`),
+			MkRedaction(`(?m)^( +area \S+ virtual-link .*(?:authentication-key|message-digest-key \d+ md5)(?: \d)?) (?:<secret hidden>|\S+)(.*)$`, WithReplacement("$1 <secret hidden>$2")),
+			MkRedaction(`(?m)^(.*ipsec spi \d+ esp (?:aes-cbc \d+|3des|des)(?: \d)?) (?:<secret hidden>|\S+)(.*)$`, WithReplacement("$1 <secret hidden>$2")), // OSPFv3 encryption key
+			MkRedaction(`(?m)^(.*ipsec spi \d+ .*(?:md5|sha1)(?: \d)?) (?:<secret hidden>|\S+)(.*)$`, WithReplacement("$1 <secret hidden>$2")),               // OSPFv3 authentication key
+			MkRedaction(`(?m)^( +authentication mode hmac-sha-256(?: \d)?) .+`),                                                                              // named EIGRP
+			MkRedaction(`(?m)^( +(?:ip|ipv6) nhrp authentication) .+`),
+			MkRedaction(`(?m)^( +neighbor \S+ password(?: \d)?) .+`),
+			MkRedaction(`(?m)^( +(?:standby|vrrp|glbp) \d+ authentication text) .+`),
+			MkRedaction(`(?m)^( +standby \d+ authentication) \S{1,8}$`), // HSRP plain-text form without the `text` keyword
+			MkRedaction(`(?m)^( +(?:standby|vrrp|glbp) \d+ authentication md5 key-string(?: \d)?) .+?( timeout \d+)?$`, WithReplacement("$1 <secret hidden>$2")),
+			MkRedaction(`(?m)^( +key-string(?: \d)?) .+`),
+			MkRedaction(`(?m)^((?:tacacs|radius) server [^\n]+\n(?: +[^\n]+\n)* +key(?: \d)?) [^\n]+$`, WithMultiline()),
+			MkRedaction(`(?m)^(crypto isakmp client configuration group [^\n]+\n(?: +[^\n]+\n)* +key(?: \d)?) [^\n]+$`, WithMultiline()),
+			MkRedaction(`(?m)^( +group \S+ key(?: \d)?) .+`), // ezvpn client group key
+			MkRedaction(`(?m)^( +pac key(?: \d)?) .+`),
+			MkRedaction(`(?m)^( +ppp (?:chap|pap) password(?: \d)?) .+`),
+			MkRedaction(`(?m)^( +ppp pap sent-username \S+ password(?: \d)?) .+`),
+			MkRedaction(`(?m)^( +security wpa psk set-key (?:ascii|hex)(?: \d)?) (.*)$`),
+			MkRedaction(`(?m)^( +dot1x username \S+ password(?: \d)?) (.*)$`),
+			MkRedaction(`(?m)^( +mgmtuser username \S+ password(?: \d)?) (.*) (secret(?: \d)?) (.*)$`, WithReplacement("$1 <secret hidden> $3 <secret hidden>")),
+			MkRedaction(`(?m)^( +(?:area|domain)-password) \S+(.*)`, WithReplacement("$1 <secret hidden>$2")),
+			MkRedaction(`(?m)^( +isis password) \S+(.*)`, WithReplacement("$1 <secret hidden>$2")),
+			MkRedaction(`(?m)^( +pre-shared-key(?: local| remote)?(?: \d)?) .+`),
 			MkRedaction(`(?m)^(.*server-key(?: \d)?) \S+`),
+			MkRedaction(`(?m)^(ip (?:ftp|http client) password(?: \d)?) .+`),
+			MkRedaction(`\b([a-z][a-z0-9+.-]*://[^:/@\s]+):[^@\s]+@`, WithReplacement("$1:<secret hidden>@")), // credentials embedded in URLs
+			// Catch-all for typed credentials (`password 7 ...`, `secret 9 ...`) on commands without a
+			// specific rule. Matching `<secret hidden>` first keeps already-redacted values intact.
+			MkRedaction(`\b((?:password|secret) \d) (?:<secret hidden>|\S+)`),
 		},
 		MetadataRules: []MetadataRule{
 			{
@@ -398,20 +418,44 @@ var DefaultProfiles = Map{
 	ProfilePanOS: {
 		Name: ProfilePanOS,
 		Commands: CommandSet{
-			Verify:     MkCommand("show system info", Expect(`model: *PA-`)),
-			GetRunning: MkCommand("show config running", Expect(`(?s)<config.*</config>`)),
-			GetVersion: MkCommand("show system info"),
+			// PAN-OS answers an SSH exec request with only its login banner, so
+			// every command runs in an interactive shell (see cli.PanOS).
+			Verify: MkCommand("show system info",
+				Expect(`model: *PA-`),
+				InShell(),
+			),
+			// Depending on the PAN-OS version and CLI settings, the running
+			// config prints as XML (<config ...>...</config>) or in the
+			// curly-brace format (config { ... }).
+			GetRunning: MkCommand("show config running",
+				Expect(`(?s)<config.*</config>|(?m)^config \{`),
+				InShell(),
+			),
+			GetVersion: MkCommand("show system info", InShell()),
 		},
 		Redactions: []RedactionRule{
+			// Password hashes: <phash>...</phash> in XML, "phash ...;" in curly-brace.
 			MkRedaction(`<phash>.*?</phash>`, WithReplacement("<phash><secret hidden></phash>")),
+			MkRedaction(`(phash) (?:"(?:[^"\\]|\\.)*"|[^\s;]+);`, WithReplacement("$1 <secret hidden>;")),
+			// SNMP community strings.
+			MkRedaction(`<snmp-community-string>.*?</snmp-community-string>`, WithReplacement("<snmp-community-string><secret hidden></snmp-community-string>")),
+			MkRedaction(`(snmp-community-string) (?:"(?:[^"\\]|\\.)*"|[^\s;]+);`, WithReplacement("$1 <secret hidden>;")),
+			// SNMP trap server profiles keep their v2c community in a plain
+			// `community` field.
+			MkRedaction(`<community>[^<]*</community>`, WithReplacement("<community><secret hidden></community>")),
+			MkRedaction(`(?m)^(\s*community) (?:"(?:[^"\\]|\\.)*"|[^\s;{]+);`, WithReplacement("$1 <secret hidden>;")),
+			// Values PAN-OS stores encrypted with its master key (IKE pre-shared
+			// keys, RADIUS/LDAP secrets, ...) print as "-AQ==<base64>" in both
+			// formats, whatever field they are in.
+			MkRedaction(`-AQ==[A-Za-z0-9+/=]+`, WithReplacement("<secret hidden>")),
 		},
 	},
 
 	ProfileTMOS: {
 		Name: ProfileTMOS,
 		Commands: CommandSet{
-			Verify:     MkCommand("cat /config/partitions/*/bigip*.conf", Expect(`(^sys global-settings\s*{)|(^ltm (node|pool|virtual) \S+ {)|(^#TMSH-VERSION: \S+)`)),
-			GetRunning: MkCommand("cat /config/partitions/*/bigip*.conf", Expect(`(^sys global-settings\s*{)|(^ltm (node|pool|virtual) \S+ {)|(^#TMSH-VERSION: \S+)`)),
+			Verify:     MkCommand("cat /config/bigip.conf $(ls /config/partitions/*/bigip*.conf 2>/dev/null)", Expect(`(^sys global-settings\s*{)|(^ltm (node|pool|virtual) \S+ {)|(^#TMSH-VERSION: \S+)`)),
+			GetRunning: MkCommand("cat /config/bigip.conf $(ls /config/partitions/*/bigip*.conf 2>/dev/null)", Expect(`(^sys global-settings\s*{)|(^ltm (node|pool|virtual) \S+ {)|(^#TMSH-VERSION: \S+)`)),
 		},
 		Redactions: []RedactionRule{
 			MkRedaction(`^([\s\t]*)secret \S+`, WithReplacement("${1}secret <secret hidden>")),
@@ -420,6 +464,57 @@ var DefaultProfiles = Map{
 			MkRedaction(`^(\s*)community \S+`, WithReplacement("${1}community <secret hidden>")),
 			MkRedaction(`^(\s*)community-name \S+`, WithReplacement("${1}community-name <secret hidden>")),
 			MkRedaction(`^([\s\t]*\S*)encrypted \S+$`, WithReplacement("${1}encrypted <secret hidden>")),
+		},
+	},
+
+	ProfileUniFi: {
+		Name: ProfileUniFi,
+		Commands: CommandSet{
+			Verify: MkCommand("mca-cli-op info",
+				Expect(`(?m)^Model:\s+\S+`),
+				Expect(`(?m)^Version:\s+\S+`),
+				Expect(`(?m)^MAC Address:\s+\S+`),
+				Expect(`(?m)^Status:\s+\S+`),
+				ExpectNot(`(?m)^(?:[^:\s]*/)?(?:-?(?:ba|a|da|z|k)?sh|mca-cli-op):.*(?i:not found|Permission denied)`),
+			),
+			GetRunning: MkCommand("cat /tmp/system.cfg",
+				Expect(`(?m)^unifi\.version=`),
+				ExpectNot(`(?m)^(?:[^:\s]*/)?(?:cat|-?(?:ba|a|da|z|k)?sh):.*(?i:No such file or directory|Permission denied)`),
+			),
+			GetVersion: MkCommand("mca-cli-op info"),
+		},
+		Redactions: []RedactionRule{
+			MkRedaction(`(?m)^((?:unifi|switch\.wevent|syslog\.remote)\.key)=.+`, WithReplacement("${1}=<secret hidden>")),
+			MkRedaction(`(?m)^((?:[A-Za-z0-9_.-]*[._])?(?:password|passwd|passphrase|secret|token|psk|(?:iapp|private|auth|priv)_key))=.+`, WithReplacement("${1}=<secret hidden>")),
+			MkRedaction(`(?m)^((?:[A-Za-z0-9_.-]*[._])?snmp[._]community)=.+`, WithReplacement("${1}=<secret hidden>")),
+		},
+	},
+
+	ProfileUniFiOS: {
+		Name: ProfileUniFiOS,
+		Commands: CommandSet{
+			Verify: MkCommand("ubnt-device-info summary",
+				Expect(`Device information summary:`),
+				Expect(`(?m)^\s*(?:Family|Model):\s+.*UniFi`),
+				ExpectNot(`(?m)^(?:[^:\s]*/)?(?:-?(?:ba|a|da|z|k)?sh|ubnt-device-info):.*(?i:not found|Permission denied)`),
+			),
+			GetRunning: MkCommand("cat /data/udapi-config/ubios-udapi-server/ubios-udapi-server.state",
+				Expect(`(?s)^\s*\{`),
+				Expect(`"interfaces"\s*:`),
+				Expect(`"services"\s*:`),
+				Expect(`"versionFormat"\s*:`),
+				ExpectNot(`(?m)^(?:[^:\s]*/)?(?:cat|-?(?:ba|a|da|z|k)?sh):.*(?i:No such file or directory|Permission denied)`),
+			),
+			GetVersion: MkCommand("ubnt-device-info summary"),
+		},
+		Redactions: []RedactionRule{
+			// Redact non-empty JSON string values for secret keys while preserving
+			// surrounding quotes (valid JSON), empty strings (""), and non-secret keys
+			// such as "publicKey" or "keychain". Real ubios-udapi-server.state is a
+			// typed JSON tree with no nested escaped JSON credential blobs, so nested
+			// escaped JSON strings are intentionally out of scope (keeping (^|[^\])
+			// prevents corrupting escaped quotes inside ordinary string values).
+			MkRedaction(`(^|[^\\])("(?i:[A-Za-z0-9_]*(?:password|passwd|passphrase|secret|token|psk|private_?key|pre_?shared_?key|api_?key|auth_?key|priv_?key|secret_?key|community(?:_?string|_?name)?)|key)"\s*:\s*")(?:[^"\\\r\n]|\\.)+"`, WithReplacement("$1$2<secret hidden>\""), WithMultiline()),
 		},
 	},
 }

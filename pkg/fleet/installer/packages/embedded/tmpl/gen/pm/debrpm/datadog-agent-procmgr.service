@@ -18,6 +18,8 @@ RuntimeDirectory=datadog-procmgrd
 ExecStart=/opt/datadog-agent/embedded/bin/dd-procmgrd
 StartLimitInterval=10
 StartLimitBurst=5
+# Signal only dd-procmgrd on stop. systemd SIGKILLs leftovers once it exits.
+KillMode=mixed
 
 [Install]
 WantedBy=multi-user.target

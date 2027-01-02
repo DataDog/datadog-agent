@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    The Agent and the DDOT Collector no longer exit with a panic on OTLP ingest when a
+    cumulative histogram ``<name>`` that reports min and max arrives alongside another
+    cumulative metric named ``<name>.min`` or ``<name>.max`` with the same attributes.
+    Cumulative metrics whose derived series overlap, such as a monotonic sum
+    ``<name>.count`` and a histogram or summary ``<name>``, also no longer report
+    incorrect deltas.

@@ -16,7 +16,7 @@ import (
 	api "github.com/DataDog/datadog-agent/comp/api/api/def"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	hostsysteminfo "github.com/DataDog/datadog-agent/comp/metadata/hostsysteminfo/def"
 	"github.com/DataDog/datadog-agent/comp/metadata/internal/util"
@@ -54,6 +54,11 @@ type Payload struct {
 	Timestamp int64                   `json:"timestamp"`
 	Metadata  *hostSystemInfoMetadata `json:"host_system_info_metadata"`
 	UUID      string                  `json:"uuid"`
+}
+
+// PayloadType implements marshaler.TypedJSONMarshaler
+func (p *Payload) PayloadType() marshaler.MetadataPayloadType {
+	return marshaler.MetadataPayloadTypeHostSystemInfo
 }
 
 func (p *Payload) MarshalJSON() ([]byte, error) {
@@ -159,7 +164,7 @@ func (hh *hostSystemInfo) writePayloadAsJSON(w http.ResponseWriter, _ *http.Requ
 	w.Write(scrubbed)
 }
 
-func (hh *hostSystemInfo) getPayload() marshaler.JSONMarshaler {
+func (hh *hostSystemInfo) getPayload() marshaler.TypedJSONMarshaler {
 	// Try to collect system info data
 	if err := hh.fillData(); err != nil {
 		hh.log.Debugf("Skipping system info metadata payload due to collection failure: %v", err)

@@ -2,6 +2,16 @@
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+constants_repo(
+    name = "curl_constants",
+    items = {
+        "URL": "https://curl.haxx.se/download/curl-8.24.0.tar.gz",
+        "VERSION": "8.24.0",
+    },
+)
+
 http_archive(
     name = "curl",
     files = {
@@ -10,7 +20,7 @@ http_archive(
         "lib_contents.bzl": "//deps/curl:overlay/lib_contents.bzl",
         "linux/lib/curl_config.h": "//deps/curl:overlay/linux/lib/curl_config.h",
     },
-    sha256 = "e3de77cfa6367083c776a26647fc9f633b538c06c3baa73d931a252ac8f72b49",
-    strip_prefix = "curl-8.23.0",
-    url = "https://curl.haxx.se/download/curl-8.23.0.tar.gz",
+    sha256 = "879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4",
+    strip_prefix = "curl-8.24.0",
+    url = "https://curl.haxx.se/download/curl-8.24.0.tar.gz",
 )

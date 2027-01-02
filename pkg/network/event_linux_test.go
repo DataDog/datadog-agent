@@ -29,13 +29,12 @@ func TestKeyTuplesFromConn(t *testing.T) {
 	destinationAddress := util.AddressFromString("5.6.7.8")
 	destinationPort := uint16(5678)
 
-	connectionStats := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	connectionStats := ConnectionStats{
 		Source: sourceAddress,
 		SPort:  sourcePort,
 		Dest:   destinationAddress,
-		DPort:  destinationPort,
-	}}
-	keyTuples := ConnectionKeysFromConnectionStats(connectionStats)
+		DPort:  destinationPort}
+	keyTuples := ConnectionKeysFromConnectionStats(&connectionStats)
 
 	assert.Len(t, keyTuples, 2, "Expected different number of key tuples")
 	assert.True(t, slices.ContainsFunc(keyTuples, func(keyTuple types.ConnectionKey) bool {
@@ -65,12 +64,11 @@ func TestKeyTuplesFromConnNAT(t *testing.T) {
 	natDestinationAddress := util.AddressFromString("50.60.70.80")
 	natDestinationPort := uint16(8765)
 
-	connectionStats := ConnectionStats{ConnectionTuple: ConnectionTuple{
+	connectionStats := ConnectionStats{
 		Source: sourceAddress,
 		Dest:   destinationAddress,
 		SPort:  sourcePort,
 		DPort:  destinationPort,
-	},
 		IPTranslation: &IPTranslation{
 			ReplSrcIP:   natSourceAddress,
 			ReplDstIP:   natDestinationAddress,
@@ -78,7 +76,7 @@ func TestKeyTuplesFromConnNAT(t *testing.T) {
 			ReplDstPort: natDestinationPort,
 		},
 	}
-	keyTuples := ConnectionKeysFromConnectionStats(connectionStats)
+	keyTuples := ConnectionKeysFromConnectionStats(&connectionStats)
 
 	// Expecting 2 non NAT'd keys and 2 NAT'd keys
 	assert.Len(t, keyTuples, 4, "Expected different number of key tuples")

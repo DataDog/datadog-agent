@@ -159,7 +159,7 @@ func TestBuildWorkloadMetaContainer(t *testing.T) {
 				State: workloadmeta.ContainerState{
 					Running:    true,
 					Status:     workloadmeta.ContainerStatusRunning,
-					StartedAt:  createdAt,
+					StartedAt:  time.Time{}, // Not available
 					CreatedAt:  createdAt,
 					FinishedAt: time.Time{}, // Not available
 				},
@@ -207,7 +207,7 @@ func TestBuildWorkloadMetaContainer(t *testing.T) {
 				State: workloadmeta.ContainerState{
 					Running:    true,
 					Status:     workloadmeta.ContainerStatusRunning,
-					StartedAt:  createdAt,
+					StartedAt:  time.Time{}, // Not available
 					CreatedAt:  createdAt,
 					FinishedAt: time.Time{}, // Not available
 				},
@@ -248,18 +248,14 @@ func TestBuildWorkloadMetaContainer(t *testing.T) {
 	workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
 	imageMetadata := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainerImageMetadata,
-			ID:   "my_image_id",
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "datadog/agent",
-		},
+		Kind: workloadmeta.KindContainerImageMetadata,
+		ID:   "my_image_id",
+		Name: "datadog/agent",
 		RepoDigests: []string{
 			"gcr.io/datadoghq/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409",
 		},
@@ -332,7 +328,12 @@ func TestExtractRuntimeFlavor(t *testing.T) {
 			expected: workloadmeta.ContainerRuntimeFlavorKata,
 		},
 		{
-			name:     "non-kata",
+			name:     "gvisor",
+			runtime:  "io.containerd.runsc.v1",
+			expected: workloadmeta.ContainerRuntimeFlavorGVisor,
+		},
+		{
+			name:     "runc",
 			runtime:  "io.containerd.runc.v2",
 			expected: workloadmeta.ContainerRuntimeFlavorDefault,
 		},

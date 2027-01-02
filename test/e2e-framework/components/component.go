@@ -20,6 +20,14 @@ const (
 	CloudProviderAWS   CloudProviderIdentifier = "aws"
 	CloudProviderAzure CloudProviderIdentifier = "azure"
 	CloudProviderGCP   CloudProviderIdentifier = "gcp"
+
+	// CloudProviderLocal identifies a host that was not provisioned by any cloud
+	// provider (e.g. via StaticStackProvisioner pointed at a local machine or an
+	// arbitrary SSH target). There is no registered private-key param-store entry
+	// for it, so key resolution falls back to "" (empty), which in turn makes the
+	// SSH client fall back to the local ssh-agent -- see
+	// testing/utils/e2e/client/host_ssh.go's getSSHClient.
+	CloudProviderLocal CloudProviderIdentifier = "local"
 )
 
 // Importable needs to be implemented by the fully resolved type used outside of Pulumi
@@ -105,7 +113,7 @@ func (c *Component) registerOutputs(ctx *pulumi.Context, self pulumi.ComponentRe
 			}
 
 			// if field is a component, let's export its outputs
-			if field.Type.Implements(reflect.TypeOf((*component)(nil)).Elem()) {
+			if field.Type.Implements(reflect.TypeFor[component]()) {
 				if reflect.ValueOf(fieldValue).IsNil() {
 					fmt.Printf("component field %s is nil, skipping it\n", field.Name)
 					continue
@@ -167,5 +175,5 @@ func NewComponent[C component](e config.Env, name string, builder func(comp C) e
 // isExportable checks if a field is exportable
 // a field is exportable if it is a pulumi.Input or a component
 func isExportable(fieldType reflect.Type) bool { //nolint:unused, used through the `component` interface
-	return fieldType.Implements(reflect.TypeOf((*pulumi.Input)(nil)).Elem()) || fieldType.Implements(reflect.TypeOf((*component)(nil)).Elem())
+	return fieldType.Implements(reflect.TypeFor[pulumi.Input]()) || fieldType.Implements(reflect.TypeFor[component]())
 }

@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,6 +46,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics/event"
 	mock_containers "github.com/DataDog/datadog-agent/pkg/process/util/containers/mocks"
 	"github.com/DataDog/datadog-agent/pkg/status/health"
+	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 	nvmlmock "github.com/NVIDIA/go-nvml/pkg/nvml/mock"
 	"github.com/stretchr/testify/assert"
@@ -82,6 +84,7 @@ func newConfiguredGPUCheck(
 
 	WithGPUConfigEnabled(t)
 	check.containerProvider = newMockContainerProvider(t, pidToContainerID)
+	check.sysRoot = t.TempDir() // NVML is mocked: keep the host's PCI inventory out of the test
 	require.NoError(t, check.Configure(senderManager, integration.FakeConfigHash, []byte{}, []byte{}, "test", "provider"))
 	t.Cleanup(func() { check.Cancel() })
 
@@ -159,6 +162,7 @@ func TestConfigureSystemProbeCacheFeatureGating(t *testing.T) {
 			})
 
 			check.containerProvider = newMockContainerProvider(t, nil)
+			check.sysRoot = t.TempDir()
 			require.NoError(t, check.Configure(senderManager, integration.FakeConfigHash, []byte{}, []byte{}, "test", "provider"))
 			t.Cleanup(func() { check.Cancel() })
 
@@ -232,16 +236,12 @@ func TestEmitNvmlMetrics(t *testing.T) {
 	fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.ContainerID, containerID2), "foo", containerTags2, nil, nil, nil)
 
 	container1 := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   containerID1,
-			Kind: workloadmeta.KindContainer,
-		},
+		ID:   containerID1,
+		Kind: workloadmeta.KindContainer,
 	}
 	container2 := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   containerID2,
-			Kind: workloadmeta.KindContainer,
-		},
+		ID:   containerID2,
+		Kind: workloadmeta.KindContainer,
 	}
 	gpuToContainersMap := map[string][]*workloadmeta.Container{
 		device1UUID: {container1, container2},
@@ -303,13 +303,9 @@ func TestRunDoesNotError(t *testing.T) {
 
 	// Add a container to the workload meta mock with GPU devices
 	wmetaMock.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "container1",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "container1",
-		},
+		ID:   "container1",
+		Kind: workloadmeta.KindContainer,
+		Name: "container1",
 		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 			{
 				Name: "nvidia.com/gpu",
@@ -324,8 +320,8 @@ func TestRunDoesNotError(t *testing.T) {
 func TestContainerGPUMappingFailurePct(t *testing.T) {
 	newGPUContainer := func(id string, resourceIDs ...string) *workloadmeta.Container {
 		container := &workloadmeta.Container{
-			EntityID:   workloadmeta.EntityID{ID: id, Kind: workloadmeta.KindContainer},
-			EntityMeta: workloadmeta.EntityMeta{Name: id},
+			ID: id, Kind: workloadmeta.KindContainer,
+			Name: id,
 		}
 		for _, resourceID := range resourceIDs {
 			container.ResolvedAllocatedResources = append(container.ResolvedAllocatedResources, workloadmeta.ContainerAllocatedResource{
@@ -389,27 +385,25 @@ func TestGPUToContainersMapSkipsKAIReservationPods(t *testing.T) {
 	require.NoError(t, check.deviceCache.Refresh())
 
 	reservationPod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "reservation-pod-uid"},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:        "gpu-reservation-6d8e72c077c10ec9",
-			Namespace:   "kai-resource-reservation",
-			Labels:      map[string]string{"runai-gpu-group": "c3ced09c-c7e0-4b95-9ba7-59fc43afa1e8"},
-			Annotations: map[string]string{"run.ai/reserve_for_gpu_index": testutil.GPUUUIDs[0]},
-		},
+		Kind: workloadmeta.KindKubernetesPod, ID: "reservation-pod-uid",
+		Name:        "gpu-reservation-6d8e72c077c10ec9",
+		Namespace:   "kai-resource-reservation",
+		Labels:      map[string]string{"runai-gpu-group": "c3ced09c-c7e0-4b95-9ba7-59fc43afa1e8"},
+		Annotations: map[string]string{"run.ai/reserve_for_gpu_index": testutil.GPUUUIDs[0]},
 	}
 	wmetaMock.Set(reservationPod)
 	wmetaMock.Set(&workloadmeta.Container{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "reservation-container"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "resource-reservation"},
-		Owner:      &reservationPod.EntityID,
+		Kind: workloadmeta.KindContainer, ID: "reservation-container",
+		Name:  "resource-reservation",
+		Owner: &reservationPod.EntityID,
 		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 			{Name: "nvidia.com/gpu", ID: testutil.GPUUUIDs[0]},
 		},
 	})
 
 	workloadContainer := &workloadmeta.Container{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "workload-container"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "workload"},
+		Kind: workloadmeta.KindContainer, ID: "workload-container",
+		Name: "workload",
 		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 			{Name: "nvidia.com/gpu", ID: testutil.GPUUUIDs[1]},
 		},
@@ -421,6 +415,71 @@ func TestGPUToContainersMapSkipsKAIReservationPods(t *testing.T) {
 	assert.Empty(t, gpuToContainers[testutil.GPUUUIDs[0]], "the reservation pod must not be reported as the GPU's user")
 	require.Len(t, gpuToContainers[testutil.GPUUUIDs[1]], 1)
 	assert.Equal(t, workloadContainer.EntityID, gpuToContainers[testutil.GPUUUIDs[1]][0].EntityID)
+}
+
+func TestGPUToContainersMapSkipsUtilityOnlyContainers(t *testing.T) {
+	nvmltestutil.SetupMockNVML(t, testutil.WithMockAllFunctions())
+	wmetaMock := testutil.GetWorkloadMetaMockWithDefaultGPUs(t)
+	check := newConfiguredGPUCheck(t, taggerfxmock.SetupFakeTagger(t), wmetaMock, mocksender.CreateDefaultDemultiplexer(t), nil, nil)
+	require.NoError(t, check.deviceCache.Refresh())
+
+	// A GPU monitoring sidecar that only requests the utility capability: it
+	// holds the GPU only to monitor it and cannot run workloads on it.
+	wmetaMock.Set(&workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "utility-only-container",
+		Name:    "gpu-exporter",
+		EnvVars: map[string]string{"NVIDIA_DRIVER_CAPABILITIES": "utility"},
+		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
+			{Name: "nvidia.com/gpu", ID: testutil.GPUUUIDs[0]},
+		},
+	})
+
+	// A DRA-provisioned container also declaring utility-only capabilities:
+	// the environment variable does not restrict what the CDI spec injects
+	// (the container can still run compute), but the declaration is trusted
+	// anyway — known limitation, accepted on AXT-73.
+	draContainer := &workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "dra-container",
+		Name:    "dra-workload",
+		EnvVars: map[string]string{"NVIDIA_DRIVER_CAPABILITIES": "utility"},
+		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
+			{Name: "gpu.nvidia.com", ID: "gpu-0", CdiDevices: []string{"nvidia.com/gpu=0"}},
+		},
+	}
+	wmetaMock.Set(draContainer)
+
+	// A rendering workload: it does not use compute, but graphics/video
+	// containers use the GPU for real workloads and are kept.
+	graphicsContainer := &workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "graphics-container",
+		Name:    "rendering-workload",
+		EnvVars: map[string]string{"NVIDIA_DRIVER_CAPABILITIES": "graphics,video,utility"},
+		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
+			{Name: "nvidia.com/gpu", ID: testutil.GPUUUIDs[2]},
+		},
+	}
+	wmetaMock.Set(graphicsContainer)
+
+	workloadContainer := &workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "workload-container",
+		Name:    "workload",
+		EnvVars: map[string]string{"NVIDIA_DRIVER_CAPABILITIES": "compute,utility"},
+		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
+			{Name: "nvidia.com/gpu", ID: testutil.GPUUUIDs[1]},
+		},
+	}
+	wmetaMock.Set(workloadContainer)
+
+	gpuToContainers := check.getGPUToContainersMap(time.Now())
+
+	// The utility-only container is excluded from the device it was allocated,
+	// and so is the DRA-provisioned one, whose utility-only declaration is
+	// trusted despite not restricting what the CDI spec injects.
+	assert.Empty(t, gpuToContainers[testutil.GPUUUIDs[0]])
+	require.Len(t, gpuToContainers[testutil.GPUUUIDs[1]], 1)
+	assert.Equal(t, workloadContainer.EntityID, gpuToContainers[testutil.GPUUUIDs[1]][0].EntityID)
+	require.Len(t, gpuToContainers[testutil.GPUUUIDs[2]], 1)
+	assert.Equal(t, graphicsContainer.EntityID, gpuToContainers[testutil.GPUUUIDs[2]][0].EntityID)
 }
 
 func initReadiness(t *testing.T) *Readiness {
@@ -557,7 +616,11 @@ func TestReadinessWaitsForNVMLInitialization(t *testing.T) {
 		synctest.Wait()
 		require.Contains(t, health.GetReady().Unhealthy, CheckName)
 
+		// Stop the state changes worker before replacing the NVML singleton, and before
+		// this mock is reset at cleanup: cleanups run in reverse order.
+		check.stateChanges.Stop()
 		nvmltestutil.SetupMockNVML(t, testutil.WithPhysicalDeviceUUIDs([]string{testutil.DefaultGpuUUID}), testutil.WithMockAllFunctions())
+		t.Cleanup(check.stateChanges.Stop)
 		require.NoError(t, check.Run())
 		require.True(t, check.telemetry.nvmlState.LastNvmlInitSuccess())
 		time.Sleep(15 * time.Second)
@@ -582,8 +645,10 @@ func TestReadinessStaysHealthyAfterNVMLBecomesUnavailable(t *testing.T) {
 		synctest.Wait()
 		require.Contains(t, health.GetReady().Healthy, CheckName)
 
-		// Stop the event worker before replacing the NVML singleton with a failing mock.
+		// Stop the event and state changes workers before replacing the NVML singleton with
+		// a failing mock.
 		require.NoError(t, check.deviceEvtGatherer.Stop())
+		check.stateChanges.Stop()
 		lib.InitFunc = func() nvml.Return { return nvml.ERROR_UNKNOWN }
 		ddnvml.WithPartialMockNVML(t, nil, nil)
 		ddnvml.WithMockNvmlNewFunc(t, func(...nvml.LibraryOption) nvml.Interface { return lib })
@@ -693,9 +758,9 @@ func TestSyncNvmlHealthIssueWithNilReporter(t *testing.T) {
 }
 
 func TestCollectorsOnDeviceChanges(t *testing.T) {
-	// eBPF and KAI Scheduler support are disabled by default, and PLR
-	// requires the system-probe endpoint.
-	numSupportedCollectorTypes := nvidia.NumCollectors() - 3
+	// eBPF is disabled by default, and PLR requires the system-probe
+	// endpoint.
+	numSupportedCollectorTypes := nvidia.NumCollectors() - 2
 
 	// mock up device count so that we can check when check collectors are created/destroyed
 	curDeviceCount := atomic.Int32{}
@@ -807,11 +872,12 @@ func TestCollectorsRetriedAfterCreationFailure(t *testing.T) {
 }
 
 func TestCollectorsOnMIGDeviceChanges(t *testing.T) {
-	// eBPF and KAI Scheduler support are disabled by default, and PLR
-	// requires the system-probe endpoint.
-	parentCollectorTypes := nvidia.NumCollectors() - 3
-	// MIG slices have no NVLink ports, so per-port NVLink collectors are not created.
-	migCollectorTypes := parentCollectorTypes - 4
+	// eBPF is disabled by default, and PLR requires the system-probe
+	// endpoint.
+	parentCollectorTypes := nvidia.NumCollectors() - 2
+	// MIG slices have no NVLink ports, so per-port NVLink collectors are not created, and
+	// state changes are only watched on physical devices.
+	migCollectorTypes := parentCollectorTypes - 5
 
 	// Track the number of visible MIG children dynamically.
 	migDeviceCount := 0
@@ -984,6 +1050,7 @@ func TestEmitMetricsCollectsCollectorsSeriallyWhenParallelCollectionDisabled(t *
 	WithGPUConfigEnabled(t)
 	pkgconfigsetup.Datadog().SetInTest("gpu.parallel_collectors", false)
 	check.containerProvider = newMockContainerProvider(t, nil)
+	check.sysRoot = t.TempDir()
 	require.NoError(t, check.Configure(mocksender.CreateDefaultDemultiplexer(t), integration.FakeConfigHash, []byte{}, []byte{}, "test", "provider"))
 	t.Cleanup(func() { check.Cancel() })
 
@@ -1082,7 +1149,7 @@ func (m *mockCollector) Name() nvidia.CollectorName {
 
 func (m *mockCollector) Device() ddnvml.Device {
 	return &ddnvml.PhysicalDevice{
-		DeviceInfo: ddnvml.DeviceInfo{UUID: m.deviceUUID},
+		UUID: m.deviceUUID,
 	}
 }
 
@@ -1379,10 +1446,8 @@ func TestRunEmitsCorrectTags(t *testing.T) {
 		var allProcessTags []string
 
 		device := &workloadmeta.GPU{
-			EntityID: workloadmeta.EntityID{
-				ID:   layout.deviceUUID,
-				Kind: workloadmeta.KindGPU,
-			},
+			ID:                 layout.deviceUUID,
+			Kind:               workloadmeta.KindGPU,
 			Device:             "mock_device",
 			Vendor:             "datadog",
 			DriverVersion:      "1.0.0",
@@ -1395,10 +1460,8 @@ func TestRunEmitsCorrectTags(t *testing.T) {
 		var samplesToSend []nvidia.Sample
 		for i := 0; i < layout.numContainers; i++ {
 			container := &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					ID:   fmt.Sprintf("container%d", len(containers)+i),
-					Kind: workloadmeta.KindContainer,
-				},
+				ID:   fmt.Sprintf("container%d", len(containers)+i),
+				Kind: workloadmeta.KindContainer,
 				ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 					{
 						Name: "nvidia.com/gpu",
@@ -1409,10 +1472,8 @@ func TestRunEmitsCorrectTags(t *testing.T) {
 
 			pid := int32(len(processes)+i) + 1000
 			process := &workloadmeta.Process{
-				EntityID: workloadmeta.EntityID{
-					ID:   strconv.Itoa(int(pid)),
-					Kind: workloadmeta.KindProcess,
-				},
+				ID:          strconv.Itoa(int(pid)),
+				Kind:        workloadmeta.KindProcess,
 				Owner:       &container.EntityID,
 				ContainerID: container.EntityID.ID,
 				Pid:         pid,
@@ -1493,11 +1554,11 @@ func TestRunEmitsSharedProcessTags(t *testing.T) {
 	idleDeviceUUID := testutil.GPUUUIDs[1]
 	idleDeviceTags := []string{"gpu_uuid:" + idleDeviceUUID, "gpu_vendor:nvidia"}
 	fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.GPU, idleDeviceUUID), "foo", idleDeviceTags, nil, nil, nil)
-	wmetaMock.Set(&workloadmeta.GPU{EntityID: workloadmeta.EntityID{ID: idleDeviceUUID, Kind: workloadmeta.KindGPU}})
+	wmetaMock.Set(&workloadmeta.GPU{ID: idleDeviceUUID, Kind: workloadmeta.KindGPU})
 
 	pids := []int32{1000, 1001}
 	wmetaMock.Set(&workloadmeta.GPU{
-		EntityID:   workloadmeta.EntityID{ID: deviceUUID, Kind: workloadmeta.KindGPU},
+		ID: deviceUUID, Kind: workloadmeta.KindGPU,
 		ActivePIDs: []int{int(pids[0]), int(pids[1])},
 	})
 
@@ -1507,7 +1568,7 @@ func TestRunEmitsSharedProcessTags(t *testing.T) {
 	for i, pid := range pids {
 		containerID := fmt.Sprintf("container%d", i)
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{ID: containerID, Kind: workloadmeta.KindContainer},
+			ID: containerID, Kind: workloadmeta.KindContainer,
 		}
 		if i == 0 {
 			container.ResolvedAllocatedResources = []workloadmeta.ContainerAllocatedResource{{Name: "nvidia.com/gpu", ID: deviceUUID}}
@@ -1518,10 +1579,10 @@ func TestRunEmitsSharedProcessTags(t *testing.T) {
 
 		pidStr := strconv.Itoa(int(pid))
 		wmetaMock.Set(&workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{ID: pidStr, Kind: workloadmeta.KindProcess},
-			Owner:    &container.EntityID,
-			Pid:      pid,
-			NsPid:    pid,
+			ID: pidStr, Kind: workloadmeta.KindProcess,
+			Owner: &container.EntityID,
+			Pid:   pid,
+			NsPid: pid,
 		})
 		// Same service with different versions. GPU tags of the process entity must not leak into the metrics
 		processTags := []string{"service:svc", fmt.Sprintf("version:v%d", i), "gpu_uuid:other-gpu"}
@@ -1578,7 +1639,7 @@ func TestRunEmitsSharedProcessTagsMultiGPUContainer(t *testing.T) {
 	// One container assigned to two GPUs, with a different process using each of them
 	deviceUUIDs := []string{testutil.GPUUUIDs[0], testutil.GPUUUIDs[1]}
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{ID: "container0", Kind: workloadmeta.KindContainer},
+		ID: "container0", Kind: workloadmeta.KindContainer,
 		ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 			{Name: "nvidia.com/gpu", ID: deviceUUIDs[0]},
 			{Name: "nvidia.com/gpu", ID: deviceUUIDs[1]},
@@ -1595,16 +1656,16 @@ func TestRunEmitsSharedProcessTagsMultiGPUContainer(t *testing.T) {
 
 		pid := int32(1000 + i)
 		wmetaMock.Set(&workloadmeta.GPU{
-			EntityID:   workloadmeta.EntityID{ID: deviceUUID, Kind: workloadmeta.KindGPU},
+			ID: deviceUUID, Kind: workloadmeta.KindGPU,
 			ActivePIDs: []int{int(pid)},
 		})
 
 		pidStr := strconv.Itoa(int(pid))
 		wmetaMock.Set(&workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{ID: pidStr, Kind: workloadmeta.KindProcess},
-			Owner:    &container.EntityID,
-			Pid:      pid,
-			NsPid:    pid,
+			ID: pidStr, Kind: workloadmeta.KindProcess,
+			Owner: &container.EntityID,
+			Pid:   pid,
+			NsPid: pid,
 		})
 		processTags := []string{"service:svc", fmt.Sprintf("version:v%d", i), "gpu_uuid:" + deviceUUID}
 		fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.Process, pidStr), "foo", processTags, nil, nil, nil)
@@ -1639,7 +1700,7 @@ func TestRunEmitsSharedProcessTagsMultiGPUContainer(t *testing.T) {
 // collector requires, for the duration of the test.
 func withKAISchedulerEnabled(t *testing.T) {
 	t.Helper()
-	configmock.New(t).SetInTest("gpu.kai_scheduler.enabled", true)
+	configmock.New(t).SetInTest("gpu.schedulers.kai.gpu_sharing.enabled", true)
 }
 
 func TestEmitSharingFractionPerContainer(t *testing.T) {
@@ -1658,13 +1719,13 @@ func TestEmitSharingFractionPerContainer(t *testing.T) {
 
 	gpu0, gpu1 := testutil.GPUUUIDs[0], testutil.GPUUUIDs[1]
 	fracA := &workloadmeta.Container{
-		EntityID:     workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "frac-a"},
+		Kind: workloadmeta.KindContainer, ID: "frac-a",
 		Runtime:      workloadmeta.ContainerRuntimeContainerd,
 		GPUDeviceIDs: []string{gpu0},
 		GPUShares:    map[string]workloadmeta.GPUShare{gpu0: {Fraction: 0.5, Memory: 8 << 30}},
 	}
 	fracMulti := &workloadmeta.Container{
-		EntityID:     workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "frac-multi"},
+		Kind: workloadmeta.KindContainer, ID: "frac-multi",
 		Runtime:      workloadmeta.ContainerRuntimeContainerd,
 		GPUDeviceIDs: []string{gpu0, gpu1},
 		GPUShares:    map[string]workloadmeta.GPUShare{gpu0: {Fraction: 0.5, Memory: 8 << 30}, gpu1: {Fraction: 0.5, Memory: 8 << 30}},
@@ -1674,7 +1735,7 @@ func TestEmitSharingFractionPerContainer(t *testing.T) {
 		fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.ContainerID, container.ID), "foo", []string{"pod_name:" + container.ID}, nil, nil, nil)
 	}
 	for _, uuid := range []string{gpu0, gpu1} {
-		fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.GPU, uuid), "foo", []string{"gpu_uuid:" + uuid, "gpu_sharing_mode:kai_fraction"}, nil, nil, nil)
+		fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.GPU, uuid), "foo", []string{"gpu_uuid:" + uuid, "gpu_sharing_mode:kai-fraction"}, nil, nil, nil)
 	}
 
 	require.NoError(t, check.Run())
@@ -1698,9 +1759,9 @@ func TestEmitSharingFractionPerContainer(t *testing.T) {
 
 	perPod := func(value float64) []series {
 		return []series{
-			{value, []string{"gpu_sharing_mode:kai_fraction", "gpu_uuid:" + gpu0, "pod_name:frac-a"}},
-			{value, []string{"gpu_sharing_mode:kai_fraction", "gpu_uuid:" + gpu0, "pod_name:frac-multi"}},
-			{value, []string{"gpu_sharing_mode:kai_fraction", "gpu_uuid:" + gpu1, "pod_name:frac-multi"}},
+			{value, []string{"gpu_sharing_mode:kai-fraction", "gpu_uuid:" + gpu0, "pod_name:frac-a"}},
+			{value, []string{"gpu_sharing_mode:kai-fraction", "gpu_uuid:" + gpu0, "pod_name:frac-multi"}},
+			{value, []string{"gpu_sharing_mode:kai-fraction", "gpu_uuid:" + gpu1, "pod_name:frac-multi"}},
 		}
 	}
 	assert.ElementsMatch(t, perPod(0.5), emitted["gpu.device.sharing_fraction"])
@@ -1708,7 +1769,7 @@ func TestEmitSharingFractionPerContainer(t *testing.T) {
 }
 
 // sharingMetricNames are the metrics of the sharing collector, by spec name.
-var sharingMetricNames = []string{"device.sharing_fraction", "device.sharing_memory"}
+var sharingMetricNames = []string{"device.sharing_fraction", "device.sharing_memory", "device.sharing_replicas", "device.sharing_replicas_used"}
 
 func TestSharingFractionFollowsSpec(t *testing.T) {
 	// The sharing collector's metrics need a container on the device, which
@@ -1723,7 +1784,7 @@ func TestSharingFractionFollowsSpec(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, config := range gpuspec.KnownGPUConfigs(specs) {
-		if config.DeviceMode == gpuspec.DeviceModeMIG {
+		if config.DeviceMode == gpuspec.DeviceModeMIG || config.DeviceMode == gpuspec.DeviceModeMIGParent {
 			// The MIG mock exposes a different device layout; the share
 			// logic does not depend on the device mode.
 			continue
@@ -1731,12 +1792,27 @@ func TestSharingFractionFollowsSpec(t *testing.T) {
 		t.Run(fmt.Sprintf("arch=%s/mode=%s", config.Architecture, config.DeviceMode), func(t *testing.T) {
 			setup := setupMockCheckForMetricCollection(t, config, specs.Architectures, specs.Architectures.Architectures[config.Architecture])
 			setup.wmeta.Set(&workloadmeta.Container{
-				EntityID:     workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "fractional"},
+				Kind: workloadmeta.KindContainer, ID: "fractional",
 				Runtime:      workloadmeta.ContainerRuntimeContainerd,
 				GPUDeviceIDs: []string{testutil.DefaultGpuUUID},
 				GPUShares:    map[string]workloadmeta.GPUShare{testutil.DefaultGpuUUID: {Fraction: 0.5, Memory: 8 << 30}},
 			})
 			setup.fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.ContainerID, "fractional"), "spec-test", []string{"kube_container_name:fractional"}, nil, nil, nil)
+
+			// The device's sharing factor, and a container holding two of
+			// its replicas, for the sharing_replicas metrics.
+			setup.wmeta.Set(&workloadmeta.GPU{
+				Kind: workloadmeta.KindGPU, ID: testutil.DefaultGpuUUID,
+				SharingMode:     workloadmeta.GPUSharingModeTimeSlicing,
+				SharingReplicas: 4,
+			})
+			setup.wmeta.Set(&workloadmeta.Container{
+				Kind: workloadmeta.KindContainer, ID: "timesliced",
+				Runtime:           workloadmeta.ContainerRuntimeContainerd,
+				GPUDeviceIDs:      []string{testutil.DefaultGpuUUID},
+				GPUDeviceReplicas: map[string]int{testutil.DefaultGpuUUID: 2},
+			})
+			setup.fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.ContainerID, "timesliced"), "spec-test", []string{"kube_container_name:timesliced"}, nil, nil, nil)
 
 			setup.runCollection()
 
@@ -1766,6 +1842,85 @@ func TestSharingFractionFollowsSpec(t *testing.T) {
 	}
 }
 
+func TestEmitSharingReplicasPerContainer(t *testing.T) {
+	// Two time-sliced GPUs: one shared by two pods -- one holding a single
+	// replica, one holding two -- and one shared by the second pod with two
+	// replicas. Each replica count must carry the tags of its own pod and of
+	// its own device only, and each device's sharing factor is reported once,
+	// on the device's tags alone.
+	fakeTagger := taggerfxmock.SetupFakeTagger(t)
+	wmetaMock := testutil.GetWorkloadMetaMock(t)
+	senderManager := mocksender.CreateDefaultDemultiplexer(t)
+	nvmltestutil.SetupMockNVML(t, testutil.WithMockAllFunctions(), testutil.WithDeviceCount(2))
+	check := newConfiguredGPUCheck(t, fakeTagger, wmetaMock, senderManager, map[int]string{}, nil)
+	mockSender := mocksender.NewMockSenderWithSenderManager(check.ID(), senderManager)
+	mockSender.SetupAcceptAll()
+
+	gpu0, gpu1 := testutil.GPUUUIDs[0], testutil.GPUUUIDs[1]
+	// The devices' sharing factors, as the NVML workloadmeta collector
+	// publishes them on the GPU entities.
+	for _, uuid := range []string{gpu0, gpu1} {
+		wmetaMock.Set(&workloadmeta.GPU{
+			Kind: workloadmeta.KindGPU, ID: uuid,
+			SharingMode:     workloadmeta.GPUSharingModeTimeSlicing,
+			SharingReplicas: 4,
+		})
+		fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.GPU, uuid), "foo", []string{"gpu_uuid:" + uuid, "gpu_sharing_mode:time-slicing"}, nil, nil, nil)
+	}
+
+	single := &workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "burner-one",
+		Runtime:           workloadmeta.ContainerRuntimeContainerd,
+		GPUDeviceIDs:      []string{gpu0},
+		GPUDeviceReplicas: map[string]int{gpu0: 1},
+	}
+	multi := &workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "burner-two",
+		Runtime:           workloadmeta.ContainerRuntimeContainerd,
+		GPUDeviceIDs:      []string{gpu0, gpu1},
+		GPUDeviceReplicas: map[string]int{gpu0: 2, gpu1: 2},
+	}
+	for _, container := range []*workloadmeta.Container{single, multi} {
+		wmetaMock.Set(container)
+		fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.ContainerID, container.ID), "foo", nil, []string{"pod_name:" + container.ID}, nil, nil)
+	}
+
+	require.NoError(t, check.Run())
+
+	type series struct {
+		value float64
+		tags  []string
+	}
+	var factor, held []series
+	for _, call := range mockSender.Mock.Calls {
+		if call.Method != "GaugeWithTimestamp" {
+			continue
+		}
+		name := call.Arguments.Get(0).(string)
+		s := series{call.Arguments.Get(1).(float64), slices.Sorted(slices.Values(call.Arguments.Get(3).([]string)))}
+		switch name {
+		case "gpu.device.sharing_replicas":
+			factor = append(factor, s)
+		case "gpu.device.sharing_replicas_used":
+			held = append(held, s)
+		}
+	}
+
+	// The sharing factor is one device-level series per shared device, on
+	// the device's tags alone.
+	assert.ElementsMatch(t, []series{
+		{4, []string{"gpu_sharing_mode:time-slicing", "gpu_uuid:" + gpu0}},
+		{4, []string{"gpu_sharing_mode:time-slicing", "gpu_uuid:" + gpu1}},
+	}, factor)
+
+	// Each replica count is attributable to its own pod and device.
+	assert.ElementsMatch(t, []series{
+		{1, []string{"gpu_sharing_mode:time-slicing", "gpu_uuid:" + gpu0, "pod_name:burner-one"}},
+		{2, []string{"gpu_sharing_mode:time-slicing", "gpu_uuid:" + gpu0, "pod_name:burner-two"}},
+		{2, []string{"gpu_sharing_mode:time-slicing", "gpu_uuid:" + gpu1, "pod_name:burner-two"}},
+	}, held)
+}
+
 func TestGetGPUToProcessesMap(t *testing.T) {
 	wmetaMock := testutil.GetWorkloadMetaMock(t)
 	check := &Check{wmeta: wmetaMock}
@@ -1777,11 +1932,11 @@ func TestGetGPUToProcessesMap(t *testing.T) {
 	idleUUID := testutil.GPUUUIDs[1]
 	partiallyInvalidUUID := testutil.GPUUUIDs[2]
 	onlyInvalidUUID := testutil.GPUUUIDs[3]
-	wmetaMock.Set(&workloadmeta.GPU{EntityID: workloadmeta.EntityID{ID: physicalUUID, Kind: workloadmeta.KindGPU}, ActivePIDs: []int{10, 20}})
-	wmetaMock.Set(&workloadmeta.GPU{EntityID: workloadmeta.EntityID{ID: migUUID, Kind: workloadmeta.KindGPU}, ActivePIDs: []int{30}})
-	wmetaMock.Set(&workloadmeta.GPU{EntityID: workloadmeta.EntityID{ID: idleUUID, Kind: workloadmeta.KindGPU}})
-	wmetaMock.Set(&workloadmeta.GPU{EntityID: workloadmeta.EntityID{ID: partiallyInvalidUUID, Kind: workloadmeta.KindGPU}, ActivePIDs: []int{0, 40}})
-	wmetaMock.Set(&workloadmeta.GPU{EntityID: workloadmeta.EntityID{ID: onlyInvalidUUID, Kind: workloadmeta.KindGPU}, ActivePIDs: []int{0}})
+	wmetaMock.Set(&workloadmeta.GPU{ID: physicalUUID, Kind: workloadmeta.KindGPU, ActivePIDs: []int{10, 20}})
+	wmetaMock.Set(&workloadmeta.GPU{ID: migUUID, Kind: workloadmeta.KindGPU, ActivePIDs: []int{30}})
+	wmetaMock.Set(&workloadmeta.GPU{ID: idleUUID, Kind: workloadmeta.KindGPU})
+	wmetaMock.Set(&workloadmeta.GPU{ID: partiallyInvalidUUID, Kind: workloadmeta.KindGPU, ActivePIDs: []int{0, 40}})
+	wmetaMock.Set(&workloadmeta.GPU{ID: onlyInvalidUUID, Kind: workloadmeta.KindGPU, ActivePIDs: []int{0}})
 
 	// Invalid PIDs are dropped, and GPUs without valid PIDs are not in the map
 	assert.Equal(t, map[string][]int32{
@@ -1944,8 +2099,8 @@ func TestNvlinkErrorCounterDedupPrefersStatelessCollector(t *testing.T) {
 	require.NoError(t, err)
 
 	disabled := []string{
-		"stateless", "sampling", "fields", "gpm", "device_events",
-		"nvlink_plr", "nvlink_fec", "nvlink_gpm",
+		"stateless", "sampling", "fields", "gpm", "device_events", "sharing",
+		"nvlink_plr", "nvlink_fec", "nvlink_gpm", "state_changes",
 	}
 	deps := &nvidia.CollectorDependencies{
 		Workloadmeta: testutil.GetWorkloadMetaMockWithDefaultGPUs(t),
@@ -2180,7 +2335,7 @@ func TestReleaseNVMLRebuildsCollectorsOfDevicesPendingRetry(t *testing.T) {
 }
 
 func TestMetricsFollowSpec(t *testing.T) {
-	// - KubernetesDevicePlugins required for gpu.device.unhealthy metric
+	// - KubernetesDevicePlugins enables device-plugin health reporting for gpu.device.unavailable
 	// - NVML required to ensure the NVML workloadmeta collector starts up
 	env.SetFeatures(t, env.KubernetesDevicePlugins, env.NVML)
 	nvidia.WithDeviceEventsSetWaitTimeoutForTest(t, time.Millisecond)
@@ -2200,6 +2355,10 @@ func TestMetricsFollowSpec(t *testing.T) {
 				ConfigFeatures:  gpuspec.AllConfigFeatures(),
 				WorkloadTagsets: gpuspec.AllWorkloadTagsets(specs.Tags),
 			}
+			if !config.CanRunWorkloads() {
+				validationOptions.WorkloadActive = false
+				validationOptions.WorkloadTagsets = nil
+			}
 			ValidateEmittedMetricsAgainstSpec(t, specs, config, emittedMetrics, knownTagValues, validationOptions)
 		})
 	}
@@ -2214,7 +2373,9 @@ func collectMetricSamples(t *testing.T, config gpuspec.GPUConfig, archSpecs *gpu
 	collectionSetup := setupMockCheckForMetricCollection(t, config, archSpecs, archSpec)
 	collectionSetup.runCollection()
 
-	return GetEmittedGPUMetrics(collectionSetup.mockSender), collectionSetup.knownTagValues
+	emitted := GetEmittedGPUMetrics(collectionSetup.mockSender)
+	require.NotEmpty(t, emitted, "no metrics emitted for device mode %s", config.DeviceMode)
+	return emitted, collectionSetup.knownTagValues
 }
 
 type metricCollectionSetup struct {
@@ -2228,10 +2389,8 @@ type metricCollectionSetup struct {
 func seedContainersForPIDMapping(wmeta workloadmetamock.Mock, fakeTagger taggermock.Mock, pidToContainerID map[int]string) {
 	for _, containerID := range pidToContainerID {
 		wmeta.Set(&workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   containerID,
-			},
+			Kind:    workloadmeta.KindContainer,
+			ID:      containerID,
 			Runtime: workloadmeta.ContainerRuntimeDocker,
 		})
 		fakeTagger.SetTags(
@@ -2276,31 +2435,50 @@ func setupMockCheckForMetricCollection(t *testing.T, config gpuspec.GPUConfig, a
 		pkgconfigsetup.Datadog().SetInTest("gpu.static_metrics_reporting_interval", "15s")
 	})
 
+	// The MIG mock exposes a parent and its child together, but each mode is validated on its own:
+	// exclude the other device so the check only collects the one the mode describes.
+	var excludedUUIDs []string
+	switch config.DeviceMode {
+	case gpuspec.DeviceModeMIG:
+		excludedUUIDs = []string{strings.ToLower(testutil.DefaultGpuUUID)}
+	case gpuspec.DeviceModeMIGParent:
+		excludedUUIDs = []string{strings.ToLower(testutil.MIGUUIDs[0])}
+	}
+	if len(excludedUUIDs) > 0 {
+		pkgconfigsetup.Datadog().SetInTest("gpu.excluded_devices", excludedUUIDs)
+		t.Cleanup(func() {
+			pkgconfigsetup.Datadog().SetInTest("gpu.excluded_devices", []string{})
+		})
+	}
+
 	check := newConfiguredGPUCheck(t, fakeTagger, wmeta, senderManager, pidToContainerID, nil)
 
 	// process.core.usage/core.limit come from system-probe/eBPF collector. Provide deterministic
 	// cache data for every device shape used by the mode.
 	cacheDeviceUUIDs := []string{testutil.DefaultGpuUUID}
-	if config.DeviceMode == gpuspec.DeviceModeMIG {
+	if config.DeviceMode == gpuspec.DeviceModeMIG || config.DeviceMode == gpuspec.DeviceModeMIGParent {
 		cacheDeviceUUIDs = append(cacheDeviceUUIDs, testutil.MIGUUIDs[0])
 	}
 	processMetrics := make([]model.ProcessStatsTuple, 0, len(cacheDeviceUUIDs))
 	deviceMetrics := make([]model.DeviceStatsTuple, 0, len(cacheDeviceUUIDs))
 	for _, uuid := range cacheDeviceUUIDs {
-		processMetrics = append(processMetrics, model.ProcessStatsTuple{
-			Key: model.ProcessStatsKey{
-				PID:        1234,
-				DeviceUUID: uuid,
-			},
-			UtilizationMetrics: model.UtilizationMetrics{
-				UsedCores: 42,
-				Memory: model.MemoryMetrics{
-					CurrentBytes: 100,
-					MaxBytes:     200,
+		// Workloads run on MIG devices, never on their parent: there are no processes on it.
+		if config.CanRunWorkloads() {
+			processMetrics = append(processMetrics, model.ProcessStatsTuple{
+				Key: model.ProcessStatsKey{
+					PID:        1234,
+					DeviceUUID: uuid,
 				},
-				ActiveTimePct: 50,
-			},
-		})
+				UtilizationMetrics: model.UtilizationMetrics{
+					UsedCores: 42,
+					Memory: model.MemoryMetrics{
+						CurrentBytes: 100,
+						MaxBytes:     200,
+					},
+					ActiveTimePct: 50,
+				},
+			})
+		}
 		deviceMetrics = append(deviceMetrics, model.DeviceStatsTuple{
 			DeviceUUID: uuid,
 			Metrics: model.DeviceUtilizationMetrics{
@@ -2322,7 +2500,8 @@ func setupMockCheckForMetricCollection(t *testing.T, config gpuspec.GPUConfig, a
 		check.gpuConfig.PRMEndpointEnabled = true
 		for _, uuid := range cacheDeviceUUIDs {
 			for port := 1; port <= 2; port++ {
-				prmCache.SetCountersForTest(uuid, port, testPRMCounters(uint64(port*100)))
+				prmCache.SetCountersForTest(uuid, port, prm.PPCNTGroupPLR, testPRMCounters(uint64(port*100)))
+				prmCache.SetCountersForTest(uuid, port, prm.PPCNTGroupRecovery, testRecoveryCounters())
 			}
 		}
 	}
@@ -2357,6 +2536,13 @@ func setupMockCheckForMetricCollection(t *testing.T, config gpuspec.GPUConfig, a
 		knownTagValues: knownTagValues,
 		wmeta:          wmeta,
 		fakeTagger:     fakeTagger,
+	}
+}
+
+func testRecoveryCounters() map[string]uint64 {
+	return map[string]uint64{
+		prm.RecoveryTimeSinceLastMetric:      10,
+		prm.RecoveryTimeBetweenLastTwoMetric: 2000,
 	}
 }
 
@@ -2509,4 +2695,159 @@ func TestCancelEndsReleaseWindow(t *testing.T) {
 	c.Cancel()
 	assert.False(t, ddnvml.IsNVMLReleased(), "Cancel must end the release window: no Run() is coming")
 	assert.Equal(t, []model.NvmlState{model.NvmlStateAcquired}, *pushes, "Cancel must end the system-probe lease too")
+}
+
+// Counts follow the physical inventory even while workloadmeta is catching up;
+// MIG children are not extra physical GPUs.
+func TestDeviceCountTelemetrySharingModes(t *testing.T) {
+	nvmltestutil.SetupMockNVML(t, testutil.WithMockAllFunctions())
+	store := testutil.GetWorkloadMetaMockWithDefaultGPUs(t)
+	check := newConfiguredGPUCheck(t, taggerfxmock.SetupFakeTagger(t), store, mocksender.CreateDefaultDemultiplexer(t), nil, nil)
+	require.NoError(t, check.deviceCache.Refresh())
+	devices, err := check.deviceCache.AllPhysicalDevices()
+	require.NoError(t, err)
+	require.NotEmpty(t, devices)
+	tm := check.telemetry.component.(telemetry.Mock)
+	assertCounts := func(want map[workloadmeta.GPUSharingMode]float64) {
+		t.Helper()
+		metrics, err := tm.GetGaugeMetric(CheckName, "device_total")
+		require.NoError(t, err)
+		got := map[workloadmeta.GPUSharingMode]float64{}
+		var total float64
+		for _, metric := range metrics {
+			require.Positive(t, metric.Value(), "stale label sets must be removed")
+			require.Len(t, metric.Tags(), len(nvidia.DeviceTelemetryTagNames)+1)
+			got[workloadmeta.GPUSharingMode(metric.Tags()["gpu_sharing_mode"])] += metric.Value()
+			total += metric.Value()
+		}
+		for _, mode := range []workloadmeta.GPUSharingMode{
+			workloadmeta.GPUSharingModeNone,
+			workloadmeta.GPUSharingModeKAIFraction,
+			workloadmeta.GPUSharingModeTimeSlicing,
+			workloadmeta.GPUSharingModeMPS,
+			workloadmeta.GPUSharingModeUnknown,
+		} {
+			assert.Equal(t, want[mode], got[mode], mode)
+		}
+		assert.Equal(t, float64(len(devices)), total)
+	}
+	for _, mode := range []workloadmeta.GPUSharingMode{
+		workloadmeta.GPUSharingModeTimeSlicing, workloadmeta.GPUSharingModeMPS,
+		workloadmeta.GPUSharingModeKAIFraction, workloadmeta.GPUSharingModeUnknown, "",
+	} {
+		store.Set(&workloadmeta.GPU{
+			Kind: workloadmeta.KindGPU, ID: devices[0].GetDeviceInfo().UUID,
+			SharingMode: mode,
+		})
+		store.Set(&workloadmeta.GPU{
+			Kind: workloadmeta.KindGPU, ID: "MIG-child",
+			ParentGPUUUID: devices[0].GetDeviceInfo().UUID,
+			SharingMode:   workloadmeta.GPUSharingModeTimeSlicing,
+		})
+		check.updateDeviceCountTelemetry(devices)
+		want := map[workloadmeta.GPUSharingMode]float64{workloadmeta.GPUSharingModeNone: float64(len(devices) - 1)}
+		if mode == "" {
+			want[workloadmeta.GPUSharingModeNone]++
+		} else {
+			want[mode]++
+		}
+		assertCounts(want)
+	}
+	store.Unset(&workloadmeta.GPU{Kind: workloadmeta.KindGPU, ID: devices[0].GetDeviceInfo().UUID})
+	check.updateDeviceCountTelemetry(devices)
+	assertCounts(map[workloadmeta.GPUSharingMode]float64{workloadmeta.GPUSharingModeNone: float64(len(devices))})
+	// Device attributes are part of the grouping key too: changing them must
+	// replace the old label set without inflating the sum.
+	devices[0].GetDeviceInfo().Name = "NVIDIA H200"
+	check.updateDeviceCountTelemetry(devices)
+	assertCounts(map[workloadmeta.GPUSharingMode]float64{workloadmeta.GPUSharingModeNone: float64(len(devices))})
+	check.updateDeviceCountTelemetry(nil)
+	_, err = tm.GetGaugeMetric(CheckName, "device_total")
+	require.ErrorContains(t, err, "not found")
+}
+
+func TestMigGrReaderBackoff(t *testing.T) {
+	now := time.Unix(1000, 0)
+	errs := map[string]error{}
+	calls := map[string]int{}
+	read := newMigGrReader(func(uuid string) (float64, error) {
+		calls[uuid]++
+		return 42, errs[uuid]
+	}, func() time.Time { return now })
+
+	// The warm-up answer (baseline stored) never pauses
+	errs["a"] = &sysprobeclient.StatusCodeError{StatusCode: http.StatusAccepted}
+	_, err := read("a")
+	require.Error(t, err)
+	errs["a"] = nil
+	v, err := read("a")
+	require.NoError(t, err)
+	require.Equal(t, 42.0, v)
+
+	// An error about one device pauses that device only
+	errs["b"] = &sysprobeclient.StatusCodeError{StatusCode: http.StatusNotFound}
+	_, err = read("b")
+	require.Error(t, err)
+	_, err = read("b")
+	require.Error(t, err)
+	require.Equal(t, 1, calls["b"], "paused")
+	_, err = read("a")
+	require.NoError(t, err)
+
+	// Any other error pauses every device, until the backoff expires
+	errs["a"] = sysprobeclient.ErrNotStartedYet
+	_, err = read("a")
+	require.Error(t, err)
+	errs["a"] = nil
+	callsA := calls["a"]
+	_, err = read("a")
+	require.Error(t, err)
+	require.Equal(t, callsA, calls["a"], "paused")
+
+	// After the backoff, the first value of a device that had one before is discarded: system-probe kept its baseline
+	// during the pause, so that value can cover the missed runs
+	now = now.Add(migGrBackoff)
+	errs["b"] = nil
+	_, err = read("a")
+	require.ErrorIs(t, err, errMigGrRebaselined)
+	v, err = read("a")
+	require.NoError(t, err)
+	require.Equal(t, 42.0, v)
+	// A value without having seen system-probe store its baseline is discarded: that baseline may be old
+	_, err = read("b")
+	require.ErrorIs(t, err, errMigGrRebaselined)
+	_, err = read("b")
+	require.NoError(t, err)
+
+	// A device that only got the warm-up answer has a baseline in system-probe: discard its first value after a failure
+	errs["c"] = &sysprobeclient.StatusCodeError{StatusCode: http.StatusAccepted}
+	_, err = read("c")
+	require.Error(t, err)
+	errs["c"] = sysprobeclient.ErrNotStartedYet
+	_, err = read("c")
+	require.Error(t, err)
+	now = now.Add(migGrBackoff)
+	errs["c"] = nil
+	_, err = read("c")
+	require.ErrorIs(t, err, errMigGrRebaselined)
+	v, err = read("c")
+	require.NoError(t, err)
+	require.Equal(t, 42.0, v)
+
+	// A request too close to the previous one (429) or an NVML release window (425) does not pause; system-probe
+	// failing (503) pauses every device
+	errs["d"] = &sysprobeclient.StatusCodeError{StatusCode: http.StatusTooManyRequests}
+	_, err = read("d")
+	require.Error(t, err)
+	errs["d"] = &sysprobeclient.StatusCodeError{StatusCode: http.StatusTooEarly}
+	_, err = read("d")
+	require.Error(t, err)
+	require.Equal(t, 2, calls["d"], "not paused")
+	errs["d"] = &sysprobeclient.StatusCodeError{StatusCode: http.StatusServiceUnavailable}
+	_, err = read("d")
+	require.Error(t, err)
+	callsC := calls["c"]
+	_, err = read("c")
+	require.Error(t, err)
+	require.Equal(t, callsC, calls["c"], "paused")
 }

@@ -21,7 +21,7 @@ import (
 
 func runScript(t *testing.T, script, dir string, opts ...interp.RunnerOption) (string, string, int) {
 	t.Helper()
-	return runScriptCtx(context.Background(), t, script, dir, opts...)
+	return runScriptCtx(t.Context(), t, script, dir, opts...)
 }
 
 func runScriptCtx(ctx context.Context, t *testing.T, script, dir string, opts ...interp.RunnerOption) (string, string, int) {
@@ -44,8 +44,7 @@ func runScriptCtx(ctx context.Context, t *testing.T, script, dir string, opts ..
 	runErr := runner.Run(ctx, prog)
 	exitCode := 0
 	if runErr != nil {
-		var es interp.ExitStatus
-		if errors.As(runErr, &es) {
+		if es, ok := errors.AsType[interp.ExitStatus](runErr); ok {
 			exitCode = int(es)
 		} else if ctx.Err() == nil {
 			t.Fatalf("unexpected error: %v", runErr)

@@ -7,16 +7,14 @@
 package pingprobe
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"runtime"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/pinger"
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/probe/failure"
 )
-
-// detectTarget is always reachable, so a failed ping means this process cannot send ICMP.
-const detectTarget = "127.0.0.1"
 
 // Options is one ping probe's configuration.
 type Options struct {
@@ -34,21 +32,17 @@ type Reading struct {
 	Error         string
 }
 
-// Capability is whether this process can send ICMP echo requests, and how.
-type Capability struct {
-	Available    bool
-	UseRawSocket bool
-	Reason       string
-}
-
 // Fingerprint is a stable digest of these options.
 func (o Options) Fingerprint() string {
 	return fmt.Sprintf("ping:count=%d interval=%s timeout=%s raw=%t", o.Count, o.Interval, o.Timeout, o.UseRawSocket)
 }
 
-// Run pings one address. A failure is a Reading, not an error.
-func Run(target string, opts Options) *Reading {
-	p, err := pinger.New(pinger.Config{
+// newPinger builds the platform pinger; tests replace it.
+var newPinger = pinger.New
+
+// Run pings one address, stopping when ctx is done. A failure is a Reading, not an error.
+func Run(ctx context.Context, target string, opts Options) *Reading {
+	p, err := newPinger(pinger.Config{
 		UseRawSocket: opts.UseRawSocket,
 		Count:        opts.Count,
 		Interval:     opts.Interval,
@@ -61,10 +55,10 @@ func Run(target string, opts Options) *Reading {
 		}
 	}
 
-	res, err := p.Ping(target)
+	res, err := p.Ping(ctx, target)
 	if err != nil {
 		return &Reading{
-			FailureReason: failure.Unreachable,
+			FailureReason: failureReason(err),
 			Error:         fmt.Sprintf("Failed to reach host '%s': %s", target, err.Error()),
 		}
 	}
@@ -78,26 +72,28 @@ func Run(target string, opts Options) *Reading {
 	return &Reading{Success: true, RTT: res.AvgRtt, FailureReason: failure.None}
 }
 
-// Detect reports whether this process can ping, and the socket type it must use.
-func Detect() Capability {
-	var useRawSocket bool
-	switch runtime.GOOS {
-	case "windows":
-		useRawSocket = true
-	case "darwin", "linux":
-		useRawSocket = false
+// failureReason classifies a ping that returned an error rather than a reading.
+func failureReason(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return failure.Timeout
+	case errors.Is(err, context.Canceled):
+		return failure.Unknown
 	default:
-		return Capability{Reason: "ping is not supported on " + runtime.GOOS}
+		return failure.Unreachable
 	}
+}
 
-	r := Run(detectTarget, Options{
-		Count:        1,
-		Interval:     time.Second,
-		Timeout:      time.Second,
-		UseRawSocket: useRawSocket,
-	})
-	if !r.Success {
-		return Capability{Reason: r.Error}
+// DefaultRawSocket is the socket type goos pings with: Windows only has raw ICMP
+// sockets and macOS only unprivileged ones, and Linux defaults to unprivileged.
+func DefaultRawSocket(goos string) bool {
+	return goos == "windows"
+}
+
+// ResolveRawSocket applies a socket-type override on Linux, the only platform that offers a choice.
+func ResolveRawSocket(goos string, override *bool) bool {
+	if goos == "linux" && override != nil {
+		return *override
 	}
-	return Capability{Available: true, UseRawSocket: useRawSocket}
+	return DefaultRawSocket(goos)
 }

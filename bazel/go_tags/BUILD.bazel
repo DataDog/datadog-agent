@@ -1,0 +1,3 @@
+load(":transition_test.bzl", "go_library_tags_transition_test_suite")
+
+go_library_tags_transition_test_suite(name = "transition_test_suite")

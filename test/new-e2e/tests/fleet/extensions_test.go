@@ -6,7 +6,6 @@
 package fleet
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,7 +19,9 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
-	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/fixtures"
@@ -187,17 +188,17 @@ func (s *extensionsSuite) TestExtensionSurvivesExperiment() {
 	initialDDOTVersion := s.getDDOTAgentVersion()
 	s.setInstallerRegistryConfig()
 
-	targetVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	err := s.Backend.StartExperiment("datadog-agent", targetVersion)
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err := s.StartAgentExperiment(targetVersion)
 	s.Require().NoError(err)
 	verifyDDOTRunning(s.T(), s.Agent)
-	s.assertDDOTManagedByProcmgrOnLinux(fleethost.LinuxExperimentInstallDir)
+	s.assertDDOTManagedByProcmgrOnLinux(procmgr.LinuxExperimentInstallDir)
 	s.Require().NotEqual(initialDDOTVersion, s.getDDOTAgentVersion(), "DDOT should be running on experiment version after start experiment")
 
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	verifyDDOTRunning(s.T(), s.Agent)
-	s.assertDDOTManagedByProcmgrOnLinux(fleethost.LinuxStableInstallDir)
+	s.assertDDOTManagedByProcmgrOnLinux(procmgr.LinuxStableInstallDir)
 	s.Require().NotEqual(initialDDOTVersion, s.getDDOTAgentVersion(), "DDOT should remain on promoted version after promote experiment")
 }
 
@@ -211,16 +212,13 @@ func (s *extensionsSuite) assertDDOTManagedByProcmgrOnLinux(installDir string) {
 		return
 	}
 	s.Host.AssertSystemdUnitNotActive(s.T(), ddotSystemdUnit, ddotSystemdUnitExp)
-	s.Host.AssertProcessRunning(s.T(), ddotProcessName, installDir)
-	s.Host.AssertProcmgrTelemetry(s.T(), ddotServiceID, ddotProcessName)
+	procmgr.AssertProcessRunningIn(s.T(), s.Env().RemoteHost, installDir, ddotProcessName)
+	procmgr.AssertTelemetry(s.T(), s.Env().RemoteHost, ddotServiceID, ddotProcessName)
 }
 
 // TestExtensionRestoredAfterExperimentRollback verifies that extensions are
 // restored to their stable state when an experiment is stopped (rolled back).
 func (s *extensionsSuite) TestExtensionRestoredAfterExperimentRollback() {
-	if s.Env().RemoteHost.OSFamily == e2eos.WindowsFamily {
-		s.T().Skip("Skipping test on Windows -- incident-50789")
-	}
 	s.Agent.MustInstall(agent.WithStagingPackages(stagingAgentVersion))
 	defer s.Agent.MustUninstall()
 
@@ -234,8 +232,8 @@ func (s *extensionsSuite) TestExtensionRestoredAfterExperimentRollback() {
 	// Use the pipeline registry so restoreAgentExtensions can find the experiment OCI during StartExperiment.
 	s.setInstallerRegistryConfig()
 
-	targetVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	err := s.Backend.StartExperiment("datadog-agent", targetVersion)
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err := s.StartAgentExperiment(targetVersion)
 	s.Require().NoError(err)
 	verifyDDOTRunning(s.T(), s.Agent)
 	s.Require().NotEqual(initialDDOTVersion, s.getDDOTAgentVersion(), "DDOT should be running on experiment version after start experiment")
@@ -243,9 +241,9 @@ func (s *extensionsSuite) TestExtensionRestoredAfterExperimentRollback() {
 	// Switch to the staging registry so restoreAgentExtensions can find the stable OCI
 	// (7.78.0-beta-fleet-ext-1) during StopExperiment. The pipeline registry does not host
 	// the stable staging package.
-	s.setInstallerRegistryConfig("install.datad0g.com.internal.dda-testing.com")
+	s.setInstallerRegistryConfig("install.datad0g.com")
 
-	err = s.Backend.StopExperiment("datadog-agent")
+	err = s.Daemon.StopExperiment("datadog-agent", daemon.WithRestartWait())
 	s.Require().NoError(err)
 	verifyDDOTRunning(s.T(), s.Agent)
 	s.Require().Equal(initialDDOTVersion, s.getDDOTAgentVersion(), "DDOT should be restored to initial version after rollback")
@@ -266,7 +264,7 @@ func (s *extensionsSuite) TestDDOTAutoInstalledWithEnvVar() {
 	default:
 		s.T().Skipf("DDOT procmgr post-install checks are not defined for OS family %v", s.Env().RemoteHost.OSFamily)
 	}
-	s.Host.AssertProcessRunning(s.T(), ddotProcessName, fleethost.LinuxStableInstallDir)
+	procmgr.AssertProcessRunning(s.T(), s.Env().RemoteHost, ddotProcessName)
 
 	verifyDDOTRunning(s.T(), s.Agent)
 }
@@ -298,7 +296,7 @@ func (s *extensionsSuite) TestDDOTExtension() {
 // If a URL is provided it uses that registry; otherwise it defaults to the pipeline registry.
 // If an installer registry URL is already present in the config it is replaced.
 func (s *extensionsSuite) setInstallerRegistryConfig(registryURL ...string) {
-	url := "installtesting.datad0g.com.internal.dda-testing.com"
+	url := "installtesting.datad0g.com"
 	if len(registryURL) > 0 && registryURL[0] != "" {
 		url = registryURL[0]
 	}
@@ -306,8 +304,8 @@ func (s *extensionsSuite) setInstallerRegistryConfig(registryURL ...string) {
 	case e2eos.LinuxFamily:
 		// Replace an existing installer registry URL or append the block if absent.
 		_, err := s.Env().RemoteHost.Execute(
-			`if grep -qE '^\s+url:.*dda-testing\.com' /etc/datadog-agent/datadog.yaml; then ` +
-				`sudo sed -i 's|^\(\s*url: \).*dda-testing\.com.*|\1` + url + `|' /etc/datadog-agent/datadog.yaml; ` +
+			`if grep -qE '^\s+url:\s+install(testing)?\.' /etc/datadog-agent/datadog.yaml; then ` +
+				`sudo sed -i 's|^\(\s*url:\s*\)install\(testing\)\?\..*|\1` + url + `|' /etc/datadog-agent/datadog.yaml; ` +
 				`else sudo sh -c 'printf "\ninstaller:\n  registry:\n    url: ` + url + `\n" >> /etc/datadog-agent/datadog.yaml'; ` +
 				`fi`)
 		s.Require().NoError(err)
@@ -315,8 +313,8 @@ func (s *extensionsSuite) setInstallerRegistryConfig(registryURL ...string) {
 		// Replace an existing installer registry URL or append the block if absent.
 		_, err := s.Env().RemoteHost.Execute(
 			`$f = 'C:\ProgramData\Datadog\datadog.yaml'; $c = Get-Content $f -Raw; ` +
-				`if ($c -match 'dda-testing\.com') { ` +
-				`$c = $c -replace '(?m)^(\s+url:\s+)\S+dda-testing\.com\S*', '${1}` + url + `'; ` +
+				`if ($c -match '(?m)^\s+url:\s+install(testing)?\.\S*') { ` +
+				`$c = $c -replace '(?m)^(\s+url:\s+)install(testing)?\.\S*', '${1}` + url + `'; ` +
 				`} else { ` +
 				"$c += \"`ninstaller:`n  registry:`n    url: " + url + "\"; " +
 				`} Set-Content $f -Value $c -NoNewline`)
@@ -343,19 +341,19 @@ func (s *extensionsSuite) getExtensionPath(pkg, version, extensionName string) s
 
 // getStagingAgentPackageURL returns the OCI URL for the staging agent package
 func (s *extensionsSuite) getStagingAgentPackageURL() string {
-	return "oci://install.datad0g.com.internal.dda-testing.com/agent-package:" + stagingAgentOCIVersion
+	return "oci://install.datad0g.com/agent-package:" + stagingAgentOCIVersion
 }
 
 // getAgentPackageURL returns the pipeline agent package OCI URL for E2E tests.
 func getAgentPackageURL(t *testing.T, version string) string {
 	if version == "" {
 		// Use pipeline-specific URL for E2E tests
-		version = os.Getenv("E2E_PIPELINE_ID")
+		version = packages.PipelineID()
 		if version == "" {
 			require.FailNow(t, "E2E_PIPELINE_ID environment variable not set")
 		}
 	}
-	return "oci://installtesting.datad0g.com.internal.dda-testing.com/agent-package:pipeline-" + version
+	return "oci://installtesting.datad0g.com/agent-package:pipeline-" + version
 }
 
 // getDDOTAgentVersion returns the DDOT AgentVersion from the agent status.
@@ -412,5 +410,5 @@ func (s *extensionsSuite) verifyDDOTServiceRemoved() {
 			s.Require().FailNow("DDOT service should be removed")
 		}
 	}
-	s.Host.AssertProcessNotRunning(s.T(), ddotProcessName, fleethost.LinuxStableInstallDir)
+	procmgr.AssertProcessNotRunning(s.T(), s.Env().RemoteHost, ddotProcessName)
 }

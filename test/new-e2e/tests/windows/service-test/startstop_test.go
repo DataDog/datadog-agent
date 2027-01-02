@@ -397,9 +397,9 @@ func (s *agentServiceDisabledProcessAgentSuite) TestProcessAgentNotRunningUnderP
 // procmgrDescribeField pulls a single "Label: value" field out of dd-procmgr describe output.
 func procmgrDescribeField(output, label string) string {
 	prefix := label + ":"
-	for _, line := range strings.Split(output, "\n") {
-		if idx := strings.Index(line, prefix); idx >= 0 {
-			return strings.TrimSpace(line[idx+len(prefix):])
+	for line := range strings.SplitSeq(output, "\n") {
+		if _, value, ok := strings.Cut(line, prefix); ok {
+			return strings.TrimSpace(value)
 		}
 	}
 	return ""
@@ -523,16 +523,10 @@ func (s *agentServiceDisabledSuite) TestStartingDisabledService() {
 
 		// verify that we only try user services
 		if !slices.Contains(kernel, service) {
-			// In FIPS builds the installer does not start correctly
-			// when remote configuration is disabled and Start-Service fails.
-			// TODO: remove this when installer runs fully in FIPS mode.
-			if s.Env().Agent.FIPSEnabled && service == "Datadog Installer" {
-				err := windowsCommon.StartService(s.Env().RemoteHost, service)
-				s.Require().Error(err, "should fail to start "+service+" in FIPS mode")
-				continue
-			}
-
-			// try and start it and verify that it does correctly outputs to event log
+			// try and start it and verify that it does correctly outputs to event log.
+			// This includes the Datadog Installer in FIPS builds: when remote
+			// configuration or remote updates are disabled, it reports a successful
+			// start and then exits cleanly (see cmd/installer/subcommands/daemon/run_windows.go).
 			err := windowsCommon.StartService(s.Env().RemoteHost, service)
 			s.Require().NoError(err, "should start "+service)
 
@@ -631,7 +625,7 @@ func (s *baseStartStopSuite) TestAgentStopsAllServices() {
 	// check event log for N sets of start and stop messages from each service
 	for _, serviceName := range s.runningUserServices() {
 		providerName := serviceName
-		// skip services that don't register an Application event log provider
+		// skip services that don't write start and stop messages to the Application event log
 		if providerName == "Datadog Installer" || providerName == "dd-procmgr-service" {
 			continue
 		}
@@ -700,7 +694,8 @@ func (s *baseStartStopSuite) SetupSuite() {
 		_, err = host.Execute(cmd)
 		s.Require().NoError(err, "should increase SCM ServicesPipeTimeout for driver verifier")
 
-		windowsCommon.RebootAndWait(host, backoff.NewConstantBackOff(10*time.Second))
+		err = windowsCommon.RebootAndWait(host, backoff.NewConstantBackOff(10*time.Second))
+		s.Require().NoError(err, "host should come back after the reboot that enables driver verifier")
 	}
 
 	// Enable crash dumps
@@ -782,10 +777,10 @@ func (s *baseStartStopSuite) BeforeTest(suiteName, testName string) {
 	s.Require().NoError(err, "should clean dump folder")
 
 	// Start xperf tracing to capture service start/stop timing under Driver Verifier.
-	// Two ETW sessions run concurrently (circular buffers, merged on stop):
+	// Two ETW sessions run concurrently (circular buffers, merged on failure):
 	//   - NT Kernel Logger: scheduler, loader, CPU profile, context switch with stacks
 	//   - scm-trace: Microsoft-Windows-Services SCM events (SetServiceStatus transitions)
-	// The merged .etl is only downloaded on test failure. See AfterTest -> collectXperf.
+	// Traces are only merged and downloaded on test failure. See AfterTest -> collectXperf.
 	s.startXperf(host)
 }
 
@@ -827,11 +822,19 @@ func (s *baseStartStopSuite) startXperf(host *components.RemoteHost) {
 	s.Assert().NoError(err, "should start xperf tracing (kernel + scm-trace)")
 }
 
-// collectXperf stops both xperf sessions, merges them, and downloads the resulting
-// .etl to the session output dir if the test failed.
+// collectXperf stops both xperf sessions. Only failed tests merge and download the
+// resulting .etl to the session output dir.
 func (s *baseStartStopSuite) collectXperf(host *components.RemoteHost) {
 	xperfPath := "C:/xperf/xperf.exe"
 	outputPath := "C:/full_host_profiles.etl"
+
+	if !s.T().Failed() {
+		// Always stop both sessions so the next test can start fresh, but avoid
+		// the expensive trace merge (-d) when its output would be discarded.
+		_, err := host.Execute(fmt.Sprintf(`& "%s" -stop -stop %s`, xperfPath, xperfSCMSessionName))
+		s.Assert().NoError(err, "should stop xperf tracing")
+		return
+	}
 
 	// Stop kernel logger (-stop) and the named SCM user session (-stop scm-trace), then -d
 	// merges both into outputPath. Matches the MS TSS recipe.
@@ -857,9 +860,9 @@ func (s *baseStartStopSuite) collectXperf(host *components.RemoteHost) {
 }
 
 func (s *baseStartStopSuite) AfterTest(suiteName, testName string) {
-	// Stop xperf and merge to .etl as early as possible after the test body, so the
-	// circular trace is preserved before any subsequent diagnostic collection further
-	// perturbs system state. .etl is only downloaded if the test failed.
+	// Stop xperf as early as possible after the test body, so the circular trace
+	// is preserved before subsequent diagnostic collection perturbs system state.
+	// Only merge and download the .etl if the test has already failed.
 	s.collectXperf(s.Env().RemoteHost)
 
 	// look for and download crashdumps. Dumps from processes in
@@ -1109,7 +1112,7 @@ func (s *baseStartStopSuite) getAgentEventLogErrorsAndWarnings() ([]windowsCommo
 	providerNames := s.getInstalledUserServices()
 	// remove services that do not register an Application event log provider
 	providerNames = slices.DeleteFunc(providerNames, func(s string) bool {
-		return s == "Datadog Installer" || s == "dd-procmgr-service"
+		return s == "Datadog Installer"
 	})
 	providerNamesFilter := fmt.Sprintf(`"%s"`, strings.Join(providerNames, `","`))
 	filter := fmt.Sprintf(`@{ LogName='Application'; ProviderName=%s; Level=1,2,3 }`, providerNamesFilter)

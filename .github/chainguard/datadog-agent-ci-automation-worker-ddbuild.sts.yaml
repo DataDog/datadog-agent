@@ -1,0 +1,18 @@
+# Issued to: rapid-agent-devx/datadog-agent-ci-automation-worker on us1.ddbuild.io
+# The worker exchanges a Sycamore identity token, the ddoctostspool default.
+issuer: https://ticino.identity.local-cluster.local-dc.fabric.dog:8443/v1/issuer/sycamore
+subject: rapid-agent-devx.datadog-agent-ci-automation-worker@kubernetes.us1.ddbuild.io
+claim_pattern:
+  email: '^rapid-agent-devx\.datadog-agent-ci-automation-worker@kubernetes\.us1\.ddbuild\.io$'
+
+permissions:
+  # Push the branches of revert PRs
+  contents: write
+  # Open and close revert PRs, request reviews on them
+  pull_requests: write
+  # Label revert PRs and comment on the PR that broke CI
+  issues: write
+  # Read check runs on the revert PR and the base branch
+  checks: read
+  # Read commit statuses on the revert PR and the base branch
+  statuses: read

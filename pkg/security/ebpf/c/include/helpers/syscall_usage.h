@@ -100,9 +100,9 @@ static __attribute__((always_inline)) int send_syscall_usage_event(void *ctx, u3
     struct proc_cache_t *proc_cache_entry = fill_process_context_with_pid_tgid(&event->process, pid_tgid);
     fill_cgroup_context(proc_cache_entry, &event->cgroup);
 
-    // userspace excludes a host/systemd cgroup once it receives the first event of one of its processes
     u64 cgroup_id = event->cgroup.path_key.ino;
     if (bpf_map_lookup_elem(&excluded_cgroups, &cgroup_id) != NULL) {
+        __builtin_memset(usage->period, 0, sizeof(usage->period));
         usage->excluded = 1;
         return 0;
     }
@@ -110,7 +110,7 @@ static __attribute__((always_inline)) int send_syscall_usage_event(void *ctx, u3
     __builtin_memcpy(event->syscalls, usage->period, sizeof(event->syscalls));
     __builtin_memset(usage->period, 0, sizeof(usage->period));
 
-    event->event.flags = EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE | EVENT_FLAGS_SAVED_BY_AD;
+    event->event.flags = EVENT_FLAGS_SAVED_BY_SECURITY_PROFILE;
     event->event_reason = reason;
     if (send_event_ptr(ctx, EVENT_SYSCALLS, event) != 0) {
         // the event was dropped: put the syscalls back so that the next tick sends them again

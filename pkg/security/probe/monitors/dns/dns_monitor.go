@@ -10,6 +10,7 @@ package dns
 
 import (
 	"fmt"
+
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
@@ -20,7 +21,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
-	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
 
 // Stats contains the stats of the DNS monitor
@@ -104,9 +104,9 @@ func (d *Monitor) SendStats() error {
 
 // NewDNSMonitor returns a new Monitor
 func NewDNSMonitor(manager *manager.Manager, statsdClient statsd.ClientInterface) (*Monitor, error) {
-	numCPU, err := utils.NumCPU()
+	numCPU, err := lib.PossibleCPU()
 	if err != nil {
-		return nil, fmt.Errorf("couldn't fetch the host CPU count: %w", err)
+		return nil, fmt.Errorf("couldn't fetch the possible CPU count: %w", err)
 	}
 
 	d := &Monitor{

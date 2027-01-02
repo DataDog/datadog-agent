@@ -8,7 +8,6 @@
 package workload
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -42,7 +41,6 @@ import (
 	autoscalingstore "github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/store"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 type fixture struct {
@@ -94,13 +92,11 @@ func newFixture(t *testing.T, testTime time.Time) *fixture {
 
 func newFakePodAutoscaler(ns, name string, gen int64, creationTimestamp time.Time, spec datadoghq.DatadogPodAutoscalerSpec, status datadoghqcommon.DatadogPodAutoscalerStatus) (obj *unstructured.Unstructured, dpa *datadoghq.DatadogPodAutoscaler) {
 	dpa = &datadoghq.DatadogPodAutoscaler{
-		TypeMeta: podAutoscalerMeta,
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: ns,
-		},
-		Spec:   spec,
-		Status: status,
+		TypeMeta:  podAutoscalerMeta,
+		Name:      name,
+		Namespace: ns,
+		Spec:      spec,
+		Status:    status,
 	}
 
 	// Only add extra information for local owner
@@ -230,15 +226,11 @@ func TestLeaderCreateDeleteRemote(t *testing.T) {
 
 	// Should create object in Kubernetes
 	expectedDPA := &datadoghq.DatadogPodAutoscaler{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "DatadogPodAutoscaler",
-			APIVersion: "datadoghq.com/v1alpha2",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "dpa-0",
-			Namespace: "default",
-		},
-		Spec: dpaSpec,
+		Kind:       "DatadogPodAutoscaler",
+		APIVersion: "datadoghq.com/v1alpha2",
+		Name:       "dpa-0",
+		Namespace:  "default",
+		Spec:       dpaSpec,
 		Status: datadoghqcommon.DatadogPodAutoscalerStatus{
 			Conditions: []datadoghqcommon.DatadogPodAutoscalerCondition{
 				condition(datadoghqcommon.DatadogPodAutoscalerErrorCondition, corev1.ConditionFalse, "", "", testTime),
@@ -290,7 +282,7 @@ func TestLeaderCreateDeleteRemoteDefaultedSpec(t *testing.T) {
 		},
 		// Remote owner means .Spec source of truth is Datadog App
 		Owner:         datadoghqcommon.DatadogPodAutoscalerRemoteOwner,
-		RemoteVersion: pointer.Ptr[uint64](1000),
+		RemoteVersion: new(uint64(1000)),
 	}
 
 	dpaInternal := model.FakePodAutoscalerInternal{
@@ -305,15 +297,11 @@ func TestLeaderCreateDeleteRemoteDefaultedSpec(t *testing.T) {
 
 	// Should create object in Kubernetes
 	expectedDPA := &datadoghq.DatadogPodAutoscaler{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "DatadogPodAutoscaler",
-			APIVersion: "datadoghq.com/v1alpha2",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "dpa-0",
-			Namespace: "default",
-		},
-		Spec: dpaSpec,
+		Kind:       "DatadogPodAutoscaler",
+		APIVersion: "datadoghq.com/v1alpha2",
+		Name:       "dpa-0",
+		Namespace:  "default",
+		Spec:       dpaSpec,
 		Status: datadoghqcommon.DatadogPodAutoscalerStatus{
 			Conditions: []datadoghqcommon.DatadogPodAutoscalerCondition{
 				condition(datadoghqcommon.DatadogPodAutoscalerErrorCondition, corev1.ConditionFalse, "", "", testTime),
@@ -387,10 +375,80 @@ func TestLeaderCreateDeleteRemoteDefaultedSpec(t *testing.T) {
 	expectedDPA.Generation = 1
 	expectedDPA.CreationTimestamp = metav1.NewTime(testTime)
 	expectedDPA.Spec = datadoghq.DatadogPodAutoscalerSpec{}
-	expectedDPA.Status.CurrentReplicas = pointer.Ptr[int32](1)
+	expectedDPA.Status.CurrentReplicas = new(int32(1))
 	f.ExpectUpdateStatusAction(mustUnstructured(t, expectedDPA))
 
 	// The controller should do nothing (no update calls)
+	f.RunControllerSync(true, "default/dpa-0")
+}
+
+// TestRemoteVersionDifferentThanKubernetes verifies that when the internal store holds a
+// different RemoteVersion than the K8s CRD, the controller pushes the spec update to Kubernetes.
+func TestRemoteVersionDifferentThanKubernetes(t *testing.T) {
+	testTime := time.Now()
+	f := newFixture(t, testTime)
+
+	// K8s object has a high RemoteVersion from a previous RC config
+	k8sSpec := datadoghq.DatadogPodAutoscalerSpec{
+		TargetRef: autoscalingv2.CrossVersionObjectReference{
+			Kind:       "Deployment",
+			Name:       "app-0",
+			APIVersion: "apps/v1",
+		},
+		Owner:         datadoghqcommon.DatadogPodAutoscalerRemoteOwner,
+		RemoteVersion: new(uint64(1000)),
+	}
+	dpa, dpaTyped := newFakePodAutoscaler("default", "dpa-0", 1, testTime, k8sSpec, datadoghqcommon.DatadogPodAutoscalerStatus{})
+	f.InformerObjects = []*unstructured.Unstructured{dpa}
+	f.Objects = []runtime.Object{dpaTyped}
+
+	// Internal store has a lower RemoteVersion (new/recreated RC config)
+	internalSpec := datadoghq.DatadogPodAutoscalerSpec{
+		TargetRef: autoscalingv2.CrossVersionObjectReference{
+			Kind:       "Deployment",
+			Name:       "app-0",
+			APIVersion: "apps/v1",
+		},
+		Owner:         datadoghqcommon.DatadogPodAutoscalerRemoteOwner,
+		RemoteVersion: new(uint64(1)),
+	}
+	dpaInternal := model.FakePodAutoscalerInternal{
+		Namespace:         "default",
+		Name:              "dpa-0",
+		Spec:              &internalSpec,
+		Generation:        1,
+		CreationTimestamp: testTime,
+	}
+	{
+		item, _ := f.store.Get("default/dpa-0")
+		item.Upsert(dpaInternal.Build(), controllerID)
+	}
+
+	// The update reactor returns the object with an incremented generation
+	f.FakeClientCustomHook = func(client *fake.FakeDynamicClient) {
+		client.PrependReactor("update", "datadogpodautoscalers", func(action k8stesting.Action) (handled bool, ret runtime.Object, err error) {
+			if action.GetSubresource() != "" {
+				return false, nil, nil
+			}
+			updateAction := action.(k8stesting.UpdateAction)
+			obj := updateAction.GetObject().(*unstructured.Unstructured)
+			ret = obj.DeepCopy()
+			ret.(*unstructured.Unstructured).SetGeneration(2)
+			return true, ret, nil
+		})
+	}
+
+	// Expect a spec update despite the lower RemoteVersion
+	expectedUpdate := &datadoghq.DatadogPodAutoscaler{
+		TypeMeta:          podAutoscalerMeta,
+		Namespace:         "default",
+		Name:              "dpa-0",
+		Generation:        1,
+		UID:               dpaTyped.UID,
+		CreationTimestamp: metav1.NewTime(testTime),
+		Spec:              internalSpec,
+	}
+	f.ExpectUpdateAction(mustUnstructured(t, expectedUpdate))
 	f.RunControllerSync(true, "default/dpa-0")
 }
 
@@ -443,17 +501,13 @@ func TestDatadogPodAutoscalerTargetingClusterAgentErrors(t *testing.T) {
 
 			// Test that object gets updated with correct error status
 			expectedDPAError := &datadoghq.DatadogPodAutoscaler{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "DatadogPodAutoscaler",
-					APIVersion: "datadoghq.com/v1alpha2",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:              "dpa-dca",
-					Namespace:         currentNs,
-					Generation:        1,
-					UID:               dpa.GetUID(),
-					CreationTimestamp: metav1.NewTime(testTime),
-				},
+				Kind:              "DatadogPodAutoscaler",
+				APIVersion:        "datadoghq.com/v1alpha2",
+				Name:              "dpa-dca",
+				Namespace:         currentNs,
+				Generation:        1,
+				UID:               dpa.GetUID(),
+				CreationTimestamp: metav1.NewTime(testTime),
 				Spec: datadoghq.DatadogPodAutoscalerSpec{
 					TargetRef: autoscalingv2.CrossVersionObjectReference{
 						Kind:       "",
@@ -505,7 +559,7 @@ func TestPodAutoscalerClearStatusOnScalingModeChange(t *testing.T) {
 				Name: corev1.ResourceCPU,
 				Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 					Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-					Utilization: pointer.Ptr[int32](80),
+					Utilization: new(int32(80)),
 				},
 			},
 		}},
@@ -530,9 +584,7 @@ func TestPodAutoscalerClearStatusOnScalingModeChange(t *testing.T) {
 		Kind:      "Deployment",
 		Name:      "app-0",
 	}, []*workloadmeta.KubernetesPod{{
-		EntityMeta: workloadmeta.EntityMeta{
-			Annotations: map[string]string{model.RecommendationIDAnnotation: "abc123"},
-		},
+		Annotations: map[string]string{model.RecommendationIDAnnotation: "abc123"},
 	}})
 
 	// Recs are vertical error, horizontal able to recommend
@@ -565,7 +617,7 @@ func TestPodAutoscalerClearStatusOnScalingModeChange(t *testing.T) {
 			Time:                metav1.NewTime(testTime.Add(-1 * time.Minute)),
 			FromReplicas:        3,
 			ToReplicas:          4,
-			RecommendedReplicas: pointer.Ptr[int32](4),
+			RecommendedReplicas: new(int32(4)),
 		}},
 		HorizontalLastRecommendations: []datadoghqcommon.DatadogPodAutoscalerHorizontalRecommendation{{
 			Source:      datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
@@ -585,20 +637,16 @@ func TestPodAutoscalerClearStatusOnScalingModeChange(t *testing.T) {
 	// Check generated status based on current state (both directions activated)
 	cpuReqSum, memReqSum := dpaInternal.MainScalingValues.Vertical.SumCPUMemoryRequests()
 	expectedDPA := &datadoghq.DatadogPodAutoscaler{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "DatadogPodAutoscaler",
-			APIVersion: "datadoghq.com/v1alpha2",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace:         "default",
-			Name:              "dpa-0",
-			Generation:        dpaTyped.Generation,
-			UID:               dpaTyped.GetUID(),
-			CreationTimestamp: dpaTyped.CreationTimestamp,
-		},
-		Spec: datadoghq.DatadogPodAutoscalerSpec{},
+		Kind:              "DatadogPodAutoscaler",
+		APIVersion:        "datadoghq.com/v1alpha2",
+		Namespace:         "default",
+		Name:              "dpa-0",
+		Generation:        dpaTyped.Generation,
+		UID:               dpaTyped.GetUID(),
+		CreationTimestamp: dpaTyped.CreationTimestamp,
+		Spec:              datadoghq.DatadogPodAutoscalerSpec{},
 		Status: datadoghqcommon.DatadogPodAutoscalerStatus{
-			CurrentReplicas: pointer.Ptr[int32](1),
+			CurrentReplicas: new(int32(1)),
 			Conditions: []datadoghqcommon.DatadogPodAutoscalerCondition{
 				condition(datadoghqcommon.DatadogPodAutoscalerErrorCondition, corev1.ConditionFalse, "", "", testTime),
 				condition(datadoghqcommon.DatadogPodAutoscalerActiveCondition, corev1.ConditionTrue, "", "", testTime),
@@ -626,7 +674,7 @@ func TestPodAutoscalerClearStatusOnScalingModeChange(t *testing.T) {
 					DesiredResources: dpaInternal.MainScalingValues.Vertical.ContainerResources,
 					PodCPURequest:    cpuReqSum,
 					PodMemoryRequest: memReqSum,
-					Scaled:           pointer.Ptr[int32](1),
+					Scaled:           new(int32(1)),
 				},
 				LastAction: dpaInternal.VerticalLastAction,
 			},
@@ -732,17 +780,13 @@ func TestPodAutoscalerLocalOwnerObjectsLimit(t *testing.T) {
 	f.RunControllerSync(true, dpa1ID)
 
 	dpaStatusUpdate := &datadoghq.DatadogPodAutoscaler{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "DatadogPodAutoscaler",
-			APIVersion: "datadoghq.com/v1alpha2",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "dpa-2",
-			Namespace:         currentNs,
-			Generation:        1,
-			UID:               dpa2.GetUID(),
-			CreationTimestamp: metav1.NewTime(dpa2Time),
-		},
+		Kind:              "DatadogPodAutoscaler",
+		APIVersion:        "datadoghq.com/v1alpha2",
+		Name:              "dpa-2",
+		Namespace:         currentNs,
+		Generation:        1,
+		UID:               dpa2.GetUID(),
+		CreationTimestamp: metav1.NewTime(dpa2Time),
 		Spec: datadoghq.DatadogPodAutoscalerSpec{
 			TargetRef: autoscalingv2.CrossVersionObjectReference{
 				Kind:       "",
@@ -885,17 +929,13 @@ func TestPodAutoscalerRemoteOwnerObjectsLimit(t *testing.T) {
 
 	// DPA object with exceeds max autoscalers error
 	expectedDPAError := &datadoghq.DatadogPodAutoscaler{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "DatadogPodAutoscaler",
-			APIVersion: "datadoghq.com/v1alpha2",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "dpa-1",
-			Namespace:         "default",
-			Generation:        1,
-			UID:               dpa1.GetUID(),
-			CreationTimestamp: dpa1.GetCreationTimestamp(),
-		},
+		Kind:              "DatadogPodAutoscaler",
+		APIVersion:        "datadoghq.com/v1alpha2",
+		Name:              "dpa-1",
+		Namespace:         "default",
+		Generation:        1,
+		UID:               dpa1.GetUID(),
+		CreationTimestamp: dpa1.GetCreationTimestamp(),
 		Spec: datadoghq.DatadogPodAutoscalerSpec{
 			TargetRef: autoscalingv2.CrossVersionObjectReference{
 				Kind:       "",
@@ -1026,8 +1066,8 @@ func TestGetActiveScalingSources(t *testing.T) {
 					},
 				},
 			},
-			wantHorizontalSource: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
-			wantVerticalSource:   pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
+			wantHorizontalSource: new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
+			wantVerticalSource:   new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
 		},
 		{
 			name: "horizontal scaling is disabled, vertical scaling values are available",
@@ -1037,10 +1077,10 @@ func TestGetActiveScalingSources(t *testing.T) {
 				Spec: &datadoghq.DatadogPodAutoscalerSpec{
 					ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 						ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-							Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
+							Strategy: new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
 						},
 						ScaleDown: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-							Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
+							Strategy: new(datadoghqcommon.DatadogPodAutoscalerDisabledStrategySelect),
 						},
 					},
 				},
@@ -1054,8 +1094,8 @@ func TestGetActiveScalingSources(t *testing.T) {
 					},
 				},
 			},
-			wantHorizontalSource: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
-			wantVerticalSource:   pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
+			wantHorizontalSource: new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
+			wantVerticalSource:   new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
 		},
 		{
 			name: "horizontal scaling values are in error, vertical scaling values are available",
@@ -1072,7 +1112,7 @@ func TestGetActiveScalingSources(t *testing.T) {
 				},
 			},
 			wantHorizontalSource: nil,
-			wantVerticalSource:   pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
+			wantVerticalSource:   new(datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource),
 		},
 		{
 			name: "horizontal scaling values are stale, fallback values are available",
@@ -1096,7 +1136,7 @@ func TestGetActiveScalingSources(t *testing.T) {
 					Vertical: nil,
 				},
 			},
-			wantHorizontalSource: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerLocalValueSource),
+			wantHorizontalSource: new(datadoghqcommon.DatadogPodAutoscalerLocalValueSource),
 			wantVerticalSource:   nil,
 		},
 		{
@@ -1125,7 +1165,7 @@ func TestGetActiveScalingSources(t *testing.T) {
 					Vertical: nil,
 				},
 			},
-			wantHorizontalSource: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerLocalValueSource),
+			wantHorizontalSource: new(datadoghqcommon.DatadogPodAutoscalerLocalValueSource),
 			wantVerticalSource:   nil,
 		},
 		{
@@ -1151,7 +1191,7 @@ func TestGetActiveScalingSources(t *testing.T) {
 					Vertical: nil,
 				},
 			},
-			wantHorizontalSource: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerLocalValueSource),
+			wantHorizontalSource: new(datadoghqcommon.DatadogPodAutoscalerLocalValueSource),
 			wantVerticalSource:   nil,
 		},
 		{
@@ -1235,7 +1275,7 @@ func TestOpsAnnotationsReadOnExistingObject(t *testing.T) {
 				Owner: tt.owner,
 			}
 			if tt.owner == datadoghqcommon.DatadogPodAutoscalerRemoteOwner {
-				dpaSpec.RemoteVersion = pointer.Ptr[uint64](1)
+				dpaSpec.RemoteVersion = new(uint64(1))
 			}
 
 			// The autoscaler already exists in Kubernetes and in the store, and the operator
@@ -1261,7 +1301,7 @@ func TestOpsAnnotationsReadOnExistingObject(t *testing.T) {
 			pods := make([]*workloadmeta.KubernetesPod, 0, 4)
 			for i := range 4 {
 				pods = append(pods, &workloadmeta.KubernetesPod{
-					EntityMeta: workloadmeta.EntityMeta{Name: fmt.Sprintf("app-0-%d", i)},
+					Name: fmt.Sprintf("app-0-%d", i),
 				})
 			}
 			f.podWatcher.mockGetPodsForOwner(NamespacedPodOwner{
@@ -1284,7 +1324,7 @@ func TestOpsAnnotationsReadOnExistingObject(t *testing.T) {
 			}
 
 			expectedStatus := datadoghqcommon.DatadogPodAutoscalerStatus{
-				CurrentReplicas: pointer.Ptr[int32](4),
+				CurrentReplicas: new(int32(4)),
 				Conditions: []datadoghqcommon.DatadogPodAutoscalerCondition{
 					condition(datadoghqcommon.DatadogPodAutoscalerErrorCondition, corev1.ConditionFalse, "", "", testTime),
 					condition(datadoghqcommon.DatadogPodAutoscalerActiveCondition, corev1.ConditionFalse, model.LocallyPausedReason, "Autoscaling locally paused by the "+model.PauseAnnotationKey+" annotation", testTime),
@@ -1535,11 +1575,9 @@ func TestVerticalConstraintsIdempotent(t *testing.T) {
 		Name:      "app-0",
 	}, []*workloadmeta.KubernetesPod{
 		{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "pod-1", Namespace: "default",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: constrainedHash},
-			},
-			Owners: []workloadmeta.KubernetesPodOwner{{Kind: "ReplicaSet", Name: "app-0-rs1", ID: "app-0-rs1"}},
+			Name: "pod-1", Namespace: "default",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: constrainedHash},
+			Owners:      []workloadmeta.KubernetesPodOwner{{Kind: "ReplicaSet", Name: "app-0-rs1", ID: "app-0-rs1"}},
 		},
 	})
 
@@ -1556,14 +1594,12 @@ func TestVerticalConstraintsIdempotent(t *testing.T) {
 	f.Objects = []runtime.Object{dpaTyped}
 
 	expectedDPA := &datadoghq.DatadogPodAutoscaler{
-		TypeMeta: metav1.TypeMeta{Kind: "DatadogPodAutoscaler", APIVersion: "datadoghq.com/v1alpha2"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "dpa-0", Namespace: "default",
-			Generation: 1, UID: dpa.GetUID(), CreationTimestamp: metav1.NewTime(testTime),
-		},
+		Kind: "DatadogPodAutoscaler", APIVersion: "datadoghq.com/v1alpha2",
+		Name: "dpa-0", Namespace: "default",
+		Generation: 1, UID: dpa.GetUID(), CreationTimestamp: metav1.NewTime(testTime),
 		Spec: datadoghq.DatadogPodAutoscalerSpec{},
 		Status: datadoghqcommon.DatadogPodAutoscalerStatus{
-			CurrentReplicas: pointer.Ptr[int32](1),
+			CurrentReplicas: new(int32(1)),
 			Vertical: &datadoghqcommon.DatadogPodAutoscalerVerticalStatus{
 				Target: &datadoghqcommon.DatadogPodAutoscalerVerticalTargetStatus{
 					Source:           datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
@@ -1572,7 +1608,7 @@ func TestVerticalConstraintsIdempotent(t *testing.T) {
 					DesiredResources: constrainedResources,
 					PodCPURequest:    cpuReqSum,
 					PodMemoryRequest: memReqSum,
-					Scaled:           pointer.Ptr[int32](1),
+					Scaled:           new(int32(1)),
 				},
 			},
 			Conditions: []datadoghqcommon.DatadogPodAutoscalerCondition{
@@ -1624,13 +1660,11 @@ func TestProfileManagedDPA(t *testing.T) {
 		}
 
 		expectedDPA := &datadoghq.DatadogPodAutoscaler{
-			TypeMeta: podAutoscalerMeta,
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "prod",
-				Name:      "web-app-a1b2c3d4",
-				Labels:    map[string]string{model.ProfileLabelKey: "high-cpu"},
-			},
-			Spec: dpaSpec,
+			TypeMeta:  podAutoscalerMeta,
+			Namespace: "prod",
+			Name:      "web-app-a1b2c3d4",
+			Labels:    map[string]string{model.ProfileLabelKey: "high-cpu"},
+			Spec:      dpaSpec,
 			Status: datadoghqcommon.DatadogPodAutoscalerStatus{
 				Conditions: []datadoghqcommon.DatadogPodAutoscalerCondition{
 					condition(datadoghqcommon.DatadogPodAutoscalerErrorCondition, corev1.ConditionFalse, "", "", testTime),
@@ -1781,13 +1815,11 @@ func TestProfileManagedDPA(t *testing.T) {
 		}
 
 		dpa := &datadoghq.DatadogPodAutoscaler{
-			TypeMeta: podAutoscalerMeta,
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "web-app-a1b2c3d4",
-				Namespace: "prod",
-				Labels:    map[string]string{model.ProfileLabelKey: "high-cpu"},
-			},
-			Spec: dpaSpec,
+			TypeMeta:  podAutoscalerMeta,
+			Name:      "web-app-a1b2c3d4",
+			Namespace: "prod",
+			Labels:    map[string]string{model.ProfileLabelKey: "high-cpu"},
+			Spec:      dpaSpec,
 		}
 		obj, err := autoscaling.ToUnstructured(dpa)
 		require.NoError(t, err)
@@ -1821,11 +1853,9 @@ func TestProfileManagedDPA(t *testing.T) {
 			DesiredProfileTemplateHash: "hash1-burstable",
 			PreviewAnnotationKey:       `{"burstable":true}`,
 			UpstreamCR: &datadoghq.DatadogPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "prod",
-					Name:      "web-app-a1b2c3d4",
-				},
-				Spec: dpaSpec,
+				Namespace: "prod",
+				Name:      "web-app-a1b2c3d4",
+				Spec:      dpaSpec,
 			},
 		}
 		{
@@ -1834,15 +1864,13 @@ func TestProfileManagedDPA(t *testing.T) {
 		}
 
 		expectedDPA := &datadoghq.DatadogPodAutoscaler{
-			TypeMeta: podAutoscalerMeta,
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "prod",
-				Name:      "web-app-a1b2c3d4",
-				Labels:    map[string]string{model.ProfileLabelKey: "high-cpu"},
-				Annotations: map[string]string{
-					model.ProfileTemplateHashAnnotation: "hash1-burstable",
-					model.PreviewAnnotationKey:          `{"burstable":true}`,
-				},
+			TypeMeta:  podAutoscalerMeta,
+			Namespace: "prod",
+			Name:      "web-app-a1b2c3d4",
+			Labels:    map[string]string{model.ProfileLabelKey: "high-cpu"},
+			Annotations: map[string]string{
+				model.ProfileTemplateHashAnnotation: "hash1-burstable",
+				model.PreviewAnnotationKey:          `{"burstable":true}`,
 			},
 			Spec: dpaSpec,
 			Status: datadoghqcommon.DatadogPodAutoscalerStatus{
@@ -1857,7 +1885,7 @@ func TestProfileManagedDPA(t *testing.T) {
 					condition(datadoghqcommon.DatadogPodAutoscalerVerticalAbleToApply, corev1.ConditionUnknown, "", "", testTime),
 				},
 				Options: &datadoghqcommon.DatadogPodAutoscalerOptionsStatus{
-					Burstable: pointer.Ptr(true),
+					Burstable: new(true),
 				},
 			},
 		}
@@ -1895,11 +1923,9 @@ func TestProfileManagedDPA(t *testing.T) {
 			AppliedProfileHash:         "hash1",
 			PreviewAnnotationKey:       `{"burstable":true}`,
 			UpstreamCR: &datadoghq.DatadogPodAutoscaler{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "prod",
-					Name:      "web-app-a1b2c3d4",
-				},
-				Spec: dpaSpec,
+				Namespace: "prod",
+				Name:      "web-app-a1b2c3d4",
+				Spec:      dpaSpec,
 			},
 		}
 		{
@@ -1908,18 +1934,16 @@ func TestProfileManagedDPA(t *testing.T) {
 		}
 
 		expectedUpdate := &datadoghq.DatadogPodAutoscaler{
-			TypeMeta: podAutoscalerMeta,
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:         "prod",
-				Name:              "web-app-a1b2c3d4",
-				Generation:        1,
-				UID:               dpaTyped.UID,
-				CreationTimestamp: metav1.NewTime(testTime),
-				Labels:            map[string]string{model.ProfileLabelKey: "high-cpu"},
-				Annotations: map[string]string{
-					model.ProfileTemplateHashAnnotation: "hash1-burstable",
-					model.PreviewAnnotationKey:          `{"burstable":true}`,
-				},
+			TypeMeta:          podAutoscalerMeta,
+			Namespace:         "prod",
+			Name:              "web-app-a1b2c3d4",
+			Generation:        1,
+			UID:               dpaTyped.UID,
+			CreationTimestamp: metav1.NewTime(testTime),
+			Labels:            map[string]string{model.ProfileLabelKey: "high-cpu"},
+			Annotations: map[string]string{
+				model.ProfileTemplateHashAnnotation: "hash1-burstable",
+				model.PreviewAnnotationKey:          `{"burstable":true}`,
 			},
 			Spec: dpaSpec,
 		}
@@ -1973,17 +1997,15 @@ func TestProfileManagedDPA(t *testing.T) {
 		}
 
 		expectedUpdate := &datadoghq.DatadogPodAutoscaler{
-			TypeMeta: podAutoscalerMeta,
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:         "prod",
-				Name:              "web-app-a1b2c3d4",
-				Generation:        1,
-				UID:               dpaTyped.UID,
-				CreationTimestamp: metav1.NewTime(testTime),
-				Labels:            map[string]string{model.ProfileLabelKey: "high-cpu"},
-				Annotations: map[string]string{
-					model.ProfileTemplateHashAnnotation: "hash1",
-				},
+			TypeMeta:          podAutoscalerMeta,
+			Namespace:         "prod",
+			Name:              "web-app-a1b2c3d4",
+			Generation:        1,
+			UID:               dpaTyped.UID,
+			CreationTimestamp: metav1.NewTime(testTime),
+			Labels:            map[string]string{model.ProfileLabelKey: "high-cpu"},
+			Annotations: map[string]string{
+				model.ProfileTemplateHashAnnotation: "hash1",
 			},
 			Spec: dpaSpec,
 		}
@@ -2073,7 +2095,7 @@ func TestUpdateAutoscalerStatusAndUpsertRequeuesOnConflict(t *testing.T) {
 	item, _ := c.store.Get(key)
 	defer item.Release()
 
-	result, err := c.updateAutoscalerStatusAndUpsert(context.Background(), item, ns, name, nil, internal, dpaTyped)
+	result, err := c.updateAutoscalerStatusAndUpsert(t.Context(), item, ns, name, nil, internal, dpaTyped)
 
 	require.Error(t, err, "the status conflict must be surfaced so Process() counts the retry")
 	assert.True(t, result.ShouldRequeue(), "a status-update conflict must requeue the reconcile")
@@ -2098,7 +2120,7 @@ func TestUpdateAutoscalerStatusAndUpsertNoConflict(t *testing.T) {
 	item, _ := c.store.Get(key)
 	defer item.Release()
 
-	result, err := c.updateAutoscalerStatusAndUpsert(context.Background(), item, ns, name, nil, internal, dpaTyped)
+	result, err := c.updateAutoscalerStatusAndUpsert(t.Context(), item, ns, name, nil, internal, dpaTyped)
 
 	require.NoError(t, err)
 	assert.False(t, result.ShouldRequeue(), "a successful status write must not requeue")

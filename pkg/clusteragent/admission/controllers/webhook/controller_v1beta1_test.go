@@ -117,9 +117,7 @@ func TestUpdateOutdatedWebhookV1beta1(t *testing.T) {
 	f.populateSecretsCache(secret)
 
 	oldValidatingWebhookConfiguration := &admiv1beta1.ValidatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: v1Cfg.getWebhookName(),
-		},
+		Name: v1Cfg.getWebhookName(),
 		Webhooks: []admiv1beta1.ValidatingWebhook{
 			{
 				Name: "webhook-foo",
@@ -132,9 +130,7 @@ func TestUpdateOutdatedWebhookV1beta1(t *testing.T) {
 	f.populateValidatingWebhooksCache(oldValidatingWebhookConfiguration)
 
 	oldMutatingWebhookConfiguration := &admiv1beta1.MutatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: v1Cfg.getWebhookName(),
-		},
+		Name: v1Cfg.getWebhookName(),
 		Webhooks: []admiv1beta1.MutatingWebhook{
 			{
 				Name: "webhook-foo",
@@ -251,12 +247,10 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 			},
 			Rules: []admiv1beta1.RuleWithOperations{
 				{
-					Operations: operations,
-					Rule: admiv1beta1.Rule{
-						APIGroups:   []string{""},
-						APIVersions: []string{"v1"},
-						Resources:   resources,
-					},
+					Operations:  operations,
+					APIGroups:   []string{""},
+					APIVersions: []string{"v1"},
+					Resources:   resources,
 				},
 			},
 			ReinvocationPolicy:      &defaultReinvocationPolicy,
@@ -390,6 +384,7 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.mutate_unlabelled", false)
 				mockConfig.SetInTest("admission_controller.inject_tags.enabled", false)
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", true)
+				mockConfig.SetInTest("apm_config.instrumentation.apm_basic.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
 			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
@@ -414,6 +409,7 @@ func TestGenerateTemplatesV1beta1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.inject_tags.enabled", false)
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", true)
 				mockConfig.SetInTest("apm_config.instrumentation.on_demand", false)
+				mockConfig.SetInTest("apm_config.instrumentation.apm_basic.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
 			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
@@ -1191,11 +1187,9 @@ func TestGetValidatingWebhookSkeletonV1beta1(t *testing.T) {
 					Operations: []admiv1beta1.OperationType{
 						admiv1beta1.Create,
 					},
-					Rule: admiv1beta1.Rule{
-						APIGroups:   []string{""},
-						APIVersions: []string{"v1"},
-						Resources:   []string{"pods"},
-					},
+					APIGroups:   []string{""},
+					APIVersions: []string{"v1"},
+					Resources:   []string{"pods"},
 				},
 			},
 			FailurePolicy:           &failurePolicy,
@@ -1296,11 +1290,9 @@ func TestGetMutatingWebhookSkeletonV1beta1(t *testing.T) {
 					Operations: []admiv1beta1.OperationType{
 						admiv1beta1.Create,
 					},
-					Rule: admiv1beta1.Rule{
-						APIGroups:   []string{""},
-						APIVersions: []string{"v1"},
-						Resources:   []string{"pods"},
-					},
+					APIGroups:   []string{""},
+					APIVersions: []string{"v1"},
+					Resources:   []string{"pods"},
 				},
 			},
 			ReinvocationPolicy:      &defaultReinvocationPolicy,

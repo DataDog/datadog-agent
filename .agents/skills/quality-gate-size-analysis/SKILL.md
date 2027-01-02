@@ -49,25 +49,29 @@ Exception records live in the **ABLD** Confluence space under folder ID `5996904
 
 ### 2a. Enumerate all exception pages
 
-Use CQL search:
+Run `searchConfluence` with this CQL:
 
 ```
 ancestor = 5996904656 AND type = page ORDER BY created DESC
 ```
 
 - `cloudId`: `datadoghq.atlassian.net`
-- Exclude the `[TEMPLATE]` page from results
+- `limit`: 100 (the default is 25). While `hasMore` is true, pass the returned `cursor` to fetch the next page.
+- Exclude the template: every page whose title contains `[TEMPLATE]`, copies included
 
 ### 2b. Fetch each page body
 
-For every page returned, call `getConfluencePage` with `contentFormat=markdown` to extract:
+For every page returned, call `getConfluenceContent` with the page's `id` as `contentId`, `content_format=markdown` and `detail=full` to extract:
 
+- **Date**: the decision date at the top of the page or in a Date row
 - **Decision status**: Approved / Pending / Declined
 - **Disk size increase**: the number in the "Measures" or "Bounds Granted" row
 - **Scope**: which platforms/packages are affected
 - **Linked PRs**: PR numbers/URLs mentioned in the "Feature" or "PR" rows
 - **Requester**: who filed the exception
 - **Expiry / Payback**: any commitments to recover the size
+
+`detail=full` returns the body, where the default `summary` holds only the title and an excerpt. Markdown drops the `<time>` nodes that carry most dates, and the response then lists `time` in `lostFeatures`. When a date is missing, read the page again with `content_format=html`, where each one is a `<time datetime="...">` element. Take everything else from markdown: HTML keeps some nested tables, such as Measures, only as an empty extension `div`.
 
 ### 2c. Build an exception table
 
@@ -144,7 +148,6 @@ Write a markdown report to the repository root (e.g. `quality_gate_size_analysis
 
 - The `relative_on_disk_size` metric uses `ci_commit_ref_slug` (not `git_ref`) for branch filtering.
 - The `package.size` metric uses `git_ref` for branch filtering — branch names use hyphens (e.g. `7-77-x`).
-- The Confluence folder `5996904656` is a **folder**, not a page — use CQL `ancestor =` to search, not `getConfluencePageDescendants`.
 - PR **milestones** determine release attribution, not labels. Use `gh pr view --json milestone`.
 - The `gate_name` tag values look like `static_quality_gate_docker_agent_amd64` — use these to distinguish between agent variants (docker, MSI, DCA, dogstatsd, IoT, heroku, FIPS).
 - Some exceptions cover multiple PRs across multiple releases (e.g. PAR landed in 7.76, with follow-on work in 7.77 and 7.78).

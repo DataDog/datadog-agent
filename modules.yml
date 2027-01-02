@@ -62,6 +62,10 @@ modules:
   comp/core/log/impl-trace: default
   comp/core/log/mock:
     used_by_otel: true
+  comp/core/schema/def:
+    used_by_otel: true
+  comp/core/schema/noop-impl:
+    used_by_otel: true
   comp/core/secrets/def:
     used_by_otel: true
   comp/core/secrets/fx:
@@ -164,10 +168,6 @@ modules:
     independent: false
     should_test_condition: never
   internal/tools:
-    independent: false
-    should_tag: false
-    should_test_condition: never
-  internal/tools/gotest-custom:
     independent: false
     should_tag: false
     should_test_condition: never
@@ -281,7 +281,7 @@ modules:
     used_by_otel: true
   pkg/rshell:
     should_test_condition: not_aix
-  pkg/security/resolvers/process/testdata: ignored
+  pkg/security/golabels/testdata: ignored
   pkg/security/secl: default
   pkg/security/seclwin:
     should_test_condition: never
@@ -347,6 +347,8 @@ modules:
     used_by_otel: true
   pkg/util/http:
     used_by_otel: true
+  pkg/util/installinfo:
+    used_by_otel: true
   pkg/util/json:
     used_by_otel: true
   pkg/util/jsonquery:
@@ -369,6 +371,8 @@ modules:
   pkg/util/quantile/sketchtest:
     used_by_otel: true
   pkg/util/scrubber:
+    used_by_otel: true
+  pkg/util/secret:
     used_by_otel: true
   pkg/util/sort:
     used_by_otel: true

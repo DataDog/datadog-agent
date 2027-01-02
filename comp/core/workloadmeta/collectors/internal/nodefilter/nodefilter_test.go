@@ -90,8 +90,8 @@ func TestApplyTLSSettings(t *testing.T) {
 			// What rest.InClusterConfig builds once it can read the service
 			// account's CA.
 			clientConfig := &rest.Config{
-				Host:            "https://kubernetes.default.svc",
-				TLSClientConfig: rest.TLSClientConfig{CAFile: serviceAccountCA},
+				Host:   "https://kubernetes.default.svc",
+				CAFile: serviceAccountCA,
 			}
 
 			applyTLSSettings(cfg, clientConfig)
@@ -111,11 +111,11 @@ func TestApplyTLSSettings(t *testing.T) {
 }
 
 // TestLocalNodeName verifies that only otel-agent running in DDOT standalone
-// mode with use_kubelet_collector opted out of selects this collector
+// mode, unless opted in to use_kubelet_collector, selects this collector
 // (Enabled, which the kubelet collector steps aside on), and that it then
 // only applies on Kubernetes.
 func TestLocalNodeName(t *testing.T) {
-	noKubelet := false
+	useKubelet, noKubelet := true, false
 	tests := []struct {
 		name       string
 		flavor     string
@@ -130,13 +130,18 @@ func TestLocalNodeName(t *testing.T) {
 		wantNodeName string
 	}{
 		{
-			name:   "standalone otel-agent, defaults to kubelet",
+			name:   "standalone otel-agent, defaults to nodefilter",
 			flavor: flavor.OTelAgent, standalone: true, kubernetes: true,
+			wantEnabled: true, wantNodeName: "test-node",
 		},
 		{
-			name:   "standalone otel-agent, opted in to nodefilter",
+			name:   "standalone otel-agent, explicitly set to nodefilter",
 			flavor: flavor.OTelAgent, standalone: true, useKubelet: &noKubelet, kubernetes: true,
 			wantEnabled: true, wantNodeName: "test-node",
+		},
+		{
+			name:   "standalone otel-agent, opted in to kubelet",
+			flavor: flavor.OTelAgent, standalone: true, useKubelet: &useKubelet, kubernetes: true,
 		},
 		{
 			name:   "not standalone",
@@ -399,7 +404,7 @@ func TestStart(t *testing.T) {
 		},
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	require.NoError(t, c.Start(ctx, wlm))
 
@@ -440,7 +445,7 @@ func TestStart_ClientError(t *testing.T) {
 	warnings := captureWarnings(t)
 
 	for range 3 {
-		err := c.Start(context.Background(), nil)
+		err := c.Start(t.Context(), nil)
 		require.Error(t, err)
 		assert.True(t, retry.IsErrWillRetry(err))
 	}
@@ -510,7 +515,7 @@ func TestStart_Forbidden(t *testing.T) {
 		},
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	require.NoError(t, c.Start(ctx, wlm))
 
@@ -570,7 +575,7 @@ func TestStart_NoPods(t *testing.T) {
 		},
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	require.NoError(t, c.Start(ctx, wlm))
 

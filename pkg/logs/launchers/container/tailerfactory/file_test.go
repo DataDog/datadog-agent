@@ -10,8 +10,6 @@
 package tailerfactory
 
 import (
-	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -29,6 +27,7 @@ import (
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	"github.com/DataDog/datadog-agent/comp/logs-library/pipeline"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
+	"github.com/DataDog/datadog-agent/pkg/config/env"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/util/containersorpods"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
@@ -36,17 +35,17 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 var platformDockerLogsBasePath string
 
 func fileTestSetup(t *testing.T) {
 	tmp := t.TempDir()
-	var oldPodLogsBasePath, oldDockerLogsBasePathNix, oldDockerLogsBasePathWin string
+	var oldPodLogsBasePath, oldDockerLogsBasePathNix, oldDockerLogsBasePathWin, oldECSJSONFileLogsBasePath string
 	oldPodLogsBasePath, podLogsBasePath = podLogsBasePath, filepath.Join(tmp, "pods")
 	oldDockerLogsBasePathNix, dockerLogsBasePathNix = dockerLogsBasePathNix, filepath.Join(tmp, "docker-nix")
 	oldDockerLogsBasePathWin, dockerLogsBasePathWin = dockerLogsBasePathWin, filepath.Join(tmp, "docker-win")
+	oldECSJSONFileLogsBasePath, ecsJSONFileLogsBasePath = ecsJSONFileLogsBasePath, filepath.Join(tmp, "ecs-json-file")
 
 	switch runtime.GOOS {
 	case "windows":
@@ -59,18 +58,35 @@ func fileTestSetup(t *testing.T) {
 		podLogsBasePath = oldPodLogsBasePath
 		dockerLogsBasePathNix = oldDockerLogsBasePathNix
 		dockerLogsBasePathWin = oldDockerLogsBasePathWin
+		ecsJSONFileLogsBasePath = oldECSJSONFileLogsBasePath
 	})
+}
+
+// ecsManagedInstancesDaemonModeSetup makes the agent look like an ECS Managed
+// Instances daemon. IsECSManagedInstancesDaemonMode reads both the cached
+// feature and the raw AWS_EXECUTION_ENV variable, so both must be set.
+func ecsManagedInstancesDaemonModeSetup(t *testing.T) *factory {
+	t.Helper()
+	env.SetFeatures(t, env.ECSManagedInstances)
+	t.Setenv("AWS_EXECUTION_ENV", "AWS_ECS_MANAGED_INSTANCES")
+	configmock.New(t)
+
+	return &factory{
+		pipelineProvider: pipeline.NewMockProvider(),
+		cop:              containersorpods.NewDecidedChooser(containersorpods.LogContainers),
+		dockerUtilGetter: &dockerUtilGetterImpl{},
+	}
 }
 
 func testAdaptiveSamplingOptions(enabled bool) *config.SourceAdaptiveSamplingOptions {
 	return &config.SourceAdaptiveSamplingOptions{
-		Enabled:                pointer.Ptr(enabled),
-		MaxPatterns:            pointer.Ptr(321),
-		RateLimit:              pointer.Ptr(2.5),
-		BurstSize:              pointer.Ptr(17.5),
-		MatchThreshold:         pointer.Ptr(0.75),
-		TokenizerMaxInputBytes: pointer.Ptr(512),
-		ProtectImportantLogs:   pointer.Ptr(false),
+		Enabled:                new(enabled),
+		MaxPatterns:            new(321),
+		RateLimit:              new(2.5),
+		BurstSize:              new(17.5),
+		MatchThreshold:         new(0.75),
+		TokenizerMaxInputBytes: new(512),
+		ProtectImportantLogs:   new(false),
 		Include: []*config.AdaptiveSamplingRule{
 			{Regex: "foo.*bar"},
 			{Sample: "my 123 fun log sample"},
@@ -86,14 +102,10 @@ func makeTestPod() (*workloadmeta.KubernetesPod, *workloadmeta.Container) {
 	podID := "poduuid"
 	containerID := "abc"
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			ID:   podID,
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "podname",
-			Namespace: "podns",
-		},
+		ID:        podID,
+		Kind:      workloadmeta.KindKubernetesPod,
+		Name:      "podname",
+		Namespace: "podns",
 		Containers: []workloadmeta.OrchestratorContainer{
 			{
 				ID:   containerID,
@@ -106,10 +118,8 @@ func makeTestPod() (*workloadmeta.KubernetesPod, *workloadmeta.Container) {
 	}
 
 	container := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
 		Owner: &workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesPod,
 			ID:   podID,
@@ -125,21 +135,17 @@ func newWorkloadmetaMock(t *testing.T) workloadmetamock.Mock {
 	return fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 }
 
 func setPodmanContainerRootDir(wmeta workloadmetamock.Mock, containerID, rootDir string) {
 	wmeta.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   containerID,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Annotations: map[string]string{
-				pkglog.ContainerRootDirAnnotationKey: rootDir,
-			},
+		Kind: workloadmeta.KindContainer,
+		ID:   containerID,
+		Annotations: map[string]string{
+			pkglog.ContainerRootDirAnnotationKey: rootDir,
 		},
 		Runtime: workloadmeta.ContainerRuntimePodman,
 	})
@@ -164,7 +170,7 @@ func TestMakeFileSource_docker_success(t *testing.T) {
 		Source:                       "src",
 		Service:                      "svc",
 		Tags:                         []string{"tag!"},
-		AutoMultiLine:                pointer.Ptr(true),
+		AutoMultiLine:                new(true),
 		AutoMultiLineSampleSize:      123,
 		AutoMultiLineMatchThreshold:  0.123,
 		ExperimentalAdaptiveSampling: adaptiveSampling,
@@ -247,7 +253,7 @@ func TestMakeFileSource_podman_success(t *testing.T) {
 		Source:                      "src",
 		Service:                     "svc",
 		Tags:                        []string{"tag!"},
-		AutoMultiLine:               pointer.Ptr(true),
+		AutoMultiLine:               new(true),
 		AutoMultiLineSampleSize:     321,
 		AutoMultiLineMatchThreshold: 0.321,
 	})
@@ -367,10 +373,8 @@ func TestMakeFileSource_podman_without_annotation_errors_even_with_dbpath(t *tes
 
 	wmeta := newWorkloadmetaMock(t)
 	wmeta.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   "abc",
-		},
+		Kind:    workloadmeta.KindContainer,
+		ID:      "abc",
 		Runtime: workloadmeta.ContainerRuntimePodman,
 	})
 
@@ -493,6 +497,189 @@ func TestDockerOverride(t *testing.T) {
 	require.Equal(t, p, child.Config.Path)
 }
 
+func TestFindDockerLogPath_ecsManagedInstances(t *testing.T) {
+	fileTestSetup(t)
+	// IsECSManagedInstancesDaemonMode consults both the cached env.Feature (set
+	// here via SetFeatures) and, through IsECSSidecarMode, the raw
+	// AWS_EXECUTION_ENV var directly - both must agree for the daemon-mode check
+	// to pass.
+	env.SetFeatures(t, env.ECSManagedInstances)
+	t.Setenv("AWS_EXECUTION_ENV", "AWS_ECS_MANAGED_INSTANCES")
+
+	tf := &factory{
+		pipelineProvider: pipeline.NewMockProvider(),
+		cop:              containersorpods.NewDecidedChooser(containersorpods.LogContainers),
+		dockerUtilGetter: &dockerUtilGetterImpl{},
+	}
+
+	p, err := tf.findDockerLogPath("abc")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(ecsJSONFileLogsBasePath, "abc", "*-json.log"), p)
+}
+
+func TestMakeFileSource_ecsManagedInstances_fileNotCreatedYet(t *testing.T) {
+	fileTestSetup(t)
+	tf := ecsManagedInstancesDaemonModeSetup(t)
+
+	// The log driver creates the file after the agent first sees the container,
+	// so the source must be created even though nothing exists on disk yet.
+	source := sources.NewLogSource("test", &config.LogsConfig{
+		Type:       "containerd",
+		Identifier: "abc",
+		Source:     "src",
+		Service:    "svc",
+	})
+	child, err := tf.makeFileSource(source)
+	require.NoError(t, err)
+	require.Equal(t, "file", child.Config.Type)
+	require.Equal(t, "abc", child.Config.Identifier)
+	require.Equal(t, filepath.Join(ecsJSONFileLogsBasePath, "abc", "*-json.log"), child.Config.Path)
+	require.True(t, config.ContainsWildcard(child.Config.Path))
+	require.Equal(t, sources.DockerSourceType, child.GetSourceType())
+}
+
+func TestMakeFileSource_ecsManagedInstances_matchesActiveFileOnly(t *testing.T) {
+	fileTestSetup(t)
+	tf := ecsManagedInstancesDaemonModeSetup(t)
+
+	dir := filepath.Join(ecsJSONFileLogsBasePath, "abc")
+	require.NoError(t, os.MkdirAll(dir, 0o777))
+	for _, name := range []string{"abc-json.log", "abc-json.log.1", "abc-json.log.2.gz"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0o666))
+	}
+
+	source := sources.NewLogSource("test", &config.LogsConfig{
+		Type:       "containerd",
+		Identifier: "abc",
+		Source:     "src",
+		Service:    "svc",
+	})
+	child, err := tf.makeFileSource(source)
+	require.NoError(t, err)
+
+	matches, err := filepath.Glob(child.Config.Path)
+	require.NoError(t, err)
+	require.Equal(t, []string{filepath.Join(dir, "abc-json.log")}, matches)
+}
+
+func TestFindDockerLogPath_ecsManagedInstances_dockerPathOverrideTakesPrecedence(t *testing.T) {
+	fileTestSetup(t)
+	env.SetFeatures(t, env.ECSManagedInstances)
+	t.Setenv("AWS_EXECUTION_ENV", "AWS_ECS_MANAGED_INSTANCES")
+
+	tmp := t.TempDir()
+	mockConfig := configmock.New(t)
+	customPath := filepath.Join(tmp, "custom", "path")
+	mockConfig.SetInTest("logs_config.docker_path_override", customPath)
+
+	tf := &factory{
+		pipelineProvider: pipeline.NewMockProvider(),
+		cop:              containersorpods.NewDecidedChooser(containersorpods.LogContainers),
+		dockerUtilGetter: &dockerUtilGetterImpl{},
+	}
+
+	p, err := tf.findDockerLogPath("abc")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(customPath, "containers", "abc", "abc-json.log"), p)
+}
+
+func TestFindDockerLogPath_ecsManagedInstances_sidecarModeNotScoped(t *testing.T) {
+	fileTestSetup(t)
+	// Sidecar mode has no host-wide log visibility and should not resolve to the
+	// daemon-only json-file path - it must fall through to the normal
+	// docker-data-root-relative path instead.
+	env.SetFeatures(t, env.ECSManagedInstances)
+	t.Setenv("AWS_EXECUTION_ENV", "AWS_ECS_MANAGED_INSTANCES")
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("ecs_deployment_mode", "sidecar")
+
+	tf := &factory{
+		pipelineProvider: pipeline.NewMockProvider(),
+		cop:              containersorpods.NewDecidedChooser(containersorpods.LogContainers),
+		dockerUtilGetter: &dockerUtilGetterImpl{},
+	}
+
+	p, err := tf.findDockerLogPath("abc")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(platformDockerLogsBasePath, "containers", "abc", "abc-json.log"), p)
+	require.NotContains(t, p, ecsJSONFileLogsBasePath)
+}
+
+func TestMakeFileSource_containerd_notSupportedOutsideManagedInstances(t *testing.T) {
+	fileTestSetup(t)
+	configmock.New(t)
+
+	// A docker-format file exists where a docker source would find it, but a
+	// containerd source must still be rejected: only ECS Managed Instances
+	// daemons read containerd containers' logs from files.
+	p := filepath.Join(platformDockerLogsBasePath, filepath.FromSlash("containers/abc/abc-json.log"))
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o777))
+	require.NoError(t, os.WriteFile(p, []byte("{}"), 0o666))
+
+	tf := &factory{
+		pipelineProvider: pipeline.NewMockProvider(),
+		cop:              containersorpods.NewDecidedChooser(containersorpods.LogContainers),
+		dockerUtilGetter: &dockerUtilGetterImpl{},
+	}
+	source := sources.NewLogSource("test", &config.LogsConfig{
+		Type:       "containerd",
+		Identifier: "abc",
+		Source:     "src",
+		Service:    "svc",
+	})
+	child, err := tf.makeFileSource(source)
+	require.Nil(t, child)
+	require.EqualError(t, err, "file tailing is not supported for source type containerd")
+}
+
+func TestMakeFileSource_containerd_notSupportedInManagedInstancesSidecarMode(t *testing.T) {
+	fileTestSetup(t)
+	env.SetFeatures(t, env.ECSManagedInstances)
+	t.Setenv("AWS_EXECUTION_ENV", "AWS_ECS_MANAGED_INSTANCES")
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("ecs_deployment_mode", "sidecar")
+
+	tf := &factory{
+		pipelineProvider: pipeline.NewMockProvider(),
+		cop:              containersorpods.NewDecidedChooser(containersorpods.LogContainers),
+		dockerUtilGetter: &dockerUtilGetterImpl{},
+	}
+	source := sources.NewLogSource("test", &config.LogsConfig{
+		Type:       "containerd",
+		Identifier: "abc",
+		Source:     "src",
+		Service:    "svc",
+	})
+	child, err := tf.makeFileSource(source)
+	require.Nil(t, child)
+	require.EqualError(t, err, "file tailing is not supported for source type containerd")
+}
+
+func TestMakeFileSource_docker_accessCheckStillAppliesToWildcardOverride(t *testing.T) {
+	fileTestSetup(t)
+
+	// Skipping the access check is specific to the ECS Managed Instances path:
+	// any other path, even one that contains wildcard characters, is still
+	// checked so an unreadable file falls back to the socket tailer.
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("logs_config.docker_path_override", filepath.Join(t.TempDir(), "wild*card"))
+
+	tf := &factory{
+		pipelineProvider: pipeline.NewMockProvider(),
+		cop:              containersorpods.NewDecidedChooser(containersorpods.LogContainers),
+		dockerUtilGetter: &dockerUtilGetterImpl{},
+	}
+	source := sources.NewLogSource("test", &config.LogsConfig{
+		Type:       "docker",
+		Identifier: "abc",
+		Source:     "src",
+		Service:    "svc",
+	})
+	child, err := tf.makeFileSource(source)
+	require.Nil(t, child)
+	require.Error(t, err)
+}
+
 func TestMakeK8sSource(t *testing.T) {
 	fileTestSetup(t)
 
@@ -505,7 +692,7 @@ func TestMakeK8sSource(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	pod, container := makeTestPod()
@@ -527,7 +714,7 @@ func TestMakeK8sSource(t *testing.T) {
 				Source:                       "src",
 				Service:                      "svc",
 				Tags:                         []string{"tag!"},
-				AutoMultiLine:                pointer.Ptr(true),
+				AutoMultiLine:                new(true),
 				AutoMultiLineSampleSize:      123,
 				AutoMultiLineMatchThreshold:  0.123,
 				ExperimentalAdaptiveSampling: adaptiveSampling,
@@ -595,7 +782,7 @@ func TestGetPodAndContainer_pod_not_found(t *testing.T) {
 	workloadmetaStore := fxutil.Test[option.Option[workloadmeta.Component]](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
@@ -744,7 +931,7 @@ func TestLogsConfigFieldCoverage(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	pod, container := makeTestPod()
@@ -899,12 +1086,5 @@ func TestLogsConfigFieldCoverage_detectsMissingField(t *testing.T) {
 	}
 
 	require.NotEmpty(t, missing, "Expected to detect missing fields")
-	found := false
-	for _, name := range missing {
-		if name == "Encoding" {
-			found = true
-			break
-		}
-	}
-	require.True(t, found, fmt.Sprintf("Expected 'Encoding' in missing fields, got: %v", missing))
+	require.Contains(t, missing, "Encoding")
 }

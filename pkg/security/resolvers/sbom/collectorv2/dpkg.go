@@ -72,7 +72,7 @@ func (s *dpkgScanner) listInstalledPkgs(root *os.Root) ([]sbomtypes.Package, err
 		return nil, fmt.Errorf("failed to parse dpkg status file (%s): %w", statusPath, err)
 	}
 
-	statusDDir, err := root.Open(statusDPath)
+	statusDDir, err := openDir(root, statusDPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return pkgs, nil
@@ -80,6 +80,13 @@ func (s *dpkgScanner) listInstalledPkgs(root *os.Root) ([]sbomtypes.Package, err
 		return nil, fmt.Errorf("failed to open dpkg status.d directory (%s): %w", statusDPath, err)
 	}
 	defer statusDDir.Close()
+
+	// Docker Hardened Images record each package in both status and status.d.
+	// The index credits a file to one record, so skip the copies in status.d.
+	inStatus := make(map[sbomtypes.Package]bool, len(pkgs))
+	for _, pkg := range pkgs {
+		inStatus[nameVersion(pkg)] = true
+	}
 
 	for {
 		statusFiles, err := statusDDir.ReadDir(readDirBatchSize)
@@ -98,16 +105,25 @@ func (s *dpkgScanner) listInstalledPkgs(root *os.Root) ([]sbomtypes.Package, err
 			}
 
 			fullPath := filepath.Join(statusDPath, statusFile.Name())
-			pkg, err := s.parseStatusFile(root, fullPath)
+			records, err := s.parseStatusFile(root, fullPath)
 			if err != nil {
 				seclog.Warnf("failed to parse dpkg status file (%s): %v", fullPath, err)
 				continue
 			}
-			pkgs = append(pkgs, pkg...)
+			for _, pkg := range records {
+				if !inStatus[nameVersion(pkg)] {
+					pkgs = append(pkgs, pkg)
+				}
+			}
 		}
 	}
 
 	return pkgs, nil
+}
+
+// nameVersion returns pkg reduced to its name and version.
+func nameVersion(pkg sbomtypes.Package) sbomtypes.Package {
+	return sbomtypes.Package{Name: pkg.Name, Epoch: pkg.Epoch, Version: pkg.Version, Release: pkg.Release}
 }
 
 func (s *dpkgScanner) listInstalledFiles(root *os.Root) (map[string][]string, error) {
@@ -147,7 +163,7 @@ type diversion struct {
 // readDiversions returns the dpkg diversions by path. The database holds three
 // lines for each: the path, its new name and the diverting package.
 func (s *dpkgScanner) readDiversions(root *os.Root) map[string]diversion {
-	f, err := root.Open(diversionsPath)
+	f, err := openRegular(root, diversionsPath, maxTextSize)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			seclog.Warnf("failed to open dpkg diversions (%s): %v", diversionsPath, err)
@@ -173,7 +189,7 @@ func (s *dpkgScanner) readDiversions(root *os.Root) map[string]diversion {
 }
 
 func (s *dpkgScanner) listInstalledFilesFromDir(root *os.Root, baseDir string) (map[string][]string, error) {
-	infoDir, err := root.Open(baseDir)
+	infoDir, err := openDir(root, baseDir)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +249,7 @@ func (s *dpkgScanner) listInstalledFilesFromDir(root *os.Root, baseDir string) (
 }
 
 func (s *dpkgScanner) parseInfoFile(root *os.Root, path string) ([]string, error) {
-	f, err := root.Open(path)
+	f, err := openRegular(root, path, maxTextSize)
 	if err != nil {
 
 		return nil, fmt.Errorf("failed to open dpkg info file (%s): %w", path, err)
@@ -266,7 +282,7 @@ func (s *dpkgScanner) parseInfoFile(root *os.Root, path string) ([]string, error
 
 // parseListFile returns the set of paths in a dpkg .list file.
 func (s *dpkgScanner) parseListFile(root *os.Root, path string) (map[string]struct{}, error) {
-	f, err := root.Open(path)
+	f, err := openRegular(root, path, maxTextSize)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +299,7 @@ func (s *dpkgScanner) parseListFile(root *os.Root, path string) (map[string]stru
 var dpkgSrcCaptureRegexp = regexp.MustCompile(`([^\s]*)(?: \((.*)\))?`)
 
 func (s *dpkgScanner) parseStatusFile(root *os.Root, path string) ([]sbomtypes.Package, error) {
-	f, err := root.Open(path)
+	f, err := openRegular(root, path, maxTextSize)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -294,11 +310,16 @@ func (s *dpkgScanner) parseStatusFile(root *os.Root, path string) ([]sbomtypes.P
 
 	var pkgs []sbomtypes.Package
 
+	var malformed int
+	var first error
 	scanner := newDPKGStatusScanner(f)
 	for scanner.Scan() {
 		header, err := scanner.Header()
 		if !errors.Is(err, io.EOF) && err != nil {
-			seclog.Warnf("Parse error, filepath=%s: %v", path, err)
+			if malformed == 0 {
+				first = err
+			}
+			malformed++
 			continue
 		}
 
@@ -345,6 +366,9 @@ func (s *dpkgScanner) parseStatusFile(root *os.Root, path string) ([]sbomtypes.P
 		pkgs = append(pkgs, pkg)
 	}
 
+	if malformed > 0 {
+		seclog.Warnf("skipped %d malformed records of %s, the first: %.80s", malformed, path, first)
+	}
 	if err := scanner.Err(); err != nil {
 		seclog.Warnf("failed to scan %s past %d packages: %v", path, len(pkgs), err)
 	}

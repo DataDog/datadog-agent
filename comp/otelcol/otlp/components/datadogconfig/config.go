@@ -5,7 +5,7 @@
 // Datadog connector. It is a fork of
 // github.com/open-telemetry/opentelemetry-collector-contrib/pkg/datadog/config
 // maintained locally in the Agent repo.
-package config // import "github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/datadogconfig"
+package config
 
 import (
 	"errors"
@@ -44,6 +44,9 @@ type APIConfig struct {
 	// Key is the Datadog API key to associate your Agent's data with your organization.
 	// Create a new API key here: https://app.datadoghq.com/account/settings
 	Key configopaque.String `mapstructure:"key"`
+
+	// AppKey is the Datadog application key.
+	AppKey configopaque.String `mapstructure:"app_key"`
 
 	// Site is the site of the Datadog intake to send data to.
 	// The default value is "datadoghq.com".
@@ -320,6 +323,7 @@ func (c *Config) Unmarshal(configMap *confmap.Conf) error {
 	}
 
 	c.API.Key = configopaque.String(strings.TrimSpace(string(c.API.Key)))
+	c.API.AppKey = configopaque.String(strings.TrimSpace(string(c.API.AppKey)))
 
 	// The exporterhelper default can't be told apart from an explicit value once unmarshaled.
 	c.queueNumConsumersSet = configMap.IsSet("sending_queue::num_consumers")

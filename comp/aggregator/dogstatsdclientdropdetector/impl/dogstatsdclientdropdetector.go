@@ -135,7 +135,7 @@ func NewComponent(req Requires) Provides {
 func resolveActiveIssues(healthPlatform healthplatformstore.Component) {
 	for _, library := range dogstatsdclientdrops.ClientLibraries() {
 		for _, issueID := range healthPlatform.GetActiveIssueIDsByIssueName(dogstatsdclientdrops.UDSIssueName(library)) {
-			healthPlatform.ResolveIssue(issueID)
+			_ = healthPlatform.ResolveIssue(issueID)
 		}
 	}
 }
@@ -365,7 +365,7 @@ func (d *component) reportIssue(state *clientState, stats clientByteStats, ratio
 }
 
 func (d *component) resolveIssue(state *clientState) {
-	d.healthPlatform.ResolveIssue(state.issueID)
+	_ = d.healthPlatform.ResolveIssue(state.issueID)
 	d.resolveStaleIssues(state)
 	state.issueActive = false
 	state.lastReport = time.Time{}
@@ -374,7 +374,7 @@ func (d *component) resolveIssue(state *clientState) {
 
 func (d *component) resolveStaleIssues(state *clientState) {
 	for _, issueID := range state.staleIssueIDs {
-		d.healthPlatform.ResolveIssue(issueID)
+		_ = d.healthPlatform.ResolveIssue(issueID)
 	}
 	state.staleIssueIDs = nil
 }

@@ -5,9 +5,7 @@
 package container
 
 import (
-	"context"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,7 +27,7 @@ func TestStartError(t *testing.T) {
 		store: workloadmetaStore,
 	}
 
-	err := c.Start(context.TODO(), workloadmetaStore)
+	err := c.Start(t.Context(), workloadmetaStore)
 	assert.Error(t, err)
 }
 
@@ -45,14 +43,10 @@ func TestPull(t *testing.T) {
 		nodeName: fakeNodeName,
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
 
-	assert.Eventually(t, func() bool {
-		container, err := workloadmetaStore.GetContainer(fakeNodeName)
-		if err != nil {
-			return false
-		}
-		return container.Runtime == workloadmeta.ContainerRuntimeGarden
-	}, 10*time.Second, 50*time.Millisecond)
+	container, err := workloadmetaStore.GetContainer(fakeNodeName)
+	require.NoError(t, err)
+	assert.Equal(t, workloadmeta.ContainerRuntimeGarden, container.Runtime)
 }

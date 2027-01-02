@@ -9,6 +9,7 @@ package workload
 
 import (
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
+	k8sclock "k8s.io/utils/clock"
 	clock "k8s.io/utils/clock/testing"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
@@ -26,7 +28,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestConfigRetriverAutoscalingSettingsFollower(t *testing.T) {
@@ -55,7 +56,7 @@ func TestConfigRetriverAutoscalingSettingsFollower(t *testing.T) {
 
 	// New Autoscaling settings received, should do nothing
 	stateCallbackCalled := 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingSettings,
 		map[string]state.RawConfig{
 			"foo1": buildAutoscalingSettingsRawConfig(t, 1,
@@ -156,7 +157,7 @@ func TestConfigRetriverAutoscalingSettingsLeader(t *testing.T) {
 
 	// New Autoscaling settings received
 	stateCallbackCalled := 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingSettings,
 		map[string]state.RawConfig{
 			"foo1": buildAutoscalingSettingsRawConfig(t, 1, settingsList1),
@@ -175,9 +176,9 @@ func TestConfigRetriverAutoscalingSettingsLeader(t *testing.T) {
 	podAutoscalers := store.List(nil)
 
 	// Set expected versions
-	object1Spec.RemoteVersion = pointer.Ptr[uint64](versionOffset + 1)
-	object2Spec.RemoteVersion = pointer.Ptr[uint64](versionOffset + 1)
-	object3Spec.RemoteVersion = pointer.Ptr[uint64](versionOffset + 10)
+	object1Spec.RemoteVersion = new(uint64(versionOffset + 1))
+	object2Spec.RemoteVersion = new(uint64(versionOffset + 1))
+	object3Spec.RemoteVersion = new(uint64(versionOffset + 10))
 	model.AssertPodAutoscalersEqual(t, []model.FakePodAutoscalerInternal{
 		{
 			Namespace:         "ns",
@@ -209,7 +210,7 @@ func TestConfigRetriverAutoscalingSettingsLeader(t *testing.T) {
 				Name: corev1.ResourceCPU,
 				Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 					Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-					Utilization: pointer.Ptr[int32](80),
+					Utilization: new(int32(80)),
 				},
 			},
 		},
@@ -217,7 +218,7 @@ func TestConfigRetriverAutoscalingSettingsLeader(t *testing.T) {
 	object3Spec.ApplyPolicy = nil
 
 	stateCallbackCalled = 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingSettings,
 		map[string]state.RawConfig{
 			"foo1": buildAutoscalingSettingsRawConfig(t, 1, settingsList1),  // Version unchanged
@@ -236,7 +237,7 @@ func TestConfigRetriverAutoscalingSettingsLeader(t *testing.T) {
 	podAutoscalers = store.List(nil)
 
 	// Set expected versions: only one change for for foo2
-	object3Spec.RemoteVersion = pointer.Ptr[uint64](versionOffset + 11)
+	object3Spec.RemoteVersion = new(uint64(versionOffset + 11))
 	model.AssertPodAutoscalersEqual(t, []model.FakePodAutoscalerInternal{
 		{
 			Namespace:         "ns",
@@ -260,7 +261,7 @@ func TestConfigRetriverAutoscalingSettingsLeader(t *testing.T) {
 
 	// invalid update received, keeping old settings
 	stateCallbackCalled = 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingSettings,
 		map[string]state.RawConfig{
 			"foo2": buildRawConfig(t, data.ProductContainerAutoscalingSettings, 12, []byte(`{"foo"}`)),
@@ -320,7 +321,7 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 					Name: corev1.ResourceCPU,
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr[int32](80),
+						Utilization: new(int32(80)),
 					},
 				},
 			},
@@ -328,7 +329,7 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 		Policy: &datadoghqv1alpha1.DatadogPodAutoscalerPolicy{
 			ApplyMode: datadoghqv1alpha1.DatadogPodAutoscalerManualApplyMode,
 			Upscale: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-				Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
+				Strategy: new(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
 			},
 		},
 	}
@@ -353,7 +354,7 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 
 	// New Autoscaling settings received
 	stateCallbackCalled := 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingSettings,
 		map[string]state.RawConfig{
 			"foo1": buildAutoscalingSettingsRawConfig(t, 1, settingsList1),
@@ -385,7 +386,7 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 					Name: corev1.ResourceCPU,
 					Value: datadoghqcommon.DatadogPodAutoscalerObjectiveValue{
 						Type:        datadoghqcommon.DatadogPodAutoscalerUtilizationObjectiveValueType,
-						Utilization: pointer.Ptr[int32](80),
+						Utilization: new(int32(80)),
 					},
 				},
 			},
@@ -393,14 +394,14 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 		ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{
 			Mode: datadoghq.DatadogPodAutoscalerApplyModePreview,
 			ScaleUp: &datadoghqcommon.DatadogPodAutoscalerScalingPolicy{
-				Strategy: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
+				Strategy: new(datadoghqcommon.DatadogPodAutoscalerMinChangeStrategySelect),
 			},
 		},
 	}
 
 	// Copy with RemoteVersion set
 	expected := objectv1alpha2Spec.DeepCopy()
-	expected.RemoteVersion = pointer.Ptr[uint64](versionOffset + 1)
+	expected.RemoteVersion = new(uint64(versionOffset + 1))
 	model.AssertPodAutoscalersEqual(t, []model.FakePodAutoscalerInternal{
 		{
 			Namespace:         "ns",
@@ -442,7 +443,7 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 
 	// New Autoscaling settings received (version 2)
 	stateCallbackCalled = 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingSettings,
 		map[string]state.RawConfig{
 			"foo1": buildAutoscalingSettingsRawConfig(t, 2, settingsList1),
@@ -461,7 +462,7 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 
 	// Copy with RemoteVersion set
 	expected = objectv1alpha2Spec.DeepCopy()
-	expected.RemoteVersion = pointer.Ptr[uint64](versionOffset + 2)
+	expected.RemoteVersion = new(uint64(versionOffset + 2))
 	model.AssertPodAutoscalersEqual(t, []model.FakePodAutoscalerInternal{
 		{
 			Namespace:         "ns",
@@ -478,8 +479,32 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 	}, podAutoscalers)
 }
 
+// tickerCountingClock is a fake clock that closes ready once the given number of tickers are registered on it.
+// The retriever creates its tickers in two goroutines, and FakeClock.HasWaiters is true as soon as one of them
+// has, so a test cannot use it to know that the other one is registered, and stepping the clock before that
+// loses its first tick.
+type tickerCountingClock struct {
+	*clock.FakeClock
+	tickers atomic.Int32
+	want    int32
+	ready   chan struct{}
+}
+
+func newTickerCountingClock(now time.Time, want int32) *tickerCountingClock {
+	return &tickerCountingClock{FakeClock: clock.NewFakeClock(now), want: want, ready: make(chan struct{})}
+}
+
+func (c *tickerCountingClock) NewTicker(d time.Duration) k8sclock.Ticker {
+	ticker := c.FakeClock.NewTicker(d)
+	if c.tickers.Add(1) == c.want { // the ticker is registered by now
+		close(c.ready)
+	}
+	return ticker
+}
+
 func TestConfigRetriverAutoscalingSettingsReconcile(t *testing.T) {
-	testClock := clock.NewFakeClock(time.Now())
+	// A ConfigRetriever creates two tickers: the settings and the values reconcile.
+	testClock := newTickerCountingClock(time.Now(), 2)
 	store := autoscalingstore.NewStore[model.PodAutoscalerInternal]()
 	isLeader := false
 	isLeaderFunc := func() bool {
@@ -501,7 +526,7 @@ func TestConfigRetriverAutoscalingSettingsReconcile(t *testing.T) {
 	// New Autoscaling settings received, should not update store as we are not the leader
 	callbackTimestamp := testClock.Now()
 	stateCallbackCalled := 0
-	mockRCClient.triggerUpdate(
+	mockRCClient.Update(
 		data.ProductContainerAutoscalingSettings,
 		map[string]state.RawConfig{
 			"foo1": buildAutoscalingSettingsRawConfig(t, 1,
@@ -534,15 +559,16 @@ func TestConfigRetriverAutoscalingSettingsReconcile(t *testing.T) {
 	// Become leader, should reconcile. Unfortunately, as it's another goroutine running the reconcile,
 	// we need to wait for the reconcile to happen.
 	isLeader = true
-	// Wait for the ticker to be registered before stepping the clock to avoid race conditions
-	require.Eventually(t, testClock.HasWaiters, 5*time.Second, 10*time.Millisecond, "ticker should be registered")
+	// Wait for all the tickers to be registered before stepping the clock to avoid race conditions:
+	// a ticker created after the step would not fire until the next one.
+	<-testClock.ready
 	testClock.Step(settingsReconcileInterval)
 	require.Eventually(t, func() bool {
 		return store.Count() == 1
 	}, 1*time.Minute, 200*time.Millisecond)
 
 	// Copy with RemoteVersion set
-	object1Spec.RemoteVersion = pointer.Ptr[uint64](versionOffset + 1)
+	object1Spec.RemoteVersion = new(uint64(versionOffset + 1))
 	podAutoscalers = store.List(nil)
 	model.AssertPodAutoscalersEqual(t, []model.FakePodAutoscalerInternal{
 		{
@@ -552,6 +578,88 @@ func TestConfigRetriverAutoscalingSettingsReconcile(t *testing.T) {
 			SettingsTimestamp: callbackTimestamp,
 		},
 	}, podAutoscalers)
+}
+
+func TestConfigRetrieverAutoscalingSettingsInvalidEntries(t *testing.T) {
+	testTime := time.Now()
+	store := autoscalingstore.NewStore[model.PodAutoscalerInternal]()
+	_, mockRCClient := newMockConfigRetriever(t, func() bool { return true }, store, clock.NewFakeClock(testTime))
+
+	newSpec := func(deployment string) *datadoghq.DatadogPodAutoscalerSpec {
+		return &datadoghq.DatadogPodAutoscalerSpec{
+			Owner: datadoghqcommon.DatadogPodAutoscalerRemoteOwner,
+			TargetRef: autoscalingv2.CrossVersionObjectReference{
+				APIVersion: "v1",
+				Kind:       "Deployment",
+				Name:       deployment,
+			},
+		}
+	}
+	object1Spec := newSpec("deploy1")
+	object2Spec := newSpec("deploy2")
+
+	// Initial valid update
+	stateCallbackCalled := 0
+	mockRCClient.Update(
+		data.ProductContainerAutoscalingSettings,
+		map[string]state.RawConfig{
+			"foo1": buildAutoscalingSettingsRawConfig(t, 1, model.AutoscalingSettingsList{
+				Settings: []model.AutoscalingSettings{
+					{Namespace: "ns", Name: "name1", Specs: &model.AutoscalingSpecs{V1Alpha2: object1Spec}},
+				},
+			}),
+		},
+		func(_ string, applyState state.ApplyStatus) {
+			stateCallbackCalled++
+			assert.Equal(t, state.ApplyStatus{State: state.ApplyStateAcknowledged}, applyState)
+		},
+	)
+	require.Equal(t, 1, stateCallbackCalled)
+	require.Equal(t, 1, store.Count())
+
+	// Update mixing a valid entry with invalid ones (no spec, missing name).
+	// Invalid entries must be discarded without crashing, valid ones still processed.
+	stateCallbackCalled = 0
+	mockRCClient.Update(
+		data.ProductContainerAutoscalingSettings,
+		map[string]state.RawConfig{
+			"foo2": buildAutoscalingSettingsRawConfig(t, 2, model.AutoscalingSettingsList{
+				Settings: []model.AutoscalingSettings{
+					{Namespace: "ns", Name: "name2", Specs: &model.AutoscalingSpecs{V1Alpha2: object2Spec}},
+					{Namespace: "ns", Name: "nospec"},
+					{Namespace: "ns", Specs: &model.AutoscalingSpecs{V1Alpha2: newSpec("deploy3")}},
+				},
+			}),
+		},
+		func(_ string, applyState state.ApplyStatus) {
+			stateCallbackCalled++
+			invalidErr := "received invalid PodAutoscaler from config id:, version: 2, config key: foo2, discarding"
+			assert.Equal(t, state.ApplyStatus{
+				State: state.ApplyStateError,
+				Error: invalidErr + "\n" + invalidErr,
+			}, applyState)
+		},
+	)
+	assert.Equal(t, 1, stateCallbackCalled)
+
+	// name1 is absent from the update but kept (not flagged deleted) because processing had errors.
+	// name2 is created; invalid entries are not stored.
+	object1Spec.RemoteVersion = new(uint64(versionOffset + 1))
+	object2Spec.RemoteVersion = new(uint64(versionOffset + 2))
+	model.AssertPodAutoscalersEqual(t, []model.FakePodAutoscalerInternal{
+		{
+			Namespace:         "ns",
+			Name:              "name1",
+			Spec:              object1Spec,
+			SettingsTimestamp: testTime,
+		},
+		{
+			Namespace:         "ns",
+			Name:              "name2",
+			Spec:              object2Spec,
+			SettingsTimestamp: testTime,
+		},
+	}, store.List(nil))
 }
 
 func buildAutoscalingSettingsRawConfig(t *testing.T, version uint64, autoscalingSettings model.AutoscalingSettingsList) state.RawConfig {

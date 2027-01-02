@@ -63,6 +63,7 @@ func Test_getInvolvedObjectTags(t *testing.T) {
 	taggerInstance.SetTags(types.NewEntityID(types.KubernetesMetadata, string(util.GenerateKubeMetadataEntityID("", "namespaces", "", "default"))), "workloadmeta-kubernetes_node", []string{"team:container-int"}, nil, nil, nil)
 	taggerInstance.SetTags(types.NewEntityID(types.KubernetesMetadata, string(util.GenerateKubeMetadataEntityID("api-group", "resourcetypes", "default", "generic-resource"))), "workloadmeta-kubernetes_resource", []string{"generic_tag:generic-resource"}, nil, nil, nil)
 	taggerInstance.SetTags(types.NewEntityID(types.KubernetesNode, "my-node-1"), "workloadmeta-kubernetes_node", []string{"node_tag:my-node-1"}, nil, nil, nil)
+	taggerInstance.SetTags(types.NewEntityID(types.KubernetesMetadata, string(util.GenerateKubeMetadataEntityID("infra.example.com", "nodes", "", "my-node-1"))), "workloadmeta-kubernetes_resource", []string{"custom_node_tag:my-node-1"}, nil, nil, nil)
 
 	client := fakeclientset.NewClientset()
 	fakeDiscoveryClient := client.Discovery().(*fakediscovery.FakeDiscovery)
@@ -71,6 +72,12 @@ func Test_getInvolvedObjectTags(t *testing.T) {
 			GroupVersion: "api-group/v1",
 			APIResources: []apiv1.APIResource{
 				{Kind: "ResourceType", Name: "resourcetypes"},
+			},
+		},
+		{
+			GroupVersion: "infra.example.com/v1",
+			APIResources: []apiv1.APIResource{
+				{Kind: "Node", Name: "nodes"},
 			},
 		},
 	}
@@ -82,9 +89,12 @@ func Test_getInvolvedObjectTags(t *testing.T) {
 		name           string
 		involvedObject v1.ObjectReference
 		tags           []string
+		// dedicatedEntity is set for objects whose tagger entity doesn't need API discovery.
+		dedicatedEntity bool
 	}{
 		{
-			name: "get pod basic tags",
+			name:            "get pod basic tags",
+			dedicatedEntity: true,
 			involvedObject: v1.ObjectReference{
 				UID:       "nginx",
 				Kind:      "Pod",
@@ -103,7 +113,8 @@ func Test_getInvolvedObjectTags(t *testing.T) {
 			},
 		},
 		{
-			name: "get pod namespace tags",
+			name:            "get pod namespace tags",
+			dedicatedEntity: true,
 			involvedObject: v1.ObjectReference{
 				UID:       "nginx",
 				Kind:      "Pod",
@@ -123,7 +134,8 @@ func Test_getInvolvedObjectTags(t *testing.T) {
 			},
 		},
 		{
-			name: "get deployment basic tags",
+			name:            "get deployment basic tags",
+			dedicatedEntity: true,
 			involvedObject: v1.ObjectReference{
 				Kind:      "Deployment",
 				Name:      "my-deployment-1",
@@ -141,7 +153,8 @@ func Test_getInvolvedObjectTags(t *testing.T) {
 			},
 		},
 		{
-			name: "get deployment namespace tags",
+			name:            "get deployment namespace tags",
+			dedicatedEntity: true,
 			involvedObject: v1.ObjectReference{
 				Kind:      "Deployment",
 				Name:      "my-deployment-2",
@@ -160,7 +173,8 @@ func Test_getInvolvedObjectTags(t *testing.T) {
 			},
 		},
 		{
-			name: "get node basic tags",
+			name:            "get node basic tags",
+			dedicatedEntity: true,
 			involvedObject: v1.ObjectReference{
 				Kind: "Node",
 				Name: "my-node-1",
@@ -171,6 +185,42 @@ func Test_getInvolvedObjectTags(t *testing.T) {
 				"kubernetes_kind:Node",
 				"name:my-node-1",
 				"node_tag:my-node-1",
+			},
+		},
+		{
+			name:            "get legacy extensions deployment tags",
+			dedicatedEntity: true,
+			involvedObject: v1.ObjectReference{
+				Kind:       "Deployment",
+				Name:       "my-deployment-2",
+				Namespace:  "default",
+				APIVersion: "extensions/v1beta1",
+			},
+			tags: []string{
+				"kube_kind:Deployment",
+				"kube_name:my-deployment-2",
+				"kubernetes_kind:Deployment",
+				"name:my-deployment-2",
+				"kube_namespace:default",
+				"namespace:default",
+				"team:container-int", // this tag is coming from the namespace
+				"kube_deployment:my-deployment-2",
+				"deployment_tag:redis-2",
+			},
+		},
+		{
+			name: "get tags for a custom resource with the kind of a node",
+			involvedObject: v1.ObjectReference{
+				Kind:       "Node",
+				Name:       "my-node-1",
+				APIVersion: "infra.example.com/v1",
+			},
+			tags: []string{
+				"kube_kind:Node",
+				"kube_name:my-node-1",
+				"kubernetes_kind:Node",
+				"name:my-node-1",
+				"custom_node_tag:my-node-1",
 			},
 		},
 		{
@@ -232,7 +282,11 @@ func Test_getInvolvedObjectTags(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			fakeDiscoveryClient.ClearActions()
 			assert.ElementsMatch(t, getInvolvedObjectTags(tt.involvedObject, taggerInstance), tt.tags)
+			if tt.dedicatedEntity {
+				assert.Empty(t, fakeDiscoveryClient.Actions(), "a dedicated tagger entity must not refresh API discovery")
+			}
 		})
 	}
 }

@@ -9,6 +9,8 @@ import os
 import random
 import shlex
 import shutil
+import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -18,6 +20,13 @@ from pathlib import Path
 from invoke import Exit, task
 
 from tasks.libs.anomalydetection.ablation import AgentCIClient, run_ablation, write_json
+from tasks.libs.anomalydetection.datasets import (
+    DEFAULT_DATASET,
+    DEFAULT_PROJECT,
+    DEFAULT_SITE,
+    prepare_dataset,
+    read_dataset,
+)
 from tasks.libs.anomalydetection.ddeval import (
     ARTIFACT_BUCKET,
     ARTIFACT_REGION,
@@ -51,6 +60,10 @@ from tasks.libs.anomalydetection.eval import (
     print_eval_scenarios_summary,
     print_eval_tp_summary,
     random_component_combinations,
+    require_f1_report,
+    scenario_mode,
+    validate_workflow_components,
+    workflow_detectors,
 )
 from tasks.libs.anomalydetection.eval import (
     AWS_PROFILE as AWS_VAULT_PROFILE,
@@ -82,16 +95,48 @@ def build_testbench(ctx):
     _build_testbench(ctx)
 
 
+def _resolve_main_base_commit(ctx) -> str:
+    for ref in ("origin/main", "main"):
+        result = ctx.run(f"git merge-base {ref} HEAD", hide=True, warn=True)
+        if result and result.ok and result.stdout.strip():
+            return result.stdout.strip()
+    return ""
+
+
 def _build_testbench(ctx, *, env: dict[str, str] | None = None):
     # TODO: remove once Bazel is used to build the Agent
     schema_codegen(ctx)
-    ctx.run(
-        "go build -C internal/anomalydetection/testbench -tags python,anomalydetectiontestbench -o ../../../bin/anomalydetection-testbench .",
-        env=env or {},
-    )
+    commit = os.environ.get("CI_COMMIT_SHA", "").strip()
+    if not commit:
+        result = ctx.run("git rev-parse HEAD", hide=True, warn=True)
+        if result and result.ok:
+            commit = result.stdout.strip()
+            status = ctx.run("git status --porcelain", hide=True, warn=True)
+            if commit and status and status.ok and status.stdout.strip():
+                commit = f"{commit}-dirty"
+    main_base = _resolve_main_base_commit(ctx)
+    cmd = ["go", "build", "-C", "internal/anomalydetection/testbench", "-tags", "python,anomalydetectiontestbench"]
+    ldflags = []
+    if commit:
+        ldflags.append(f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={commit}")
+    if main_base:
+        ldflags.append(
+            f"-X github.com/DataDog/datadog-agent/internal/anomalydetection/testbench/bench.MainBaseCommit={main_base}"
+        )
+    if ldflags:
+        cmd.extend(["-ldflags", " ".join(ldflags)])
+    cmd.extend(["-o", "../../../bin/anomalydetection-testbench", "."])
+    ctx.run(join_command(cmd), env=env or {})
 
 
 # --- Run ---
+
+
+def _run_headless_replay(ctx, args, *, retain_parquet=False, timeout=None):
+    """Run replay once in the requested mode; raise if it fails."""
+    result = ctx.run(join_command(args + (["--retain-parquet"] if retain_parquet else [])), timeout=timeout, warn=True)
+    if result.failed:
+        raise Exit(f"Testbench replay failed: {result.stderr}")
 
 
 @task
@@ -114,6 +159,16 @@ def launch_testbench(
     logs_only: bool = False,
     retain_parquet: bool = False,
     allowed_types: str = "",
+    dataset: str = DEFAULT_DATASET,
+    local: bool = False,
+    scenario: str = "",
+    project: str = DEFAULT_PROJECT,
+    site: str = DEFAULT_SITE,
+    aws_profile: str = "",
+    only: str = "",
+    api_port: int = 8080,
+    ui_port: int = 5173,
+    use_metric_pipeline: bool = True,
 ):
     """
     Launches the anomalydetection-testbench backend (and UI in interactive mode).
@@ -134,7 +189,22 @@ def launch_testbench(
         logs_only: Pass --logs-only (skip parquet metrics and trace stats).
         retain_parquet: Pass --retain-parquet for unordered recordings (headless mode only).
         allowed_types: Comma-separated allowed metric types (passed as --allowed_types).
+        dataset: LLMObs dataset name or UUID; reads its latest version.
+        local: Use existing files under scenarios_dir without reading LLMObs.
+        scenario: Select and open one recording in the interactive testbench.
+        use_metric_pipeline: Opt into kind-routed metrics; legacy is the default.
     """
+    if not local:
+        try:
+            root, _ = prepare_dataset(
+                read_dataset(dataset, project, site),
+                scenarios_dir,
+                scenario=scenario or headless_scenario,
+                aws_profile=aws_profile,
+            )
+        except (ValueError, OSError) as error:
+            raise Exit(str(error)) from error
+        scenarios_dir = str(root)
     if build:
         print("Building anomalydetection-testbench...")
         build_testbench(ctx)
@@ -144,22 +214,25 @@ def launch_testbench(
     if open_pprof and mem_profile and cpu_profile:
         raise Exit("--open-pprof supports one profile type at a time; choose --mem-profile or --cpu-profile")
 
-    flags = ""
-    if verbose:
-        flags += " --verbose"
-    if logs_only:
-        flags += " --logs-only"
-    if retain_parquet:
-        flags += " --retain-parquet"
+    flags = []
+    for enabled, flag in [
+        (use_metric_pipeline, "--use-metric-pipeline"),
+        (verbose, "--verbose"),
+        (logs_only, "--logs-only"),
+    ]:
+        if enabled:
+            flags.append(flag)
     if allowed_types:
-        flags += f" --allowed_types {shlex.quote(allowed_types)}"
+        flags += ["--allowed_types", allowed_types]
     if config:
-        flags += f" --config {shlex.quote(config)}"
+        flags += ["--config", config]
+    elif only:
+        flags += ["--only", only]
     else:
         if enable:
-            flags += f" --enable {shlex.quote(enable)}"
+            flags += ["--enable", enable]
         if disable:
-            flags += f" --disable {shlex.quote(disable)}"
+            flags += ["--disable", disable]
 
     if headless_scenario:
         if not headless_output:
@@ -167,18 +240,27 @@ def launch_testbench(
         if mem_profile:
             if not mem_profile_path:
                 mem_profile_path = f"/tmp/anomalydetection-testbench-headless-{headless_scenario}.mem.prof"
-            flags += f" --memprofile {shlex.quote(mem_profile_path)}"
+            flags += ["--memprofile", mem_profile_path]
         if cpu_profile:
             if not cpu_profile_path:
                 cpu_profile_path = f"/tmp/anomalydetection-testbench-headless-{headless_scenario}.cpu.prof"
-            flags += f" --cpuprofile {shlex.quote(cpu_profile_path)}"
+            flags += ["--cpuprofile", cpu_profile_path]
         print(
             f"Launching anomalydetection-testbench in headless mode for scenario {headless_scenario}, output to {headless_output}"
         )
+        headless_args = [
+            "bin/anomalydetection-testbench",
+            "--headless",
+            headless_scenario,
+            "--scenarios-dir",
+            scenarios_dir,
+            "--output",
+            headless_output,
+            *flags,
+        ]
         try:
-            ctx.run(
-                f"bin/anomalydetection-testbench --headless {headless_scenario} --scenarios-dir {scenarios_dir} --output {headless_output}{flags}",
-                timeout=None if timeout == 0 else timeout,
+            _run_headless_replay(
+                ctx, headless_args, retain_parquet=retain_parquet, timeout=None if timeout == 0 else timeout
             )
         except Exception as e:
             if type(e).__name__ == "CommandTimedOut":
@@ -189,36 +271,96 @@ def launch_testbench(
         if selected_profile_path:
             if open_pprof:
                 print("Running pprof...")
-                ctx.run(f"go tool pprof -http=:8081 {shlex.quote(selected_profile_path)}")
+                ctx.run(join_command(["go", "tool", "pprof", "-http=:8081", selected_profile_path]))
             else:
                 print(f"To profile, run: go tool pprof -http=:8081 {selected_profile_path}")
     else:
-        if not config and not enable and not disable:
-            flags += " --only scanmw,scanwelch,bocpd"
-        print("Launching anomalydetection-testbench backend and UI, use ^C to exit")
-        print(
-            "To profile, run: go tool pprof -http=:8081 http://localhost:8080/debug/pprof/heap (8080 is the testbench API port)"
-        )
-        ctx.run(
-            f"bin/anomalydetection-testbench --scenarios-dir {scenarios_dir}{flags} & ( cd internal/anomalydetection/testbench/ui && npm install && npm run dev ) &"
-        )
+        from urllib.parse import urlencode
+
+        for port in (api_port, ui_port):
+            try:
+                with socket.socket() as probe:
+                    probe.bind(("127.0.0.1", port))
+            except OSError as error:
+                raise Exit(f"Port {port} is unavailable; choose --api-port and --ui-port for this testbench") from error
+        ui_dir = Path("internal/anomalydetection/testbench/ui")
+        if not (ui_dir / "node_modules").is_dir():
+            with chdir(ui_dir):
+                ctx.run("npm ci")
+        url = f"http://127.0.0.1:{ui_port}/" + ("?" + urlencode({"scenario": scenario}) if scenario else "")
+        print(f"Open: {url}")
+        print("Use Ctrl-C to stop this testbench and UI")
+        backend_args = [
+            "bin/anomalydetection-testbench",
+            "--http",
+            f"127.0.0.1:{api_port}",
+            "--scenarios-dir",
+            scenarios_dir,
+            *flags,
+        ]
+        backend = subprocess.Popen(backend_args)
+        try:
+            with chdir(ui_dir):
+                ctx.run(
+                    join_command(
+                        ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(ui_port), "--strictPort"]
+                    ),
+                    env={"OBSERVER_TESTBENCH_API_URL": f"http://127.0.0.1:{api_port}", "VITE_SCENARIO": scenario},
+                )
+        finally:
+            backend.terminate()
+            try:
+                backend.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                backend.kill()
+                backend.wait()
 
 
-# --- Eval ---
+@task
+def list_datasets(ctx, project=DEFAULT_PROJECT, site=DEFAULT_SITE):
+    """List the LLMObs datasets available for local evaluation."""
+    for dataset in read_dataset(project=project, site=site):
+        print(f"{dataset['name']}  ({dataset['id']})")
+
+
+@task
+def download_scenarios(
+    ctx,
+    scenario: str = "",
+    scenarios_dir: str = "./comp/anomalydetection/observer/scenarios",
+    dataset: str = DEFAULT_DATASET,
+    project: str = DEFAULT_PROJECT,
+    site: str = DEFAULT_SITE,
+    aws_profile: str = "",
+):
+    """Download the latest LLMObs dataset's recordings and print the local replay directory.
+
+    Matching SHA-256 recordings are reused. Changed recordings are refreshed
+    even when scenario names match.
+    """
+    if not dataset:
+        raise Exit("Choose --dataset NAME. List datasets with: dda inv anomalydetection.list-datasets")
+    try:
+        root, names = prepare_dataset(
+            read_dataset(dataset, project, site), scenarios_dir, scenario=scenario, aws_profile=aws_profile
+        )
+    except (ValueError, OSError) as error:
+        raise Exit(str(error)) from error
+    print(f"Prepared {len(names)} scenarios at {root.resolve()}")
 
 
 @task(auto_shortflags=False)
 def eval_ddeval(
     ctx,
-    dataset: str = "Golden 25",
+    dataset: str = DEFAULT_DATASET,
     dataset_version: int = 0,
-    project: str = "observer-log-ad",
+    project: str = DEFAULT_PROJECT,
     service: str = "eval_worker_agent_aad",
     jobs: int = 6,
     max_attempts: int = 1,
     limit: int = 0,
     where_in: str = "",
-    data_env: str = "staging",
+    data_env: str = "",
     experiment_config: str = "",
     testbench_config: str = "",
     ddsource_dir: str = "",
@@ -227,9 +369,16 @@ def eval_ddeval(
     expires_in: int = 21600,
     build: bool = True,
     testbench_binary: str = "bin/anomalydetection-testbench",
+    config: str = "",
+    site: str = DEFAULT_SITE,
+    env: str = "ddbuild",
+    workflow_test_drive: str = "",
+    scoped: bool = False,
+    scoped_host_and_workload: bool = True,
+    scoped_host_max_severity: str = "high",
 ):
     """
-    Build a local testbench and evaluate it remotely with the DDBuild DDEval worker.
+    Build and upload a local testbench for DDEval on DDBuild or a staging test drive.
 
     The binary is stored privately in qbranch-gensim-recordings under its SHA-256;
     an existing matching object is reused. It is shared with the worker through a
@@ -238,12 +387,13 @@ def eval_ddeval(
 
     Examples:
         dda inv anomalydetection.eval-ddeval
+        dda inv anomalydetection.eval-ddeval --env staging --workflow-test-drive my-drive --limit 1 --jobs 1
         dda inv anomalydetection.eval-ddeval --where-in=metadata.record_id=scenario-a,scenario-b
-        dda inv anomalydetection.eval-ddeval --testbench-config=/tmp/observer-config.json
+        dda inv anomalydetection.eval-ddeval --config=/tmp/observer-config.json
         dda inv anomalydetection.eval-ddeval --ddeval-executable="C:\\Program Files\\DDEval\\ddeval.exe"
 
     Args:
-        dataset: LLMObs dataset to evaluate.
+        dataset: LLMObs dataset; defaults to the same recording dataset as eval-scenarios.
         dataset_version: Optional dataset version to pin (0 uses the latest).
         project: LLMObs/DDEval project name.
         service: Remote DDEval worker service.
@@ -251,10 +401,14 @@ def eval_ddeval(
         max_attempts: Maximum attempts per DDEval pipeline activity.
         limit: Optional maximum number of dataset records after filtering.
         where_in: Optional DDEval inclusion filter, such as metadata.record_id=a,b.
-        data_env: Datadog site from which the worker reads evaluation data.
+        env: DDEval environment (ddbuild or staging). Selects the corresponding LLMObs environment.
+        workflow_test_drive: Existing Rapid test drive name; required for staging.
+        site: Legacy site option; leave unset to use the site selected by --env.
+        data_env: Legacy production selector; use --env staging for staging.
         experiment_config: Optional base DDEval experiment-config JSON file.
-        testbench_config: Optional Observer component-config JSON file.
-        ddsource_dir: dd-source checkout used to run DDEval with Bazel.
+        config: Optional Observer component-config JSON file, as in eval-scenarios.
+        testbench_config: Alias for --config.
+        ddsource_dir: dd-source checkout used for rapid.json discovery and the Bazel fallback.
         ddeval_executable: Path or name of an installed DDEval executable; bypasses dd-source/Bazel discovery.
         aws_profile: Optional AWS CLI profile with write access to qbranch-gensim-recordings.
             When omitted, uses the standard 8-hour agent-sandbox aws-vault profile.
@@ -262,6 +416,13 @@ def eval_ddeval(
         build: Build the testbench before uploading it.
         testbench_binary: Testbench binary to upload. Custom paths require --no-build.
     """
+    if env not in {"ddbuild", "staging"}:
+        raise Exit("--env must be ddbuild or staging", code=2)
+    workflow_test_drive = workflow_test_drive.strip()
+    if env == "staging" and not workflow_test_drive:
+        raise Exit("--env staging requires --workflow-test-drive", code=2)
+    if env == "ddbuild" and workflow_test_drive:
+        raise Exit("--workflow-test-drive requires --env staging", code=2)
     if not 1 <= jobs <= 100:
         raise Exit("--jobs must be between 1 and 100", code=2)
     if dataset_version < 0:
@@ -272,8 +433,17 @@ def eval_ddeval(
         raise Exit("--limit must be non-negative", code=2)
     if not 60 <= expires_in <= 604800:
         raise Exit("--expires-in must be between 60 and 604800 seconds", code=2)
-    if data_env not in {"staging", "prod", "eu1", "us3"}:
-        raise Exit("--data-env must be one of staging, prod, eu1, or us3", code=2)
+    if site != DEFAULT_SITE or data_env not in ({"", "prod"} if env == "ddbuild" else {""}):
+        raise Exit(
+            "DDBuild uses production LLMObs. Use --env staging --workflow-test-drive NAME "
+            "for staging LLMObs, without --site or --data-env.",
+            code=2,
+        )
+    if config and testbench_config and config != testbench_config:
+        raise Exit("--config and --testbench-config must not specify different files", code=2)
+    if scoped_host_max_severity.strip().lower() not in {"low", "medium", "high"}:
+        raise Exit("--scoped-host-max-severity must be low, medium, or high", code=2)
+    testbench_config = config or testbench_config
 
     binary_path = Path(testbench_binary).expanduser().resolve()
     default_binary_path = Path("bin/anomalydetection-testbench").resolve()
@@ -378,18 +548,23 @@ def eval_ddeval(
         presigned_url = presign_result.stdout.strip()
         try:
             validate_presigned_artifact_url(presigned_url)
-            config = build_experiment_config(
+            remote_config = build_experiment_config(
                 base_config,
                 testbench_url=presigned_url,
                 testbench_sha256=digest,
                 testbench_config=component_config,
+                scoped=scoped,
+                scoped_host_and_workload=scoped_host_and_workload,
+                scoped_host_max_severity=scoped_host_max_severity,
             )
+            if env == "staging":
+                remote_config["executor_config"].setdefault("score_timeout_as_zero", False)
         except ValueError as error:
             raise Exit(str(error), code=1) from error
 
         config_fd, config_path = tempfile.mkstemp(prefix="observer-ddeval-", suffix=".json")
         with os.fdopen(config_fd, "w") as config_file:
-            json.dump(config, config_file)
+            json.dump(remote_config, config_file)
 
         command = workflow_run_args(
             command_prefix,
@@ -400,9 +575,10 @@ def eval_ddeval(
             config_path=config_path,
             jobs=jobs,
             max_attempts=max_attempts,
-            data_env=data_env,
             limit=limit,
             where_in=where_in,
+            env=env,
+            workflow_test_drive=workflow_test_drive,
         )
         safe_url = redacted_presigned_url(presigned_url)
         stdout_writer = RedactingWriter(sys.stdout, presigned_url, safe_url)
@@ -449,24 +625,32 @@ def _load_json_object(path: str, description: str) -> dict:
     return value
 
 
-def _local_ddeval_command(ddeval_executable: str, ddsource_dir: str) -> tuple[list[str], Path | None]:
-    executable = (ddeval_executable or os.environ.get("DDEVAL_EXECUTABLE", "")).strip()
-    if executable:
-        return [executable], None
-
+def _find_dd_source_root(ddsource_dir: str) -> Path:
     configured_dir = ddsource_dir or os.environ.get("DDSOURCE_DIR") or os.environ.get("DD_SOURCE_DIR")
     candidates = [Path(configured_dir).expanduser()] if configured_dir else [Path.home() / "dd" / "dd-source"]
     for candidate in candidates:
         resolved = candidate.resolve()
         target = resolved / "domains/ai_platform/shared/libs/ddeval/cli/BUILD.bazel"
         if target.is_file():
-            return ["bzl", "run", "//domains/ai_platform/shared/libs/ddeval/cli:ddeval", "--"], resolved
+            return resolved
 
     if configured_dir:
         raise ValueError(f"dd-source checkout does not contain the DDEval target: {candidates[0].resolve()}")
     raise ValueError(
         "could not find dd-source at ~/dd/dd-source; set --ddsource-dir, $DDSOURCE_DIR, or --ddeval-executable"
     )
+
+
+def _local_ddeval_command(ddeval_executable: str, ddsource_dir: str) -> tuple[list[str], Path | None]:
+    executable = (ddeval_executable or os.environ.get("DDEVAL_EXECUTABLE", "")).strip()
+    if executable:
+        return [executable], None
+
+    dd_source_root = _find_dd_source_root(ddsource_dir)
+    installed = shutil.which("ddeval")
+    if installed:
+        return [os.path.abspath(installed)], dd_source_root
+    return ["bzl", "run", "//domains/ai_platform/shared/libs/ddeval/cli:ddeval", "--"], dd_source_root
 
 
 def _local_aws_command(aws_profile: str) -> list[str]:
@@ -489,6 +673,7 @@ def eval_scenarios(
     scenario: str = "",
     scenarios_dir: str = "./comp/anomalydetection/observer/scenarios",
     sigma: float = 30.0,
+    time_mode: str = "historical",
     only: str = "",
     build: bool = True,
     main_report_path: str = "/tmp/observer-eval-main-report.json",
@@ -497,41 +682,43 @@ def eval_scenarios(
     timeout: int = 0,
     scenarios: str = "",
     _logger: StepLogger | None = None,
+    dataset: str = DEFAULT_DATASET,
+    project: str = DEFAULT_PROJECT,
+    site: str = DEFAULT_SITE,
+    aws_profile: str = "",
+    local: bool = False,
+    retain_parquet: bool = False,
+    use_metric_pipeline: bool = True,
+    scoped: bool = False,
+    scoped_host_max_severity: str = "high",
 ) -> dict:
+    """Replay recordings from the latest LLMObs dataset and score fault F1 or no-fault false positives.
+
+    --dataset accepts any recording dataset name or UUID. --scenario or
+    --scenarios filters its rows. --local reads existing recordings from
+    --scenarios-dir without consulting LLMObs.
+    --only automatically includes anomaly_scorer; --config takes precedence.
+    Healthy episode metadata selects false-positive scoring; no F1 is computed.
+    Completed results include a command to inspect the same recording/settings.
+    use_metric_pipeline is local-only and independent of component params.
     """
-    Runs the observer F1 eval: replays scenarios, scores Gaussian F1.
-
-    The main score is a metric between 0 and 1, 1 being the best. This is the
-    source of truth for anomaly detection accuracy.
-
-    Uses testbench --only to control which components are active.
-    Default (no --only): uses testbench defaults (bocpd and
-      anomaly_scorer; time_cluster is disabled).
-    With --only: enables ONLY listed components + extractors, disables everything else.
-      anomaly_scorer is auto-added to emit the high-severity episodes scored by F1.
-    With --config: JSON params file for testbench; overrides --only when both are set.
-
-    Examples:
-        dda inv anomalydetection.eval-scenarios --scenarios example # defaults
-        dda inv anomalydetection.eval-scenarios --only scanmw --scenarios example # scanmw + anomaly_scorer (auto)
-        dda inv anomalydetection.eval-scenarios --only bocpd,anomaly_scorer --scenarios example # explicit
-        dda inv anomalydetection.eval-scenarios --config /tmp/params.json --scenarios example # custom params
-
-    Args:
-        scenario: Run a single local scenario instead of --scenarios (e.g. "213_pagerduty").
-        scenarios_dir: Directory containing scenario subdirectories.
-        sigma: Gaussian width in seconds for scoring.
-        only: Comma-separated components to enable (passed as --only to testbench). Auto-adds anomaly_scorer.
-        build: Whether to build the anomalydetection-testbench and anomalydetection-scorer binaries.
-        main_report_path: Path for the aggregated JSON report.
-        config: Path to anomalydetection-testbench JSON params file (--config). Empty: omit flag.
-        scenario_output_dir: Directory where per-scenario testbench JSON outputs are written.
-        timeout: Per-scenario time budget in seconds (rolling: unused time rolls over). 0 = no limit.
-        scenarios: Comma-separated scenario names to run (required for local evaluation).
-
-    Returns:
-        Main report dict with ``score`` and per-scenario ``metadata``.
-    """
+    if time_mode not in ("historical", "trigger"):
+        raise Exit("--time-mode must be 'historical' or 'trigger'")
+    if scoped and scoped_host_max_severity.strip().lower() not in ("low", "medium", "high"):
+        raise Exit("--scoped-host-max-severity must be 'low', 'medium', or 'high'")
+    dataset_info = None
+    if not local:
+        try:
+            dataset_info = read_dataset(dataset, project, site)
+            root, selected = prepare_dataset(
+                dataset_info, scenarios_dir, scenario=scenario or scenarios, aws_profile=aws_profile
+            )
+        except (ValueError, OSError) as error:
+            raise Exit(str(error)) from error
+        scenarios_dir = str(root)
+        scenarios = ",".join(selected)
+        print(f"Dataset: {dataset_info['name']} (latest), {len(selected)} scenarios")
+    validate_workflow_components(use_metric_pipeline, only)
     scenarios_to_run = _require_local_scenarios(scenario or scenarios)
 
     only_flag = ""
@@ -546,6 +733,8 @@ def eval_scenarios(
         print(color_message(f"Config: {config}", Color.BLUE))
         with open(config) as f:
             config_obj = json.load(f)
+        if isinstance(config_obj, dict) and config_obj.get("use_metric_pipeline", False):
+            use_metric_pipeline = True
 
     if build:
         build_testbench(ctx)
@@ -553,7 +742,9 @@ def eval_scenarios(
 
     scenario_logger = _logger or StepLogger(len(scenarios_to_run), "Scenario")
 
-    results = []
+    os.makedirs(scenario_output_dir, exist_ok=True)
+    Path(main_report_path).parent.mkdir(parents=True, exist_ok=True)
+    results: list[dict] = []
     # Rolling budget: total = timeout * #scenarios. Each scenario gets whatever
     # time remains; unused time rolls over to subsequent scenarios.
     budget_remaining = timeout * len(scenarios_to_run) if timeout else 0
@@ -563,26 +754,54 @@ def eval_scenarios(
         if not os.path.isdir(parquet_dir) or not os.listdir(parquet_dir):
             # Fallback: check for *.parquet files directly in scenario root
             if not glob.glob(os.path.join(scenario_root, "*.parquet")):
-                scenario_logger.detail(f"skipping {name} — no parquet data at {parquet_dir}", Color.ORANGE)
+                results.append({"name": name, "status": "error", "error": f"No parquet data at {parquet_dir}"})
                 continue
 
+        try:
+            with open(os.path.join(scenario_root, "episode.json")) as source:
+                episode = json.load(source)
+            mode = scenario_mode(episode)
+        except (OSError, ValueError) as error:
+            results.append({"name": name, "status": "error", "error": str(error)})
+            continue
         output_path = os.path.join(scenario_output_dir, f"observer-eval-{name}.json")
         scenario_logger.step(name)
 
-        only_part = f" --only {shlex.quote(only_flag)}" if only_flag else ""
-        config_part = f" --config {shlex.quote(config)}" if config else ""
+        Path(output_path).unlink(missing_ok=True)
         scenario_start = time.monotonic()
+        command_args = [
+            "bin/anomalydetection-testbench",
+            "--headless",
+            name,
+            "--output",
+            output_path,
+            "--scenarios-dir",
+            scenarios_dir,
+        ]
+        if config:
+            command_args += ["--config", config]
+        elif only_flag:
+            command_args += ["--only", only_flag]
+        if use_metric_pipeline:
+            command_args.append("--use-metric-pipeline")
+        if scoped:
+            command_args += ["--scoped-scorer", "--scoped-host-max-severity", scoped_host_max_severity]
         try:
-            ctx.run(
-                f"bin/anomalydetection-testbench --headless {shlex.quote(name)} --output {shlex.quote(output_path)} --scenarios-dir {shlex.quote(scenarios_dir)}{only_part}{config_part}",
-                timeout=None if timeout == 0 else max(1, int(budget_remaining)),
+            _run_headless_replay(
+                ctx,
+                command_args,
+                retain_parquet=retain_parquet,
+                timeout=None if timeout == 0 else max(0.001, budget_remaining),
             )
         except Exception as e:
             if type(e).__name__ == "CommandTimedOut":
                 scenario_logger.detail(
-                    f"testbench timed out (budget {budget_remaining:.0f}s remaining) — scoring as zero",
+                    f"testbench timed out (budget {budget_remaining:.0f}s remaining)",
                     Color.ORANGE,
                 )
+                if mode == "no_faults":
+                    results.append({"name": name, "mode": mode, "status": "timed_out", "timed_out": True})
+                    continue
                 results.append(
                     {
                         "name": name,
@@ -595,6 +814,8 @@ def eval_scenarios(
                         "num_filtered_warmup": 0,
                         "num_filtered_cascading": 0,
                         "timed_out": True,
+                        "status": "timed_out",
+                        "mode": mode,
                     }
                 )
                 continue
@@ -604,45 +825,133 @@ def eval_scenarios(
                 budget_remaining -= time.monotonic() - scenario_start
 
         if not os.path.isfile(output_path):
-            scenario_logger.detail(f"testbench did not produce output at {output_path}", Color.RED)
+            results.append({"name": name, "mode": mode, "status": "error", "error": "Replay produced no output"})
             continue
         try:
             with open(output_path) as f:
                 json.load(f)
         except (json.JSONDecodeError, OSError) as e:
-            scenario_logger.detail(f"testbench output not valid JSON: {e}", Color.RED)
+            results.append({"name": name, "mode": mode, "status": "error", "error": f"Invalid replay JSON: {e}"})
             continue
 
-        scorer_result = ctx.run(
-            f"bin/anomalydetection-scorer --input {shlex.quote(output_path)} --scenarios-dir {shlex.quote(scenarios_dir)} --sigma {sigma} --json",
-            hide=True,
-            warn=True,
-        )
+        scorer_args = [
+            "bin/anomalydetection-scorer",
+            "--input",
+            output_path,
+            "--scenarios-dir",
+            scenarios_dir,
+            "--sigma",
+            str(sigma),
+            "--time-mode",
+            time_mode,
+            "--json",
+        ]
+        if mode == "no_faults":
+            scorer_args.append("--score-no-faults")
+        if scoped:
+            scorer_args.append("--scoped")
+        scorer_result = ctx.run(join_command(scorer_args), hide=True, warn=True)
 
         if scorer_result.failed:
             scenario_logger.detail(f"scorer failed:\n{scorer_result.stderr}", Color.RED)
+            results.append({"name": name, "mode": mode, "status": "error", "error": scorer_result.stderr})
             continue
 
         try:
             score = json.loads(scorer_result.stdout.strip())
         except json.JSONDecodeError:
-            scenario_logger.detail(f"scorer returned invalid JSON:\n{scorer_result.stdout}", Color.RED)
+            results.append({"name": name, "mode": mode, "status": "error", "error": "Invalid scorer JSON"})
             continue
 
-        scenario_logger.detail(
-            f"F1={score.get('f1', 0):.4f}  prec={score.get('precision', 0):.4f}  rec={score.get('recall', 0):.4f}"
+        if mode == "no_faults":
+            if scoped:
+                scenario_logger.detail(
+                    f"Avg FP/svc={score.get('avg_false_positives_per_service', 0):.3f} "
+                    f"({score.get('total_service_false_positives', 0)}/{score.get('service_count', 0)} svcs)"
+                )
+            else:
+                scenario_logger.detail(f"False positives={score['false_positives']}")
+        else:
+            scenario_logger.detail(
+                f"F1={score.get('f1', 0):.4f}  prec={score.get('precision', 0):.4f}  rec={score.get('recall', 0):.4f}"
+            )
+        inspect_args = [
+            "dda",
+            "inv",
+            "anomalydetection.launch-testbench",
+            "--local",
+            "--scenarios-dir",
+            str(Path(scenarios_dir).resolve()),
+            "--scenario",
+            name,
+        ]
+        if config_obj is not None:
+            replay_config = Path(scenario_output_dir) / f"observer-eval-{name}-config.json"
+            replay_config.write_text(json.dumps(config_obj, indent=2))
+            inspect_args += ["--config", str(replay_config.resolve())]
+        elif only_flag:
+            inspect_args += ["--only", only_flag]
+        if use_metric_pipeline:
+            inspect_args += ["--use-metric-pipeline"]
+        inspect = join_command(inspect_args)
+        results.append(
+            {
+                "name": name,
+                "mode": mode,
+                "status": "completed",
+                **score,
+                "time_mode": time_mode,
+                "inspect_command": inspect,
+                "output": output_path,
+                "replay_mode": "retained" if retain_parquet else "streaming",
+            }
         )
-        results.append({"name": name, **score})
+        scenario_logger.detail(f"Inspect: {inspect}")
 
     print_eval_scenarios_summary(results, sigma)
 
-    f1_scores: list[float] = [float(r["f1"]) for r in results]
-    main_score = sum(f1_scores) / len(f1_scores) if f1_scores else 0.0
-    main_report = {"score": main_score, "metadata": {r["name"]: r for r in results}, "component_configs": config_obj}
+    f1_scores: list[float] = [float(r["f1"]) for r in results if "f1" in r]
+    main_score = sum(f1_scores) / len(f1_scores) if f1_scores else None
+    modes = {r.get("mode", "faults") for r in results}
+    total_fp = sum(
+        (
+            r["avg_false_positives_per_service"]
+            if scoped and "avg_false_positives_per_service" in r
+            else r["false_positives"]
+        )
+        for r in results
+        if r.get("status") == "completed" and r.get("mode") == "no_faults"
+    )
+    if len(modes) > 1:
+        main_score = None
+    if modes == {"no_faults"}:
+        main_score = total_fp if all(r.get("status") == "completed" for r in results) else None
+    main_report = {
+        "use_metric_pipeline": use_metric_pipeline,
+        "time_mode": time_mode,
+        "scoped": scoped,
+        "score": main_score,
+        "metadata": {r["name"]: r for r in results},
+        "component_configs": config_obj,
+        "complete": len(results) == len(scenarios_to_run)
+        and all(r.get("status", "completed") == "completed" for r in results),
+    }
+    if scoped:
+        main_report["scoped_host_max_severity"] = scoped_host_max_severity.strip().lower()
+    if "no_faults" in modes:
+        main_report["false_positives"] = total_fp
+    if not main_report["complete"]:
+        main_report["score"] = None
+        main_score = None
+    if dataset_info:
+        main_report["dataset"] = {"id": dataset_info["id"], "name": dataset_info["name"]}
     with open(main_report_path, "w") as f:
         json.dump(main_report, f, indent=4)
     print(f"Saved main report to {main_report_path}")
-    print(color_message(f"Main score: {main_score * 100:.1f}%", Color.GREEN))
+    if modes == {"no_faults"}:
+        print(f"Total false positives: {total_fp}" + (" [INCOMPLETE]" if not main_report["complete"] else ""))
+    elif main_score is not None:
+        print(color_message(f"Main F1: {main_score * 100:.1f}%", Color.GREEN))
 
     return main_report
 
@@ -655,6 +964,7 @@ def eval_tp(
     sigma: float = 30.0,
     only: str = "",
     build: bool = True,
+    use_metric_pipeline: bool = True,
 ):
     """
     Runs TP metric scoring: replays scenarios with the testbench passthrough adapter and scores
@@ -667,13 +977,17 @@ def eval_tp(
         dda inv anomalydetection.eval-tp --only bocpd,passthrough --scenario example # explicit
 
     Args:
+        use_metric_pipeline: Opt into the metric pipeline independently of component params (local only).
         scenario: Run a single scenario (e.g. "213_pagerduty"). Required; recordings must already exist locally.
         scenarios_dir: Directory containing scenario subdirectories.
         sigma: Gaussian width in seconds for scoring.
         only: Comma-separated components to enable (passed as --only to testbench). Auto-adds passthrough.
     """
+    validate_workflow_components(use_metric_pipeline, only)
     scenarios_to_run = _require_local_scenarios(scenario)
 
+    if not only and use_metric_pipeline:
+        only = "metric_pipeline"
     if not only:
         print(color_message("--only is required (e.g. --only scanmw)", Color.RED))
         return
@@ -707,6 +1021,7 @@ def eval_tp(
             f" --scenarios-dir {shlex.quote(scenarios_dir)}"
             f" --only {shlex.quote(only_flag)}"
             f" --verbose"
+            f"{' --use-metric-pipeline' if use_metric_pipeline else ''}"
         )
 
         if not os.path.isfile(output_path):
@@ -744,12 +1059,14 @@ def eval_combinations(
     output_dir: str = "/tmp/observer-eval-combinations",
     scenarios_dir: str = "./comp/anomalydetection/observer/scenarios",
     sigma: float = 30.0,
+    time_mode: str = "historical",
     seed: int = None,
     build: bool = True,
     overwrite: bool = False,
     force_enable: str = "",
     force_disable: str = "",
     scenarios: str = "",
+    use_metric_pipeline: bool = True,
 ):
     """
     Run Gaussian F1 eval on n component combinations and rank them.
@@ -767,6 +1084,7 @@ def eval_combinations(
         <output_dir>/report.json             - all combos ranked by score, plus best_combination
 
     Args:
+        use_metric_pipeline: Opt into the metric pipeline independently of component params (local only).
         n: Total combinations to evaluate: one full-stack plus (n - 1) random
             (default: 10). Use n=1 for only the full-stack baseline.
         output_dir: Root directory for per-combo results and summary. If this
@@ -786,6 +1104,11 @@ def eval_combinations(
         dda inv anomalydetection.eval-combinations --n 5 --output-dir /tmp/ablation --scenarios example
         dda inv anomalydetection.eval-combinations --n 10 --force-enable bocpd --force-disable scanmw,scanwelch --scenarios example
     """
+    if time_mode not in ("historical", "trigger"):
+        raise Exit("--time-mode must be 'historical' or 'trigger'")
+    validate_workflow_components(use_metric_pipeline, force_enable, force_disable)
+    if use_metric_pipeline and "metric_pipeline" in {name.strip() for name in force_disable.split(",")}:
+        raise Exit("The metric pipeline cannot be disabled through component selections")
     scenario_names = _require_local_scenarios(scenarios)
 
     if not _prepare_eval_output_dir(output_dir, overwrite=overwrite):
@@ -808,7 +1131,7 @@ def eval_combinations(
     if force_disable_list:
         print(color_message(f"Force-disabled: {', '.join(force_disable_list)}", Color.BLUE))
 
-    full_combo = _full_stack_combo(force_disable_list, force_enable_list)
+    full_combo = _full_stack_combo(force_disable_list, force_enable_list, use_metric_pipeline=use_metric_pipeline)
     full_key = (tuple(full_combo["detectors"]), tuple(full_combo["correlators"]))
     random_count = max(0, n - 1)
     random_combos = random_component_combinations(
@@ -817,6 +1140,7 @@ def eval_combinations(
         force_enable=force_enable_list,
         force_disable=force_disable_list,
         exclude_combo_keys={full_key},
+        use_metric_pipeline=use_metric_pipeline,
     )
     combos = [full_combo] + random_combos
     print(
@@ -833,7 +1157,12 @@ def eval_combinations(
         combo_dir = os.path.join(output_dir, combo_label)
         os.makedirs(combo_dir, exist_ok=True)
 
-        config_data = _combo_to_config(combo["detectors"], combo["correlators"], force_disable=force_disable_list)
+        config_data = _combo_to_config(
+            combo["detectors"],
+            combo["correlators"],
+            force_disable=force_disable_list,
+            use_metric_pipeline=use_metric_pipeline,
+        )
         config_path = os.path.join(combo_dir, "config.json")
         with open(config_path, "w") as f:
             json.dump(config_data, f, indent=4)
@@ -852,15 +1181,19 @@ def eval_combinations(
         try:
             report = eval_scenarios(
                 ctx,
+                local=True,
                 scenarios_dir=scenarios_dir,
                 sigma=sigma,
+                time_mode=time_mode,
                 config=config_path,
                 build=False,
                 main_report_path=report_path,
                 scenario_output_dir=scenario_output_dir,
                 scenarios=scenarios,
                 _logger=combo_logger.child(len(scenario_names), "Scenario"),
+                use_metric_pipeline=use_metric_pipeline,
             )
+            require_f1_report(report)
         except Exception as e:
             combo_logger.detail(f"eval_scenarios failed: {e}", Color.RED)
             report = None
@@ -911,6 +1244,7 @@ def eval_combinations(
     with open(report_path, "w") as f:
         json.dump(
             {
+                "use_metric_pipeline": use_metric_pipeline,
                 "score": max_score,
                 "avg_eval_score": avg_score,
                 "seed": seed,
@@ -968,9 +1302,11 @@ def _bayesian_evaluation_inputs(
     scenarios_dir: str,
     sigma: float,
     timeout: int,
+    time_mode: str = "historical",
     scenarios: str,
     lock: str,
     eval_backend: str,
+    use_metric_pipeline: bool = True,
 ) -> dict:
     """Return the score-affecting inputs used to validate resumable runs."""
     selected_scenarios = sorted(_require_local_scenarios(scenarios)) if eval_backend == "local" else []
@@ -980,8 +1316,11 @@ def _bayesian_evaluation_inputs(
         "scenarios_dir": os.path.abspath(scenarios_dir) if eval_backend == "local" else "",
         "sigma": float(sigma),
         "timeout": int(timeout),
+        "time_mode": time_mode,
         "locked_components": sorted(c.strip() for c in lock.split(",") if c.strip()),
     }
+    if eval_backend == "local":
+        inputs["use_metric_pipeline"] = use_metric_pipeline
     return inputs
 
 
@@ -996,11 +1335,13 @@ def _run_bayesian_runs(
     sigma: float,
     timeout: int,
     scenarios: str,
+    time_mode: str = "historical",
     lock: str = "",
     eval_backend: str = "local",
     run_logger: StepLogger | None = None,
     step_label_prefix: str = "",
     resume: bool = False,
+    use_metric_pipeline: bool = True,
 ) -> dict:
     """Run M independent Bayesian optimisations on a fixed component set.
 
@@ -1014,8 +1355,10 @@ def _run_bayesian_runs(
         sigma=sigma,
         timeout=timeout,
         scenarios=scenarios,
+        time_mode=time_mode,
         lock=lock,
         eval_backend=eval_backend,
+        use_metric_pipeline=use_metric_pipeline,
     )
 
     for ri in range(m_runs):
@@ -1055,6 +1398,7 @@ def _run_bayesian_runs(
                 output_dir=run_dir,
                 scenarios_dir=scenarios_dir,
                 sigma=sigma,
+                time_mode=time_mode,
                 seed=run_seed,
                 build=False,
                 overwrite=True,
@@ -1062,6 +1406,7 @@ def _run_bayesian_runs(
                 scenarios=scenarios,
                 eval_backend=eval_backend,
                 _logger=trial_logger,
+                use_metric_pipeline=use_metric_pipeline,
             )
 
         run_failed = report is None or report.get("completed_trials", 0) == 0
@@ -1108,6 +1453,7 @@ def eval_bayesian(
     output_dir: str = "/tmp/observer-optuna-eval",
     scenarios_dir: str = "./comp/anomalydetection/observer/scenarios",
     sigma: str = "30.0",
+    time_mode: str = "historical",
     seed: int = None,
     build: bool = True,
     overwrite: bool = False,
@@ -1124,6 +1470,7 @@ def eval_bayesian(
     ddeval_workflow_timeout: int = 7200,
     resume: bool = False,
     _logger: StepLogger | None = None,
+    use_metric_pipeline: bool = True,
 ):
     """
     Run Bayesian hyperparameter optimization (Optuna TPE) for a fixed set of observer components.
@@ -1142,6 +1489,7 @@ def eval_bayesian(
         <output_dir>/best_config.json          - best config used
 
     Args:
+        use_metric_pipeline: Opt into the metric pipeline independently of component params (local only).
         components: Comma-separated component names to enable (default: all).
         lock: Comma-separated components to enable but not tune (keep at Go defaults).
         only: Tune only the listed components; lock everything else. Mutually exclusive with --lock.
@@ -1151,6 +1499,7 @@ def eval_bayesian(
         resume: Continue a remote study with the original seed and inputs.
         scenarios_dir: Directory containing scenario subdirectories.
         sigma: Gaussian width in seconds for F1 scoring.
+        time_mode: Episode timestamp for F1: historical (default) or trigger. Overrides the DDEval template.
         seed: Random seed for TPE sampler reproducibility.
         build: Whether to build testbench and scorer first.
         timeout: Per-scenario time budget in seconds (rolling). 0 = no limit.
@@ -1178,6 +1527,9 @@ def eval_bayesian(
     """
     import pickle
 
+    validate_workflow_components(use_metric_pipeline, components, only, lock)
+    detectors = workflow_detectors(use_metric_pipeline)
+
     sigma = float(sigma)
 
     try:
@@ -1197,9 +1549,12 @@ def eval_bayesian(
 
     components_list = [c.strip() for c in components.split(",") if c.strip()]
 
+    if time_mode not in ("historical", "trigger"):
+        raise Exit("--time-mode must be 'historical' or 'trigger'")
+
     if only_list:
-        default_components = DETECTORS + ABLATION_CORRELATORS + EXTRACTORS
-        known_components = DETECTORS + SUPPORTED_CORRELATORS + EXTRACTORS
+        default_components = detectors + ABLATION_CORRELATORS + EXTRACTORS
+        known_components = detectors + SUPPORTED_CORRELATORS + EXTRACTORS
         unknown_only = set(only_list) - set(known_components)
         if unknown_only:
             print(color_message(f"Error: unknown components in --only: {', '.join(sorted(unknown_only))}", Color.RED))
@@ -1219,14 +1574,14 @@ def eval_bayesian(
         locked_set = {c for c in components_list if c not in set(only_list)}
     else:
         if not components_list:
-            components_list = DETECTORS + ABLATION_CORRELATORS + EXTRACTORS
+            components_list = detectors + ABLATION_CORRELATORS + EXTRACTORS
         locked_set = {c.strip() for c in lock.split(",") if c.strip()}
 
     if not components_list:
         print(color_message("Error: at least one component is required (--components)", Color.RED))
         return
 
-    unknown = (set(components_list) | locked_set) - set(DETECTORS + SUPPORTED_CORRELATORS + EXTRACTORS)
+    unknown = (set(components_list) | locked_set) - set(detectors + SUPPORTED_CORRELATORS + EXTRACTORS)
     if unknown:
         print(color_message(f"Error: unknown components: {', '.join(sorted(unknown))}", Color.RED))
         return
@@ -1254,6 +1609,7 @@ def eval_bayesian(
             resume=resume,
             seed=seed,
             sigma=sigma,
+            time_mode=time_mode,
             dataset=ddeval_dataset,
             dataset_version=ddeval_dataset_version,
             jobs=ddeval_jobs,
@@ -1274,8 +1630,10 @@ def eval_bayesian(
         sigma=sigma,
         timeout=timeout,
         scenarios=scenarios,
+        time_mode=time_mode,
         lock=",".join(sorted(locked_set)),
         eval_backend=eval_backend,
+        use_metric_pipeline=use_metric_pipeline,
     )
 
     if not _prepare_eval_output_dir(output_dir, overwrite=overwrite):
@@ -1309,7 +1667,7 @@ def eval_bayesian(
         trial_dir = os.path.join(output_dir, trial_label)
         os.makedirs(trial_dir, exist_ok=True)
 
-        config_data = _build_optuna_config(trial, components_list, locked_set)
+        config_data = _build_optuna_config(trial, components_list, locked_set, use_metric_pipeline=use_metric_pipeline)
         config_path = os.path.join(trial_dir, "config.json")
         with open(config_path, "w") as f:
             json.dump(config_data, f, indent=4)
@@ -1329,8 +1687,10 @@ def eval_bayesian(
             scenarios_list = _require_local_scenarios(scenarios)
             report = eval_scenarios(
                 ctx,
+                local=True,
                 scenarios_dir=scenarios_dir,
                 sigma=sigma,
+                time_mode=time_mode,
                 config=config_path,
                 build=False,
                 main_report_path=report_path,
@@ -1338,7 +1698,9 @@ def eval_bayesian(
                 timeout=timeout,
                 scenarios=scenarios,
                 _logger=trial_logger.child(len(scenarios_list), "Scenario"),
+                use_metric_pipeline=use_metric_pipeline,
             )
+            require_f1_report(report)
         except Exception as e:
             failure_reason = f"{eval_backend} eval raised {type(e).__name__}: {e}"
 
@@ -1448,6 +1810,7 @@ def _remote_ablation(
     resume,
     seed,
     sigma,
+    time_mode,
     dataset,
     dataset_version,
     jobs,
@@ -1500,6 +1863,7 @@ def _remote_ablation(
         raise Exit("A testbench S3 URI and lowercase SHA-256 are required (directly or in the config template)")
     executor["binary_artifacts"] = {"testbench": {**artifact, "uri": uri}}
     executor["sigma"] = sigma
+    executor["time_mode"] = time_mode
     source_commit = ctx.run("git rev-parse HEAD", hide=True).stdout.strip()
     code_dir = Path(__file__).parent / "libs" / "anomalydetection"
     spec = {
@@ -1652,6 +2016,8 @@ def eval_pipeline(
     ddeval_testbench_binary_s3_uri: str = "",
     ddeval_testbench_sha256: str = "",
     ddeval_workflow_timeout: int = 7200,
+    time_mode: str = "historical",
+    use_metric_pipeline: bool = True,
 ):
     """
     Full pipeline fine-tuning: Bayesian search over component combinations, then deep tuning on the winner.
@@ -1670,6 +2036,7 @@ def eval_pipeline(
         <output_dir>/report.json                - best combo, best HP config, final score
 
     Args:
+        use_metric_pipeline: Opt into the metric pipeline independently of component params (local only).
         n_combos: Target number of combinations to evaluate in Step 1 (default: 10).
         n_trials_search: Optuna trials per combination during the search phase (default: 5).
         n_trials_tune: Optuna trials for the final fine-tuning pass on the winner (default: 20).
@@ -1680,6 +2047,7 @@ def eval_pipeline(
             Requires the original explicit seed and inputs.
         scenarios_dir: Directory containing scenario subdirectories.
         sigma: Gaussian width in seconds for F1 scoring.
+        time_mode: Episode timestamp for F1: historical (default) or trigger. Overrides the DDEval template.
         seed: Base seed for deterministic reproducibility.
         build: Whether to build testbench and scorer first.
         force_enable: Comma-separated components always present in every combination.
@@ -1706,6 +2074,11 @@ def eval_pipeline(
             --ddeval-testbench-sha256 <sha256> \
             --n-combos 3 --n-trials-search 2 --n-trials-tune 3
     """
+    validate_workflow_components(use_metric_pipeline, force_enable, force_disable)
+    if use_metric_pipeline and "metric_pipeline" in {name.strip() for name in force_disable.split(",")}:
+        raise Exit("The metric pipeline cannot be disabled through component selections")
+    if time_mode not in ("historical", "trigger"):
+        raise Exit("--time-mode must be 'historical' or 'trigger'")
     sigma = float(sigma)
     if eval_backend == "ddeval":
         if scenarios:
@@ -1716,6 +2089,7 @@ def eval_pipeline(
             resume=resume,
             seed=seed,
             sigma=sigma,
+            time_mode=time_mode,
             dataset=ddeval_dataset,
             dataset_version=ddeval_dataset_version,
             jobs=ddeval_jobs,
@@ -1749,7 +2123,7 @@ def eval_pipeline(
     force_enable_list = [c.strip() for c in force_enable.split(",") if c.strip()]
     force_disable_list = [c.strip() for c in force_disable.split(",") if c.strip()]
 
-    all_known = DETECTORS + ABLATION_CORRELATORS + EXTRACTORS
+    all_known = workflow_detectors(use_metric_pipeline) + ABLATION_CORRELATORS + EXTRACTORS
     unknown = set(force_enable_list + force_disable_list) - set(all_known)
     if unknown:
         print(color_message(f"Error: unknown components: {', '.join(sorted(unknown))}", Color.RED))
@@ -1762,8 +2136,12 @@ def eval_pipeline(
     elif not _prepare_eval_output_dir(output_dir, overwrite=overwrite):
         return
 
-    full_combo = _full_stack_combo(force_disable=force_disable_list, force_enable=force_enable_list)
-    anchor_list = _anchor_combos(force_disable=force_disable_list, force_enable=force_enable_list)
+    full_combo = _full_stack_combo(
+        force_disable=force_disable_list, force_enable=force_enable_list, use_metric_pipeline=use_metric_pipeline
+    )
+    anchor_list = _anchor_combos(
+        force_disable=force_disable_list, force_enable=force_enable_list, use_metric_pipeline=use_metric_pipeline
+    )
     fixed_combos = [full_combo] + anchor_list
     fixed_keys = {(tuple(c["detectors"]), tuple(c["correlators"])) for c in fixed_combos}
     combo_seed = rng.randint(0, 2**32 - 1)
@@ -1774,6 +2152,7 @@ def eval_pipeline(
         force_enable=force_enable_list,
         force_disable=force_disable_list,
         exclude_combo_keys=fixed_keys,
+        use_metric_pipeline=use_metric_pipeline,
     )
     combos = fixed_combos + random_combos
     actual_n_combos = len(combos)
@@ -1846,10 +2225,12 @@ def eval_pipeline(
             sigma=sigma,
             timeout=timeout,
             scenarios=scenarios,
+            time_mode=time_mode,
             eval_backend=eval_backend,
             run_logger=run_logger,
             step_label_prefix=combo_label,
             resume=resume,
+            use_metric_pipeline=use_metric_pipeline,
         )
 
         combo_results.append(
@@ -1901,8 +2282,10 @@ def eval_pipeline(
             sigma=sigma,
             timeout=timeout,
             scenarios=scenarios,
+            time_mode=time_mode,
             lock="",
             eval_backend=eval_backend,
+            use_metric_pipeline=use_metric_pipeline,
         )
         tune_result = _load_completed_bayesian_report(
             tune_dir,
@@ -1923,12 +2306,14 @@ def eval_pipeline(
             output_dir=tune_dir,
             scenarios_dir=scenarios_dir,
             sigma=sigma,
+            time_mode=time_mode,
             seed=tune_seed,
             build=False,
             overwrite=True,
             timeout=timeout,
             scenarios=scenarios,
             eval_backend=eval_backend,
+            use_metric_pipeline=use_metric_pipeline,
         )
 
     if not tune_result or tune_result.get("completed_trials", 0) == 0:
@@ -1939,6 +2324,7 @@ def eval_pipeline(
     best_config_path = os.path.join(tune_dir, "best_config.json")
 
     report = {
+        "use_metric_pipeline": use_metric_pipeline,
         "score": final_score,
         "seed": seed,
         "force_enable": force_enable_list,
@@ -1978,7 +2364,8 @@ def eval_pipeline(
         print(
             color_message(
                 f"    dda inv anomalydetection.eval-scenarios --config {shlex.quote(best_config_path)}"
-                f" --scenarios {shlex.quote(scenarios)} --scenarios-dir {shlex.quote(scenarios_dir)}",
+                f" --scenarios {shlex.quote(scenarios)} --scenarios-dir {shlex.quote(scenarios_dir)}"
+                f"{' --use-metric-pipeline' if use_metric_pipeline else ''}",
                 Color.BOLD,
             )
         )
@@ -1997,6 +2384,7 @@ def eval_component(
     output_dir: str = "/tmp/observer-component-eval",
     scenarios_dir: str = "./comp/anomalydetection/observer/scenarios",
     sigma: float = 30.0,
+    time_mode: str = "historical",
     seed: int = None,
     build: bool = True,
     overwrite: bool = False,
@@ -2006,6 +2394,7 @@ def eval_component(
     lock: str = "",
     timeout: int = 300,
     scenarios: str = "",
+    use_metric_pipeline: bool = True,
 ):
     """
     Evaluate whether adding a component improves observer accuracy via Bayesian optimization.
@@ -2021,6 +2410,7 @@ def eval_component(
         <output_dir>/report.json                   - comparison report with KEEP/DISCARD recommendation
 
     Args:
+        use_metric_pipeline: Opt into the metric pipeline independently of component params (local only).
         component: Component to evaluate (any detector, correlator, or extractor).
         n_subsets: Number of random detector/correlator subsets (default: 5).
         n_trials: Optuna trials per Bayesian run (default: 5).
@@ -2044,7 +2434,14 @@ def eval_component(
         dda inv --feat anomalydetection anomalydetection.eval-component --component bocpd --timeout 120 --scenarios example
         dda inv --feat anomalydetection anomalydetection.eval-component --component bocpd --scenarios food_delivery_redis
     """
-    all_known = DETECTORS + SUPPORTED_CORRELATORS + EXTRACTORS
+    validate_workflow_components(use_metric_pipeline, component, enable, disable, lock)
+    if time_mode not in ("historical", "trigger"):
+        raise Exit("--time-mode must be 'historical' or 'trigger'")
+    if use_metric_pipeline and "metric_pipeline" in {name.strip() for name in disable.split(",")}:
+        raise Exit("The metric pipeline cannot be disabled through component selections")
+    if component == "metric_pipeline":
+        raise Exit("Compare metric workflows in separate runs; the pipeline cannot be ablated as a component")
+    all_known = workflow_detectors(use_metric_pipeline) + SUPPORTED_CORRELATORS + EXTRACTORS
     if component not in all_known:
         print(color_message(f"Error: unknown component '{component}'. Known: {', '.join(all_known)}", Color.RED))
         return
@@ -2079,8 +2476,12 @@ def eval_component(
     is_extractor = component in EXTRACTORS
     force_disable_subsets: list[str] = sorted(set(([] if is_extractor else [component]) + force_disable_extra_list))
 
-    full_stack = _full_stack_combo(force_disable=force_disable_subsets, force_enable=force_enable_list)
-    anchor_subsets = _anchor_combos(force_disable=force_disable_subsets, force_enable=force_enable_list)
+    full_stack = _full_stack_combo(
+        force_disable=force_disable_subsets, force_enable=force_enable_list, use_metric_pipeline=use_metric_pipeline
+    )
+    anchor_subsets = _anchor_combos(
+        force_disable=force_disable_subsets, force_enable=force_enable_list, use_metric_pipeline=use_metric_pipeline
+    )
     fixed_subsets = [full_stack] + anchor_subsets
     fixed_keys = {(tuple(s["detectors"]), tuple(s["correlators"])) for s in fixed_subsets}
     random_count = max(0, n_subsets - len(fixed_subsets))
@@ -2090,6 +2491,7 @@ def eval_component(
         force_enable=force_enable_list,
         force_disable=force_disable_subsets,
         exclude_combo_keys=fixed_keys,
+        use_metric_pipeline=use_metric_pipeline,
     )
     subsets = fixed_subsets + random_subsets
     if len(subsets) < n_subsets:
@@ -2191,11 +2593,13 @@ def eval_component(
                 output_dir=subset_dir,
                 scenarios_dir=scenarios_dir,
                 sigma=sigma,
+                time_mode=time_mode,
                 timeout=timeout,
                 scenarios=scenarios,
                 lock=lock_for_run,
                 run_logger=run_logger,
                 step_label_prefix=f"{variant} / {subset_label}",
+                use_metric_pipeline=use_metric_pipeline,
             )
 
             variant_results[variant].append(
@@ -2235,6 +2639,7 @@ def eval_component(
             shutil.copy2(src, best_config_path)
 
     final_report = {
+        "use_metric_pipeline": use_metric_pipeline,
         "component": component,
         "tune_evaluated_component": tune_evaluated_component,
         "recommendation": aggregated["recommendation"],

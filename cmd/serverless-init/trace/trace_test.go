@@ -46,6 +46,16 @@ func TestInitSpan(t *testing.T) {
 	assert.NotZero(t, span.SpanID)
 	assert.Equal(t, uint64(0), span.ParentID)
 	assert.Equal(t, tags, span.Meta)
+
+	// The span owns its meta: writing to it must not modify the caller's map,
+	// which serverless-init shares with the trace agent's GlobalTags.
+	span.Meta["error.msg"] = "boom"
+	assert.NotContains(t, tags, "error.msg")
+}
+
+func TestInitSpanNilTags(t *testing.T) {
+	span := InitSpan("test-service", "test.operation", "test-resource", "web", time.Now().UnixNano(), nil)
+	assert.NotPanics(t, func() { span.Meta["error.msg"] = "boom" }, "the span's meta must be writable")
 }
 
 func TestInitSpanGeneratesUniqueIDs(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 	api "github.com/DataDog/datadog-agent/comp/api/api/def"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	"github.com/DataDog/datadog-agent/comp/metadata/internal/util"
 	packagesigning "github.com/DataDog/datadog-agent/comp/metadata/packagesigning/def"
@@ -38,6 +38,11 @@ type Payload struct {
 	Timestamp int64            `json:"timestamp"`
 	Metadata  *signingMetadata `json:"signing_metadata"`
 	UUID      string           `json:"uuid"`
+}
+
+// PayloadType implements marshaler.TypedJSONMarshaler
+func (p *Payload) PayloadType() marshaler.MetadataPayloadType {
+	return marshaler.MetadataPayloadTypeSigning
 }
 
 // MarshalJSON serialization a Payload to JSON
@@ -161,7 +166,7 @@ func (is *pkgSigning) getData() []signingKey {
 	return nil
 }
 
-func (is *pkgSigning) getPayload() marshaler.JSONMarshaler {
+func (is *pkgSigning) getPayload() marshaler.TypedJSONMarshaler {
 
 	return &Payload{
 		Hostname:  is.hostname,

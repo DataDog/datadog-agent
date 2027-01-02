@@ -48,7 +48,7 @@
 //		}
 //	}
 //
-// func (cp *customPayload) getPayload() marshaler.JSONMarshaler { ... }
+// func (cp *customPayload) getPayload() marshaler.TypedJSONMarshaler { ... }
 package util
 
 import (
@@ -56,6 +56,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"path/filepath"
 	"sync"
 	"time"
@@ -75,12 +76,16 @@ var (
 	defaultMinInterval = 1 * time.Minute
 	defaultMaxInterval = 10 * time.Minute
 
+	// scheduledJitter is the largest fraction of MaxInterval a scheduled payload comes early by.
+	scheduledJitter = 0.2
+
 	// For testing purposes
 	timeSince = time.Since
+	randFloat = rand.Float64
 )
 
 // PayloadGetter is the callback to generate a new payload exposed by each inventory payload to InventoryPayload utils
-type PayloadGetter func() marshaler.JSONMarshaler
+type PayloadGetter func() marshaler.TypedJSONMarshaler
 
 // InventoryPayload offers helpers for all inventory payloads providing all the common part to create a new payload.
 // InventoryPayload will handle the common configuration as well as refresh rates and flare. This type is meant to be
@@ -111,8 +116,17 @@ type InventoryPayload struct {
 	LastCollect   time.Time
 	MinInterval   time.Duration
 	MaxInterval   time.Duration
+	nextInterval  time.Duration
 	forceRefresh  atomic.Bool
 	FlareFileName string
+}
+
+// SetFirstRunDelay sets a provider-specific startup delay. Providers without a
+// host-registration dependency can use zero to report immediately after startup.
+func (i *InventoryPayload) SetFirstRunDelay(delay time.Duration) {
+	i.m.Lock()
+	defer i.m.Unlock()
+	i.firstRunDelay = delay
 }
 
 // CreateInventoryPayload returns an initialized InventoryPayload. 'getPayload' will be called each time a new payload
@@ -165,11 +179,7 @@ func (i *InventoryPayload) FlareProvider() flaretypes.Provider {
 			// key-name-based) rather than the builder's default ScrubBytes, which applies
 			// regex replacers to raw text and corrupts JSON when a key name contains a
 			// pattern substring (e.g. "pass" in "cache_bypass_limit").
-			data, err := i.GetAsJSON()
-			if err != nil {
-				return err
-			}
-			scrubbed, err := scrubber.ScrubJSON(data)
+			scrubbed, err := i.GetAsScrubbedJSON()
 			if err != nil {
 				return err
 			}
@@ -200,22 +210,20 @@ func (i *InventoryPayload) Collect(_ context.Context) time.Duration {
 		return i.MinInterval
 	}
 
-	// Collect is called every MinInterval second. To maintain the same order of request as we did in 7.50.0
-	// We need to warranty that metadata information gets sent to the backend at least 1 minute past the startup time.
-	// The backend is resposible for creating the host entry in the DB using the information gathered by the agent.
-	// Since we upload the information to different endpoints, we could run into a race condition.
-	// Ensuring the request order and timeframe reduces the likelihood of hitting that race condition.
+	// Wait for the first run delay (inventories_first_run_delay, or SetFirstRunDelay) before the first payload.
 	if timeSince(i.createdAt) < i.firstRunDelay {
 		return i.firstRunDelay - timeSince(i.createdAt)
 	}
 
-	// Collect will be called every MinInterval second. We send a new payload if a refresh was trigger or if it's
-	// been at least MaxInterval seconds since the last payload.
-	if !i.forceRefresh.Load() && i.MaxInterval-timeSince(i.LastCollect) > 0 {
+	// Collect will be called every MinInterval second. We send a new payload if a refresh was trigger or if the
+	// next payload is due (see scheduleNext).
+	forced := i.forceRefresh.Load()
+	if !forced && i.dueInterval()-timeSince(i.LastCollect) > 0 {
 		return i.MinInterval
 	}
 
 	i.forceRefresh.Store(false)
+	i.scheduleNext(!forced && !i.LastCollect.IsZero())
 	i.LastCollect = time.Now()
 
 	p := i.getPayload()
@@ -228,6 +236,31 @@ func (i *InventoryPayload) Collect(_ context.Context) time.Duration {
 		i.log.Errorf("unable to submit inventories payload, %s", err)
 	}
 	return i.MinInterval
+}
+
+// dueInterval returns how long after the last payload the next one is due: MaxInterval until scheduleNext
+// picks a jittered one.
+func (i *InventoryPayload) dueInterval() time.Duration {
+	if i.nextInterval > 0 {
+		return i.nextInterval
+	}
+	return i.MaxInterval
+}
+
+// scheduleNext picks when the payload after the one being sent is due. Without jitter, agents that start or
+// refresh at the same time (a fleet restarted or reconfigured at once) send in lockstep every MaxInterval, and
+// keep doing so: the backend receives the whole fleet's payloads within the same minute.
+//
+// After an unscheduled payload (the first one, a refresh or Submit), the next one is due after a random time
+// between MinInterval and MaxInterval, which spreads such agents over the whole interval. After a scheduled one,
+// it's due after MaxInterval minus up to scheduledJitter, so their phases keep drifting apart. Payloads are never
+// further apart than MaxInterval.
+func (i *InventoryPayload) scheduleNext(scheduled bool) {
+	if scheduled {
+		i.nextInterval = i.MaxInterval - time.Duration(randFloat()*scheduledJitter*float64(i.MaxInterval))
+		return
+	}
+	i.nextInterval = i.MinInterval + time.Duration(randFloat()*float64(max(i.MaxInterval-i.MinInterval, 0)))
 }
 
 // Submit synchronously builds a payload and enqueues it for submission now,
@@ -245,6 +278,7 @@ func (i *InventoryPayload) Submit() error {
 	}
 
 	i.forceRefresh.Store(false)
+	i.scheduleNext(false)
 	i.LastCollect = time.Now()
 	p := i.getPayload()
 	if p == nil {
@@ -286,4 +320,15 @@ func (i *InventoryPayload) GetAsJSON() ([]byte, error) {
 	defer i.m.Unlock()
 
 	return json.MarshalIndent(i.getPayload(), "", "  ")
+}
+
+// GetAsScrubbedJSON returns the payload as a JSON string, scrubbed by key name. Use it whenever the payload is
+// displayed outside of the intake (CLI, flare, API endpoint): fields such as the secret hashes under
+// 'enc_info.hash_secret_id' are only meant for the backend and are removed here.
+func (i *InventoryPayload) GetAsScrubbedJSON() ([]byte, error) {
+	data, err := i.GetAsJSON()
+	if err != nil {
+		return nil, err
+	}
+	return scrubber.ScrubJSON(data)
 }

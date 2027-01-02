@@ -56,7 +56,6 @@ func TestDDOTInstallScript(t *testing.T) {
 	}
 
 	for _, osDesc := range osDescriptors {
-		osDesc := osDesc
 
 		vmOpts := []ec2.VMOption{}
 		if instanceType, ok := os.LookupEnv("E2E_OVERRIDE_INSTANCE_TYPE"); ok {
@@ -201,7 +200,7 @@ func (is *ddotInstallSuite) ddotDebianTest(VMclient *common.TestClient) {
 	}
 
 	is.T().Run("install ddot", func(t *testing.T) {
-		ExecuteWithoutError(t, VMclient, "sudo apt-get update")
+		ExecuteWithoutError(t, VMclient, "sudo apt-get update -o Dir::Etc::sourcelist=sources.list.d/datadog.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0")
 		ExecuteWithoutError(t, VMclient, "sudo apt-get install datadog-agent-ddot -y -q")
 	})
 

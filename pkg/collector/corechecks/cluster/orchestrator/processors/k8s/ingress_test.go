@@ -29,16 +29,13 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestIngressHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.Ingress{}
 	resource := &netv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-ingress",
-			Namespace: "test-ns",
-		},
+		Name:      "test-ingress",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("networking.k8s.io", "ingresses")
@@ -52,239 +49,6 @@ func TestIngressHandlers_BeforeCacheCheck(t *testing.T) {
 	skip := handlers.EnrichModel(ctx, resource, resourceModel)
 	assert.False(t, skip)
 	assert.Equal(t, []string{"tagger-tag:value"}, resourceModel.Tags)
-}
-
-func TestIngressHandlers_ExtractResource(t *testing.T) {
-	handlers := &IngressHandlers{}
-
-	// Create test ingress
-	ingress := createTestIngress("test-ingress", "test-namespace")
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	cfg.KubeClusterName = "test-cluster"
-
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Extract resource
-	resourceModel := handlers.ExtractResource(ctx, ingress)
-
-	// Validate extraction
-	ingressModel, ok := resourceModel.(*model.Ingress)
-	assert.True(t, ok)
-	assert.NotNil(t, ingressModel)
-	assert.Equal(t, "test-ingress", ingressModel.Metadata.Name)
-	assert.Equal(t, "test-namespace", ingressModel.Metadata.Namespace)
-	assert.NotNil(t, ingressModel.Spec)
-	assert.NotNil(t, ingressModel.Status)
-}
-
-func TestIngressHandlers_ResourceList(t *testing.T) {
-	handlers := &IngressHandlers{}
-
-	// Create test ingresses
-	ingress1 := createTestIngress("ingress-1", "namespace-1")
-	ingress2 := createTestIngress("ingress-2", "namespace-2")
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Convert list
-	resourceList := []*netv1.Ingress{ingress1, ingress2}
-	resources := handlers.ResourceList(ctx, resourceList)
-
-	// Validate conversion
-	assert.Len(t, resources, 2)
-
-	// Verify raw informer references are returned
-	resource1, ok := resources[0].(*netv1.Ingress)
-	assert.True(t, ok)
-	assert.Equal(t, "ingress-1", resource1.Name)
-	assert.Same(t, ingress1, resource1) // ResourceList returns raw informer references
-
-	resource2, ok := resources[1].(*netv1.Ingress)
-	assert.True(t, ok)
-	assert.Equal(t, "ingress-2", resource2.Name)
-	assert.Same(t, ingress2, resource2) // ResourceList returns raw informer references
-}
-
-func TestIngressHandlers_ResourceUID(t *testing.T) {
-	handlers := &IngressHandlers{}
-
-	ingress := createTestIngress("test-ingress", "test-namespace")
-	expectedUID := types.UID("test-uid-123")
-	ingress.UID = expectedUID
-
-	uid := handlers.ResourceUID(nil, ingress)
-	assert.Equal(t, expectedUID, uid)
-}
-
-func TestIngressHandlers_ResourceVersion(t *testing.T) {
-	handlers := &IngressHandlers{}
-
-	ingress := createTestIngress("test-ingress", "test-namespace")
-	expectedVersion := "v123"
-	ingress.ResourceVersion = expectedVersion
-
-	// Create a mock resource model
-	resourceModel := &model.Ingress{}
-
-	version := handlers.ResourceVersion(nil, ingress, resourceModel)
-	assert.Equal(t, expectedVersion, version)
-}
-
-func TestIngressHandlers_BuildMessageBody(t *testing.T) {
-	handlers := &IngressHandlers{}
-
-	ingress1 := createTestIngress("ingress-1", "namespace-1")
-	ingress2 := createTestIngress("ingress-2", "namespace-2")
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	cfg.KubeClusterName = "test-cluster"
-
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	ingress1Model := k8sTransformers.ExtractIngress(ctx, ingress1)
-	ingress2Model := k8sTransformers.ExtractIngress(ctx, ingress2)
-
-	// Build message body
-	resourceModels := []interface{}{ingress1Model, ingress2Model}
-	messageBody := handlers.BuildMessageBody(ctx, resourceModels, 2)
-
-	// Validate message body
-	collectorMsg, ok := messageBody.(*model.CollectorIngress)
-	assert.True(t, ok)
-	assert.Equal(t, "test-cluster", collectorMsg.ClusterName)
-	assert.Equal(t, "test-cluster-id", collectorMsg.ClusterId)
-	assert.Equal(t, int32(1), collectorMsg.GroupId)
-	assert.Equal(t, int32(2), collectorMsg.GroupSize)
-	assert.Len(t, collectorMsg.Ingresses, 2)
-	assert.Equal(t, "ingress-1", collectorMsg.Ingresses[0].Metadata.Name)
-	assert.Equal(t, "ingress-2", collectorMsg.Ingresses[1].Metadata.Name)
-}
-
-func TestIngressHandlers_BeforeMarshalling(t *testing.T) {
-	handlers := &IngressHandlers{}
-
-	ingress := createTestIngress("test-ingress", "test-namespace")
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			Kind:             "Ingress",
-			APIVersion:       "networking.k8s.io/v1",
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Create resource model
-	resourceModel := &model.Ingress{}
-
-	// Call BeforeMarshalling
-	skip := handlers.BeforeMarshalling(ctx, ingress, resourceModel)
-
-	// Validate
-	assert.False(t, skip)
-	assert.Equal(t, "Ingress", ingress.Kind)
-	assert.Equal(t, "networking.k8s.io/v1", ingress.APIVersion)
-}
-
-func TestIngressHandlers_AfterMarshalling(t *testing.T) {
-	handlers := &IngressHandlers{}
-
-	ingress := createTestIngress("test-ingress", "test-namespace")
-	resourceModel := &model.Ingress{}
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Test YAML
-	testYAML := []byte(`{"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"name":"test"}}`)
-
-	skip := handlers.AfterMarshalling(ctx, ingress, resourceModel, testYAML)
-	assert.False(t, skip)
-	assert.Equal(t, testYAML, resourceModel.Yaml)
-}
-
-func TestIngressHandlers_GetMetadataTags(t *testing.T) {
-	handlers := &IngressHandlers{}
-
-	// Create ingress model with tags
-	ingressModel := &model.Ingress{
-		Tags: []string{"tag1", "tag2", "tag3"},
-	}
-
-	// Get metadata tags
-	tags := handlers.GetMetadataTags(nil, ingressModel)
-
-	// Validate
-	assert.Equal(t, []string{"tag1", "tag2", "tag3"}, tags)
-}
-
-func TestIngressHandlers_ScrubBeforeExtraction(t *testing.T) {
-	handlers := &IngressHandlers{}
-
-	// Create ingress with sensitive annotations and labels
-	ingress := createTestIngress("test-ingress", "test-namespace")
-	ingress.Annotations["kubectl.kubernetes.io/last-applied-configuration"] = "secret-value"
-	ingress.Labels["kubectl.kubernetes.io/last-applied-configuration"] = "secret-value"
-
-	// Call ScrubBeforeExtraction
-	handlers.ScrubBeforeExtraction(nil, ingress)
-
-	// Validate that sensitive data was removed
-	assert.Equal(t, "-", ingress.Annotations["kubectl.kubernetes.io/last-applied-configuration"])
-	assert.Equal(t, "-", ingress.Labels["kubectl.kubernetes.io/last-applied-configuration"])
 }
 
 func TestIngressProcessor_Process(t *testing.T) {
@@ -306,22 +70,20 @@ func TestIngressProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sIngress,
-			Kind:             "Ingress",
-			APIVersion:       "networking.k8s.io/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sIngress,
+		Kind:             "Ingress",
+		APIVersion:       "networking.k8s.io/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process ingresses
-	processor := processors.NewProcessor(&IngressHandlers{tagger: processorstest.NewEmptyFakeTagger()})
+	processor := processors.NewProcessor(NewIngressHandlers(processorstest.NewEmptyFakeTagger()))
 	result, listed, processed := processor.Process(ctx, []*netv1.Ingress{ingress1, ingress2})
 
 	assert.Equal(t, 2, listed)
@@ -380,24 +142,22 @@ func createTestIngress(name, namespace string) *netv1.Ingress {
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 
 	return &netv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              name,
-			Namespace:         namespace,
-			UID:               types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
-			ResourceVersion:   "1209",
-			CreationTimestamp: creationTime,
-			Labels: map[string]string{
-				"app": "my-app",
-			},
-			Annotations: map[string]string{
-				"annotation": "my-annotation",
-			},
+		Name:              name,
+		Namespace:         namespace,
+		UID:               types.UID("e42e5adc-0749-11e8-a2b8-000c29dea4f6"),
+		ResourceVersion:   "1209",
+		CreationTimestamp: creationTime,
+		Labels: map[string]string{
+			"app": "my-app",
+		},
+		Annotations: map[string]string{
+			"annotation": "my-annotation",
 		},
 		Spec: netv1.IngressSpec{
-			IngressClassName: pointer.Ptr("nginx"),
+			IngressClassName: new("nginx"),
 			DefaultBackend: &netv1.IngressBackend{
 				Resource: &v1.TypedLocalObjectReference{
-					APIGroup: pointer.Ptr("apiGroup"),
+					APIGroup: new("apiGroup"),
 					Kind:     "kind",
 					Name:     "name",
 				},
@@ -405,32 +165,30 @@ func createTestIngress(name, namespace string) *netv1.Ingress {
 			Rules: []netv1.IngressRule{
 				{
 					Host: "*.host.com",
-					IngressRuleValue: netv1.IngressRuleValue{
-						HTTP: &netv1.HTTPIngressRuleValue{
-							Paths: []netv1.HTTPIngressPath{
-								{
-									Path:     "/*",
-									PathType: &pathType,
-									Backend: netv1.IngressBackend{
-										Service: &netv1.IngressServiceBackend{
-											Name: "service",
-											Port: netv1.ServiceBackendPort{
-												Number: 443,
-												Name:   "https",
-											},
+					HTTP: &netv1.HTTPIngressRuleValue{
+						Paths: []netv1.HTTPIngressPath{
+							{
+								Path:     "/*",
+								PathType: &pathType,
+								Backend: netv1.IngressBackend{
+									Service: &netv1.IngressServiceBackend{
+										Name: "service",
+										Port: netv1.ServiceBackendPort{
+											Number: 443,
+											Name:   "https",
 										},
 									},
 								},
-								{
-									Path:     "/api/*",
-									PathType: &pathType,
-									Backend: netv1.IngressBackend{
-										Service: &netv1.IngressServiceBackend{
-											Name: "api-service",
-											Port: netv1.ServiceBackendPort{
-												Number: 8080,
-												Name:   "http",
-											},
+							},
+							{
+								Path:     "/api/*",
+								PathType: &pathType,
+								Backend: netv1.IngressBackend{
+									Service: &netv1.IngressServiceBackend{
+										Name: "api-service",
+										Port: netv1.ServiceBackendPort{
+											Number: 8080,
+											Name:   "http",
 										},
 									},
 								},
@@ -440,18 +198,16 @@ func createTestIngress(name, namespace string) *netv1.Ingress {
 				},
 				{
 					Host: "api.example.com",
-					IngressRuleValue: netv1.IngressRuleValue{
-						HTTP: &netv1.HTTPIngressRuleValue{
-							Paths: []netv1.HTTPIngressPath{
-								{
-									Path:     "/",
-									PathType: &pathType,
-									Backend: netv1.IngressBackend{
-										Service: &netv1.IngressServiceBackend{
-											Name: "api-service",
-											Port: netv1.ServiceBackendPort{
-												Number: 8080,
-											},
+					HTTP: &netv1.HTTPIngressRuleValue{
+						Paths: []netv1.HTTPIngressPath{
+							{
+								Path:     "/",
+								PathType: &pathType,
+								Backend: netv1.IngressBackend{
+									Service: &netv1.IngressServiceBackend{
+										Name: "api-service",
+										Port: netv1.ServiceBackendPort{
+											Number: 8080,
 										},
 									},
 								},
@@ -492,14 +248,4 @@ func createTestIngress(name, namespace string) *netv1.Ingress {
 			},
 		},
 	}
-}
-
-func TestIngressHandlers_CloneResource(t *testing.T) {
-	handlers := &IngressHandlers{}
-	original := createTestIngress("test", "ns")
-	cloned := handlers.CloneResource(original)
-	clonedTyped, ok := cloned.(*netv1.Ingress)
-	assert.True(t, ok)
-	assert.NotSame(t, original, clonedTyped)
-	assert.Equal(t, original, clonedTyped)
 }

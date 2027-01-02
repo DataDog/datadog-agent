@@ -13,41 +13,29 @@ import manager "github.com/DataDog/ebpf-manager"
 func getRmdirProbe(fentry bool) []*manager.Probe {
 	var rmdirProbes = []*manager.Probe{
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_security_inode_rmdir",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_security_inode_rmdir",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_do_rmdir",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_do_rmdir",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_do_rmdir",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_do_rmdir",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "hook_filename_rmdir",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "hook_filename_rmdir",
 		},
 		{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: "rethook_filename_rmdir",
-			},
+			UID:          SecurityAgentUID,
+			EBPFFuncName: "rethook_filename_rmdir",
 		},
 	}
 
 	rmdirProbes = append(rmdirProbes, ExpandSyscallProbes(&manager.Probe{
-		ProbeIdentificationPair: manager.ProbeIdentificationPair{
-			UID: SecurityAgentUID,
-		},
+		UID:             SecurityAgentUID,
 		SyscallFuncName: "rmdir",
 	}, fentry, EntryAndExit)...)
 	return rmdirProbes

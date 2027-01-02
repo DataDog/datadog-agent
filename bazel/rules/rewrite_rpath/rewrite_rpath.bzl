@@ -5,6 +5,9 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 
 _RPATH_REWRITER_TOOLCHAIN = "//bazel/toolchains/rpath_rewriter"
 
+# Where packages install shared libraries, OpenSSL included.
+EMBEDDED_LIB_DIR = "{install_dir}/embedded/lib"
+
 def _path_segments(path):
     """Returns normalized path segments, ignoring the leading slash."""
     return [segment for segment in paths.normalize(path).split("/") if segment]
@@ -39,7 +42,8 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
     The selected rpath rewriter toolchain provides separate tools for regular
     files and TreeArtifacts. A `None` tool means rpath rewriting is not
     applicable for that artifact kind on the target platform; in that case, the
-    original input is returned unchanged and no copy action is registered.
+    output is a symlink to the original input, so that it still belongs to the
+    rule's package.
 
     Args:
       ctx: the rule context.
@@ -57,8 +61,7 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
 
     Returns:
       A list of rewritten outputs, in the same order as inputs. Rewritten
-      artifacts preserve the input basename. On platforms where rewriting is a
-      no-op, some or all entries may be the original inputs.
+      artifacts preserve the input basename.
     """
     toolchain = ctx.toolchains[_RPATH_REWRITER_TOOLCHAIN]
 
@@ -67,17 +70,17 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
         target = input.target
         tool = toolchain.tree_rewriter_tool if target.is_directory else toolchain.rewriter_tool
 
-        # No-op: just pass this input through.
-        if tool == None:
-            outputs.append(target)
-            continue
-
         if target.is_directory:
             output = ctx.actions.declare_directory("patched_dirs/" + target.basename)
         else:
             # Namespace the output by the rule's name so multiple rewrite_rpath
             # instances sharing the same input basename don't collide.
             output = ctx.actions.declare_file("patched/" + ctx.label.name + "/" + target.basename)
+
+        if tool == None:
+            ctx.actions.symlink(output = output, target_file = target)
+            outputs.append(output)
+            continue
 
         resolved_rpath = relative_rpath(input, rpath) if relative else rpath
 
@@ -86,10 +89,14 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
         args.add(resolved_rpath)
         args.add(output.path)
         ctx.actions.run(
+            mnemonic = "DdRewriteRpathTree" if target.is_directory else "DdRewriteRpath",
             inputs = [target],
             outputs = [output],
             arguments = [args],
             executable = tool,
+            # Large patched binaries are cheap to rebuild locally and saturate
+            # remote cache uploads; local --disk_cache still caches them.
+            execution_requirements = {"no-remote-cache": ""},
             toolchain = _RPATH_REWRITER_TOOLCHAIN,
         )
         outputs.append(output)
@@ -97,8 +104,11 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
     return outputs
 
 def _rewrite_rpath_impl(ctx):
+    if not ctx.attr.enabled:
+        return DefaultInfo(files = depset(ctx.files.inputs))
+
     install_dir = ctx.attr._install_dir[BuildSettingInfo].value
-    rpath = ctx.attr.rpath.format(install_dir = install_dir)
+    rpath = ctx.attr.rpath.format(install_dir = install_dir, **ctx.var)
     destination = ctx.attr.destination.format(install_dir = install_dir)
     inputs = [
         struct(
@@ -126,13 +136,17 @@ rewrite_rpath = rule(
         ),
         "rpath": attr.string(
             doc = """The new rpath. Defaults to <@@//:install_dir>/embedded/lib.
-            Supports '{install_dir}' variable.""",
-            default = "{install_dir}/embedded/lib",
+            Supports '{install_dir}' and Make variables from `toolchains` (e.g. '{EMBEDDED_LIB_DIRS}').""",
+            default = EMBEDDED_LIB_DIR,
         ),
         "destination": attr.string(
             doc = """Directory where the inputs will be installed.
             Supports '{install_dir}' variable and is used only when relative rpaths are enabled.""",
-            default = "{install_dir}/embedded/lib",
+            default = EMBEDDED_LIB_DIR,
+        ),
+        "enabled": attr.bool(
+            doc = "Whether to rewrite rpaths; when False, inputs are forwarded unchanged.",
+            default = True,
         ),
         "use_relative_rpaths": attr.bool(
             doc = "Whether rpaths should be relative.",

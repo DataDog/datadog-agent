@@ -34,10 +34,8 @@ import (
 func TestStatefulSetHandlers_BeforeCacheCheck(t *testing.T) {
 	resourceModel := &model.StatefulSet{}
 	resource := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-sts",
-			Namespace: "test-ns",
-		},
+		Name:      "test-sts",
+		Namespace: "test-ns",
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("apps", "statefulsets")
@@ -51,242 +49,6 @@ func TestStatefulSetHandlers_BeforeCacheCheck(t *testing.T) {
 	skip := handlers.EnrichModel(ctx, resource, resourceModel)
 	assert.False(t, skip)
 	assert.Equal(t, []string{"tagger-tag:value"}, resourceModel.Tags)
-}
-
-func TestStatefulSetHandlers_ExtractResource(t *testing.T) {
-	handlers := &StatefulSetHandlers{}
-
-	// Create test statefulset
-	statefulSet := createTestStatefulSet()
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	cfg.KubeClusterName = "test-cluster"
-
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Extract resource
-	resourceModel := handlers.ExtractResource(ctx, statefulSet)
-
-	// Validate extraction
-	statefulSetModel, ok := resourceModel.(*model.StatefulSet)
-	assert.True(t, ok)
-	assert.NotNil(t, statefulSetModel)
-	assert.Equal(t, "test-statefulset", statefulSetModel.Metadata.Name)
-	assert.Equal(t, "default", statefulSetModel.Metadata.Namespace)
-	assert.Equal(t, "test-service", statefulSetModel.Spec.ServiceName)
-	assert.Equal(t, int32(3), statefulSetModel.Spec.DesiredReplicas)
-	assert.Equal(t, "RollingUpdate", statefulSetModel.Spec.UpdateStrategy)
-	assert.Equal(t, int32(2), statefulSetModel.Spec.Partition)
-	assert.Equal(t, int32(3), statefulSetModel.Status.Replicas)
-	assert.Equal(t, int32(2), statefulSetModel.Status.ReadyReplicas)
-}
-
-func TestStatefulSetHandlers_ResourceList(t *testing.T) {
-	handlers := &StatefulSetHandlers{}
-
-	// Create test statefulsets
-	statefulSet1 := createTestStatefulSet()
-	statefulSet2 := createTestStatefulSet()
-	statefulSet2.Name = "statefulset2"
-	statefulSet2.UID = "uid2"
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Convert list
-	resourceList := []*appsv1.StatefulSet{statefulSet1, statefulSet2}
-	resources := handlers.ResourceList(ctx, resourceList)
-
-	// Validate conversion
-	assert.Len(t, resources, 2)
-
-	// Verify raw informer references are returned
-	resource1, ok := resources[0].(*appsv1.StatefulSet)
-	assert.True(t, ok)
-	assert.Equal(t, "test-statefulset", resource1.Name)
-	assert.Same(t, statefulSet1, resource1) // ResourceList returns raw informer references
-
-	resource2, ok := resources[1].(*appsv1.StatefulSet)
-	assert.True(t, ok)
-	assert.Equal(t, "statefulset2", resource2.Name)
-	assert.Same(t, statefulSet2, resource2) // ResourceList returns raw informer references
-}
-
-func TestStatefulSetHandlers_ResourceUID(t *testing.T) {
-	handlers := &StatefulSetHandlers{}
-
-	statefulSet := createTestStatefulSet()
-	expectedUID := types.UID("test-statefulset-uid")
-	statefulSet.UID = expectedUID
-
-	uid := handlers.ResourceUID(nil, statefulSet)
-	assert.Equal(t, expectedUID, uid)
-}
-
-func TestStatefulSetHandlers_ResourceVersion(t *testing.T) {
-	handlers := &StatefulSetHandlers{}
-
-	statefulSet := createTestStatefulSet()
-	expectedVersion := "123"
-	statefulSet.ResourceVersion = expectedVersion
-
-	version := handlers.ResourceVersion(nil, statefulSet, nil)
-	assert.Equal(t, expectedVersion, version)
-}
-
-func TestStatefulSetHandlers_BuildMessageBody(t *testing.T) {
-	handlers := &StatefulSetHandlers{}
-
-	statefulSet1 := createTestStatefulSet()
-	statefulSet2 := createTestStatefulSet()
-	statefulSet2.Name = "statefulset2"
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	cfg.KubeClusterName = "test-cluster"
-
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	statefulSet1Model := k8sTransformers.ExtractStatefulSet(ctx, statefulSet1)
-	statefulSet2Model := k8sTransformers.ExtractStatefulSet(ctx, statefulSet2)
-
-	// Build message body
-	resourceModels := []interface{}{statefulSet1Model, statefulSet2Model}
-	messageBody := handlers.BuildMessageBody(ctx, resourceModels, 2)
-
-	// Validate message body
-	collectorMsg, ok := messageBody.(*model.CollectorStatefulSet)
-	assert.True(t, ok)
-	assert.Equal(t, "test-cluster", collectorMsg.ClusterName)
-	assert.Equal(t, "test-cluster-id", collectorMsg.ClusterId)
-	assert.Equal(t, int32(1), collectorMsg.GroupId)
-	assert.Equal(t, int32(2), collectorMsg.GroupSize)
-	assert.Len(t, collectorMsg.StatefulSets, 2)
-	assert.Equal(t, "test-statefulset", collectorMsg.StatefulSets[0].Metadata.Name)
-	assert.Equal(t, "statefulset2", collectorMsg.StatefulSets[1].Metadata.Name)
-}
-
-func TestStatefulSetHandlers_BeforeMarshalling(t *testing.T) {
-	handlers := &StatefulSetHandlers{}
-
-	statefulSet := createTestStatefulSet()
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			Kind:             "StatefulSet",
-			APIVersion:       "apps/v1",
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	resourceModel := &model.StatefulSet{}
-	skip := handlers.BeforeMarshalling(ctx, statefulSet, resourceModel)
-
-	// Validate
-	assert.False(t, skip)
-	assert.Equal(t, "StatefulSet", statefulSet.Kind)
-	assert.Equal(t, "apps/v1", statefulSet.APIVersion)
-}
-
-func TestStatefulSetHandlers_AfterMarshalling(t *testing.T) {
-	handlers := &StatefulSetHandlers{}
-
-	statefulSet := createTestStatefulSet()
-
-	// Create processor context
-	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
-	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
-	}
-
-	// Create resource model
-	resourceModel := &model.StatefulSet{}
-
-	// Create test YAML
-	testYAML := []byte("apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: test-statefulset")
-
-	// Call AfterMarshalling
-	skip := handlers.AfterMarshalling(ctx, statefulSet, resourceModel, testYAML)
-
-	// Validate
-	assert.False(t, skip)
-	assert.Equal(t, testYAML, resourceModel.Yaml)
-}
-
-func TestStatefulSetHandlers_GetMetadataTags(t *testing.T) {
-	handlers := &StatefulSetHandlers{}
-
-	// Create a statefulset model with tags
-	statefulSetModel := &model.StatefulSet{
-		Tags: []string{"tag1", "tag2", "tag3"},
-	}
-
-	tags := handlers.GetMetadataTags(nil, statefulSetModel)
-	assert.Equal(t, []string{"tag1", "tag2", "tag3"}, tags)
-}
-
-func TestStatefulSetHandlers_ScrubBeforeExtraction(t *testing.T) {
-	handlers := &StatefulSetHandlers{}
-
-	// Create statefulset with sensitive annotations and labels
-	statefulSet := createTestStatefulSet()
-	statefulSet.Annotations["kubectl.kubernetes.io/last-applied-configuration"] = "secret-value"
-	statefulSet.Labels["kubectl.kubernetes.io/last-applied-configuration"] = "secret-value"
-
-	// Call ScrubBeforeExtraction
-	handlers.ScrubBeforeExtraction(nil, statefulSet)
-
-	// Validate that sensitive data was removed
-	assert.Equal(t, "-", statefulSet.Annotations["kubectl.kubernetes.io/last-applied-configuration"])
-	assert.Equal(t, "-", statefulSet.Labels["kubectl.kubernetes.io/last-applied-configuration"])
 }
 
 func TestStatefulSetProcessor_Process(t *testing.T) {
@@ -309,22 +71,20 @@ func TestStatefulSetProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sStatefulSet,
-			Kind:             "StatefulSet",
-			APIVersion:       "apps/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sStatefulSet,
+		Kind:             "StatefulSet",
+		APIVersion:       "apps/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process statefulsets
-	processor := processors.NewProcessor(&StatefulSetHandlers{tagger: processorstest.NewEmptyFakeTagger()})
+	processor := processors.NewProcessor(NewStatefulSetHandlers(processorstest.NewEmptyFakeTagger()))
 	result, listed, processed := processor.Process(ctx, []*appsv1.StatefulSet{statefulSet1, statefulSet2})
 
 	assert.Equal(t, 2, listed)
@@ -389,19 +149,17 @@ func createTestStatefulSet() *appsv1.StatefulSet {
 	partitionInt32 := int32(2)
 
 	return &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "test-statefulset",
-			Namespace:       "default",
-			UID:             "test-statefulset-uid",
-			ResourceVersion: "1224",
-			Labels: map[string]string{
-				"app": "test-app",
-			},
-			Annotations: map[string]string{
-				"test-annotation": "test-value",
-			},
-			CreationTimestamp: timestamp,
+		Name:            "test-statefulset",
+		Namespace:       "default",
+		UID:             "test-statefulset-uid",
+		ResourceVersion: "1224",
+		Labels: map[string]string{
+			"app": "test-app",
 		},
+		Annotations: map[string]string{
+			"test-annotation": "test-value",
+		},
+		CreationTimestamp: timestamp,
 		Spec: appsv1.StatefulSetSpec{
 			Replicas:             &testInt32,
 			ServiceName:          "test-service",
@@ -451,14 +209,4 @@ func createTestStatefulSet() *appsv1.StatefulSet {
 			},
 		},
 	}
-}
-
-func TestStatefulSetHandlers_CloneResource(t *testing.T) {
-	handlers := &StatefulSetHandlers{}
-	original := createTestStatefulSet()
-	cloned := handlers.CloneResource(original)
-	clonedTyped, ok := cloned.(*appsv1.StatefulSet)
-	assert.True(t, ok)
-	assert.NotSame(t, original, clonedTyped)
-	assert.Equal(t, original, clonedTyped)
 }

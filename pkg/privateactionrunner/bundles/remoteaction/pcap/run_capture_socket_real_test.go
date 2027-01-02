@@ -8,7 +8,6 @@
 package com_datadoghq_remoteaction_pcap
 
 import (
-	"context"
 	"os"
 	"testing"
 
@@ -30,7 +29,7 @@ import (
 //	PCAP_REAL_SYSPROBE_TEST=1 \
 //	PCAP_REAL_SYSPROBE_SOCKET=/opt/datadog-agent/run/sysprobe.sock \
 //	PCAP_REAL_SYSPROBE_IFACE=eth0 \
-//	dda inv test --targets=./pkg/privateactionrunner/bundles/remoteaction/pcap/... --build-include=<tags incl. pcap>
+//	dda inv test --targets=./pkg/privateactionrunner/bundles/remoteaction/pcap/...
 //
 // while generating traffic on the target interface (e.g. `ping 8.8.8.8`) for
 // at least the capture duration below.
@@ -52,7 +51,7 @@ func TestSocketCaptureTrigger_RealSystemProbe(t *testing.T) {
 	systemProbeConfig.SetInTest("system_probe_config.sysprobe_socket", socketPath)
 
 	trigger := &socketCaptureTrigger{}
-	out, err := trigger.Capture(context.Background(), RunCaptureInputs{
+	out, err := trigger.Capture(t.Context(), RunCaptureInputs{
 		BPFFilter:    "icmp",
 		DurationSecs: 3,
 		Interface:    iface,

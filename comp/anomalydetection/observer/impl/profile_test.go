@@ -19,7 +19,7 @@ func buildRealisticStorage(numMetrics, numSeconds int) *timeSeriesStorage {
 	storage := newTimeSeriesStorage()
 
 	for sec := int64(0); sec < int64(numSeconds); sec++ {
-		for m := 0; m < numMetrics; m++ {
+		for m := range numMetrics {
 			name := fmt.Sprintf("metric_%d", m)
 			value := 100.0 + rng.Float64()*10
 			if sec > int64(numSeconds*2/3) {
@@ -32,23 +32,23 @@ func buildRealisticStorage(numMetrics, numSeconds int) *timeSeriesStorage {
 }
 
 // buildRealisticEngine creates an engine with windowed or unbounded detectors.
-func buildRealisticEngine(numMetrics, numSeconds int, windowSec int64) *engine {
+func buildRealisticEngine(tb testing.TB, numMetrics, numSeconds int, windowSec int64) *engine {
 	storage := buildRealisticStorage(numMetrics, numSeconds)
 
 	catalog := defaultCatalog()
-	detectors, correlators, _, _, _ := catalog.Instantiate(ComponentSettings{})
+	detectors, correlators, _, _, _ := instantiateForTest(tb, catalog, ComponentSettings{})
 
 	// Apply window to all seriesDetectorAdapters.
 	if windowSec > 0 {
 		for i, d := range detectors {
-			if adapter, ok := d.(*seriesDetectorAdapter); ok {
+			if adapter, ok := d.detector.(*seriesDetectorAdapter); ok {
 				adapter.windowSec = windowSec
-				detectors[i] = adapter
+				detectors[i].detector = adapter
 			}
 		}
 	}
 
-	return newEngine(engineConfig{
+	return mustNewEngine(engineConfig{
 		storage:     storage,
 		detectors:   detectors,
 		correlators: correlators,
@@ -60,7 +60,7 @@ func buildRealisticEngine(numMetrics, numSeconds int, windowSec int64) *engine {
 //	go test -run=^$ -bench=BenchmarkReplayStoredData -cpuprofile=/tmp/observer_cpu.prof -benchtime=1x ./comp/anomalydetection/observer/impl/
 //	go tool pprof -http=:8081 /tmp/observer_cpu.prof
 func BenchmarkReplayStoredData(b *testing.B) {
-	e := buildRealisticEngine(200, 576, 0)
+	e := buildRealisticEngine(b, 200, 576, 0)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		e.Reset()
@@ -70,7 +70,7 @@ func BenchmarkReplayStoredData(b *testing.B) {
 
 // BenchmarkReplayStoredData_Window300 profiles with a 300s window.
 func BenchmarkReplayStoredData_Window300(b *testing.B) {
-	e := buildRealisticEngine(200, 576, 300)
+	e := buildRealisticEngine(b, 200, 576, 300)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		e.Reset()
@@ -80,7 +80,7 @@ func BenchmarkReplayStoredData_Window300(b *testing.B) {
 
 // BenchmarkReplayStoredData_Window60 profiles with a 60s window.
 func BenchmarkReplayStoredData_Window60(b *testing.B) {
-	e := buildRealisticEngine(200, 576, 60)
+	e := buildRealisticEngine(b, 200, 576, 60)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		e.Reset()
@@ -90,7 +90,7 @@ func BenchmarkReplayStoredData_Window60(b *testing.B) {
 
 // BenchmarkReplayStoredData_Small is a smaller variant for quick iteration.
 func BenchmarkReplayStoredData_Small(b *testing.B) {
-	e := buildRealisticEngine(50, 100, 0)
+	e := buildRealisticEngine(b, 50, 100, 0)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		e.Reset()
@@ -101,43 +101,43 @@ func BenchmarkReplayStoredData_Small(b *testing.B) {
 // BenchmarkGetSeriesRange isolates storage read cost.
 func BenchmarkGetSeriesRange(b *testing.B) {
 	storage := newTimeSeriesStorage()
-	for sec := int64(0); sec < 576; sec++ {
+	for sec := range int64(576) {
 		storage.Add("ns", "metric_0", 100.0+rand.Float64()*10, sec, nil)
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		storage.GetSeriesRange(observerdef.SeriesRef(0), 0, 576, observerdef.AggregateAverage)
+		storage.GetSeriesRange(observerdef.SeriesRef(0), 0, 576)
 	}
 }
 
 // BenchmarkForEachPoint isolates the ForEachPoint read path.
 func BenchmarkForEachPoint(b *testing.B) {
 	storage := newTimeSeriesStorage()
-	for sec := int64(0); sec < 576; sec++ {
+	for sec := range int64(576) {
 		storage.Add("ns", "metric_0", 100.0+rand.Float64()*10, sec, nil)
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		storage.ForEachPoint(observerdef.SeriesRef(0), 0, 576, observerdef.AggregateAverage, func(_ *observerdef.Series, _ observerdef.Point) {})
+		storage.ForEachPoint(observerdef.SeriesRef(0), 0, 576, func(_ *observerdef.Series, _ observerdef.Point) {})
 	}
 }
 
 // BenchmarkForEachPoint_Small exercises ForEachPoint for a typical incremental read (5 points).
 func BenchmarkForEachPoint_Small(b *testing.B) {
 	storage := newTimeSeriesStorage()
-	for sec := int64(0); sec < 576; sec++ {
+	for sec := range int64(576) {
 		storage.Add("ns", "metric_0", 100.0+rand.Float64()*10, sec, nil)
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		storage.ForEachPoint(observerdef.SeriesRef(0), 570, 576, observerdef.AggregateAverage, func(_ *observerdef.Series, _ observerdef.Point) {})
+		storage.ForEachPoint(observerdef.SeriesRef(0), 570, 576, func(_ *observerdef.Series, _ observerdef.Point) {})
 	}
 }
 
 // BenchmarkPointCountUpTo isolates the cheap "has new data" check.
 func BenchmarkPointCountUpTo(b *testing.B) {
 	storage := newTimeSeriesStorage()
-	for sec := int64(0); sec < 576; sec++ {
+	for sec := range int64(576) {
 		storage.Add("ns", "metric_0", 100.0+rand.Float64()*10, sec, nil)
 	}
 	b.ResetTimer()

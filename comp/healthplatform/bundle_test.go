@@ -8,6 +8,7 @@
 package healthplatform
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
@@ -29,19 +31,24 @@ import (
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	schemanoopfx "github.com/DataDog/datadog-agent/comp/core/schema/fx-noop"
 	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	fakeintakeclient "github.com/DataDog/datadog-agent/test/fakeintake/client"
 	fakeintakeserver "github.com/DataDog/datadog-agent/test/fakeintake/server"
 
+	registrydef "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/def"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	dogstatsdclientdrops "github.com/DataDog/datadog-agent/comp/healthplatform/issues/dogstatsdclientdrops"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
+	remotehealth "github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth/def"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
 	schedulerdef "github.com/DataDog/datadog-agent/comp/healthplatform/scheduler/def"
 	storedef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	hostuuid "github.com/DataDog/datadog-agent/pkg/util/uuid"
@@ -62,6 +69,7 @@ func TestBundleDependencies(t *testing.T) {
 				fx.Provide(func(t testing.TB) log.Component { return logmock.New(t) }),
 				fx.Provide(func(t testing.TB) config.Component { return config.NewMock(t) }),
 				telemetrymock.Module(),
+				schemanoopfx.Module(),
 				hostnameinterface.MockModule(),
 				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 			)
@@ -109,7 +117,7 @@ func TestBundleStartLifecycle(t *testing.T) {
 		fx.Provide(func(t testing.TB) config.Component {
 			cfg := config.NewMock(t)
 			cfg.SetInTest("api_key", "test-api-key")
-			cfg.SetInTest("dd_url", server.URL)
+			cfg.SetInTest("health_platform.forwarder.dd_url", server.URL)
 			cfg.SetInTest("health_platform.enabled", true)
 			cfg.SetInTest("health_platform.persist_on_kubernetes", true)
 			cfg.SetInTest("health_platform.forwarder.interval", tickInterval)
@@ -117,6 +125,7 @@ func TestBundleStartLifecycle(t *testing.T) {
 			return cfg
 		}),
 		telemetrymock.Module(),
+		schemanoopfx.Module(),
 		hostnameinterface.MockModule(),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	)
@@ -125,8 +134,7 @@ func TestBundleStartLifecycle(t *testing.T) {
 	const (
 		testSource  = "test-bundle-lifecycle"
 		testIssueID = "test-bundle-lifecycle-issue"
-		// Reuse a real issue name registered by the bundle's side-effect imports
-		// so the registry's BuildIssue lookup succeeds.
+		// Reuse an issue name from the bundle's Fx group so the registry's BuildIssue lookup succeeds.
 		testIssueName = "Docker Socket Permission"
 	)
 	require.NoError(t, deps.Scheduler.Schedule(testSource, func() ([]runnerdef.IssueReport, error) {
@@ -196,7 +204,7 @@ func TestIssueStateLifecycleForwarded(t *testing.T) {
 		fx.Provide(func(t testing.TB) config.Component {
 			cfg := config.NewMock(t)
 			cfg.SetInTest("api_key", "test-api-key")
-			cfg.SetInTest("dd_url", fi.URL())
+			cfg.SetInTest("health_platform.forwarder.dd_url", fi.URL())
 			cfg.SetInTest("health_platform.enabled", true)
 			cfg.SetInTest("health_platform.persist_on_kubernetes", true)
 			cfg.SetInTest("health_platform.forwarder.interval", tickInterval)
@@ -204,6 +212,7 @@ func TestIssueStateLifecycleForwarded(t *testing.T) {
 			return cfg
 		}),
 		telemetrymock.Module(),
+		schemanoopfx.Module(),
 		hostnameinterface.MockModule(),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	)
@@ -349,7 +358,7 @@ func TestDogStatsDClientDropsReachFakeintake(t *testing.T) {
 		fx.Provide(func(t testing.TB) config.Component {
 			cfg := config.NewMock(t)
 			cfg.SetInTest("api_key", "test-api-key")
-			cfg.SetInTest("dd_url", fi.URL())
+			cfg.SetInTest("health_platform.forwarder.dd_url", fi.URL())
 			cfg.SetInTest("health_platform.enabled", true)
 			cfg.SetInTest("health_platform.persist_on_kubernetes", true)
 			cfg.SetInTest("health_platform.forwarder.interval", tickInterval)
@@ -360,6 +369,7 @@ func TestDogStatsDClientDropsReachFakeintake(t *testing.T) {
 			return cfg
 		}),
 		telemetrymock.Module(),
+		schemanoopfx.Module(),
 		hostnameinterface.MockModule(),
 	)
 
@@ -438,12 +448,37 @@ func TestDogStatsDClientDropsReachFakeintake(t *testing.T) {
 // GetActiveIssueIDsByIssueName is called with module.IssueName(). They must
 // match or restart-based issue resolution silently breaks.
 func TestAllModulesIssueNameMatchesBuiltIssueName(t *testing.T) {
-	cfg := config.NewMock(t)
-	hn, _ := hostnameinterface.NewMock("test-host")
-	mods := issues.GetAllModules(issues.ModuleDeps{Config: cfg, Hostname: hn})
+	type appDeps struct {
+		fx.In
+		Modules  []issues.Module `group:"healthplatform_issue"`
+		Registry registrydef.Component
+	}
+
+	// Use the production bundle's Fx group and registry without starting health checks.
+	deps := fxutil.Test[appDeps](t,
+		Bundle(),
+		fx.Provide(func(t testing.TB) log.Component { return logmock.New(t) }),
+		fx.Provide(func(t testing.TB) config.Component {
+			cfg := config.NewMock(t)
+			cfg.SetInTest("health_platform.enabled", false)
+			cfg.SetInTest("run_path", t.TempDir())
+			return cfg
+		}),
+		telemetrymock.Module(),
+		hostnameinterface.MockModule(),
+		schemanoopfx.Module(),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+	)
+	_, registered := deps.Registry.GetTemplate(gpuenvironment.SystemProbeDataIssueName)
+	require.True(t, registered, "the Core Agent must be able to build system-probe reports")
+	mods := fxutil.GetAndFilterGroup(deps.Modules)
 	require.NotEmpty(t, mods, "no modules registered")
 	for _, mod := range mods {
-		issue, err := mod.BuildIssue(map[string]string{})
+		issueContext := map[string]string{}
+		if mod.IssueName() == gpuenvironment.SystemProbeDataIssueName {
+			issueContext = gpuenvironment.EncodeSourceFailures([]gpuenvironment.SystemProbeSourceFailure{{Source: gpuenvironment.SystemProbeSourceEBPF}})
+		}
+		issue, err := mod.BuildIssue(issueContext)
 		require.NoError(t, err, "module %s: BuildIssue failed", mod.IssueName())
 		assert.Equal(t, mod.IssueName(), issue.IssueName,
 			"module IssueName() %q must equal BuildIssue().IssueName %q",
@@ -452,4 +487,66 @@ func TestAllModulesIssueNameMatchesBuiltIssueName(t *testing.T) {
 			"module IssueType() %q must equal BuildIssue().IssueType %q",
 			mod.IssueType(), issue.IssueType)
 	}
+
+	assertTemplates := func(check *runnerdef.BuiltInHealthCheck) {
+		t.Helper()
+		require.NotEmpty(t, check.IssueNames, "check %s has no issue names", check.Source)
+		for _, name := range check.IssueNames {
+			_, ok := deps.Registry.GetTemplate(name)
+			assert.True(t, ok, "check %s has no template for issue %q", check.Source, name)
+		}
+	}
+	periodic := deps.Registry.GetBuiltInPeriodicHealthChecks()
+	startup := deps.Registry.GetBuiltInStartupHealthChecks()
+	require.NotEmpty(t, periodic)
+	require.NotEmpty(t, startup)
+	for _, check := range periodic {
+		assertTemplates(&check.BuiltInHealthCheck)
+	}
+	for _, check := range startup {
+		assertTemplates(check)
+	}
+}
+
+func TestRemoteHealthProviderGroup(t *testing.T) {
+	initProcessGlobals()
+	synctest.Test(t, func(t *testing.T) {
+		fiClient, opts := storeTestEnv(t, t.TempDir(), func(cfg config.Component) {
+			cfg.SetInTest("remote_agent.registry.enabled", true)
+			cfg.SetInTest("health_platform.remote_poll_interval", time.Second)
+		})
+		var calls atomic.Int32
+		var recovered atomic.Bool
+		store := fxutil.Test[storedef.Component](t, opts,
+			fx.Provide(fx.Annotate(func() remotehealth.Provider {
+				return remotehealth.Provider{Collect: func(context.Context) []remotehealth.Snapshot {
+					calls.Add(1)
+					snapshot := remotehealth.Snapshot{Owner: "test-agent"}
+					if !recovered.Load() {
+						snapshot.Reports = []*healthprovider.HealthIssueReport{{
+							IssueName: gpuenvironment.SystemProbeDataIssueName,
+							Context: gpuenvironment.EncodeSourceFailures([]gpuenvironment.SystemProbeSourceFailure{{
+								Source: gpuenvironment.SystemProbeSourceEBPF, ErrorClass: gpuenvironment.SystemProbeErrorSourceUnavailable, Error: "probe failed",
+							}}),
+						}}
+					}
+					return []remotehealth.Snapshot{snapshot}
+				}}
+			}, fx.ResultTags(`group:"healthplatform_remote_provider"`))),
+		)
+		<-time.After(time.Second)
+		waitForReports()
+		require.Positive(t, calls.Load(), "the grouped provider must be polled")
+		id := issues.RemoteIssueID(gpuenvironment.SystemProbeDataIssueID, "test-agent", "my-hostname")
+		require.NotNil(t, store.GetIssue(id))
+		versions := receivedIssues(t, fiClient, id)
+		require.NotEmpty(t, versions)
+		require.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_ACTIVE, issueState(versions[len(versions)-1]))
+		recovered.Store(true)
+		<-time.After(time.Second)
+		waitForReports()
+		versions = receivedIssues(t, fiClient, id)
+		require.NotEmpty(t, versions)
+		require.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_RESOLVED, issueState(versions[len(versions)-1]))
+	})
 }

@@ -45,6 +45,7 @@ dd_agent_go_test(
         "envconfmap_test.go",
         "extension_test.go",
         "factory_test.go",
+        "server_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":impl"],

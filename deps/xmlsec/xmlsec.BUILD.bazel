@@ -1,14 +1,13 @@
 load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
-load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
+load("@xmlsec_constants//:constants.bzl", "URL", "VERSION")
 
 package(default_package_metadata = [":package_metadata"])
-
-VERSION = "1.3.13"
 
 # Since 1.3.10, libtool numbers the library 10000 * major + 100 * minor +
 # micro, with no age or revision.
@@ -20,7 +19,7 @@ package_metadata(
         ":license",
     ],
     purl = purl_for_generic(
-        download_url = "https://github.com/lsh123/xmlsec/releases/download/{version}/xmlsec1-{version}.tar.gz",
+        download_url = URL,
         package = "xmlsec",
         version = VERSION,
     ),
@@ -28,8 +27,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:MIT"],
-    license_text = "Copyright",
+    kind = "@package_metadata//licenses/spdx:MIT",
+    text = "Copyright",
     visibility = ["//visibility:public"],
 )
 

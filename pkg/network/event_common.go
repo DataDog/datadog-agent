@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 	"unique"
@@ -153,10 +154,8 @@ type Connections struct {
 // NewConnections create a new Connections object
 func NewConnections(buffer *ClientBuffer) *Connections {
 	return &Connections{
-		BufferedData: BufferedData{
-			Conns:  buffer.Connections(),
-			buffer: buffer,
-		},
+		Conns:  buffer.Connections(),
+		buffer: buffer,
 	}
 }
 
@@ -298,8 +297,14 @@ type ConnectionStats struct {
 	ContainerID   struct {
 		Source, Dest *intern.Value
 	}
+	// NetNSOriginalContainerID is the container of the owning process when ContainerID.Source was
+	// reattributed to the container owning the socket's network namespace; nil otherwise.
+	NetNSOriginalContainerID *intern.Value
+	// CertInfo is the certificate flight this host sent on the connection
 	CertInfo unique.Handle[CertInfo]
-	DNSStats map[dns.Hostname]map[dns.QueryType]dns.Stats
+	// PeerCertInfo is the certificate flight this host received on the connection
+	PeerCertInfo unique.Handle[CertInfo]
+	DNSStats     map[dns.Hostname]map[dns.QueryType]dns.Stats
 	// TCPFailures stores the number of failures for a POSIX error code
 	TCPFailures map[uint16]uint32
 
@@ -324,6 +329,10 @@ type ConnectionStats struct {
 	IsAssured        bool
 	IsClosed         bool
 	TCPECNNegotiated bool // true if ECN was negotiated on this connection (CO-RE/runtime only; false on prebuilt)
+	// HandshakeObserved is set when the tracer saw this TCP connection's handshake in other stats of the same
+	// socket: stats evicted while it was idle, or those of another process using it. Stats without TCPEstablished
+	// then do not make it look pre-existing.
+	HandshakeObserved bool
 }
 
 // Via has info about the routing decision for a flow
@@ -363,9 +372,14 @@ func (c ConnectionStats) IsEmpty() bool {
 		len(c.TCPFailures) == 0
 }
 
-// HasCertInfo returns whether the connection has a TLS cert associated
+// HasCertInfo returns whether the connection has a TLS cert this host sent associated
 func (c ConnectionStats) HasCertInfo() bool {
 	return c.CertInfo != unique.Handle[CertInfo]{}
+}
+
+// HasPeerCertInfo returns whether the connection has a TLS cert this host received associated
+func (c ConnectionStats) HasPeerCertInfo() bool {
+	return c.PeerCertInfo != unique.Handle[CertInfo]{}
 }
 
 // HasTag reports whether name is present on the connection tag list.
@@ -408,12 +422,7 @@ func (c *ConnectionStats) hasInternedTag(tag *intern.Value) bool {
 	if c == nil {
 		return false
 	}
-	for _, existing := range c.Tags {
-		if existing == tag {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.Tags, tag)
 }
 
 func (c *ConnectionStats) addInternedTag(tag *intern.Value) {
@@ -430,7 +439,7 @@ func (c *ConnectionStats) addInternedTag(tag *intern.Value) {
 //	32b     16b     16b      4b      4b     32/128b      32/128b
 //
 // |  PID  | SPORT | DPORT | Family | Type |  SrcAddr  |  DestAddr
-func (c ConnectionStats) ByteKey(buf []byte) []byte {
+func (c *ConnectionStats) ByteKey(buf []byte) []byte {
 	return generateConnectionKey(c, buf, false)
 }
 
@@ -438,7 +447,7 @@ func (c ConnectionStats) ByteKey(buf []byte) []byte {
 // The format is similar to the one emitted by `ByteKey` with the sole difference
 // that the addresses used are translated.
 // Currently this key is used only for the aggregation of ephemeral connections.
-func (c ConnectionStats) ByteKeyNAT(buf []byte) []byte {
+func (c *ConnectionStats) ByteKeyNAT(buf []byte) []byte {
 	return generateConnectionKey(c, buf, true)
 }
 
@@ -548,7 +557,7 @@ func printAddress(address util.Address, names []dns.Hostname) string {
 	return b.String()
 }
 
-func generateConnectionKey(c ConnectionStats, buf []byte, useNAT bool) []byte {
+func generateConnectionKey(c *ConnectionStats, buf []byte, useNAT bool) []byte {
 	laddr, sport := c.Source, c.SPort
 	raddr, dport := c.Dest, c.DPort
 	if useNAT {

@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -27,9 +28,11 @@ import (
 	"k8s.io/kube-state-metrics/v2/pkg/customresource"
 	"k8s.io/kube-state-metrics/v2/pkg/customresourcestate"
 	ksmDiscovery "k8s.io/kube-state-metrics/v2/pkg/discovery"
+	generator "k8s.io/kube-state-metrics/v2/pkg/metric_generator"
 	"k8s.io/kube-state-metrics/v2/pkg/options"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	taggercommon "github.com/DataDog/datadog-agent/comp/core/tagger/common"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/kubetags"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
@@ -84,15 +87,7 @@ const (
 	uidKey = "uid"
 )
 
-var extendedCollectors = map[string]string{
-	"deployments":  "apps/v1, Resource=deployments_extended",
-	"replicasets":  "apps/v1, Resource=replicasets_extended",
-	"statefulsets": "apps/v1, Resource=statefulsets_extended",
-	"daemonsets":   "apps/v1, Resource=daemonsets_extended",
-	"jobs":         "batch/v1, Resource=jobs_extended",
-	"nodes":        "core/v1, Resource=nodes_extended",
-	"pods":         "core/v1, Resource=pods_extended",
-}
+const extendedPodsCollector = "core/v1, Resource=pods_extended"
 
 // DRA resources are enabled like any other resource, by listing them in the
 // check's collectors, one name per resource. They are resolved here rather
@@ -339,6 +334,7 @@ type KSMCheck struct {
 	core.CheckBase
 	agentConfig                model.Config
 	instance                   *KSMConfig
+	tagCache                   map[string]map[string]string
 	allStores                  [][]cache.Store
 	telemetry                  *telemetryCache
 	tagger                     tagger.Component
@@ -560,6 +556,14 @@ func (k *KSMCheck) buildStores() error {
 		builder.WithKubeClient(apiServerClient.InformerCl)
 	}
 
+	// configure custom resources required for extended features and
+	// compatibility across deprecated/removed versions of APIs
+	return k.startStores(builder, k.discoverCustomResources(apiServerClient, collectors, resources))
+}
+
+// startStores finishes configuring builder and starts the stores of
+// cr.collectors.
+func (k *KSMCheck) startStores(builder *kubestatemetrics.Builder, cr customResources) error {
 	// Prepare watched namespaces
 	namespaces := k.instance.Namespaces
 
@@ -569,7 +573,7 @@ func (k *KSMCheck) buildStores() error {
 	}
 
 	builder.WithNamespaces(namespaces)
-	allowDenyList, err := allowdenylist.New(options.MetricSet{}, buildDeniedMetricsSet(collectors))
+	allowDenyList, err := allowdenylist.New(k.buildAllowedMetricsSet(), options.MetricSet{})
 	if err != nil {
 		return err
 	}
@@ -592,12 +596,10 @@ func (k *KSMCheck) buildStores() error {
 
 	builder.WithGenerateStoresFunc(builder.GenerateStores)
 
-	// configure custom resources required for extended features and
-	// compatibility across deprecated/removed versions of APIs
-	cr := k.discoverCustomResources(apiServerClient, collectors, resources)
 	builder.WithGenerateCustomResourceStoresFunc(builder.GenerateCustomResourceStoresFunc)
 	builder.WithCustomResourceStoreFactories(cr.factories...)
 	builder.WithCustomResourceClients(cr.clients)
+	builder.WithExtraFamilyGenerators(cr.extraGenerators)
 
 	// Enable exposing resource annotations explicitly for kube_<resource>_annotations metadata metrics.
 	// Equivalent to configuring --metric-annotations-allowlist.
@@ -702,20 +704,13 @@ func (c *KSMConfig) usesCustomResourceMetrics() bool {
 }
 
 type customResources struct {
-	collectors []string
-	factories  []customresource.RegistryFactory
-	clients    map[string]interface{}
+	collectors      []string
+	factories       []customresource.RegistryFactory
+	clients         map[string]interface{}
+	extraGenerators map[reflect.Type][]generator.FamilyGenerator
 }
 
 func (k *KSMCheck) discoverCustomResources(c *apiserver.APIClient, collectors []string, resources []*v1.APIResourceList) customResources {
-	// automatically add extended collectors if their standard ones are
-	// enabled
-	for _, c := range collectors {
-		if extended, ok := extendedCollectors[c]; ok {
-			collectors = append(collectors, extended)
-		}
-	}
-
 	// DRA names are resolved below, against the versions the cluster serves;
 	// see splitDRACollectors for why they cannot stay in the list as-is.
 	collectors, draRequested := splitDRACollectors(collectors)
@@ -723,7 +718,12 @@ func (k *KSMCheck) discoverCustomResources(c *apiserver.APIClient, collectors []
 	if k.instance.PodCollectionMode == nodeKubeletPodCollection {
 		// collectors is always just "pods" here (see Configure): this mode
 		// runs per node and leaves cluster-scoped resources, DRA included, to
-		// the cluster-side instance.
+		// the cluster-side instance. The extended pod store keeps its own
+		// store: it shares the single workloadmeta reflector, so it opens no
+		// extra watch.
+		if slices.Contains(collectors, "pods") {
+			collectors = append(collectors, extendedPodsCollector)
+		}
 		return customResources{
 			collectors: collectors,
 			factories: []customresource.RegistryFactory{
@@ -737,14 +737,14 @@ func (k *KSMCheck) discoverCustomResources(c *apiserver.APIClient, collectors []
 		// owner-tagged source metrics for the .total family. Deliberately
 		// omit the plain "pods" collector so the standard pod store (~54
 		// per-pod generators, all discarded by processMetrics in this mode)
-		// is never built or watched. extendedCollectors["pods"] is
+		// is never built or watched. extendedPodsCollector is
 		// "core/v1, Resource=pods_extended", the exact key
 		// WithCustomResourceStoreFactories registers NewExtendedPodFactory
 		// under (util.GVRFromType("pods_extended", *v1.Pod)), so BuildStores
 		// finds and builds it. Returning nil collectors instead would build
 		// neither store and make .total disappear.
 		return customResources{
-			collectors: []string{extendedCollectors["pods"]},
+			collectors: []string{extendedPodsCollector},
 			factories: []customresource.RegistryFactory{
 				customresources.NewExtendedPodFactory(c),
 			},
@@ -800,11 +800,24 @@ func (k *KSMCheck) discoverCustomResources(c *apiserver.APIClient, collectors []
 	// runs when the cluster serves autoscaling/v2beta2 but not
 	// autoscaling/v2. On clusters that serve autoscaling/v2, the upstream
 	// KSM generator handles HPAs directly and never gets the ownerRef
-	// enrichment, so add it here as an always-on extended collector,
-	// mirroring NewExtendedPodFactory.
+	// enrichment, so add the extended HPA factory here. Unlike the other
+	// extended collectors, it also runs without its standard collector.
 	if apiResourceAvailable(resources, "autoscaling/v2", "HorizontalPodAutoscaler") {
 		factories = append(factories, customresources.NewExtendedHorizontalPodAutoscalerFactory(c))
-		collectors = lo.Uniq(append(collectors, "autoscaling/v2, Resource=horizontalpodautoscalers_extended"))
+		if !slices.Contains(collectors, "horizontalpodautoscalers") {
+			collectors = lo.Uniq(append(collectors, "autoscaling/v2, Resource=horizontalpodautoscalers_extended"))
+		}
+	}
+
+	// An extended factory only adds metric families to its standard
+	// resource. Run them in the standard store rather than in a store of
+	// their own, which would open a second identical List and Watch.
+	extraGenerators := map[reflect.Type][]generator.FamilyGenerator{}
+	for _, f := range factories {
+		if standard, ok := strings.CutSuffix(f.Name(), "_extended"); ok && slices.Contains(collectors, standard) {
+			t := reflect.TypeOf(f.ExpectedType())
+			extraGenerators[t] = append(extraGenerators[t], f.MetricFamilyGenerators()...)
+		}
 	}
 
 	clients := make(map[string]interface{}, len(factories))
@@ -825,9 +838,10 @@ func (k *KSMCheck) discoverCustomResources(c *apiserver.APIClient, collectors []
 	}
 
 	return customResources{
-		collectors: collectors,
-		clients:    clients,
-		factories:  factories,
+		collectors:      collectors,
+		clients:         clients,
+		factories:       factories,
+		extraGenerators: extraGenerators,
 	}
 }
 
@@ -965,6 +979,9 @@ func (k *KSMCheck) Run() error {
 
 		log.Tracef("Current leader: %q, running kube-state-metrics core check", leader)
 	}
+
+	// Reset the tag cache at the start of each run
+	k.resetTagCache()
 
 	defer sender.Commit()
 
@@ -1226,7 +1243,11 @@ func (k *KSMCheck) autoscaledWorkloadTags(workload autoscaledWorkload) []string 
 		return autoscalerTags
 	}
 
-	entityID := types.NewKubernetesAutoscaledWorkloadEntityID(string(workload.kind), workload.namespace, workload.name)
+	entityID := taggercommon.BuildAutoscaledWorkloadEntityID(workloadmeta.AutoscalerTarget{
+		Kind:      workload.kind,
+		Namespace: workload.namespace,
+		Name:      workload.name,
+	})
 	// A missing entity means no autoscaler and returns no tags. That's cached
 	// too, so workloads without autoscalers are also looked up once per run.
 	autoscalerTags, _ := k.tagger.Tag(entityID, types.LowCardinality)
@@ -1388,16 +1409,27 @@ func (k *KSMCheck) buildTag(key, value string, lMapperOverride map[string]string
 		}
 	}
 
+	if key == "host" || key == "node" {
+		hostname = value
+	}
+
+	// Memoize the built tag per (resolved key, value)
+	valueCache, found := k.tagCache[key]
+	if !found {
+		valueCache = make(map[string]string)
+		k.tagCache[key] = valueCache
+	}
+	if tag, found = valueCache[value]; found {
+		return
+	}
+
 	var sb strings.Builder
 	sb.Grow(len(key) + 1 + len(value))
 	sb.WriteString(key)
 	sb.WriteByte(':')
 	sb.WriteString(value)
 	tag = sb.String()
-
-	if key == "host" || key == "node" {
-		hostname = value
-	}
+	valueCache[value] = tag
 	return
 }
 
@@ -1417,7 +1449,7 @@ func (k *KSMCheck) mergeLabelsMapper(extra map[string]string) {
 // only adds the default joins when the key is absent, so a user-defined join
 // would otherwise silently drop this required label.
 func (k *KSMCheck) ensureArgoRolloutLabelJoin() {
-	for _, family := range []string{"kube_pod_labels", "kube_replicaset_labels"} {
+	for _, family := range argoRolloutLabelFamilies {
 		labelJoin, found := k.instance.LabelJoins[family]
 		if !found || labelJoin.GetAllLabels || slices.Contains(labelJoin.LabelsToGet, argoRolloutLabelName) {
 			continue
@@ -1589,6 +1621,12 @@ func (k *KSMCheck) configurePodCollection(builder *kubestatemetrics.Builder, col
 	}
 }
 
+// resetTagCache discards the tag cache so tag keys that are no longer in use
+// do not accumulate over the check's lifetime
+func (k *KSMCheck) resetTagCache() {
+	k.tagCache = make(map[string]map[string]string)
+}
+
 // processTelemetry accumulates the telemetry metric values, it can be called multiple times
 // during a check run then sendTelemetry should be called to forward the calculated values
 func (k *KSMCheck) processTelemetry(metrics map[string][]ksmstore.DDMetricsFam) {
@@ -1681,6 +1719,7 @@ func newKSMCheck(base core.CheckBase, instance *KSMConfig, tagger tagger.Compone
 		CheckBase:                  base,
 		agentConfig:                pkgconfigsetup.Datadog(),
 		instance:                   instance,
+		tagCache:                   make(map[string]map[string]string),
 		telemetry:                  newTelemetryCache(),
 		tagger:                     tagger,
 		isCLCRunner:                helper.IsCLCRunner(pkgconfigsetup.Datadog()),
@@ -1798,49 +1837,36 @@ func defaultCollectors() []string {
 	return collectors
 }
 
-// buildDeniedMetricsSet adds *_created metrics to the default denied metric rules.
-// It allows us to get kube_node_created, kube_pod_created and
-// kube_resourceclaim_created and deny the rest of *_created metrics without
-// relying on a unmaintainable and unreadable regex.
-func buildDeniedMetricsSet(collectors []string) options.MetricSet {
-	deniedMetrics := options.MetricSet{
-		".*_generation":                                    {},
-		".*_metadata_resource_version":                     {},
-		"kube_pod_owner":                                   {},
-		"kube_pod_restart_policy":                          {},
-		"kube_pod_completion_time":                         {},
-		"kube_pod_status_scheduled_time":                   {},
-		"kube_cronjob_status_active":                       {},
-		"kube_node_status_phase":                           {},
-		"kube_cronjob_spec_starting_deadline_seconds":      {},
-		"kube_job_spec_active_deadline_seconds":            {},
-		"kube_job_spec_completions":                        {},
-		"kube_job_spec_parallelism":                        {},
-		"kube_job_status_active":                           {},
-		"kube_job_status_.*_time":                          {},
-		"kube_service_spec_external_ip":                    {},
-		"kube_service_status_load_balancer_ingress":        {},
-		"kube_statefulset_status_current_revision":         {},
-		"kube_statefulset_status_update_revision":          {},
-		"kube_pod_container_status_last_terminated_reason": {},
-		"kube_lease_renew_time":                            {},
+// buildAllowedMetricsSet returns the set of KSM family names the check actually does something with:
+//   - sent via metricNamesMapper
+//   - sent via metricTransformers
+//   - accumulated by a metricAggregator
+//   - consumed as a label-join source
+//
+// All four sources are derived from configuration (defaults plus the check
+// instance's config) and are not modified at runtime based on discovered
+// resources or the metrics store itself.
+func (k *KSMCheck) buildAllowedMetricsSet() options.MetricSet {
+	allowedMetrics := make(options.MetricSet)
+	for name := range k.metricNamesMapper {
+		allowedMetrics["^"+name+"$"] = struct{}{}
 	}
-	for _, resource := range collectors {
-		// resource format: pods, nodes, jobs, deployments...
-		// pods, nodes and resourceclaims keep their *_created metrics:
-		// kube_pod_created / kube_node_created feed pod.age / node.age,
-		// and kube_resourceclaim_created is the timestamp the
-		// resourceclaim.pending.age transformer turns into a wait time.
-		// This runs on the raw collector names, before splitDRACollectors
-		// extracts the DRA names, so the exemption must be here rather than
-		// at the split call site.
-		if resource == "pods" || resource == "nodes" || resource == draResourceClaims {
-			continue
-		}
-		deniedMetrics["kube_"+strings.TrimRight(resource, "s")+"_created"] = struct{}{}
+	for name := range k.metricTransformers {
+		allowedMetrics["^"+name+"$"] = struct{}{}
 	}
-
-	return deniedMetrics
+	for name := range k.metricAggregators {
+		allowedMetrics["^"+name+"$"] = struct{}{}
+	}
+	for name := range k.instance.labelJoins {
+		allowedMetrics["^"+name+"$"] = struct{}{}
+	}
+	// The rollout-tracker families emit no metrics, so they appear in none of
+	// the maps above, but their generators populate the rollout tracker that
+	// the rollout-duration transformers read. Keep them allowed or the
+	// generator filter drops them before the side effects run.
+	allowedMetrics["^"+customresources.ReplicaSetRolloutTrackerFamily+"$"] = struct{}{}
+	allowedMetrics["^"+customresources.ControllerRevisionRolloutTrackerFamily+"$"] = struct{}{}
+	return allowedMetrics
 }
 
 // ownerTags returns kube_<kind> tags based on given kind and name, along with the resolved Deployment name.

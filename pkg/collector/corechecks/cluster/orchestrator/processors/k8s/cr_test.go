@@ -38,15 +38,13 @@ func TestCRHandlers_ResourceList(t *testing.T) {
 	// Create processor context
 	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		APIClient:        &apiserver.APIClient{},
+		HostName:         "test-host",
 	}
 
 	// Convert list
@@ -116,15 +114,13 @@ func TestCRHandlers_BuildManifestMessageBody(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		APIClient:        &apiserver.APIClient{},
+		HostName:         "test-host",
 	}
 
 	// Build manifest message body
@@ -167,15 +163,13 @@ func TestCRHandlers_BuildManifestMessageBody_GenericResource(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		APIClient:        &apiserver.APIClient{},
+		HostName:         "test-host",
 	}
 
 	// Build manifest message body
@@ -211,15 +205,13 @@ func TestCRHandlers_ScrubBeforeExtraction(t *testing.T) {
 	cfg.IsScrubbingEnabled = true
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-		},
-		APIClient: &apiserver.APIClient{},
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		APIClient:        &apiserver.APIClient{},
+		HostName:         "test-host",
 	}
 
 	// Call ScrubBeforeExtraction
@@ -253,18 +245,16 @@ func TestCRProcessor_Process(t *testing.T) {
 	cfg.KubeClusterName = "test-cluster"
 
 	ctx := &processors.K8sProcessorContext{
-		BaseProcessorContext: processors.BaseProcessorContext{
-			Cfg:              cfg,
-			Clock:            clock.New(),
-			ClusterID:        "test-cluster-id",
-			MsgGroupID:       1,
-			ManifestProducer: true,
-			NodeType:         orchestrator.K8sCR,
-			Kind:             "MyCustomResource",
-			APIVersion:       "example.com/v1",
-		},
-		APIClient: apiClient,
-		HostName:  "test-host",
+		Cfg:              cfg,
+		Clock:            clock.New(),
+		ClusterID:        "test-cluster-id",
+		MsgGroupID:       1,
+		ManifestProducer: true,
+		NodeType:         orchestrator.K8sCR,
+		Kind:             "MyCustomResource",
+		APIVersion:       "example.com/v1",
+		APIClient:        apiClient,
+		HostName:         "test-host",
 	}
 
 	// Create processor and process custom resources
@@ -363,11 +353,9 @@ func TestCRProcessor_KongPluginCredentials(t *testing.T) {
 				cfg.IsScrubbingEnabled = scrubbingEnabled
 				cfg.IsManifestCollectionEnabled = true
 				ctx := &processors.K8sProcessorContext{
-					BaseProcessorContext: processors.BaseProcessorContext{
-						Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", MsgGroupID: 1,
-						ManifestProducer: true, NodeType: orchestrator.K8sCR,
-						Kind: kind, APIVersion: "configuration.konghq.com/v1",
-					},
+					Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", MsgGroupID: 1,
+					ManifestProducer: true, NodeType: orchestrator.K8sCR,
+					Kind: kind, APIVersion: "configuration.konghq.com/v1",
 					APIClient: &apiserver.APIClient{},
 				}
 				processor := processors.NewProcessor(&CRHandlers{})
@@ -389,6 +377,66 @@ func TestCRProcessor_KongPluginCredentials(t *testing.T) {
 				assert.Equal(t, original, resource, "The informer resource must not change")
 			})
 		}
+	}
+}
+
+func TestCRProcessor_DatadogGenericResourceManifest(t *testing.T) {
+	const kind = "DatadogGenericResource"
+	const apiVersion = "datadoghq.com/v1alpha1"
+	const rawJSON = `{"config":{"request":{"headers":{"Authorization":"Bearer sentinel-ddgr-token"},"port":443},"assertions":[{"type":"body","operator":"validatesJSONPath","target":{"jsonPath":"$.code","operator":"is","targetValue":482913}}]},"id":9007199254740993,"password":"sentinel-ddgr-secret","public":"keep","query":"avg(last_5m):avg:custom.metric{*} > 2 && value < 5"}`
+	const scrubbedJSON = `{"config":{"assertions":[{"operator":"********","target":{"jsonPath":"********","operator":"********","targetValue":"********"},"type":"********"}],"request":{"headers":{"Authorization":"********"},"port":"********"}},"id":9007199254740993,"password":"********","public":"keep","query":"avg(last_5m):avg:custom.metric{*} > 2 && value < 5"}`
+	for _, tt := range []struct {
+		name             string
+		apiVersion       string
+		kind             string
+		scrubbingEnabled bool
+	}{
+		{name: "scrubbing enabled", apiVersion: apiVersion, kind: kind, scrubbingEnabled: true},
+		{name: "scrubbing disabled", apiVersion: apiVersion, kind: kind},
+		{name: "another API version", apiVersion: "datadoghq.com/v1", kind: kind, scrubbingEnabled: true},
+		{name: "another API group", apiVersion: "example.com/v1alpha1", kind: kind, scrubbingEnabled: true},
+		{name: "DatadogInstrumentation", apiVersion: apiVersion, kind: "DatadogInstrumentation", scrubbingEnabled: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			uid := t.Name()
+			orchestrator.KubernetesResourceCache.Delete(uid)
+			t.Cleanup(func() { orchestrator.KubernetesResourceCache.Delete(uid) })
+			resource := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": tt.apiVersion, "kind": tt.kind,
+				"metadata": map[string]interface{}{
+					"name": "example", "namespace": "default", "uid": uid, "resourceVersion": "1", "generation": int64(2),
+					"labels":      map[string]interface{}{"app": "synthetics"},
+					"annotations": map[string]interface{}{"example.com/config": "keep-annotation"},
+					"finalizers":  []interface{}{"example.com/finalizer"},
+				},
+				"spec":   map[string]interface{}{"type": "synthetics_api_test", "jsonSpec": rawJSON, "id": "existing-resource"},
+				"status": map[string]interface{}{"syncStatus": "OK", "id": "existing-resource", "state": "OK"},
+			}}
+			original := resource.DeepCopy()
+			expected := original.DeepCopy()
+			if tt.scrubbingEnabled && tt.kind == kind && tt.apiVersion != "example.com/v1alpha1" {
+				expected.Object["spec"].(map[string]interface{})["jsonSpec"] = scrubbedJSON
+			}
+			cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
+			cfg.IsScrubbingEnabled = tt.scrubbingEnabled
+			cfg.IsManifestCollectionEnabled = true
+			ctx := &processors.K8sProcessorContext{
+				Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", MsgGroupID: 1,
+				ManifestProducer: true, NodeType: orchestrator.K8sCR, Kind: tt.kind, APIVersion: tt.apiVersion, APIClient: &apiserver.APIClient{}}
+			result, listed, processed := processors.NewProcessor(&CRHandlers{}).Process(ctx, []runtime.Object{resource})
+			require.Equal(t, 1, listed)
+			require.Equal(t, 1, processed)
+			require.Len(t, result.ManifestMessages, 1)
+			message, ok := result.ManifestMessages[0].(*model.CollectorManifestCR)
+			require.True(t, ok)
+			require.Len(t, message.Manifest.Manifests, 1)
+			var manifest map[string]interface{}
+			require.NoError(t, yaml.Unmarshal(message.Manifest.Manifests[0].Content, &manifest))
+			// Normalize Kubernetes integer metadata the same way as the decoded payload.
+			expected.Object["metadata"].(map[string]interface{})["generation"] = int(2)
+			assert.Equal(t, expected.Object, manifest)
+			assert.Equal(t, original, resource, "The informer resource must not change")
+		})
 	}
 }
 
@@ -431,4 +479,38 @@ func TestCRHandlers_CloneResource(t *testing.T) {
 	assert.True(t, ok)
 	assert.NotSame(t, original, clonedTyped)
 	assert.Equal(t, original, clonedTyped)
+}
+
+// TestCRHandlers_BeforeMarshalling checks that a custom resource keeps the kind and the API version from the API server.
+func TestCRHandlers_BeforeMarshalling(t *testing.T) {
+	cr := createTestCustomResource("test-cr", "default")
+	want := cr.DeepCopy()
+	ctx := &processors.K8sProcessorContext{APIVersion: "other.example.com/v2", Kind: "Other"}
+
+	assert.False(t, (&CRHandlers{}).BeforeMarshalling(ctx, cr, nil))
+	assert.Equal(t, want, cr)
+}
+
+// TestCRHandlers_GenericResource checks the overrides of the generic resource handlers: the list of a dynamic informer,
+// the kind and API version from the API server, and the scrubbing of the whole object.
+func TestCRHandlers_GenericResource(t *testing.T) {
+	handlers := &CRHandlers{IsGenericResource: true}
+	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
+	cfg.IsScrubbingEnabled = true
+	ctx := &processors.K8sProcessorContext{
+		Cfg: cfg, APIVersion: "other.example.com/v2", Kind: "Other"}
+	resource := createTestCustomResource("test-cr", "default")
+	resource.SetAnnotations(map[string]string{"kubectl.kubernetes.io/last-applied-configuration": "secret"})
+	resource.Object["spec"].(map[string]interface{})["password"] = "secret"
+
+	listed := handlers.ResourceList(ctx, []runtime.Object{resource})
+	handlers.BeforeMarshalling(ctx, resource, nil)
+	handlers.ScrubBeforeExtraction(ctx, resource)
+
+	want := createTestCustomResource("test-cr", "default")
+	want.SetAnnotations(map[string]string{"kubectl.kubernetes.io/last-applied-configuration": "-"})
+	want.Object["spec"].(map[string]interface{})["password"] = "********"
+	require.Len(t, listed, 1)
+	assert.Same(t, resource, listed[0], "the list holds the informer objects")
+	assert.Equal(t, want, resource)
 }

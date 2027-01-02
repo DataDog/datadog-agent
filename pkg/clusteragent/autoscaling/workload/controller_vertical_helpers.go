@@ -9,6 +9,9 @@ package workload
 
 import (
 	"fmt"
+	"iter"
+	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -46,6 +49,11 @@ const inPlaceResizeSupportedCacheTTL = 15 * time.Minute
 // signal that an existing limit must be actively deleted from the live pod. Negative
 // quantities are never valid Kubernetes resource values, making the intent unambiguous.
 var removeLimitSentinel = resource.MustParse("-1")
+
+// isRemoveLimit reports whether q is removeLimitSentinel.
+func isRemoveLimit(q resource.Quantity) bool {
+	return q.Cmp(removeLimitSentinel) == 0
+}
 
 // isInPlaceResizeSupported checks whether the API server exposes the pods/resize
 // subresource, which requires InPlacePodVerticalScaling to be enabled. The result
@@ -262,7 +270,7 @@ func shouldTriggerRollout(
 // - The new limit is higher than the current limit
 // - The pod has a limit but the recommendation removes it (no limit = unlimited)
 //
-// opts must reflect the current autoscaler state so that apply-time transformations (e.g. burstable
+// recommendation must be the constrained values, so that apply-time transformations (e.g. burstable
 // CPU limit removal) are accounted for before comparing against pod limits.
 //
 // Performance: Uses early exit - returns as soon as any pod with lower limits is found.
@@ -276,28 +284,32 @@ func hasLimitIncrease(
 		return false
 	}
 
-	// recommendationLimits holds pre-computed limits from a recommendation for efficient comparison
+	// recommendationLimits holds pre-computed limits from a recommendation for efficient comparison.
+	// An omitted limit leaves the pod limit unchanged, so it stays 0 and never counts as an increase.
+	// removeLimitSentinel removes the limit, which is stored as the maximum value: no limit means
+	// unlimited, which is greater than any finite limit.
 	type recommendationLimits struct {
-		cpuLimit    float64 // Percentage (100 = 1 core), 0 if not set
-		memoryLimit uint64  // Bytes, 0 if not set
-		hasCPU      bool    // true if recommendation specifies a non-zero CPU limit
-		hasMemory   bool    // true if recommendation specifies a memory limit
+		cpuLimit    float64 // Percentage (100 = 1 core)
+		memoryLimit uint64  // Bytes
 	}
 
 	// Pre-compute recommendation limits once.
-	// In burstable mode applyVerticalConstraints sets the CPU limit to removeLimitSentinel (-1),
-	// so cpuLimit.Sign() < 0 and hasCPU stays false.
-	// Case 2 below then detects the transition (pod has CPU limit, reco removes it).
 	recoLimits := make(map[string]recommendationLimits, len(recommendation.ContainerResources))
 	for _, recoContainer := range recommendation.ContainerResources {
 		limits := recommendationLimits{}
-		if cpuLimit := recoContainer.Limits.Cpu(); cpuLimit != nil && cpuLimit.Sign() > 0 {
-			limits.cpuLimit = cpuLimit.AsApproximateFloat64() * 100 // Convert to percentage
-			limits.hasCPU = true
+		if cpuLimit, ok := recoContainer.Limits[corev1.ResourceCPU]; ok {
+			if isRemoveLimit(cpuLimit) {
+				limits.cpuLimit = math.Inf(1)
+			} else if cpuLimit.Sign() > 0 {
+				limits.cpuLimit = cpuLimit.AsApproximateFloat64() * 100 // Convert to percentage
+			}
 		}
-		if memLimit := recoContainer.Limits.Memory(); memLimit != nil && !memLimit.IsZero() {
-			limits.memoryLimit = uint64(memLimit.Value())
-			limits.hasMemory = true
+		if memLimit, ok := recoContainer.Limits[corev1.ResourceMemory]; ok {
+			if isRemoveLimit(memLimit) {
+				limits.memoryLimit = math.MaxUint64
+			} else if memLimit.Sign() > 0 {
+				limits.memoryLimit = uint64(memLimit.Value())
+			}
 		}
 		recoLimits[recoContainer.Name] = limits
 	}
@@ -311,31 +323,18 @@ func hasLimitIncrease(
 			continue
 		}
 
-		// Check each container in this pod
-		for _, container := range pod.Containers {
+		// Check regular containers and sidecar init containers in this pod.
+		for container := range resizableContainers(pod) {
 			reco, ok := recoLimits[container.Name]
 			if !ok {
 				continue
 			}
 
-			// Case 1: Recommendation has higher CPU limit than pod
-			if reco.hasCPU && container.Resources.CPULimit != nil && reco.cpuLimit > *container.Resources.CPULimit {
+			// The recommendation sets a higher limit than the pod's, or removes it.
+			if container.Resources.CPULimit != nil && reco.cpuLimit > *container.Resources.CPULimit {
 				return true
 			}
-
-			// Case 2: Recommendation removes CPU limit (pod has limit, reco doesn't)
-			// No limit = unlimited, which is greater than any finite limit
-			if !reco.hasCPU && container.Resources.CPULimit != nil {
-				return true
-			}
-
-			// Case 3: Recommendation has higher Memory limit than pod
-			if reco.hasMemory && container.Resources.MemoryLimit != nil && reco.memoryLimit > *container.Resources.MemoryLimit {
-				return true
-			}
-
-			// Case 4: Recommendation removes Memory limit (pod has limit, reco doesn't)
-			if !reco.hasMemory && container.Resources.MemoryLimit != nil {
+			if container.Resources.MemoryLimit != nil && reco.memoryLimit > *container.Resources.MemoryLimit {
 				return true
 			}
 		}
@@ -349,7 +348,7 @@ func hasLimitIncrease(
 // burstable mode, or per-container when ControlledValues is CPURequestsRemoveLimitsMemoryRequestsAndLimits —
 // it stores removeLimitSentinel (-1) on that container's CPU limit so that:
 //   - the ResourcesHash changes when the removal is toggled (triggering pod re-patches)
-//   - hasLimitIncrease sees cpuLimit.Sign() <= 0 and correctly identifies the transition as a limit increase
+//   - hasLimitIncrease sees the sentinel and correctly identifies the transition as a limit increase
 //   - patchContainerResources removes the CPU limit from the pod when it encounters the sentinel
 func applyVerticalConstraints(verticalRecs *model.VerticalScalingValues, constraints *datadoghqcommon.DatadogPodAutoscalerConstraints, burstable bool) (limitErr, err error) {
 	if verticalRecs == nil {
@@ -472,10 +471,10 @@ func applyVerticalConstraints(verticalRecs *model.VerticalScalingValues, constra
 		// live pod. Done after clamping/invariant so the sentinel value is never altered (both
 		// skip negative quantities). This has three effects:
 		//   1. The ResourcesHash changes when removal is toggled (pods get re-patched).
-		//   2. hasLimitIncrease sees cpuLimit.Sign() <= 0, correctly identifying the transition
+		//   2. hasLimitIncrease sees the sentinel, correctly identifying the transition
 		//      to "no limit" as a limit increase (unlimited > any finite limit).
-		//   3. patchContainerResources sees Sign() < 0 and removes the CPU limit from the running
-		//      pod instead of setting it (an absent entry would mean "leave untouched").
+		//   3. patchContainerResources and buildContainerResourcePatch see the sentinel and remove
+		//      the CPU limit from the pod instead of setting it (an absent entry would mean "leave untouched").
 		if removeCPULimit {
 			if cr.Limits == nil {
 				cr.Limits = corev1.ResourceList{}
@@ -602,6 +601,118 @@ func overlayResourceList(cr *datadoghqcommon.DatadogPodAutoscalerContainerResour
 	}
 }
 
+// cappedRequest is a request that was above the limit its container ends up with.
+type cappedRequest struct {
+	resource corev1.ResourceName
+	request  resource.Quantity
+	limit    resource.Quantity
+}
+
+// capRequestsToLimits returns reco with its requests capped so that applying it to a container that has
+// the current resources never leaves a request above its limit: Kubernetes rejects such a pod.
+// applyVerticalConstraints cannot do it, as a recommendation without a limit (e.g.
+// ControlledValues=RequestsOnly) keeps the limit of the container, which only the pod knows.
+// Only the resources present in reco are checked. reco is not modified: its maps can be shared with the
+// store. The capped requests are returned sorted by resource name.
+func capRequestsToLimits(reco datadoghqcommon.DatadogPodAutoscalerContainerResources, current corev1.ResourceRequirements) (datadoghqcommon.DatadogPodAutoscalerContainerResources, []cappedRequest) {
+	names := make([]corev1.ResourceName, 0, len(reco.Requests)+len(reco.Limits))
+	for name := range reco.Requests {
+		names = append(names, name)
+	}
+	for name := range reco.Limits {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	var capped []cappedRequest
+	for _, name := range slices.Compact(names) {
+		limit, hasLimit := reco.Limits[name]
+		if !hasLimit {
+			limit, hasLimit = current.Limits[name]
+		}
+		request, hasRequest := reco.Requests[name]
+		if !hasRequest {
+			request, hasRequest = current.Requests[name]
+		}
+		// A negative limit is the remove-limit sentinel, meaning no limit at all.
+		if !hasLimit || !hasRequest || limit.Sign() < 0 || request.Cmp(limit) <= 0 {
+			continue
+		}
+		capped = append(capped, cappedRequest{resource: name, request: request, limit: limit})
+	}
+	if len(capped) == 0 {
+		return reco, nil
+	}
+
+	requests := make(corev1.ResourceList, len(reco.Requests)+len(capped))
+	maps.Copy(requests, reco.Requests)
+	for _, c := range capped {
+		requests[c.resource] = c.limit.DeepCopy()
+	}
+	reco.Requests = requests
+	return reco, capped
+}
+
+// containerResourceRequirements converts the CPU and memory of a workloadmeta container to Kubernetes
+// resource requirements.
+func containerResourceRequirements(r workloadmeta.ContainerResources) corev1.ResourceRequirements {
+	toList := func(cpuPercent *float64, memoryBytes *uint64) corev1.ResourceList {
+		list := corev1.ResourceList{}
+		if cpuPercent != nil {
+			// CPU is stored as a percentage of 1 CPU: 1% is 10 millicores.
+			list[corev1.ResourceCPU] = *resource.NewMilliQuantity(int64(math.Round(*cpuPercent*10)), resource.DecimalSI)
+		}
+		if memoryBytes != nil {
+			list[corev1.ResourceMemory] = *resource.NewQuantity(int64(*memoryBytes), resource.BinarySI)
+		}
+		return list
+	}
+	return corev1.ResourceRequirements{
+		Requests: toList(r.CPURequest, r.MemoryRequest),
+		Limits:   toList(r.CPULimit, r.MemoryLimit),
+	}
+}
+
+// requestsAboveLimitsReason returns the VerticalScalingLimited reason when requests are capped to the
+// limits of the containers of at least one pod, nil otherwise. When pods differ, the lowest limit is
+// reported, then the highest request, so that the message does not depend on the order of the pods.
+func requestsAboveLimitsReason(recommendation *model.VerticalScalingValues, pods []*workloadmeta.KubernetesPod) error {
+	var details []string
+	for _, reco := range recommendation.ContainerResources {
+		lowest := map[corev1.ResourceName]cappedRequest{}
+		for _, pod := range pods {
+			if pod.DeletionTimestamp != nil {
+				continue
+			}
+			// Non-sidecar init containers are included: the admission webhook patches them too.
+			for _, containers := range [...][]workloadmeta.OrchestratorContainer{pod.Containers, pod.InitContainers} {
+				for i := range containers {
+					if containers[i].Name != reco.Name {
+						continue
+					}
+					_, capped := capRequestsToLimits(reco, containerResourceRequirements(containers[i].Resources))
+					for _, r := range capped {
+						previous, found := lowest[r.resource]
+						order := r.limit.Cmp(previous.limit)
+						if !found || order < 0 || (order == 0 && r.request.Cmp(previous.request) > 0) {
+							lowest[r.resource] = r
+						}
+					}
+				}
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(lowest)) {
+			r := lowest[name]
+			details = append(details, fmt.Sprintf("%s (%s request %s, limit %s)", reco.Name, name, r.request.String(), r.limit.String()))
+		}
+	}
+	if len(details) == 0 {
+		return nil
+	}
+	return autoscaling.NewConditionErrorf(autoscaling.ConditionReasonLimitedByContainerLimit,
+		"requests above the container limits are capped to the limits for containers: %s", strings.Join(details, ", "))
+}
+
 // resolveMinMaxBounds returns the effective min/max bounds for requests and limits.
 // New top-level MinAllowed/MaxAllowed apply to both; deprecated Requests field applies to requests only.
 func resolveMinMaxBounds(c *datadoghqcommon.DatadogPodAutoscalerContainerConstraints) (reqMin, reqMax, limMin, limMax corev1.ResourceList) {
@@ -632,7 +743,7 @@ func clampResourceList(rl corev1.ResourceList, minAllowed, maxAllowed corev1.Res
 	}
 	modified := false
 	for name, qty := range rl {
-		if qty.Cmp(removeLimitSentinel) == 0 { // preserve the remove-limit sentinel as-is
+		if isRemoveLimit(qty) { // preserve the remove-limit sentinel as-is
 			continue
 		}
 		clamped := false
@@ -790,7 +901,7 @@ func getPodResizeStatus(pod *workloadmeta.KubernetesPod, recommendationID string
 }
 
 // isDisruptiveResize reports whether the recommendation changes a resource whose RestartContainer
-// policy would restart a container. Other resizes happen in place and are never throttled.
+// policy restarts a regular or sidecar init container. Other resizes happen in place and are not throttled.
 func isDisruptiveResize(pod *workloadmeta.KubernetesPod, recommendation *model.VerticalScalingValues) bool {
 	if recommendation == nil {
 		return false
@@ -799,11 +910,12 @@ func isDisruptiveResize(pod *workloadmeta.KubernetesPod, recommendation *model.V
 	for _, cr := range recommendation.ContainerResources {
 		recoByName[cr.Name] = cr
 	}
-	for _, c := range pod.Containers {
+	for c := range resizableContainers(pod) {
 		cr, ok := recoByName[c.Name]
 		if !ok {
 			continue
 		}
+		cr, _ = capRequestsToLimits(cr, containerResourceRequirements(c.Resources))
 		if c.ResizePolicy.CPURestartPolicy == string(corev1.RestartContainer) && cpuChanging(c.Resources, cr) {
 			return true
 		}
@@ -877,7 +989,10 @@ func allowedDisruptions(configured int, alreadyDisrupted int) int {
 	return max(0, tolerance-alreadyDisrupted)
 }
 
-func fromAutoscalerToContainerResourcePatches(autoscalerInternal *model.PodAutoscalerInternal, pod *workloadmeta.KubernetesPod) []workloadpatcher.ContainerResourcePatch {
+func fromAutoscalerToContainerResourcePatches(
+	autoscalerInternal *model.PodAutoscalerInternal,
+	pod *workloadmeta.KubernetesPod,
+) (containers []workloadpatcher.ContainerResourcePatch, initContainers []workloadpatcher.ContainerResourcePatch) {
 	containersResources := autoscalerInternal.ScalingValues().Vertical.ContainerResources
 
 	// Build a map from container name to container resources.
@@ -886,27 +1001,51 @@ func fromAutoscalerToContainerResourcePatches(autoscalerInternal *model.PodAutos
 		recoByName[cr.Name] = cr
 	}
 
-	burstable := autoscalerInternal.IsBurstable()
-
-	// Build the list of patches ordered to API server pod container order.
-	patches := make([]workloadpatcher.ContainerResourcePatch, 0, len(containersResources))
+	// Build regular container patches in API server pod container order.
+	containers = make([]workloadpatcher.ContainerResourcePatch, 0, len(pod.Containers))
 	for _, c := range pod.Containers {
 		cr, ok := recoByName[c.Name]
 		if !ok {
 			continue
 		}
-		patch := workloadpatcher.ContainerResourcePatch{
-			Name:     cr.Name,
-			Requests: resourceListToStringMap(cr.Requests),
-			Limits:   resourceListToStringMap(cr.Limits),
-		}
-		if burstable {
-			delete(patch.Limits, string(corev1.ResourceCPU)) // don't re-set CPU limit
-			patch.LimitsToDelete = []string{string(corev1.ResourceCPU)}
-		}
-		patches = append(patches, patch)
+		cr, _ = capRequestsToLimits(cr, containerResourceRequirements(c.Resources))
+		containers = append(containers, buildContainerResourcePatch(cr))
 	}
-	return patches
+
+	// Build sidecar init container patches in API server pod initContainer order.
+	// Skip non-sidecar init containers because they do not run after pod startup.
+	for _, c := range pod.InitContainers {
+		if !isSidecarInitContainer(c) {
+			continue
+		}
+		cr, ok := recoByName[c.Name]
+		if !ok {
+			continue
+		}
+		cr, _ = capRequestsToLimits(cr, containerResourceRequirements(c.Resources))
+		initContainers = append(initContainers, buildContainerResourcePatch(cr))
+	}
+
+	return containers, initContainers
+}
+
+// buildContainerResourcePatch converts constrained container resources to a pods/resize patch.
+// Burstable mode needs no special case: applyVerticalConstraints already stamped removeLimitSentinel
+// on the CPU limit.
+func buildContainerResourcePatch(cr datadoghqcommon.DatadogPodAutoscalerContainerResources) workloadpatcher.ContainerResourcePatch {
+	patch := workloadpatcher.ContainerResourcePatch{
+		Name:     cr.Name,
+		Requests: resourceListToStringMap(cr.Requests),
+		Limits:   resourceListToStringMap(cr.Limits),
+	}
+	// pods/resize rejects removeLimitSentinel (-1), so it is sent as a deletion.
+	for name, qty := range cr.Limits {
+		if isRemoveLimit(qty) {
+			delete(patch.Limits, string(name))
+			patch.LimitsToDelete = append(patch.LimitsToDelete, string(name))
+		}
+	}
+	return patch
 }
 
 // resourceListToStringMap converts a corev1.ResourceList to the string map expected by
@@ -920,4 +1059,25 @@ func resourceListToStringMap(rl corev1.ResourceList) map[string]string {
 		m[string(name)] = qty.String()
 	}
 	return m
+}
+
+// resizableContainers yields the pod's regular containers, then its sidecar init containers:
+// the containers that keep running after startup and can be resized in place.
+func resizableContainers(pod *workloadmeta.KubernetesPod) iter.Seq[workloadmeta.OrchestratorContainer] {
+	return func(yield func(workloadmeta.OrchestratorContainer) bool) {
+		for _, c := range pod.Containers {
+			if !yield(c) {
+				return
+			}
+		}
+		for _, c := range pod.InitContainers {
+			if isSidecarInitContainer(c) && !yield(c) {
+				return
+			}
+		}
+	}
+}
+
+func isSidecarInitContainer(c workloadmeta.OrchestratorContainer) bool {
+	return c.RestartPolicy == string(corev1.ContainerRestartPolicyAlways)
 }

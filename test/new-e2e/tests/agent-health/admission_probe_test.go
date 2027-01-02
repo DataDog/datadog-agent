@@ -68,7 +68,7 @@ func TestAdmissionProbeSuite(t *testing.T) {
 //  2. Block port 8000 with iptables → probe fails → health issue reported to fakeintake
 //  3. Unblock port → probe succeeds → health issue absent from subsequent reports
 func (suite *admissionProbeSuite) TestAdmissionProbeIssueLifecycle() {
-	ctx := context.Background()
+	ctx := suite.T().Context()
 	fakeIntake := suite.Env().FakeIntake.Client()
 
 	clusterAgentPod := suite.findClusterAgentPod(ctx)
@@ -192,10 +192,8 @@ func (suite *admissionProbeSuite) deployDisruptorPod(ctx context.Context, nodeNa
 	imagePullSecrets := suite.createImagePullSecret(ctx)
 
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      disruptorPodName,
-			Namespace: disruptorNamespace,
-		},
+		Name:      disruptorPodName,
+		Namespace: disruptorNamespace,
 		Spec: corev1.PodSpec{
 			NodeName:         nodeName,
 			HostPID:          hostPID,
@@ -206,6 +204,10 @@ func (suite *admissionProbeSuite) deployDisruptorPod(ctx context.Context, nodeNa
 					Name:    "disruptor",
 					Image:   agentImage,
 					Command: []string{"sleep", "infinity"},
+					// Prevent jemalloc workers from making nsenter multithreaded.
+					Env: []corev1.EnvVar{
+						{Name: "MALLOC_CONF", Value: "background_thread:false"},
+					},
 					SecurityContext: &corev1.SecurityContext{
 						Privileged: &privileged,
 						Capabilities: &corev1.Capabilities{
@@ -280,11 +282,9 @@ func (suite *admissionProbeSuite) createImagePullSecret(ctx context.Context) []c
 	_ = client.CoreV1().Secrets(disruptorNamespace).Delete(ctx, name, metav1.DeleteOptions{})
 
 	_, err = client.CoreV1().Secrets(disruptorNamespace).Create(ctx, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: disruptorNamespace,
-		},
-		Type: corev1.SecretTypeDockerConfigJson,
+		Name:      name,
+		Namespace: disruptorNamespace,
+		Type:      corev1.SecretTypeDockerConfigJson,
 		StringData: map[string]string{
 			corev1.DockerConfigJsonKey: dockerConfigJSON,
 		},

@@ -202,19 +202,39 @@ func (w *TraceWriterV1) FlushSync() error {
 // Returns batches of prepared payloads to flush immediately.
 // Uses PreparedTracerPayload for accurate size calculations with pre-computed string compaction.
 func (w *TraceWriterV1) appendChunksV1(pkg *SampledChunksV1) [][]*pb.PreparedTracerPayload {
-	var toFlush [][]*pb.PreparedTracerPayload
+	// Prepare the payload - this computes string compaction and accurate size. It only reads
+	// pkg, which the caller hands over, so it is done before taking the lock: it walks the
+	// whole payload, and doing it under w.mu would serialize the agent's processing goroutines.
+	pbTracerPayload := pkg.TracerPayload.ToProto()
+	prepared := pb.PrepareTracerPayload(pbTracerPayload)
+
+	toFlush, buffered := w.bufferPreparedV1(prepared)
+	if buffered {
+		return toFlush
+	}
+
+	// Splitting only reads the caller's payload, so it is done outside the lock too.
+	log.Debugf("Writer: payload with %d chunks and size %d exceeds %d bytes, splitting it", len(pbTracerPayload.Chunks), prepared.Size, MaxPayloadSize)
+	for _, p := range splitPreparedBySize(pbTracerPayload, prepared, 0, len(pbTracerPayload.Chunks)) {
+		if p.Size > MaxPayloadSize {
+			log.Debugf("Writer: sending a single trace chunk of %d bytes, above the %d bytes target", p.Size, MaxPayloadSize)
+		}
+		toFlush = append(toFlush, []*pb.PreparedTracerPayload{p})
+	}
+	return toFlush
+}
+
+// bufferPreparedV1 adds prepared to the buffer under w.mu, first taking out the buffer to flush
+// if both together would exceed MaxPayloadSize. It returns the batches to flush, and buffered
+// false when prepared alone exceeds MaxPayloadSize: it is then left to the caller to split.
+func (w *TraceWriterV1) bufferPreparedV1(prepared *pb.PreparedTracerPayload) (toFlush [][]*pb.PreparedTracerPayload, buffered bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	pbTracerPayload := pkg.TracerPayload.ToProto()
 
-	// Prepare the payload - this computes string compaction and accurate size
-	prepared := pb.PrepareTracerPayload(pbTracerPayload)
-	size := prepared.Size
-
-	if size+w.bufferedSizeV1 <= MaxPayloadSize {
+	if prepared.Size+w.bufferedSizeV1 <= MaxPayloadSize {
 		w.preparedPayloadsV1 = append(w.preparedPayloadsV1, prepared)
-		w.bufferedSizeV1 += size
-		return nil
+		w.bufferedSizeV1 += prepared.Size
+		return nil, true
 	}
 
 	// Never send the held buffer together with the incoming payload.
@@ -223,20 +243,12 @@ func (w *TraceWriterV1) appendChunksV1(pkg *SampledChunksV1) [][]*pb.PreparedTra
 		w.resetBufferV1()
 	}
 
-	if size <= MaxPayloadSize {
-		w.preparedPayloadsV1 = append(w.preparedPayloadsV1, prepared)
-		w.bufferedSizeV1 = size
-		return toFlush
+	if prepared.Size > MaxPayloadSize {
+		return toFlush, false
 	}
-
-	log.Debugf("Writer: payload with %d chunks and size %d exceeds %d bytes, splitting it", len(pbTracerPayload.Chunks), size, MaxPayloadSize)
-	for _, p := range splitPreparedBySize(pbTracerPayload, prepared, 0, len(pbTracerPayload.Chunks)) {
-		if p.Size > MaxPayloadSize {
-			log.Debugf("Writer: sending a single trace chunk of %d bytes, above the %d bytes target", p.Size, MaxPayloadSize)
-		}
-		toFlush = append(toFlush, []*pb.PreparedTracerPayload{p})
-	}
-	return toFlush
+	w.preparedPayloadsV1 = append(w.preparedPayloadsV1, prepared)
+	w.bufferedSizeV1 = prepared.Size
+	return toFlush, true
 }
 
 // splitPreparedBySize splits source.Chunks[lo:hi] in halves until each part fits in MaxPayloadSize

@@ -3,10 +3,12 @@ $id: https://raw.githubusercontent.com/DataDog/datadog-agent/main/pkg/config/sch
 title: DataDog Agent configuration schema
 description: The schema to validate the datadog.yaml configuration for the DataDog
   Agent
+type: object
 properties:
   api_key:
     node_type: setting
-    title: Basic Configuration
+    sensitive: true
+    banner: Basic Configuration
     type: string
     default: ''
     visibility: public
@@ -18,6 +20,7 @@ properties:
     - template_section:Common
   app_key:
     node_type: setting
+    sensitive: true
     type: string
     default: ''
     visibility: public
@@ -69,6 +72,23 @@ properties:
     - cloud_cost_only
     - none
     - null
+  vdi:
+    node_type: section
+    type: object
+    visibility: public
+    description: Privileged provider inventory configuration for Windows VDI integrations.
+    tags:
+    - platform_only:windows
+    - template_section:Common
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        visibility: public
+        description: |-
+          Start system-probe and enable its read-only VDI provider inventory module.
+          Configure metric collection separately in conf.d/vdi.d/conf.yaml.
   dd_url:
     node_type: setting
     type: string
@@ -85,7 +105,7 @@ properties:
       If DD_DD_URL and DD_URL are both set, DD_DD_URL is used in priority.
     tags:
     - template_section:Common
-    pattern: ^(https?://)?([a-zA-Z0-9\.-]+)(:[0-9]{1,5})?([/\w \.-]*)*/?$
+    format: url
   proxy:
     node_type: section
     type: object
@@ -99,6 +119,7 @@ properties:
     properties:
       https:
         node_type: setting
+        sensitive: true
         type: string
         default: ''
         visibility: public
@@ -110,6 +131,7 @@ properties:
         - no-env
       http:
         node_type: setting
+        sensitive: true
         type: string
         default: ''
         visibility: public
@@ -428,6 +450,13 @@ properties:
     - count
     items:
       type: string
+      enum:
+      - min
+      - max
+      - median
+      - avg
+      - sum
+      - count
     visibility: public
     description: |-
       Configure which aggregated value to compute.
@@ -510,6 +539,14 @@ properties:
     tags:
     - template_section:Common
     properties:
+      compression_level:
+        node_type: setting
+        type: integer
+        default: 0
+        comment: |-
+          Compression level for v3 metrics payloads, applied to the algorithm set by
+          `serializer_compressor_kind`. Zero or negative values compress v3 payloads
+          the same way as v2 payloads.
       series:
         node_type: section
         type: object
@@ -576,6 +613,27 @@ properties:
                 - true: v3 for every destination except Observability Pipelines Worker.
                 - datadog_only: v3 only when the destination URL is a Datadog endpoint.
                 - false: v2 everywhere.
+          max_compressed_payload_size:
+            node_type: setting
+            type: integer
+            default: 0
+            comment: |-
+              Maximum compressed size in bytes of a v3 distribution metrics payload.
+              Zero or negative values use `serializer_max_payload_size`.
+          max_uncompressed_payload_size:
+            node_type: setting
+            type: integer
+            default: 0
+            comment: |-
+              Maximum uncompressed size in bytes of a v3 distribution metrics payload.
+              Zero or negative values use `serializer_max_uncompressed_payload_size`.
+          max_points_per_payload:
+            node_type: setting
+            type: integer
+            default: 0
+            comment: |-
+              Maximum number of points in a v3 distribution metrics payload.
+              Zero or negative values remove the limit.
   forwarder_retry_queue_payloads_max_size:
     node_type: setting
     type: integer
@@ -772,6 +830,8 @@ properties:
     node_type: setting
     type: integer
     default: 100
+    minimum: 1
+    maximum: 100000
     visibility: public
     description: |-
       Defines the size of the high prio buffer.
@@ -1143,6 +1203,15 @@ properties:
     tags:
     - template_section:Common
     - full-agent-only:true
+  inventories_full_configuration_enabled:
+    node_type: setting
+    type: boolean
+    default: true
+    description: |-
+      When set to false, the `full_configuration` entry is omitted from the
+      agent metadata payload sent to Datadog.
+
+      The setting `inventories_configuration_enabled` still takes precedence.
   metadata_ip_resolution_from_hostname:
     node_type: setting
     type: boolean
@@ -1298,6 +1367,7 @@ properties:
           use_v3_api:
             node_type: section
             type: object
+            description: Configuration for using the v3 metrics API.
             properties:
               series:
                 node_type: setting
@@ -1387,7 +1457,7 @@ properties:
             example: '"http://127.0.0.1:8080"'
   confd_path:
     node_type: setting
-    title: Advanced Configuration
+    banner: Advanced Configuration
     type: string
     default: ${conf_path}/conf.d
     visibility: public
@@ -1819,12 +1889,14 @@ properties:
       type: array
     visibility: public
     description: |-
-      When using `k8s_secret@` notation to pull secrets from Kubernetes, you can fully control which Kubernetes secret can
-      be access by which image. Any secrets using the `k8s_secret@` prefix not listed for the image being monitored will
-      not be resolved.
-      The limitation will only apply integration's config and secret using `k8s_secret@` secrets.
+      Map container image short names (for example `webserver` for `registry.example/team/webserver:1.2`) to the secret
+      handles that integration configurations discovered on those containers can resolve, on Kubernetes or not.
+      While this setting is non-empty, a handle not listed for the container's image is not resolved, whatever the
+      secret backend, and configurations of containers without an image name resolve no handle.
+      Configurations that are not attached to a container, such as datadog.yaml or integration configuration files,
+      are not restricted.
 
-      This setting is incompatible with 'secret_scope_integration_to_their_k8s_namespace' and 'secret_image_to_handle'
+      This setting is incompatible with 'secret_scope_integration_to_their_k8s_namespace' and 'secret_allowed_k8s_namespace'
 
       See https://docs.datadoghq.com/agent/configuration/secrets-management for more information on using Kubernetes
       secrets in your configuration.
@@ -1833,7 +1905,7 @@ properties:
         webserver:
           - "k8s_secret@prod/weserver/db_password"
           - "k8s_secret@prod/weserver/db_password"
-        <Kubernetes image name>:
+        <container image short name>:
           - "<full secret handle>"
           - ...
     tags:
@@ -1860,7 +1932,7 @@ properties:
         example: '"c:\\programdata\\datadog\\logs\\ddtray.log"'
   logs_enabled:
     node_type: setting
-    title: Log collection Configuration
+    banner: Log collection Configuration
     type: boolean
     default: false
     visibility: public
@@ -1903,7 +1975,6 @@ properties:
             visibility: public
             description: Enables Network Path Dynamic Test for monitoring network
               connections via Network Path.
-            example: 'true'
           basic_tests_enabled:
             node_type: setting
             type: boolean
@@ -1967,6 +2038,7 @@ properties:
           pathtest_ttl:
             node_type: setting
             type: string
+            format: duration
             default: 70m
             visibility: public
             description: |-
@@ -1978,6 +2050,7 @@ properties:
           pathtest_interval:
             node_type: setting
             type: string
+            format: duration
             default: 30m
             visibility: public
             description: The traceroute run interval for monitored connections.
@@ -1990,6 +2063,25 @@ properties:
               additionalProperties:
                 type: string
               type: object
+              properties:
+                type:
+                  type: string
+                  enum:
+                  - include
+                  - exclude
+                  description: Filter action type.
+                match_domain:
+                  type: string
+                  description: Domain pattern to match against.
+                match_domain_strategy:
+                  type: string
+                  enum:
+                  - wildcard
+                  - regex
+                  description: Strategy for domain matching. Defaults to wildcard.
+                match_ip:
+                  type: string
+                  description: IP address or CIDR range to match against.
             visibility: public
             description: |-
               Custom filters to include or exclude specific destinations from network path collection.
@@ -2090,6 +2182,7 @@ properties:
           flush_interval:
             node_type: setting
             type: string
+            format: duration
             default: 10s
           icmp_mode:
             node_type: setting
@@ -2102,6 +2195,7 @@ properties:
           pathtest_max_burst_duration:
             node_type: setting
             type: string
+            format: duration
             default: 30s
           pathtest_max_per_minute:
             node_type: setting
@@ -2119,6 +2213,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 5000
+                comment: The value is in milliseconds.
           source_excludes:
             node_type: setting
             type: object
@@ -2141,6 +2236,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -2161,6 +2257,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -2173,6 +2270,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -2238,11 +2336,20 @@ properties:
       remote_config:
         node_type: section
         type: object
+        visibility: public
+        description: Configurations for receiving Network Path tests created in the
+          Datadog UI through Remote Configuration.
+        tags:
+        - template_section:CoreAgent
         properties:
           enabled:
             node_type: setting
             type: boolean
             default: false
+            visibility: public
+            description: Enables receiving Network Path scheduled tests and dynamic
+              test filters created in the Datadog UI through Remote Configuration.
+              Requires Remote Configuration to be enabled.
   network_pcap:
     node_type: section
     title: Network Pcap Configuration
@@ -2265,6 +2372,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -2353,7 +2461,7 @@ properties:
             default: 1
   synthetics:
     node_type: section
-    title: 'Synthetics Configuration          '
+    title: Synthetics Configuration
     type: object
     visibility: public
     description: Enter specific configuration for Synthetics tests.
@@ -2386,6 +2494,7 @@ properties:
           flush_interval:
             node_type: setting
             type: string
+            format: duration
             default: 10s
             visibility: public
             description: The `flush_interval` refers to the synthetics run interval
@@ -2396,6 +2505,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -2416,6 +2526,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -2428,6 +2539,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -2488,7 +2600,7 @@ properties:
     $ref: sbom.yaml
   use_dogstatsd:
     node_type: setting
-    title: DogStatsD Configuration
+    banner: DogStatsD Configuration
     type: boolean
     default: true
     visibility: public
@@ -2506,7 +2618,7 @@ properties:
     tags:
     - template_section:Dogstatsd
     comment: 'Notice: 0 means UDP port closed'
-    minimum: 1
+    minimum: 0
     maximum: 65535
   dogstatsd_require_listener:
     node_type: setting
@@ -2772,6 +2884,15 @@ properties:
     - template_section:Dogstatsd
     comment: Enable check for Entity-ID presence when enriching Dogstatsd metrics
       with tags
+  dogstatsd_set_timing_unit:
+    node_type: setting
+    type: boolean
+    default: false
+    visibility: public
+    description: Attach the "millisecond" unit to DogStatsD timing (ms) metrics.
+      By default, timing metrics are sent without a unit.
+    tags:
+    - template_section:Dogstatsd
   dogstatsd_no_aggregation_pipeline:
     node_type: setting
     type: boolean
@@ -3057,7 +3178,7 @@ properties:
       Mostly, keys we use IsSet() on, because IsSet always returns true if a key has a default.
   jmx_custom_jars:
     node_type: setting
-    title: JMX Configuration
+    banner: JMX Configuration
     type: array
     default: []
     items:
@@ -3217,6 +3338,19 @@ properties:
     tags:
     - template_section:CoreAgent
     - full-agent-only:true
+  disable_jmx_serial_filter:
+    node_type: setting
+    type: boolean
+    default: false
+    visibility: public
+    description: |-
+      By default, the Agent starts JMXFetch with a `jdk.serialFilter` that only accepts the
+      classes used by JMX over RMI, Open MBean data and common JDK exceptions. Set to true to
+      start JMXFetch without it, for example to keep a filter configured in the JVM's
+      `java.security` file.
+    tags:
+    - template_section:CoreAgent
+    - full-agent-only:true
   jmx_java_tool_options:
     node_type: setting
     type: string
@@ -3231,9 +3365,10 @@ properties:
     - full-agent-only:true
   log_level:
     node_type: setting
-    title: Logging Configuration
+    banner: Logging Configuration
     type: string
     default: info
+    pattern: ^(?i:off|disabled|critical|error|warn|warning|info|debug|trace)(,.*)?$
     visibility: public
     description: |-
       Minimum log level of the Datadog Agent.
@@ -3352,7 +3487,7 @@ properties:
     - template_section:Logging
   autoconf_template_dir:
     node_type: setting
-    title: Autoconfig Configuration
+    banner: Autoconfig Configuration
     type: string
     default: /datadog/check_configs
     visibility: public
@@ -3506,7 +3641,7 @@ properties:
     - template_section:CoreAgent
   container_cgroup_root:
     node_type: setting
-    title: Container Autodiscovery Configuration
+    banner: Container Autodiscovery Configuration
     type: string
     default: /host/sys/fs/cgroup/
     visibility: public
@@ -3607,7 +3742,7 @@ properties:
     type: integer
     default: 5
     visibility: public
-    description: Set the default timeout value when connecting to the Docker daemon.
+    description: Set the default timeout value when connecting to the Docker daemon. The value is in seconds.
     tags:
     - golang_type:int64
     - template_section:CoreAgent
@@ -3647,10 +3782,13 @@ properties:
       type: string
     visibility: public
     description: |-
-      The list of environment variables that are allowed to be resolved in check
-      configurations.
-      If the list is not set or is empty, the default behavior applies: all envs
-      are allowed.
+      The list of environment variables that are allowed to be resolved by
+      `%%env_*%%` template variables in Autodiscovery check and logs configurations.
+      If the list is not set or is empty, all environment variables are allowed
+      except the ones bound to Agent settings holding credentials, like
+      `DD_API_KEY` or `DD_CLUSTER_AGENT_AUTH_TOKEN`, which are rejected.
+      When the list is set, only the environment variables it contains are
+      allowed, including credential ones listed explicitly.
       This list only applies when `ad_disable_env_var_resolution` is set to false.
     example: |2-
 
@@ -3709,7 +3847,7 @@ properties:
     $ref: admission_controller.yaml
   docker_labels_as_tags:
     node_type: setting
-    title: Docker tag extraction
+    banner: Docker tag extraction
     type: object
     default: {}
     additionalProperties:
@@ -3745,7 +3883,7 @@ properties:
     - template_section:DockerTagging
   kubernetes_pod_labels_as_tags:
     node_type: setting
-    title: Kubernetes tag extraction
+    banner: Kubernetes tag extraction
     type: object
     default: {}
     additionalProperties:
@@ -3851,7 +3989,7 @@ properties:
     - template_section:KubernetesTagging
   ecs_agent_container_name:
     node_type: setting
-    title: ECS integration Configuration
+    banner: ECS integration Configuration
     type: string
     default: ecs-agent
     visibility: public
@@ -3937,7 +4075,7 @@ properties:
     - full-agent-only:true
   cri_socket_path:
     node_type: setting
-    title: CRI and Containerd integration Configuration
+    banner: CRI and Containerd integration Configuration
     type: string
     default: ''
     visibility: public
@@ -4029,7 +4167,7 @@ properties:
     - template_section:CoreAgent
   kubernetes_kubelet_host:
     node_type: setting
-    title: Kubernetes kubelet connectivity Configuration
+    banner: Kubernetes kubelet connectivity Configuration
     type: string
     default: ''
     visibility: public
@@ -4133,7 +4271,7 @@ properties:
     comment: in seconds, default 15 minutes
   kubernetes_kubeconfig_path:
     node_type: setting
-    title: Kubernetes apiserver integration Configuration
+    banner: Kubernetes apiserver integration Configuration
     type: string
     default: ''
     visibility: public
@@ -4242,7 +4380,7 @@ properties:
     default: 10
     visibility: public
     description: Set the timeout for the Agent when connecting to the Kubernetes API
-      server.
+      server. The value is in seconds.
     tags:
     - template_section:KubeApiServer
   collect_kubernetes_events:
@@ -4521,6 +4659,7 @@ properties:
         example: <UAA_CLIENT_ID>
       client_secret:
         node_type: setting
+        sensitive: true
         type: string
         default: ''
         visibility: public
@@ -4730,7 +4869,7 @@ properties:
     - template_section:CoreAgent
   otlp_config:
     node_type: section
-    title: 'OpenTelemetry Configuration  '
+    title: OpenTelemetry Configuration
     type: object
     visibility: public
     description: This section configures OTLP ingest in the Datadog Agent.
@@ -5181,7 +5320,6 @@ properties:
             description: |-
               Set to true to enable logs support in the OTLP ingest endpoint.
               To enable the OTLP ingest, the otlp_config.receiver section must be set.
-            example: 'true'
           infra_attributes:
             node_type: section
             type: object
@@ -5281,6 +5419,7 @@ properties:
       By default, 'http://localhost' is categorized as an "intranet" website, which is considered safer and allowed to use cookies. This is not the case for 'http://127.0.0.1'.
   additional_endpoints:
     node_type: setting
+    sensitive: true
     type: object
     default: {}
     additionalProperties:
@@ -5302,6 +5441,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
       grpc_max_message_size:
         node_type: setting
         type: integer
@@ -5340,10 +5480,6 @@ properties:
     node_type: setting
     type: integer
     default: 1000
-  aggregator_use_tags_store:
-    node_type: setting
-    type: boolean
-    default: true
   allow_arbitrary_tags:
     node_type: setting
     type: boolean
@@ -5380,6 +5516,14 @@ properties:
             node_type: setting
             type: number
             default: 0.014
+          anomaly_reordering_window:
+            node_type: setting
+            type: string
+            default: 10m
+            format: duration
+            description: >
+              How far back late anomalies can revise the score. Use whole
+              seconds from 0s through 1h. The 0s default disables replay.
           dry_run:
             node_type: section
             type: object
@@ -5392,6 +5536,18 @@ properties:
             node_type: setting
             type: number
             default: 0.4
+          late_anomaly_behavior:
+            node_type: setting
+            type: string
+            default: clamp
+            enum:
+            - ignore
+            - clamp
+            description: >
+              How to handle late anomalies outside the reordering window.
+              Use ignore to discard them or clamp to score them at the oldest
+              second inside the window. When the window is 0s, clamp scores
+              late anomalies at the next unscored second.
           low_threshold:
             node_type: setting
             type: number
@@ -5435,6 +5591,139 @@ properties:
             node_type: setting
             type: number
             default: 5
+          scoring_algorithm:
+            node_type: setting
+            type: string
+            default: max_weight_saturation
+            enum:
+            - max_weight_saturation
+            - mean_saturation
+            description: >
+              Input combination formula used before EWMA smoothing.
+              max_weight_saturation is monotonic when weak anomalies are added;
+              mean_saturation is the legacy formula.
+          scoped:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                description: >
+                  Enables service-scoped anomaly scoring and scoped adaptive
+                  log sampling severity lookups.
+              idle_eviction_ttl:
+                node_type: setting
+                type: string
+                default: 1h
+                format: duration
+                description: >
+                  How long an idle service-scoped anomaly scorer stays alive
+                  after returning to low severity before being evicted.
+              max_scopes:
+                node_type: setting
+                type: integer
+                default: 128
+                description: >
+                  Maximum number of active service-scoped anomaly scorers
+                  retained before least-recently-used eviction.
+              per_service_telemetry:
+                node_type: setting
+                type: boolean
+                default: false
+                description: >
+                  Enables per-service EWMA and severity telemetry gauges on the
+                  scoped anomaly scorer.
+              host_scoring:
+                node_type: section
+                type: object
+                properties:
+                  enabled:
+                    node_type: setting
+                    type: boolean
+                    default: true
+                    description: >
+                      Enables the shared host-level scorer inside the scoped
+                      anomaly scorer for unscoped host metrics.
+                  max_severity:
+                    node_type: setting
+                    type: string
+                    default: high
+                    enum:
+                    - medium
+                    - high
+                    description: >
+                      Maximum severity level that host anomalies can apply to
+                      tagged services ("medium" or "high").
+                  low_threshold:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional Low threshold override for the host scorer.
+                      Inherits anomaly_detection.anomaly_scorer.low_threshold when unset.
+                  high_threshold:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional High threshold override for the host scorer.
+                      Inherits anomaly_detection.anomaly_scorer.high_threshold when unset.
+                  saturation_k:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional saturation_k override for the host scorer.
+                      Inherits anomaly_detection.anomaly_scorer.saturation_k when unset.
+                  margin_pct:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional margin_pct override for the host scorer.
+                      Inherits anomaly_detection.anomaly_scorer.margin_pct when unset.
+              workload_scoring:
+                node_type: section
+                type: object
+                properties:
+                  enabled:
+                    node_type: setting
+                    type: boolean
+                    default: true
+                    description: >
+                      Enables the untagged-workload scorer inside the scoped
+                      anomaly scorer for container, pod, and log anomalies
+                      without a service tag.
+                  low_threshold:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional Low threshold override for the workload scorer.
+                      Inherits anomaly_detection.anomaly_scorer.low_threshold when unset.
+                  high_threshold:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional High threshold override for the workload scorer.
+                      Inherits anomaly_detection.anomaly_scorer.high_threshold when unset.
+                  saturation_k:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional saturation_k override for the workload scorer.
+                      Inherits anomaly_detection.anomaly_scorer.saturation_k when unset.
+                  margin_pct:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional margin_pct override for the workload scorer.
+                      Inherits anomaly_detection.anomaly_scorer.margin_pct when unset.
           window:
             node_type: setting
             type: string
@@ -5449,6 +5738,7 @@ properties:
           duration:
             node_type: setting
             type: string
+            format: duration
             default: 10m
           enabled:
             node_type: setting
@@ -5487,6 +5777,8 @@ properties:
           bocpd:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.stable.bocpd
             properties:
               enabled:
                 node_type: setting
@@ -5511,6 +5803,8 @@ properties:
           holt_residual:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.linear.holt_residual
             properties:
               enabled:
                 node_type: setting
@@ -5533,6 +5827,32 @@ properties:
                 type: boolean
                 default: true
                 comment: Detector/correlator/extractor toggles. Defaults match componentCatalog.defaultEnabled.
+              min_token_match_ratio:
+                node_type: setting
+                type: number
+                default: 0.6
+                description: Fraction of structural tokens that must match an existing log pattern.
+          log_failure:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                description: |
+                  Detect upward changepoints in per-service application error rates using an increase-only
+                  ScanMW detector over five-second error-count buckets scoped per host and service.
+                  While enabled, logs that declare ERROR or higher are admitted below an input's min_severity.
+                  Does not activate Observer by itself.
+              failure_weight:
+                node_type: setting
+                type: number
+                default: 4
+                description: |
+                  Anomaly-scorer weight multiplier for log_failure detections. A value of 1 gives the
+                  ordinary contribution; 4 counts each detection as four concurrent series at the same
+                  severity level. Must be in (0, 6].
           log_pattern_extractor:
             node_type: section
             type: object
@@ -5553,6 +5873,8 @@ properties:
           scanmw:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.stable.scanmw
             properties:
               enabled:
                 node_type: setting
@@ -5569,6 +5891,8 @@ properties:
           scanwelch:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, use anomaly_detection.metric_pipeline.stable.scanwelch
             properties:
               enabled:
                 node_type: setting
@@ -5597,6 +5921,8 @@ properties:
           tukey_biweight:
             node_type: section
             type: object
+            deprecated: true
+            comment: deprecated, the metric pipeline no longer uses standalone TukeyBiweight
             properties:
               enabled:
                 node_type: setting
@@ -5610,6 +5936,55 @@ properties:
                 node_type: setting
                 type: integer
                 default: 80
+      ingest:
+        node_type: section
+        type: object
+        properties:
+          allowed_services:
+            node_type: setting
+            type: array
+            default: []
+            items:
+              type: string
+            description: >
+              Service names allowed for anomaly detection ingestion when
+              default_service_policy is "block". Matches service:<name> tags on
+              external metrics and logs; log-derived virtual metrics bypass this
+              filter.
+          blocked_services:
+            node_type: setting
+            type: array
+            default: []
+            items:
+              type: string
+            description: >
+              Service names blocked from anomaly detection ingestion when
+              default_service_policy is "allow". Matches service:<name> tags on
+              external metrics and logs; log-derived virtual metrics bypass this
+              filter.
+          default_service_policy:
+            node_type: setting
+            type: string
+            default: allow
+            enum:
+            - allow
+            - block
+            description: >
+              Default ingest policy for tagged services: "allow" ingests all
+              services except blocked_services; "block" ingests only
+              allowed_services.
+          untagged_policy:
+            node_type: setting
+            type: string
+            default: inherit
+            enum:
+            - inherit
+            - allow
+            - block
+            description: >
+              Ingest policy for telemetry without a service:<name> tag:
+              "inherit" follows default_service_policy; "allow" always ingests
+              untagged telemetry; "block" always rejects untagged telemetry.
       logs:
         node_type: section
         type: object
@@ -5797,6 +6172,7 @@ properties:
           retention:
             node_type: setting
             type: string
+            format: duration
             default: 24h
       reporting:
         node_type: section
@@ -5864,6 +6240,152 @@ properties:
             comment: 0s derives retention from the maximum point window of enabled detectors.
             tags:
             - golang_type:duration
+      metric_pipeline:
+        node_type: section
+        type: object
+        properties:
+          stable:
+            node_type: section
+            type: object
+            properties:
+              min_relative_change:
+                node_type: setting
+                type: number
+                default: 0.05
+                comment: Minimum relative change between pre/post medians required for
+                  stable-series ScanMW anomalies. 0 disables the gate.
+                minimum: 0
+              scanmw:
+                node_type: section
+                type: object
+                properties:
+                  min_points:
+                    node_type: setting
+                    type: integer
+                    default: 30
+                    minimum: 1
+                  max_points:
+                    node_type: setting
+                    type: integer
+                    default: 120
+                    minimum: 1
+                  min_segment:
+                    node_type: setting
+                    type: integer
+                    default: 12
+                    minimum: 1
+              scanwelch:
+                node_type: section
+                type: object
+                properties:
+                  min_points:
+                    node_type: setting
+                    type: integer
+                    default: 30
+                    minimum: 1
+                  max_points:
+                    node_type: setting
+                    type: integer
+                    default: 120
+                    minimum: 1
+                  min_segment:
+                    node_type: setting
+                    type: integer
+                    default: 12
+                    minimum: 1
+              bocpd:
+                node_type: section
+                type: object
+                properties:
+                  warmup_points:
+                    node_type: setting
+                    type: integer
+                    default: 60
+                    minimum: 1
+                  max_run_length:
+                    node_type: setting
+                    type: integer
+                    default: 120
+                    minimum: 1
+          linear:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: true
+                comment: Enable the LINEAR metric route in MetricPipeline.
+              min_relative_change:
+                node_type: setting
+                type: number
+                default: 0.25
+                comment: Minimum relative change in slope required for slope ScanMW linear
+                  anomalies. Zero disables the gate. Ignored when holt_residual is set.
+                minimum: 0
+              scanmw:
+                node_type: section
+                type: object
+                properties:
+                  min_points:
+                    node_type: setting
+                    type: integer
+                    default: 30
+                    minimum: 1
+                  max_points:
+                    node_type: setting
+                    type: integer
+                    default: 120
+                    minimum: 1
+                  min_segment:
+                    node_type: setting
+                    type: integer
+                    default: 12
+                    minimum: 1
+              holt_residual:
+                node_type: section
+                type: object
+                properties:
+                  warmup_points:
+                    node_type: setting
+                    type: integer
+                    default: 24
+                    minimum: 1
+                  residual_window:
+                    node_type: setting
+                    type: integer
+                    default: 60
+                    minimum: 1
+          enabled:
+            node_type: setting
+            type: boolean
+            default: true
+            comment: Run the kind-routed metric pipeline by default when Anomaly
+              Detection is enabled. Legacy metric detectors are deprecated and ignored.
+          anomaly_cutoff:
+            node_type: setting
+            type: boolean
+            default: true
+            comment: Suppress reactivated-series anomalies until a fresh point is observed.
+          kind_matcher:
+            node_type: section
+            type: object
+            properties:
+              min_points:
+                node_type: setting
+                type: integer
+                default: 30
+                comment: Minimum number of metric points required before classifying a series kind.
+              max_points:
+                node_type: setting
+                type: integer
+                default: 30
+                comment: Maximum number of recent metric points inspected when classifying a series kind.
+              transition_confirmations:
+                node_type: setting
+                type: integer
+                default: 3
+                comment: Consecutive classifications required before switching an already classified series kind.
     tags:
     - full-agent-only:true
   appsec:
@@ -5974,14 +6496,17 @@ properties:
               fallback_duration:
                 node_type: setting
                 type: string
+                format: duration
                 default: 2m
               rebalance_stabilization_period:
                 node_type: setting
                 type: string
+                format: duration
                 default: 1m
               schedule_timeout:
                 node_type: setting
                 type: string
+                format: duration
                 default: 1m
       endpoint:
         node_type: section
@@ -5989,6 +6514,7 @@ properties:
         properties:
           api_key:
             node_type: setting
+            sensitive: true
             type: string
             default: ''
             comment: |-
@@ -6119,15 +6645,6 @@ properties:
     node_type: setting
     type: string
     default: ''
-  c_core_dump:
-    node_type: setting
-    type: boolean
-    default: false
-  c_stacktrace_collection:
-    node_type: setting
-    type: boolean
-    default: false
-    comment: Debugging + C-land crash feature flags
   cel_workload_exclude:
     node_type: setting
     type: array
@@ -6190,6 +6707,32 @@ properties:
     default: true
     tags:
     - full-agent-only:true
+  check_sampler_periodic_flush_checks:
+    node_type: setting
+    type: array
+    default: []
+    items:
+      type: string
+    tags:
+    - full-agent-only:true
+    comment: |-
+      Names of the checks whose metrics are sent on every Agent flush, to reduce the
+      memory used by checks with long runs or many metrics, which otherwise hold every
+      metric in memory until the run ends. For these checks, gauge, count and monotonic
+      count values are sent without waiting for the check run to end.
+  check_sampler_sketches_at_commit:
+    node_type: setting
+    type: boolean
+    default: true
+    tags:
+    - full-agent-only:true
+    description: |-
+      Whether distributions and histogram buckets submitted by checks are timestamped when the check
+      run completes, one point per run, like other check metrics. Set to false to timestamp them per
+      second of submission instead. When false, metric_tag_filterlist doesn't filter tags from them.
+    comment: |-
+      Temporary opt-out for timestamping check sketches at commit, to be removed once the new behavior
+      has shipped without issue.
   check_sampler_stateful_metric_expiration_time:
     node_type: setting
     type: string
@@ -6293,12 +6836,14 @@ properties:
     default: 10
     tags:
     - full-agent-only:true
+    comment: The value is in seconds.
   clc_runner_server_write_timeout:
     node_type: setting
     type: integer
     default: 15
     tags:
     - full-agent-only:true
+    comment: The value is in seconds.
   cloud_foundry:
     node_type: setting
     type: boolean
@@ -6319,6 +6864,7 @@ properties:
         node_type: setting
         type: integer
         default: 10
+        comment: The value is in seconds.
       shell_path:
         node_type: setting
         type: string
@@ -6375,127 +6921,6 @@ properties:
     node_type: setting
     type: string
     default: ${conf_path}
-  config_files_discovery:
-    node_type: section
-    type: object
-    properties:
-      enabled:
-        node_type: setting
-        type: boolean
-        default: false
-      forwarder:
-        node_type: section
-        type: object
-        properties:
-          additional_endpoints:
-            node_type: setting
-            type: array
-            default: []
-            items:
-              type: object
-          batch_max_concurrent_send:
-            node_type: setting
-            type: integer
-            default: 0
-          batch_max_content_size:
-            node_type: setting
-            type: integer
-            default: 5000000
-          batch_max_size:
-            node_type: setting
-            type: integer
-            default: 1000
-          batch_wait:
-            node_type: setting
-            type: number
-            default: 5
-          compression_kind:
-            node_type: setting
-            type: string
-            default: zstd
-          compression_level:
-            node_type: setting
-            type: integer
-            default: 6
-          connection_reset_interval:
-            node_type: setting
-            type: integer
-            default: 0
-          dd_url:
-            node_type: setting
-            type: string
-            default: ''
-          dev_mode_no_ssl:
-            node_type: setting
-            type: boolean
-            default: false
-            tags:
-            - no-env
-          input_chan_size:
-            node_type: setting
-            type: integer
-            default: 100
-          logs_dd_url:
-            node_type: setting
-            type: string
-            default: ''
-          logs_no_ssl:
-            node_type: setting
-            type: boolean
-            default: false
-          sender_backoff_base:
-            node_type: setting
-            type: number
-            default: 1
-          sender_backoff_factor:
-            node_type: setting
-            type: number
-            default: 2
-          sender_backoff_max:
-            node_type: setting
-            type: number
-            default: 120
-          sender_recovery_interval:
-            node_type: setting
-            type: integer
-            default: 2
-          sender_recovery_reset:
-            node_type: setting
-            type: boolean
-            default: false
-          use_compression:
-            node_type: setting
-            type: boolean
-            default: true
-          use_v2_api:
-            node_type: setting
-            type: boolean
-            default: true
-          zstd_compression_level:
-            node_type: setting
-            type: integer
-            default: 1
-      heartbeat_interval:
-        node_type: setting
-        type: string
-        default: 1h0m0s
-        format: duration
-        tags:
-        - golang_type:duration
-      heartbeat_jitter:
-        node_type: setting
-        type: string
-        default: 10m0s
-        format: duration
-        tags:
-        - golang_type:duration
-      startup_jitter:
-        node_type: setting
-        type: string
-        default: 1m0s
-        format: duration
-        tags:
-        - golang_type:duration
   container_exclude:
     node_type: setting
     type: array
@@ -6587,6 +7012,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -6607,6 +7033,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -6619,6 +7046,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -6680,7 +7108,9 @@ properties:
       api_listen_address:
         node_type: setting
         type: string
-        default: tcp://0.0.0.0:5100
+        platform_default:
+          container: tcp://0.0.0.0:5100
+          other: tcp://127.0.0.1:5100
         comment: Listen addresses must include a URL scheme (e.g. "tcp://").
       dogstatsd:
         node_type: section
@@ -6698,7 +7128,97 @@ properties:
       enabled:
         node_type: setting
         type: boolean
-        default: false
+        default: true
+        comment: |-
+          The Agent still forces this to false where ADP cannot run: unsupported platforms, Windows without
+          process_manager.enabled, and installs that do not ship ADP (IoT, Heroku, standalone DogStatsD).
+          In a container, the default is also false unless the entrypoint starts ADP next to the core Agent;
+          an explicit value still wins there.
+      experimental:
+        node_type: section
+        type: object
+        description: Temporary, development-only settings that will be removed in the future.
+        properties:
+          otlp:
+            node_type: section
+            type: object
+            description: Temporary, development-only OTLP settings that will be removed in the future.
+            properties:
+              proxy:
+                node_type: section
+                type: object
+                description: |-
+                  OTLP proxy settings for the data plane. Temporary; will be removed in the future.
+                  Apply when data_plane.enabled and data_plane.otlp.enabled are true. Setting any signal to true makes the data
+                  plane proxy that signal to the Agent, which relocates its OTLP listeners; otlp_config.receiver TLS is then a
+                  configuration error and the Agent's OTLP ingest does not start. When every signal is false, the data plane
+                  handles all OTLP ingest and the Agent does not listen for OTLP, including on otlp_config.traces.internal_port.
+
+                  WARNING: In development and NOT SAFE. Do not use.
+                properties:
+                  agent_receiver_grpc_endpoint:
+                    node_type: setting
+                    type: string
+                    default: 127.0.0.1:4319
+                    description: |-
+                      Relocated Agent OTLP/gRPC listener endpoint in proxy mode. If TLS is configured on either OTLP receiver
+                      protocol, proxy mode is rejected and this listener does not start. Configured TLS is never silently downgraded
+                      to plaintext. Without receiver TLS, this listener is plaintext: any local process that can reach it can send OTLP data.
+                      When the gRPC receiver uses a Unix transport, this must be explicitly set to a socket path: leaving the TCP default
+                      is a configuration error and the Agent's OTLP ingest does not start.
+                      Ignored if the gRPC receiver is not enabled. Temporary; will be removed in the future.
+
+                      WARNING: In development and NOT SAFE. Do not use.
+                  agent_receiver_http_endpoint:
+                    node_type: setting
+                    type: string
+                    default: 127.0.0.1:4320
+                    description: |-
+                      Relocated Agent OTLP/HTTP listener endpoint in proxy mode. If TLS is configured on either OTLP receiver
+                      protocol, proxy mode is rejected and this listener does not start. Configured TLS is never silently downgraded
+                      to plaintext. Without receiver TLS, this listener is plaintext: any local process that can reach it can send OTLP data.
+                      Ignored if the HTTP receiver is not enabled. Temporary; will be removed in the future.
+
+                      WARNING: In development and NOT SAFE. Do not use.
+                  logs:
+                    node_type: setting
+                    type: boolean
+                    default: false
+                    description: |-
+                      Proxy OTLP logs from the data plane to the Agent. Temporary; will be removed in the future.
+
+                      WARNING: In development and NOT SAFE. Do not use.
+                  metrics:
+                    node_type: setting
+                    type: boolean
+                    default: false
+                    description: |-
+                      Proxy OTLP metrics from the data plane to the Agent. Temporary; will be removed in the future.
+
+                      WARNING: In development and NOT SAFE. Do not use.
+                  traces:
+                    node_type: setting
+                    type: boolean
+                    default: false
+                    description: |-
+                      Proxy OTLP traces from the data plane to the Agent. Temporary; will be removed in the future.
+
+                      WARNING: In development and NOT SAFE. Do not use.
+      forwarder:
+        node_type: section
+        type: object
+        properties:
+          max_idle_connections_per_host:
+            node_type: setting
+            type: integer
+            default: 1
+            comment: |-
+              Maximum number of idle HTTP connections that the ADP intake forwarders keep open to each
+              intake host. 0 disables idle connection retention. This setting doesn't change request
+              concurrency.
+              ADP treats a value whose source is the default as unset and falls back to
+              forwarder_num_workers, so this default doesn't apply to ADP. The schema requires a
+              default; 1 matches the forwarder_num_workers default.
       log_file:
         node_type: setting
         type: string
@@ -6711,57 +7231,12 @@ properties:
             node_type: setting
             type: boolean
             default: false
-          proxy:
-            node_type: section
-            type: object
-            properties:
-              enabled:
-                node_type: setting
-                type: boolean
-                default: false
-              logs:
-                node_type: section
-                type: object
-                properties:
-                  enabled:
-                    node_type: setting
-                    type: boolean
-                    default: true
-              metrics:
-                node_type: section
-                type: object
-                properties:
-                  enabled:
-                    node_type: setting
-                    type: boolean
-                    default: true
-              receiver:
-                node_type: section
-                type: object
-                properties:
-                  protocols:
-                    node_type: section
-                    type: object
-                    properties:
-                      grpc:
-                        node_type: section
-                        type: object
-                        properties:
-                          endpoint:
-                            node_type: setting
-                            type: string
-                            default: 127.0.0.1:4319
-                            comment: When the ADP OTLP proxy is enabled, ADP owns
-                              the gRPC endpoint configured for the receiver (default
-                              :4317) and the core agent uses the endpoint below
-              traces:
-                node_type: section
-                type: object
-                properties:
-                  enabled:
-                    node_type: setting
-                    type: boolean
-                    default: true
+            description: |-
+              Enables Agent Data Plane handling of OTLP ingest when data_plane.enabled is true. If any
+              data_plane.experimental.otlp.proxy signal is true, the Agent relocates its OTLP listeners so the data plane can proxy
+              those signals to it. Otherwise, the Agent disables its OTLP listeners, including otlp_config.traces.internal_port.
+
+              WARNING: In development and NOT SAFE. Do not use.
       preflight_mode:
         node_type: setting
         type: boolean
@@ -6792,7 +7267,7 @@ properties:
       secure_api_listen_address:
         node_type: setting
         type: string
-        default: tcp://0.0.0.0:5101
+        default: tcp://127.0.0.1:5101
       serializer_zstd_compressor_level:
         node_type: setting
         type: integer
@@ -6824,6 +7299,7 @@ properties:
   data_security:
     node_type: section
     type: object
+    description: Configuration for Data Security.
     properties:
       enabled:
         node_type: setting
@@ -6850,6 +7326,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -6870,7 +7347,7 @@ properties:
             node_type: setting
             type: number
             default: 0.1
-            comment: 100ms for low-latency forwarding
+            comment: 100ms for low-latency forwarding. The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -6883,6 +7360,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -6897,6 +7375,10 @@ properties:
             node_type: setting
             type: integer
             default: 100
+            description: |-
+              The size of the Data Streams forwarder input channel. When this value is 100 or lower,
+              the pipeline uses its own default of 500 slots. A value above 100 sets the channel
+              size directly, so values from 101 through 499 make the channel smaller than the default.
           logs_dd_url:
             node_type: setting
             type: string
@@ -6947,6 +7429,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -6967,6 +7450,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -6979,6 +7463,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7049,6 +7534,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 300
+                comment: The value is in seconds.
               enabled:
                 node_type: setting
                 type: boolean
@@ -7061,6 +7547,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 10
+                comment: The value is in seconds.
               region:
                 node_type: setting
                 type: string
@@ -7084,6 +7571,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 300
+                comment: The value is in seconds.
               enabled:
                 node_type: setting
                 type: boolean
@@ -7096,6 +7584,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 10
+                comment: The value is in seconds.
               region:
                 node_type: setting
                 type: string
@@ -7113,6 +7602,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -7133,6 +7623,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -7145,6 +7636,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7205,6 +7697,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -7225,6 +7718,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -7237,6 +7731,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7307,6 +7802,24 @@ properties:
             node_type: setting
             type: string
             default: ''
+      fallback_api_keys:
+        node_type: setting
+        sensitive: true
+        type: object
+        default: {}
+        env_parser: json
+        additionalProperties:
+          type: string
+        comment: Map of org UUID to a static API key that a DELA[...] additional endpoint for that org uses until delegated auth obtains its first key.
+      oidc:
+        node_type: section
+        type: object
+        properties:
+          token_file:
+            node_type: setting
+            type: string
+            default: ''
+            comment: Absolute path to a Datadog-scoped workload JWT (audience datadog/<org_uuid>) used when provider is oidc. Re-read on every exchange. {org_uuid} in the path is replaced by the lowercase org UUID, so that each org can have its own file.
       org_uuid:
         node_type: setting
         type: string
@@ -7419,6 +7932,30 @@ properties:
         node_type: setting
         type: string
         default: 127.0.0.1:8125
+      aggregation:
+        node_type: section
+        type: object
+        properties:
+          spool:
+            node_type: section
+            type: object
+            properties:
+              path:
+                node_type: setting
+                type: string
+                default: ${run_path}/dogstatsd_http_spool
+                comment: |-
+                  Directory where the aggregation endpoint stores accepted
+                  payloads until their window is aggregated. Point it at a tmpfs
+                  to keep them in memory.
+              capacity:
+                node_type: setting
+                type: integer
+                default: 134217728
+                comment: |-
+                  Maximum size, in bytes, of the payloads stored in the spool.
+                  Payloads beyond it are rejected with 503. Defaults to 128MiB.
+                  Set to 0 to disable the limit.
   dogstatsd_expiry_seconds:
     node_type: setting
     type: integer
@@ -7503,10 +8040,6 @@ properties:
             node_type: setting
             type: number
             default: 0.01
-  dogstatsd_origin_optout_enabled:
-    node_type: setting
-    type: boolean
-    default: true
   dogstatsd_packet_buffer_flush_timeout:
     node_type: setting
     type: string
@@ -7651,6 +8184,7 @@ properties:
   enable_payloads:
     node_type: section
     type: object
+    description: Configuration for enabling or disabling specific payload types.
     properties:
       events:
         node_type: setting
@@ -7707,6 +8241,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -7739,6 +8274,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7799,6 +8335,7 @@ properties:
     properties:
       additional_endpoints:
         node_type: setting
+        sensitive: true
         type: object
         default: {}
         additionalProperties:
@@ -7807,6 +8344,7 @@ properties:
           type: array
       api_key:
         node_type: setting
+        sensitive: true
         type: string
         default: ''
       dd_url:
@@ -7857,6 +8395,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
   experimental:
     node_type: section
     type: object
@@ -7865,6 +8404,13 @@ properties:
         node_type: section
         type: object
         properties:
+          dogstatsd_only:
+            node_type: setting
+            type: boolean
+            default: false
+            comment: |-
+              Apply the endpoint allowlists only to Dogstatsd (and JMXFetch) metrics, like ADP.
+              Other metrics reach every endpoint unfiltered.
           metric_allowlist:
             node_type: setting
             type: object
@@ -8057,6 +8603,7 @@ properties:
     properties:
       additional_endpoints:
         node_type: setting
+        sensitive: true
         type: array
         default: []
         items:
@@ -8089,6 +8636,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
       dd_url:
         node_type: setting
         type: string
@@ -8155,10 +8703,26 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      remote_poll_interval:
+        node_type: setting
+        type: string
+        default: 30s
+        format: duration
+        comment: Interval between remote agent health report polls.
+        tags:
+        - golang_type:duration
       forwarder:
         node_type: section
         type: object
         properties:
+          dd_url:
+            node_type: setting
+            type: string
+            default: ""
+            description: |
+              URL health reports are sent to, overriding the health platform intake of the
+              configured `site` (https://agenthealth-intake.<site>). Use it to route health
+              reports through a proxy.
           interval:
             node_type: setting
             type: string
@@ -8273,6 +8837,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           port:
             node_type: setting
             type: integer
@@ -8434,10 +8999,12 @@ properties:
         properties:
           auth:
             node_type: setting
+            sensitive: true
             type: string
             default: ''
           password:
             node_type: setting
+            sensitive: true
             type: string
             default: ''
           url:
@@ -8482,10 +9049,17 @@ properties:
       refresh_interval:
         node_type: setting
         type: string
-        default: 6h0m0s
+        default: 10m
         format: duration
         description: How often routing decisions are refreshed. Jittered by 10 percent, with a
           minimum of 1m.
+      preflight_path:
+        node_type: setting
+        type: string
+        default: /api/v1/validate
+        description: The path of the request sent to an override host, with the API key in the
+          DD-API-KEY header, before telemetry is switched to it. Must be an absolute path with no
+          query or fragment; any other value falls back to the default.
     tags:
     - full-agent-only:true
   integration:
@@ -8647,6 +9221,32 @@ properties:
     default: true
     tags:
     - full-agent-only:true
+  inventories_checks_max_logs_metadata_entries:
+    node_type: setting
+    type: integer
+    default: 1000
+    tags:
+    - full-agent-only:true
+    comment: |-
+      Maximum number of logs_metadata entries reported per logs source name in the
+      inventory checks payload; extra entries are dropped (sources in error first) and
+      counted in logs_metadata_truncated. 0 or a negative value disables the cap.
+  temporary_disable_ipc_mtls_process_agent:
+    node_type: setting
+    type: boolean
+    default: false
+    description: |-
+      [INSECURE] Disables the client certificate requirement (mTLS) on the
+      process-agent API server, which then accepts requests authenticated with
+      the auth token only. Temporary rollback lever, to be removed.
+  temporary_disable_ipc_mtls_security_agent:
+    node_type: setting
+    type: boolean
+    default: false
+    description: |-
+      [INSECURE] Disables the client certificate requirement (mTLS) on the
+      security-agent API server, which then accepts requests authenticated with
+      the auth token only. Temporary rollback lever, to be removed.
   inventories_collect_cloud_provider_account_id:
     node_type: setting
     type: boolean
@@ -8664,7 +9264,7 @@ properties:
   inventories_first_run_delay:
     node_type: setting
     type: integer
-    default: 60
+    default: 5
     comment: Seconds to wait to sent metadata payload to the backend after startup
   inventories_max_interval:
     node_type: setting
@@ -8673,11 +9273,12 @@ properties:
     comment: |-
       when updating the default here also update pkg/metadata/inventories/README.md
       0 == default interval from inventories
+      The value is in seconds.
   inventories_min_interval:
     node_type: setting
     type: integer
     default: 0
-    comment: 0 == default interval from inventories
+    comment: 0 == default interval from inventories. The value is in seconds.
   iot_host:
     node_type: setting
     type: boolean
@@ -8749,6 +9350,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -8769,6 +9371,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -8781,6 +9384,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -8887,6 +9491,7 @@ properties:
     node_type: setting
     type: integer
     default: 0
+    comment: The value is in seconds.
   kubernetes_events_source_detection:
     node_type: section
     type: object
@@ -8991,6 +9596,7 @@ properties:
           buffer_period:
             node_type: setting
             type: string
+            format: duration
             default: 10s
             comment: buffer period represents how frequently newly detected languages
               buffer is flushed by reporting its content to the language detection
@@ -9002,6 +9608,7 @@ properties:
           refresh_period:
             node_type: setting
             type: string
+            format: duration
             default: 20m
             comment: TTL refresh period represents how frequently actively detected
               languages are refreshed by reporting them again to the language detection
@@ -9166,6 +9773,7 @@ properties:
     properties:
       additional_endpoints:
         node_type: setting
+        sensitive: true
         type: object
         default: {}
         additionalProperties:
@@ -9174,6 +9782,7 @@ properties:
           type: array
       api_key:
         node_type: setting
+        sensitive: true
         type: string
         default: ''
       api_version:
@@ -9304,7 +9913,7 @@ properties:
               enabled:
                 node_type: setting
                 type: boolean
-                default: true
+                default: false
           sleep_interval:
             node_type: setting
             type: string
@@ -9376,6 +9985,17 @@ properties:
     default: ${run_path}
   runtime_security_config:
     $ref: runtime_security_config.yaml
+  schema:
+    node_type: section
+    type: object
+    properties:
+      enforce:
+        node_type: setting
+        type: boolean
+        default: false
+        description: |-
+          Reverts the settings that don't match the configuration schema to their default value. When disabled,
+          invalid settings are still reported but keep their configured value.
   sds_result:
     node_type: section
     type: object
@@ -9386,6 +10006,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -9418,6 +10039,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -9508,6 +10130,7 @@ properties:
         properties:
           api_key:
             node_type: setting
+            sensitive: true
             type: string
             default: ''
             env_vars:
@@ -9632,51 +10255,6 @@ properties:
     default: zstd
     tags:
     - generate_const:DefaultCompressorKind
-  serializer_experimental_use_v3_api:
-    node_type: section
-    type: object
-    properties:
-      compression_level:
-        node_type: setting
-        type: integer
-        default: 0
-      sketches:
-        node_type: section
-        type: object
-        properties:
-          beta_route:
-            node_type: setting
-            type: string
-            default: /api/intake/metrics/v3beta/sketches
-          endpoints:
-            node_type: setting
-            type: array
-            default: []
-            items:
-              type: string
-          shadow_sample_rate:
-            node_type: setting
-            type: number
-            default: 0
-          shadow_sites:
-            node_type: setting
-            type: array
-            default:
-            - datadoghq.com
-            items:
-              type: string
-          max_compressed_payload_size:
-            node_type: setting
-            type: integer
-            default: 0
-          max_uncompressed_payload_size:
-            node_type: setting
-            type: integer
-            default: 0
-          max_points_per_payload:
-            node_type: setting
-            type: integer
-            default: 0
   serializer_max_payload_size:
     node_type: setting
     type: integer
@@ -9721,6 +10299,13 @@ properties:
         default: false
         env_vars:
         - DD_SERVERLESS_INIT_METADATA_ENABLED
+      aas_extension_metadata_enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        description: Enables Azure App Service extension metadata when metadata collection is enabled.
+        env_vars:
+        - DD_SERVERLESS_AAS_EXTENSION_METADATA_ENABLED
       metadata_wrapped_command_enabled:
         node_type: setting
         type: boolean
@@ -9733,6 +10318,16 @@ properties:
           command contains no sensitive information.
         env_vars:
         - DD_SERVERLESS_INIT_METADATA_WRAPPED_COMMAND_ENABLED
+      metadata_runtime:
+        node_type: setting
+        type: string
+        default: ''
+        description: |
+          Application runtime to report in serverless-init metadata. When set, it takes
+          priority over the runtime that serverless-init detects from the platform and
+          the wrapped command.
+        env_vars:
+        - DD_SERVERLESS_INIT_METADATA_RUNTIME
       logs_enabled:
         node_type: setting
         type: boolean
@@ -9765,6 +10360,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -9854,6 +10450,7 @@ properties:
   shared_library_check:
     node_type: section
     type: object
+    description: Configuration for shared library checks.
     properties:
       enabled:
         node_type: setting
@@ -9872,6 +10469,30 @@ properties:
     node_type: section
     type: object
     properties:
+      additional_paths:
+        node_type: setting
+        type: array
+        default: []
+        env_parser: json
+        items:
+          type: object
+          properties:
+            path:
+              type: string
+            max_depth:
+              type: integer
+          required:
+          - path
+        description: |-
+          Extra directories to scan for software on macOS and Windows, in addition to
+          the built-in sources. Each entry has a `path` (an absolute directory or glob
+          pattern) and an optional `max_depth` (1 to 16, default 4). macOS reports
+          `.app` bundles and Mach-O executables; Windows reports `.exe` files. Items
+          that a built-in source already reports are skipped.
+          Paths are scanned in order, with a shared time budget of about 25 seconds.
+          The scan examines at most 100,000 directory entries and reports at most
+          2,000 software entries across all paths. At any limit, the scan stops
+          with a warning and keeps the results found so far. These limits are fixed.
       enabled:
         node_type: setting
         type: boolean
@@ -9882,6 +10503,7 @@ properties:
         properties:
           additional_endpoints:
             node_type: setting
+            sensitive: true
             type: array
             default: []
             items:
@@ -9902,6 +10524,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -9914,6 +10537,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -9972,6 +10596,7 @@ properties:
         node_type: setting
         type: integer
         default: 10
+        comment: The value is in minutes.
       jitter:
         node_type: setting
         type: integer
@@ -10014,6 +10639,16 @@ properties:
         default: []
         items:
           type: string
+      checks_instance_id:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |-
+          Tag the checks.execution_time and checks.first_execution_time telemetry with an
+          opaque check instance identifier (check_id: the configuration digest at the end of
+          the check ID), so instances of the same check can be told apart. It changes whenever
+          an Autodiscovery check is rescheduled on a new container, so this can create many
+          short-lived series.
       dogstatsd:
         node_type: section
         type: object
@@ -10066,6 +10701,7 @@ properties:
           heartbeat_interval:
             node_type: setting
             type: string
+            format: duration
             default: 5s
       python_memory:
         node_type: setting
@@ -10120,7 +10756,7 @@ properties:
     tags:
     - full-agent-only:true
     comment: |-
-      the darwin and bsd network check has not been ported from python
+      the bsd network check has not been ported from python, and the darwin one is opt-in
       If true, then new version of network v2 check will be used.
       Otherwise, the python version of network check will be used.
     description: Flag to enable or disable the Go core network check. When disabled, the

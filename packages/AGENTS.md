@@ -11,6 +11,7 @@ concept mapping between the two systems.
 
 ```
 packages/
+├── BUILD.bazel          ← Targets shared across packages
 ├── agent/               ← Main agent (replaces omnibus/config/projects/agent.rb)
 │   ├── BUILD.bazel      ← Flavor flags and config_setting groups
 │   ├── dependencies/    ← Third-party runtime deps (replaces datadog-agent-dependencies.rb)
@@ -18,7 +19,7 @@ packages/
 │   ├── linux/           ← Linux deb + rpm package targets (most complete example)
 │   └── product/         ← First-party binaries and config (replaces datadog-agent.rb)
 ├── ddot/                ← DDot/OTel (replaces omnibus/config/projects/ddot.rb)
-│   ├── BUILD.bazel      ← deb + rpm targets (skeleton — components TODO)
+│   ├── BUILD.bazel      ← deb + rpm targets (otel-agent binary and example config)
 │   ├── debian/
 │   └── redhat/
 ├── dogstatsd/           ← DogStatsD (replaces omnibus/config/projects/dogstatsd.rb)
@@ -26,8 +27,11 @@ packages/
 ├── install_dir/         ← Shared embedded runtime (Python, libraries)
 │   ├── BUILD.bazel      ← :embedded filegroup, :etc filegroup, :install pkg_install
 │   └── embedded/        ← Python3 + C libs that live in /opt/datadog-agent/embedded/
-├── iot/                 ← IoT Agent (replaces omnibus/config/projects/iot-agent.rb)
-│   └── BUILD.bazel      ← deb + rpm targets (skeleton — components TODO)
+├── iot/                 ← IoT Agent (migrated from Omnibus; shipped via Bazel)
+│   ├── BUILD.bazel      ← deb + rpm targets
+│   ├── debian/          ← Debian init scripts
+│   ├── package-scripts/ ← deb + rpm pre/post install scripts
+│   └── redhat/          ← RedHat/SUSE init scripts
 ├── macos/               ← macOS .app bundle components
 │   └── app/
 ├── debian/              ← Shared Debian packaging assets (/etc layout)
@@ -60,21 +64,22 @@ Use it (don't use environment variables) for conditional content:
 
 ```python
 select({
-    "//packages/agent:linux_default": [...],   # base or recorder flavor on Linux
-    "//packages/agent:linux_fips":    [...],   # fips flavor on Linux
+    "@platforms//os:linux":           [...],   # Linux default
+    "//packages/agent:linux_fips":    [...],   # fips flavor on Linux, a specialization of the above
     "//conditions:default":           [...],
 })
 ```
 
 ### Package scripts
-Pre/post install scripts live in `omnibus/package-scripts/` and are referenced
-from Bazel by label, e.g.:
+For products still coexisting with Omnibus, pre/post install scripts live in
+`omnibus/package-scripts/` and are referenced from Bazel by label, e.g.:
 
 ```python
 preinst = "//omnibus:package-scripts/agent-deb/preinst",
 ```
 
-They are not being rewritten — only the references move into Bazel.
+Once a product is migrated off Omnibus (such as `//packages/iot`), its scripts
+move under `packages/<product>/package-scripts/{deb,rpm}/`.
 
 ### License gathering
 `package_licenses(name = "license_files", src = ":everything")` walks the
@@ -91,13 +96,13 @@ hardcoding; it reads the pipeline-injected compression level when available.
 |---|---|---|---|
 | Main agent (Linux) | `omnibus/config/projects/agent.rb` | `//packages/agent/linux` | Mostly complete |
 | Agent product bundle | `omnibus/config/software/datadog-agent.rb` | `//packages/agent/product` | In progress — many TODO comments |
-| Agent dependencies | `omnibus/config/software/datadog-agent-dependencies.rb` | `//packages/agent/dependencies` | In progress |
+| Agent dependencies | `omnibus/config/software/datadog-agent.rb` | `//packages/agent/dependencies` | In progress |
 | DogStatsD | `omnibus/config/projects/dogstatsd.rb` | `//packages/dogstatsd` | Skeleton only |
-| IoT Agent | `omnibus/config/projects/iot-agent.rb` | `//packages/iot` | Skeleton only |
-| DDot / OTel | `omnibus/config/projects/ddot.rb` | `//packages/ddot` | Skeleton only |
+| IoT Agent | *(removed)* | `//packages/iot` | Complete (shipped via Bazel) |
+| DDot / OTel | `omnibus/config/projects/ddot.rb` | `//packages/ddot` | Binary and example config; FIPS, Windows and dependency version stamping pending |
 | Installer | `omnibus/config/projects/installer.rb` | *(not started)* | Not started |
 | Agent binaries | `omnibus/config/projects/agent-binaries.rb` | *(not started)* | Not started |
-| Embedded runtime | `omnibus/config/software/python3.rb` + others | `//packages/install_dir/embedded` | In progress |
+| Embedded runtime | `omnibus/config/software/datadog-agent-integrations-py3.rb` + others | `//packages/install_dir/embedded` | In progress |
 
 ## Migration Playbook
 
@@ -168,7 +173,7 @@ group for these.
 | `osx_target?` | `select({"@platforms//os:macos": ...})` |
 | `debian_target?` | *(no constraint yet — use `# TODO: select()` comment)* |
 | `redhat_target?` | *(no constraint yet — use `# TODO: select()` comment)* |
-| `fips_mode?` | `select({"//packages/agent:fips_flavor": ...})` |
+| `fips_mode?` | `select({"//bazel/platforms:fips": ...})` |
 | `heroku_target?` | dedicated package: `//packages/heroku` |
 
 ### Step 7 — Map package scripts

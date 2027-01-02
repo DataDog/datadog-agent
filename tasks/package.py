@@ -1,5 +1,4 @@
 import os
-import shlex
 import tempfile
 from datetime import datetime
 
@@ -7,6 +6,7 @@ from invoke.context import Context
 from invoke.exceptions import Exit
 from invoke.tasks import task
 
+from tasks.libs.build.bazel import bazel
 from tasks.libs.ciproviders.gitlab_api import get_gitlab_repo
 from tasks.libs.common.color import Color, color_message
 from tasks.libs.common.diff import diff as _diff
@@ -142,7 +142,7 @@ def diff(
     Exactly one of --target-ref, --target-pipeline, or --pull-request-id must be provided.
     """
 
-    repo = get_gitlab_repo("DataDog/datadog-agent")
+    repo = get_gitlab_repo()
     base_pipeline_id = get_pipeline_id(ctx, repo, base_ref, base_pipeline, pull_request_id, base=True)
     target_pipeline_id = get_pipeline_id(ctx, repo, target_ref, target_pipeline, pull_request_id, base=False)
     print(f"Comparing package from pipeline {base_pipeline_id} with pipeline {target_pipeline_id}")
@@ -180,7 +180,7 @@ def diff(
     help={
         "pipeline": "The pipeline id to download the package from",
         "pull_request_id": "Download the package from the pull request's target (head) pipeline.",
-        "binary": "The binary of the package, either agent, dogstatsd, or installer",
+        "binary": "The binary of the package, either agent, dogstatsd, or installer (docker/oci types only)",
         "type": "The type of package: deb, rpm, docker, or oci",
         "flavor": "The flavor of the package, either empty, heroku, iot or fips",
         "arch": "The package architecture, either amd64 or arm64",
@@ -212,13 +212,14 @@ def download(
     """
 
     assert binary in ("agent", "dogstatsd", "installer"), "Unknown binary"
+    assert binary != "installer" or _type in ("docker", "oci"), "The installer is only available as an OCI image"
     assert flavor in ("", "heroku", "iot", "fips"), "Unknown flavor"
     assert arch in ("amd64", "arm64"), "Unknown architecture"
 
     repo = None
     if pull_request_id is not None:
         assert pipeline is None, "Only one of --pipeline or --pull-request-id may be provided"
-        repo = get_gitlab_repo("DataDog/datadog-agent")
+        repo = get_gitlab_repo()
         pipeline = get_pipeline_id(ctx, repo, None, None, pull_request_id, base=False)
 
     assert pipeline is not None, "One of --pipeline or --pull-request-id must be provided"
@@ -249,7 +250,7 @@ def download(
                 image_url = get_installer_oci_url(int(pipeline))
             else:
                 if repo is None:
-                    repo = get_gitlab_repo("DataDog/datadog-agent")
+                    repo = get_gitlab_repo()
                 gitlab_pipeline = repo.pipelines.get(int(pipeline))
                 commit_short_sha = gitlab_pipeline.sha[:8]
                 image_url = get_docker_image_url(
@@ -258,8 +259,8 @@ def download(
             if not os.path.isdir(path):
                 raise Exit(code=1, message=f"--path must be a directory for docker/oci downloads, got: {path}")
             output_path = os.path.join(path, f"{get_package_name(binary, flavor)}-{arch}.{_type}")
-            crane_format = "--format=oci " if _type == "oci" else ""
-            ctx.run(f"crane pull {crane_format}{shlex.quote(image_url)} {shlex.quote(output_path)}")
+            crane_format = ["--format=oci"] if _type == "oci" else []
+            bazel("run", "//:crane", "--", "pull", *crane_format, image_url, output_path)
 
         case _:
             raise Exit(code=1, message=f"Unknown package type: {_type}")

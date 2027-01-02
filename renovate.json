@@ -1,7 +1,9 @@
 {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["config:recommended", "mergeConfidence:all-badges", ":enablePreCommit", "schedule:nonOfficeHours"],
+    "extends": ["config:recommended", "mergeConfidence:all-badges", ":enablePreCommit", ":semanticCommits"],
+    "description": "No Renovate branch or PR creation from 07:00 to midnight (Europe/Paris), Monday to Friday. Every packageRules schedule must stay inside this window.",
     "timezone": "Europe/Paris",
+    "schedule": ["* 0-6 * * 1-5", "* * * * 0,6"],
     "updateNotScheduled": false,
     "ignorePaths": [],
     "minimumReleaseAge": "7 days",
@@ -13,6 +15,8 @@
     "gitIgnoredAuthors": ["200755185+dd-octo-sts[bot]@users.noreply.github.com"],
     "platformCommit": "enabled",
     "postUpdateOptions": ["gomodUpdateImportPaths"],
+    "baseBranchPatterns": ["$default", "7.87.x", "7.88.x"],
+    "osvVulnerabilityAlerts": true,
     "packageRules": [
       {
         "matchDepNames": ["*"],
@@ -24,19 +28,19 @@
         "schedule": ["* 2-6 * * 1,3"]
       },
       {
+        "matchDepNames": ["btfhub-archive"],
+        "changelogUrl": "https://github.com/DataDog/btfhub-archive/compare/{{currentDigest}}..{{newDigest}}",
+        "schedule": ["* 2-6 * * 1"]
+      },
+      {
         "matchDepNames": ["omnibus-ruby"],
         "changelogUrl": "https://github.com/DataDog/omnibus-ruby/compare/{{currentDigest}}..{{newDigest}}",
         "matchUpdateTypes": ["major", "minor", "patch"],
         "enabled": false
       },
       {
-        "matchDepNames": ["linux-images"],
-        "maxMajorIncrement": 0,
-        "changelogUrl": "https://github.com/DataDog/datadog-agent-buildimages/commits/main",
-        "schedule": ["* 2-6 * * 1-5"]
-      },
-      {
-        "matchDepNames": ["linux-images-devcontainer"],
+        "matchDepNames": ["linux-images", "linux-images-devcontainer"],
+        "branchTopic": "{{{depNameSanitized}}}",
         "maxMajorIncrement": 0,
         "changelogUrl": "https://github.com/DataDog/datadog-agent-buildimages/commits/main",
         "schedule": ["* 2-6 * * 1-5"]
@@ -53,6 +57,11 @@
         "schedule": ["* 1-4 5 6,12 *"]
       },
       {
+        "description": "Update the lading version in test/regression/**/config.yaml manually.",
+        "matchDepNames": ["DataDog/lading"],
+        "enabled": false
+      },
+      {
         "matchManagers": ["custom.regex"],
         "minimumReleaseAge": null,
         "prPriority": 10
@@ -61,7 +70,7 @@
         "matchManagers": ["github-actions"],
         "labels": ["dependencies", "dependencies-github-actions", "changelog/no-changelog", "qa/no-code-change"],
         "groupName": "github-actions",
-        "schedule": ["before 9am on monday"]
+        "schedule": ["* 0-6 * * 1"]
       },
       {
         "matchManagers": ["docker-compose"],
@@ -100,7 +109,6 @@
         "matchManagers": ["gomod"],
         "matchDepNames": [
           "github.com/DataDog/datadog-agent/**",
-          "golang.org/x/**",
           "go.opentelemetry.io/**",
           "github.com/open-telemetry/opentelemetry-collector-contrib/**",
           "github.com/prometheus/prometheus",
@@ -131,10 +139,29 @@
         "enabled": true
       },
       {
+        "description": "aquasecurity/trivy is replaced by the DataDog fork, pinned on a commit that a repin moves: bumping the upstream require is a no-op, and go mod tidy raises it when ddtrivy requires more. Remove this rule together with the replace in go.mod",
+        "matchManagers": ["gomod"],
+        "matchDepNames": ["github.com/aquasecurity/trivy"],
+        "enabled": false
+      },
+      {
+        "description": "aptly-dev/aptly is replaced at every version by the DataDog fork, so a bump of the upstream require builds the same code. Remove this rule together with the replace in go.mod",
+        "matchManagers": ["gomod"],
+        "matchDepNames": ["github.com/aptly-dev/aptly"],
+        "enabled": false
+      },
+      {
         "description": "Disable when pinned on a commit (->forks)",
         "matchManagers": ["gomod"],
         "matchUpdateTypes": ["digest"],
         "enabled": false
+      },
+      {
+        "description": "Bump golang.org/x/... together, including the pseudo-versioned ones like golang.org/x/exp",
+        "matchManagers": ["gomod"],
+        "matchDepNames": ["golang.org/x/**"],
+        "groupName": "golang.org/x",
+        "enabled": true
       },
       {
         "description": "DBMON-6923: paused pending a product decision on Oracle version support",
@@ -143,7 +170,7 @@
         "enabled": false
       },
       {
-        "description": "Test programs built with the oldest supported Go toolchain (tasks/system_probe.py) pin compatible dd-trace-go versions",
+        "description": "Test programs built with the oldest Go toolchain in pkg/dyninst/testprogs/toolchains.json pin compatible dd-trace-go versions",
         "matchManagers": ["gomod"],
         "matchFileNames": ["pkg/dyninst/testprogs/**"],
         "enabled": false
@@ -169,9 +196,15 @@
         "groupName": "aws-sdk-go-v2"
       },
       {
+        "description": "Hold rds below its init-time schemas (+3 MiB RSS) until https://github.com/aws/aws-sdk-go-v2/issues/3601 is fixed",
         "matchManagers": ["gomod"],
-        "matchDepNames": ["github.com/pulumi/pulumi-azure-native-sdk{,/**}"],
-        "groupName": "pulumi-azure-native-sdk"
+        "matchDepNames": ["github.com/aws/aws-sdk-go-v2/service/rds"],
+        "allowedVersions": "<1.133.0"
+      },
+      {
+        "matchManagers": ["gomod"],
+        "matchDepNames": ["github.com/pulumi/**"],
+        "groupName": "pulumi"
       },
       {
         "matchManagers": ["gomod"],
@@ -189,11 +222,6 @@
         "enabled": false
       },
       {
-        "matchManagers": ["maven"],
-        "matchUpdateTypes": ["major", "minor"],
-        "enabled": false
-      },
-      {
         "matchManagers": ["bazelisk"],
         "matchDepNames": ["*"],
         "enabled": false
@@ -205,7 +233,7 @@
       },
       {
         "matchManagers": ["dockerfile", "docker-compose"],
-        "matchDepNames": ["golang"],
+        "matchDepNames": ["golang", "docker.io/library/golang"],
         "enabled": false
       },
       {
@@ -227,6 +255,32 @@
         "enabled": false
       },
       {
+        "matchManagers": ["bazel-module"],
+        "matchDepNames": ["org.bouncycastle:*-fips"],
+        "groupName": "bouncycastle-fips"
+      },
+      {
+        "description": "Keep Bazel base images pinned to their declared tags and only auto-bump digests",
+        "matchFileNames": ["deps/images/images.MODULE.bazel"],
+        "matchUpdateTypes": ["major", "minor", "patch"],
+        "enabled": false
+      },
+      {
+        "description": "Pause Bazel base image updates until the ddbuild mirror pins can be updated in sync",
+        "matchFileNames": ["deps/images/images.MODULE.bazel"],
+        "enabled": false
+      },
+      {
+        "description": "Label Bazel base image digest bumps with dependencies-bazel so deps-tidy repins MODULE.bazel.lock",
+        "matchFileNames": ["deps/images/images.MODULE.bazel"],
+        "labels": ["dependencies", "dependencies-bazel", "changelog/no-changelog", "qa/no-code-change"]
+      },
+      {
+        "description": "Label datadog.dd collection bumps with dependencies-ansible so deps-tidy pins the sha256 of its GitHub source archive",
+        "matchDepNames": ["datadog.dd"],
+        "labels": ["dependencies", "dependencies-ansible", "changelog/no-changelog", "qa/no-code-change"]
+      },
+      {
         "matchManagers": ["bundler"],
         "matchDepNames": ["omnibus"],
         "enabled": false
@@ -243,9 +297,40 @@
       {
         "matchDepNames": ["WixToolset.Dtf.WindowsInstaller"],
         "allowedVersions": "(,6.0.0)"
+      },
+      {
+        "description": "Release branches: normal updates wait for approval; security fixes do not.",
+        "matchBaseBranches": ["/^7\\.\\d+\\.x$/i"],
+        "dependencyDashboardApproval": true
+      },
+      {
+        "description": "Release branches: No security updates for code that is not shipped.",
+        "matchBaseBranches": ["/^7\\.\\d+\\.x$/i"],
+        "matchFileNames": ["test/**", "**/testdata/**", "**/mock/**", "**/testutil/**", "**/testutils/**", "internal/anomalydetection/testbench/**"],
+        "enabled": false
       }
     ],
     "customManagers" : [
+      {
+        "customType": "regex",
+        "managerFilePatterns": ["test/e2e-framework/components/kubernetes/istio/ambient.go"],
+        "matchStrings": [
+          "AmbientDefaultVersion\\s*=\\s*\"(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\""
+        ],
+        "depNameTemplate": "base",
+        "packageNameTemplate": "base",
+        "registryUrlTemplate": "https://blob.istio.io/istio-release/charts",
+        "datasourceTemplate": "helm"
+      },
+      {
+        "customType": "regex",
+        "managerFilePatterns": ["test/e2e-framework/components/kubernetes/istio/ambient.go"],
+        "matchStrings": [
+          "gatewayAPIVersion\\s*=\\s*\"(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\""
+        ],
+        "depNameTemplate": "kubernetes-sigs/gateway-api",
+        "datasourceTemplate": "github-releases"
+      },
       {
         "customType": "regex",
         "managerFilePatterns": [".gitlab-ci.yml"],
@@ -288,15 +373,6 @@
       },
       {
         "customType": "regex",
-        "managerFilePatterns": ["test/regression/container/config.yaml"],
-        "matchStrings": [
-          "  version: (?<currentValue>[0-9]+.[0-9]+.[0-9]+)"
-        ],
-        "depNameTemplate": "DataDog/lading",
-        "datasourceTemplate": "github-releases"
-      },
-      {
-        "customType": "regex",
         "managerFilePatterns": [
           "Dockerfiles/agent-ddot/Dockerfile.agent-otel"
         ],
@@ -327,6 +403,18 @@
         "currentValueTemplate": "master",
         "depNameTemplate": "integrations-core",
         "packageNameTemplate": "https://github.com/DataDog/integrations-core",
+        "datasourceTemplate": "git-refs",
+        "registryUrlTemplate": ""
+      },
+      {
+        "customType": "regex",
+        "managerFilePatterns": ["deps/btfhub/btfhub.MODULE.bazel"],
+        "matchStrings": [
+          "BTFHUB_ARCHIVE_COMMIT = \"(?<currentDigest>[0-9a-f]{40})\""
+        ],
+        "currentValueTemplate": "main",
+        "depNameTemplate": "btfhub-archive",
+        "packageNameTemplate": "https://github.com/DataDog/btfhub-archive",
         "datasourceTemplate": "git-refs",
         "registryUrlTemplate": ""
       },
@@ -376,7 +464,8 @@
           "collectionVersion = \"(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\""
         ],
         "depNameTemplate": "datadog.dd",
-        "datasourceTemplate": "custom.ansible-galaxy-datadog-dd",
+        "packageNameTemplate": "ansible-collections/Datadog",
+        "datasourceTemplate": "github-tags",
         "versioningTemplate": "semver"
       },
       {
@@ -397,6 +486,25 @@
         "depNameTemplate": "node",
         "datasourceTemplate": "node",
         "versioningTemplate": "node"
+      },
+      {
+        "customType": "regex",
+        "managerFilePatterns": ["deps/repos.MODULE.bazel"],
+        "matchStrings": [
+          "temurin_jre_version = \"(?<currentValue>[^\"]+)\"\\n\\nhttp_archive\\(\\n    name = \"temurin_jre_windows_x64\",[\\s\\S]*?sha256 = \"(?<currentDigest>[0-9a-f]{64})\""
+        ],
+        "depNameTemplate": "temurin_jre_windows_x64",
+        "datasourceTemplate": "custom.temurin-jre-11-windows-x64",
+        "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?\\+(?<revision>\\d+)$"
+      },
+      {
+        "description": "Track rules_img images.pull() base image digests; Renovate's built-in bazel-module manager only supports the use_repo_rule pull() form, not the images module extension",
+        "customType": "regex",
+        "managerFilePatterns": ["deps/images/images.MODULE.bazel"],
+        "matchStrings": [
+          "images\\.pull\\([^)]*?digest = \"(?<currentDigest>sha256:[a-f0-9]{64})\"[^)]*?repository = \"(?<depName>[^\"]+)\"[^)]*?tag = \"(?<currentValue>[^\"]+)\""
+        ],
+        "datasourceTemplate": "docker"
       }
     ],
     "customDatasources": {
@@ -418,16 +526,16 @@
           "{\"releases\": $map($, function($v) { {\"version\": $replace($v.tag_name, /^v/, \"\") & \"-1\", \"releaseTimestamp\": $v.published_at, \"isStable\": $not($v.prerelease) } }) }"
         ]
       },
-      "ansible-galaxy-datadog-dd": {
-        "defaultRegistryUrlTemplate": "https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/index/datadog/dd/versions/?limit=50",
-        "transformTemplates": [
-          "{\"releases\": $map(data, function($v) { {\"version\": $v.version, \"releaseTimestamp\": $v.created_at } }) }"
-        ]
-      },
       "dd-apm-library-python": {
         "defaultRegistryUrlTemplate": "https://api.github.com/repos/DataDog/dd-trace-py/releases",
         "transformTemplates": [
           "{\"releases\": $map($, function($v) { {\"version\": $replace($v.tag_name, /^v/, \"\"), \"releaseTimestamp\": $v.published_at, \"isStable\": $not($v.prerelease) } }) }"
+        ]
+      },
+      "temurin-jre-11-windows-x64": {
+        "defaultRegistryUrlTemplate": "https://api.adoptium.net/v3/assets/feature_releases/11/ga?architecture=x64&image_type=jre&jvm_impl=hotspot&os=windows&vendor=eclipse&page_size=20&sort_order=DESC",
+        "transformTemplates": [
+          "{\"releases\": $map($, function($v) { {\"version\": $substringAfter($v.release_name, \"jdk-\"), \"digest\": $v.binaries[0].package.checksum, \"releaseTimestamp\": $v.timestamp } }) }"
         ]
       }
     }

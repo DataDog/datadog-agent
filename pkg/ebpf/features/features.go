@@ -16,18 +16,53 @@ import (
 	"github.com/cilium/ebpf/features"
 	"github.com/cilium/ebpf/link"
 
+	"github.com/DataDog/datadog-agent/pkg/ebpf/btf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/kernelbugs"
+	"github.com/DataDog/datadog-agent/pkg/util/funcs"
 )
 
-// SupportsFexit returns nil if the kernel supports fexit functions and has no known related bugs.
-func SupportsFexit(funcName string) error {
-	return supportFentryFexit(funcName, ebpf.AttachTraceFExit)
+// Closer is the interface that wraps the basic Close method
+type Closer interface {
+	Close()
 }
 
-// SupportsFentry returns nil if the kernel supports fentry/fexit functions and has no known related bugs.
-func SupportsFentry(funcName string) error {
-	return supportFentryFexit(funcName, ebpf.AttachTraceFEntry)
+// FeatureCheck loads the provided program spec while reusing the kernel BTF cache.
+func FeatureCheck(spec *ebpf.ProgramSpec) (*ebpf.Program, Closer, error) {
+	return featureCheck(spec, ebpf.ProgramOptions{
+		LogDisabled: true,
+	})
 }
+
+// FeatureCheckWithLog loads the provided program spec while reusing the kernel BTF cache.
+// This variant retains the verifier log output.
+func FeatureCheckWithLog(spec *ebpf.ProgramSpec) (*ebpf.Program, Closer, error) {
+	return featureCheck(spec, ebpf.ProgramOptions{})
+}
+
+// TODO this can be changed to use ebpf.NewProgramWithOptions once it takes a *btf.Cache
+func featureCheck(spec *ebpf.ProgramSpec, progOpts ebpf.ProgramOptions) (*ebpf.Program, Closer, error) {
+	progName := "feature_check"
+	coll, err := ebpf.NewCollectionWithOptions(&ebpf.CollectionSpec{
+		Programs: map[string]*ebpf.ProgramSpec{progName: spec},
+	}, ebpf.CollectionOptions{
+		Programs: progOpts,
+		Cache:    btf.Cache(),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return coll.Programs[progName], coll, nil
+}
+
+// SupportsFexit returns nil if the kernel supports fexit functions and has no known related bugs.
+var SupportsFexit = funcs.MemoizeArgValue(func(funcName string) error {
+	return supportFentryFexit(funcName, ebpf.AttachTraceFExit)
+})
+
+// SupportsFentry returns nil if the kernel supports fentry/fexit functions and has no known related bugs.
+var SupportsFentry = funcs.MemoizeArgValue(func(funcName string) error {
+	return supportFentryFexit(funcName, ebpf.AttachTraceFEntry)
+})
 
 func supportFentryFexit(funcName string, attachType ebpf.AttachType) error {
 	if err := features.HaveProgramType(ebpf.Tracing); err != nil {
@@ -43,13 +78,11 @@ func supportFentryFexit(funcName string, attachType ebpf.AttachType) error {
 			asm.Return(),
 		},
 	}
-	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		LogDisabled: true,
-	})
+	prog, closer, err := FeatureCheck(spec)
 	if err != nil {
 		return err
 	}
-	defer prog.Close()
+	defer closer.Close()
 
 	// deadlock check must come before attach, since deadlock is upon detach
 	hasPotentialFentryDeadlock, err := kernelbugs.HasTasksRCUExitLockSymbol()

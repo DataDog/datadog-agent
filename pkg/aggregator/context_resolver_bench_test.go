@@ -19,7 +19,7 @@ func benchmarkContextResolver(numContexts int, b *testing.B) {
 	var samples []metrics.MetricSample
 	matcher := filterlistimpl.NewNoopTagMatcher()
 
-	for i := 0; i < numContexts; i++ {
+	for i := range numContexts {
 		samples = append(samples, metrics.MetricSample{
 			Name:       "my.metric.name",
 			Value:      1,
@@ -28,8 +28,8 @@ func benchmarkContextResolver(numContexts int, b *testing.B) {
 			SampleRate: 1,
 		})
 	}
-	cache := tags.NewStore(true, "test")
-	cr := newContextResolver(nooptagger.NewComponent(), cache, "0")
+	cache := tags.NewStore("test")
+	cr := newContextResolver(nooptagger.NewComponent(), cache, "0", nil)
 
 	b.ResetTimer()
 	for n := 0; n < b.N; n++ {

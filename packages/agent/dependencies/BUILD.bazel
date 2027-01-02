@@ -24,27 +24,19 @@ pkg_filegroup(
     ] + select({
         "@platforms//os:linux": [
             # dependency curl
-            "@systemd//:all_files",
             "//deps/gstatus:all_files",
             ":collected_libs",
         ],
         "//conditions:default": [],
     }) + select({
         # if linux_target? and !heroku_target?
-        "//packages/agent:linux_default": [
+        "@platforms//os:linux": [
             "//deps/compile_policy:all_files",
             "//deps/security_agent_policies:all_files",
             "//deps/agent_data_plane:all_files",
             # This is really part of system-probe
             "@libpcap//:all_files",
             "//deps/nfsiostat:all_files",
-        ],
-        "//packages/agent:linux_fips": [
-            "//deps/agent_data_plane:all_files",
-            "//deps/compile_policy:all_files",
-            "//deps/nfsiostat:all_files",
-            "//deps/security_agent_policies:all_files",
-            "@libpcap//:all_files",
         ],
         "//conditions:default": [],
     }) + select({
@@ -73,9 +65,8 @@ pkg_filegroup(
 dd_collect_dependencies(
     name = "_collected_libs",
     srcs = select({
-        "//packages/agent:linux_default": [
+        "@platforms//os:linux": [
             "//cmd/agent",
-            "//cmd/privateactionrunner",
             "//cmd/process-agent",
             "//cmd/security-agent",
             "//cmd/trace-agent",
@@ -83,27 +74,31 @@ dd_collect_dependencies(
             "@curl//:curl_bin_pkg",
             "@freetds//:tdsodbc_pkg",
             "@jemalloc//:jemalloc_pkg",
-            "@krb5//:installed_libs",
-        ],
-        "//packages/agent:linux_fips": [
-            "//cmd/agent",
-            "//cmd/privateactionrunner",
-            "//cmd/process-agent",
-            "//cmd/security-agent",
-            "//cmd/trace-agent",
-            "//deps/msodbcsql18:msodbcsql_pkg",
-            "@curl//:curl_bin_pkg",
-            "@freetds//:tdsodbc_pkg",
-            "@jemalloc//:jemalloc_pkg",
-            "@krb5//:installed_libs",
+            "@krb5//:kinit_pkg",
+            "@openssl//:openssl_bin_pkg",
         ],
         "@platforms//os:macos": [
             "//cmd/agent",
             "//cmd/privateactionrunner",
             "//cmd/process-agent",
+            "//cmd/secret-generic-connector",
             "//cmd/security-agent",
             "//cmd/trace-agent",
+            "@openssl//:openssl_bin_pkg",
         ],
+        # Not part of :all_files on Windows (CPython is installed by
+        # datadog-agent-integrations-py3.rb, secret-generic-connector by
+        # //packages/agent/product:post_build_install); listed here so that
+        # :collected_licenses picks up their licenses.
+        "@platforms//os:windows": [
+            "//cmd/secret-generic-connector",
+            "@cpython//:all_files",
+        ],
+        "//conditions:default": [],
+    }) + select({
+        # Private action runner is not supported in FIPS.
+        "//packages/agent:linux_fips": [],
+        "@platforms//os:linux": ["//cmd/privateactionrunner"],
         "//conditions:default": [],
     }),
 )
@@ -114,7 +109,7 @@ pkg_filegroup(
 )
 
 package_licenses(
-    name = "license_files",
+    name = "collected_licenses",
     src = ":_collected_libs",
 )
 

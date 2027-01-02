@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build !e2eunit
-
 package installer
 
 import (
@@ -25,6 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	installerhost "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	suiteasserts "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/suite-assertions"
@@ -62,10 +61,7 @@ func (s *testInstallExeSuite) BeforeTest(suiteName, testName string) {
 // TestInstallAgentPackage tests installing the Datadog Agent using the Datadog installer exe.
 func (s *testInstallExeSuite) TestInstallAgentPackage() {
 	// Arrange
-	packageConfig, err := NewPackageConfig(
-		WithPackage(s.CurrentAgentVersion().OCIPackage()),
-	)
-	s.Require().NoError(err)
+	packageConfig := s.CurrentAgentVersion().OCIPackage()
 
 	// Act
 	output, err := s.InstallScript().Run(WithExtraEnvVars(map[string]string{
@@ -117,10 +113,7 @@ func (s *testInstallExeSuite) TestInstallAgentPackage() {
 // Agent service stopped without disabling it.
 func (s *testInstallExeSuite) TestInstallAgentPackageInstallOnly() {
 	// Arrange
-	packageConfig, err := NewPackageConfig(
-		WithPackage(s.CurrentAgentVersion().OCIPackage()),
-	)
-	s.Require().NoError(err)
+	packageConfig := s.CurrentAgentVersion().OCIPackage()
 
 	// Act
 	output, err := s.InstallScript().Run(WithExtraEnvVars(map[string]string{
@@ -288,11 +281,7 @@ func (s *testInstallExeSuite) TestInstallUpgradeReinstallLifecycle() {
 	})
 }
 
-func (s *testInstallExeSuite) mustInstallVersion(versionPredicate string, opts ...PackageOption) {
-	// Arrange
-	packageConfig, err := NewPackageConfig(opts...)
-	s.Require().NoError(err)
-
+func (s *testInstallExeSuite) mustInstallVersion(versionPredicate string, packageConfig packages.Package) {
 	// Act
 	output, err := s.InstallScript().Run(WithExtraEnvVars(map[string]string{
 		"DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT": packageConfig.Version,
@@ -316,14 +305,14 @@ func (s *testInstallExeSuite) mustInstallVersion(versionPredicate string, opts .
 func (s *testInstallExeSuite) installPrevious() {
 	s.mustInstallVersion(
 		s.StableAgentVersion().Version(),
-		WithPackage(s.StableAgentVersion().OCIPackage()),
+		s.StableAgentVersion().OCIPackage(),
 	)
 }
 
 func (s *testInstallExeSuite) installCurrent() {
 	s.mustInstallVersion(
 		s.CurrentAgentVersion().Version(),
-		WithPackage(s.CurrentAgentVersion().OCIPackage()),
+		s.CurrentAgentVersion().OCIPackage(),
 	)
 }
 
@@ -331,7 +320,7 @@ func (s *testInstallExeSuite) upgradeToLatestExperiment() {
 	s.MustStartExperimentCurrentVersion()
 
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
+	err := s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 }
@@ -450,7 +439,7 @@ func (s *testInstallExeProxySuite) TestInstallAgentPackageWithProxy() {
 	//       the pipeline version.
 	registryHost := os.Getenv("DD_TEST_REGISTRY_HOST")
 	if registryHost == "" {
-		registryHost = consts.PipelineOCIRegistry
+		registryHost = packages.PipelineRegistry
 	}
 	squidLogs := linuxHost.MustExecute("sudo docker logs squid-proxy")
 	s.Require().Contains(squidLogs, registryHost, "expected squid-proxy logs to include traffic to %s", registryHost)

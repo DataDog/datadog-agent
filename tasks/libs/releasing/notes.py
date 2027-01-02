@@ -2,7 +2,7 @@ from datetime import date
 
 from invoke import Failure
 
-from tasks.libs.common.constants import DEFAULT_INTEGRATIONS_CORE_BRANCH, GITHUB_REPO_NAME
+from tasks.libs.common.constants import DEFAULT_INTEGRATIONS_CORE_BRANCH, PUBLIC_GITHUB_REPO_NAME
 from tasks.libs.common.git import get_default_branch
 from tasks.libs.releasing.version import current_version
 
@@ -40,7 +40,7 @@ def _add_dca_prelude(ctx, version=None, release_date=None):
             f"""prelude:
     |
     Released on: {release_date or date.today()}
-    Pinned to datadog-agent v{version}: `CHANGELOG <https://github.com/{GITHUB_REPO_NAME}/blob/{branch}/CHANGELOG.rst#{version.replace('.', '')}>`_."""
+    Pinned to datadog-agent v{version}: `CHANGELOG <https://github.com/{PUBLIC_GITHUB_REPO_NAME}/blob/{branch}/CHANGELOG.rst#{version.replace('.', '')}>`_."""
         )
 
     ctx.run(f"git add {new_releasenote}")

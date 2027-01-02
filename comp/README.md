@@ -126,12 +126,6 @@ Package autodiscovery provides the autodiscovery component for the Datadog Agent
 Package config implements a component to handle agent configuration.  This
 component temporarily wraps pkg/config.
 
-### [comp/core/configfilesdiscovery](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/core/configfilesdiscovery)
-
-*Datadog Team*: agent-discovery
-
-Package configfilesdiscovery defines the config files discovery component.
-
 ### [comp/core/configstream](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/core/configstream)
 
 *Datadog Team*: fleet-automation
@@ -230,6 +224,12 @@ status and emit flare data
 *Datadog Team*: fleet-remediation
 
 Package remoteflags provides the Remote Flags component for dynamic feature flag management.
+
+### [comp/core/schema](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/core/schema)
+
+*Datadog Team*: fleet-automation
+
+Package schema provides a component validating the Agent configurations against their schemas
 
 ### [comp/core/secrets](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/core/secrets)
 
@@ -378,6 +378,10 @@ It is built once at startup from all registered issue modules and shared by the 
 
 Package remote defines the remote health-platform issue loader component.
 
+### [comp/healthplatform/remotehealth](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/healthplatform/remotehealth)
+
+Package remotehealth reconciles health reports from registered remote agents.
+
 ### [comp/healthplatform/runner](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/healthplatform/runner)
 
 Package runner defines the interface for the health platform runner component.
@@ -410,6 +414,28 @@ Package hostprofiler implements the "host-profiler" bundle,
 ### [comp/host-profiler/collector](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/host-profiler/collector)
 
 Package collector defines the host profiler collector component.
+
+## [comp/instrumentation](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation) (Component Bundle)
+
+*Datadog Team*: container-platform
+
+Package instrumentation provides the DatadogInstrumentation controller and product handlers.
+
+### [comp/instrumentation/apm](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation/apm)
+
+Package apm defines the DatadogInstrumentation apm handler component.
+
+### [comp/instrumentation/checks](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation/checks)
+
+Package checks defines the DatadogInstrumentation checks handler component.
+
+### [comp/instrumentation/controller](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation/controller)
+
+Package controller defines the DatadogInstrumentation reconciliation component.
+
+### [comp/instrumentation/logs](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/instrumentation/logs)
+
+Package logs defines the DatadogInstrumentation logs handler component.
 
 ## [comp/kubeactions](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/kubeactions) (Component Bundle)
 
@@ -549,6 +575,12 @@ Package runner implements a component to generate metadata payload at the right 
 
 Package securityagent is the metadata provider for security-agent process
 
+### [comp/metadata/serverlessaas](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/metadata/serverlessaas)
+
+*Datadog Team*: serverless-azure-and-gcp fleet-automation
+
+Package serverlessaas defines the Azure App Service extension metadata component.
+
 ### [comp/metadata/serverlessinit](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/metadata/serverlessinit)
 
 *Datadog Team*: serverless-azure-and-gcp fleet-automation
@@ -573,7 +605,7 @@ Package forwarder exposes the event platform forwarder for netflow.
 
 ## [comp/netflow](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/netflow) (Component Bundle)
 
-*Datadog Team*: ndm-integrations
+*Datadog Team*: network-device-monitoring-integrations
 
 Package netflow implements the "netflow" bundle, which listens for netflow
 packets, processes them, and forwards relevant data to the backend.
@@ -742,6 +774,10 @@ Package rcstatus implements the core status component information provider inter
 
 Package rctelemetryreporter provides a component that sends RC-specific metrics to the DD backend.
 
+### [comp/remote-config/rcx509client](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/remote-config/rcx509client)
+
+Package rcx509client defines the Agent's Remote Config x509 client component.
+
 ## [comp/snmptraps](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/snmptraps) (Component Bundle)
 
 *Datadog Team*: network-device-monitoring-core
@@ -824,12 +860,6 @@ Package payloadmodifier defines the trace payload modifier component interface
 ### [comp/trace/status](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/trace/status)
 
 Package status implements the core status component information provider interface
-
-### [comp/trace-telemetry](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/trace-telemetry)
-
-*Datadog Team*: agent-runtimes
-
-Package tracetelemetry sends telemetry about the trace-agent and its state
 
 ## [comp/updater](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/updater) (Component Bundle)
 
@@ -959,17 +989,30 @@ Package logonduration provides a component that monitors the duration of a user 
 
 Package metriclookback defines the metric lookback component.
 
-### [comp/networkconfigmanagement](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/networkconfigmanagement)
-
-*Datadog Team*: ndm-integrations
-
-Package networkconfigmanagement provides the component for retrieving network device configurations.
-
-### [comp/networkdevices](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/networkdevices)
+### [comp/ndm/rcconfig](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/ndm/rcconfig)
 
 *Datadog Team*: network-device-monitoring-core
 
-Package networkdevices provides the Agent-side component for NDM.
+Package rcconfig reports which network devices NDM Remote Configuration schedules.
+
+### [comp/ndmconnectivitycheck](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/ndmconnectivitycheck)
+
+*Datadog Team*: network-device-monitoring-core
+
+Package ndmconnectivitycheck provides the interactive NDM connectivity check.
+
+### [comp/ndmdiscovery](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/ndmdiscovery)
+
+*Datadog Team*: network-device-monitoring-core
+
+Package ndmdiscovery sweeps the IP ranges it is asked to scan and reports the
+devices it finds to Network Device Monitoring. It never schedules a check.
+
+### [comp/networkconfigmanagement](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/networkconfigmanagement)
+
+*Datadog Team*: network-device-monitoring-integrations
+
+Package networkconfigmanagement provides the component for retrieving network device configurations.
 
 ### [comp/networkpcap/uploader](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/networkpcap/uploader)
 
@@ -1011,7 +1054,7 @@ Package publishermetadatacache provides a cache for Windows Event Log publisher 
 
 ### [comp/rdnsquerier](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/rdnsquerier)
 
-*Datadog Team*: ndm-integrations network-path
+*Datadog Team*: network-device-monitoring-integrations network-path
 
 Package rdnsquerier provides the reverse DNS querier component.
 

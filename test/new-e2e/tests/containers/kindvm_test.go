@@ -9,27 +9,41 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes"
+	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/kubernetesagentparams"
-	scenec2 "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/fakeintake"
-	scenkind "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/kindvm"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
-	provkind "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilversion "k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	dogstatsdstandalone "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/dogstatsd-standalone"
+	fakeintakeComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/kubernetesagentparams"
+	kubeComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/argorollouts"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/vpa"
+	scenec2 "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/fakeintake"
+	scenkind "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/kindvm"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
+	provkind "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm"
+	localkubernetes "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/local/kubernetes"
 )
 
 //go:embed fixtures/kubeai-model-crd.json
@@ -50,6 +64,26 @@ clusterAgent:
     envDict:
         DD_CLUSTER_AGENT_LANGUAGE_DETECTION_PATCHER_BASE_BACKOFF: "10s"
 `
+	agentOptions := []kubernetesagentparams.Option{
+		kubernetesagentparams.WithDualShipping(),
+		kubernetesagentparams.WithHelmValues(helmValues),
+		kubernetesagentparams.WithHelmValues(containerHelmValues),
+		// Kind suite uses EndpointSlices backed providers while the EKS suite uses the default
+		// (legacy) Endpoints providers. This covers tests for both without having to create
+		// independent test suites for both configurations or modify providers at test runtime.
+		kubernetesagentparams.WithKubernetesUseEndpointSlices(),
+	}
+
+	// E2E_PROVISIONER=kind-local (or E2E_DEV_LOCAL=true) runs the suite on a local kind cluster.
+	if localkubernetes.IsKindLocal() {
+		e2e.Run(t, &kindSuite{},
+			// A stack of its own, so that a local run never takes over the stack of an AWS run.
+			e2e.WithStackName("containers-kind-local"),
+			e2e.WithProvisioner(localKindProvisioner(agentOptions)),
+		)
+		return
+	}
+
 	e2e.Run(t, &kindSuite{}, e2e.WithProvisioner(provkind.Provisioner(
 		provkind.WithRunOptions(
 			// TODO: Route the Argo Rollouts chart's images through the internal registry.
@@ -67,15 +101,7 @@ clusterAgent:
 			),
 			scenkind.WithDeployDogstatsd(),
 			scenkind.WithDeployTestWorkload(),
-			scenkind.WithAgentOptions(
-				kubernetesagentparams.WithDualShipping(),
-				kubernetesagentparams.WithHelmValues(helmValues),
-				kubernetesagentparams.WithHelmValues(containerHelmValues),
-				// Kind suite uses EndpointSlices backed providers while the EKS suite uses the default
-				// (legacy) Endpoints providers. This covers tests for both without having to create
-				// independent test suites for both configurations or modify providers at test runtime.
-				kubernetesagentparams.WithKubernetesUseEndpointSlices(),
-			),
+			scenkind.WithAgentOptions(agentOptions...),
 			scenkind.WithDeployArgoRollout(),
 		),
 	)))
@@ -108,12 +134,18 @@ func (suite *kindSuite) TestKubeAIInferenceTagsOnContainerMetric() {
 	_, err = crds.Create(ctx, &crd, metav1.CreateOptions{})
 	suite.Require().NoError(err)
 	suite.T().Cleanup(func() {
-		ctx := context.Background()
+		// eventually timeout
+		timeout := time.Minute
+
+		// wait 2 * timeout to give eventually enough time to delete the CRD
+		ctx, cancel := context.WithTimeout(context.Background(), 2*timeout)
+		defer cancel()
+
 		suite.Require().NoError(crds.Delete(ctx, crd.GetName(), metav1.DeleteOptions{}))
 		suite.EventuallyWithT(func(c *assert.CollectT) {
 			_, err := crds.Get(ctx, crd.GetName(), metav1.GetOptions{})
 			assert.True(c, apierrors.IsNotFound(err), "wait for test CRD deletion: %v", err)
-		}, time.Minute, time.Second)
+		}, timeout, time.Second)
 	})
 	suite.EventuallyWithT(func(c *assert.CollectT) {
 		current, err := crds.Get(ctx, crd.GetName(), metav1.GetOptions{})
@@ -137,7 +169,9 @@ func (suite *kindSuite) TestKubeAIInferenceTagsOnContainerMetric() {
 	}}, metav1.CreateOptions{})
 	suite.Require().NoError(err)
 	suite.T().Cleanup(func() {
-		suite.Require().NoError(models.Delete(context.Background(), model.GetName(), metav1.DeleteOptions{}))
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		suite.Require().NoError(models.Delete(ctx, model.GetName(), metav1.DeleteOptions{}))
 	})
 
 	// Kubelet does not refresh owner references on an existing pod. Set the Model
@@ -148,25 +182,29 @@ func (suite *kindSuite) TestKubeAIInferenceTagsOnContainerMetric() {
 	suite.Require().NoError(err)
 	pods := k8sClient.CoreV1().Pods(model.GetNamespace())
 	pod, err := pods.Create(ctx, &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: "kubeai-model-",
-			// A conflicting label verifies that the workload name comes from the owner.
-			Labels: map[string]string{"kubeai.org/model": "wrong-label-name"},
-			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(model, schema.GroupVersionKind{
-				Group: "kubeai.org", Version: "v1", Kind: "Model",
-			})},
-		},
+		GenerateName: "kubeai-model-",
+		// A conflicting label verifies that the workload name comes from the owner.
+		Labels: map[string]string{"kubeai.org/model": "wrong-label-name"},
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(model, schema.GroupVersionKind{
+			Group: "kubeai.org", Version: "v1", Kind: "Model",
+		})},
 		Spec: *deployment.Spec.Template.Spec.DeepCopy(),
 	}, metav1.CreateOptions{})
 	suite.Require().NoError(err)
 	suite.T().Cleanup(func() {
-		ctx := context.Background()
+		// eventually timeout
+		timeout := time.Minute
+
+		// wait 2 * timeout to give eventually enough time to delete the pod
+		ctx, cancel := context.WithTimeout(context.Background(), 2*timeout)
+		defer cancel()
+
 		err := pods.Delete(ctx, pod.Name, metav1.DeleteOptions{})
 		suite.Require().True(err == nil || apierrors.IsNotFound(err), "delete test pod: %v", err)
 		suite.EventuallyWithT(func(c *assert.CollectT) {
 			_, err := pods.Get(ctx, pod.Name, metav1.GetOptions{})
 			assert.True(c, apierrors.IsNotFound(err), "wait for test pod deletion: %v", err)
-		}, time.Minute, time.Second)
+		}, timeout, time.Second)
 	})
 	suite.EventuallyWithT(func(c *assert.CollectT) {
 		current, err := pods.Get(ctx, pod.Name, metav1.GetOptions{})
@@ -244,15 +282,11 @@ func (suite *kindSuite) testInferenceTagsOnContainerMetric(podLabels map[string]
 		return err
 	}
 	labels := make(map[string]string, len(originalLabels)+len(podLabels))
-	for key, value := range originalLabels {
-		labels[key] = value
-	}
-	for key, value := range podLabels {
-		labels[key] = value
-	}
+	maps.Copy(labels, originalLabels)
+	maps.Copy(labels, podLabels)
 	suite.Require().NoError(setLabels(ctx, labels))
 	defer func() {
-		suite.Require().NoError(setLabels(context.Background(), originalLabels), "restore stress-ng pod labels")
+		suite.Require().NoError(setLabels(suite.T().Context(), originalLabels), "restore stress-ng pod labels")
 	}()
 
 	expectedTags := append([]string{
@@ -367,6 +401,52 @@ func (suite *kindSuite) TestControlPlane() {
 		})
 	}
 
+	// apiserver_resource_size_estimate_bytes is exposed by default starting in Kubernetes 1.34,
+	// where the SizeBasedListCostEstimate feature gate is beta and enabled by default.
+	if k8sVersion.AtLeast(utilversion.MajorMinor(1, 34)) {
+		// Core API group: the resource tag is the bare resource name.
+		suite.testMetric(&testMetricArgs{
+			Filter: testMetricFilterArgs{
+				Name: "kube_apiserver.resource_size_estimate_bytes",
+				Tags: []string{
+					`^resource:pods$`,
+				},
+			},
+			Expect: testMetricExpectArgs{
+				Tags: &[]string{
+					`^resource:pods$`,
+				},
+				Value: &testMetricExpectValueArgs{
+					Min: 1,
+					Max: 1024 * 1024 * 1024,
+				},
+				AcceptUnexpectedTags: true,
+			},
+		})
+
+		// Named API group: the resource tag is "<resource>.<group>", matching
+		// kube_apiserver.storage_objects, and the group is also its own tag.
+		suite.testMetric(&testMetricArgs{
+			Filter: testMetricFilterArgs{
+				Name: "kube_apiserver.resource_size_estimate_bytes",
+				Tags: []string{
+					`^resource:deployments\.apps$`,
+				},
+			},
+			Expect: testMetricExpectArgs{
+				Tags: &[]string{
+					`^resource:deployments\.apps$`,
+					`^group:apps$`,
+				},
+				Value: &testMetricExpectValueArgs{
+					Min: 1,
+					Max: 1024 * 1024 * 1024,
+				},
+				AcceptUnexpectedTags: true,
+			},
+		})
+	}
+
 	// Test `kube_controller_manager` check is properly working
 	suite.testMetric(&testMetricArgs{
 		Filter: testMetricFilterArgs{
@@ -420,9 +500,14 @@ func (suite *kindSuite) TestControlPlane() {
 }
 
 func (suite *kindSuite) TestHostTags() {
+	controlPlaneNode, err := suite.Env().KubernetesCluster.Client().CoreV1().Nodes().Get(suite.T().Context(), suite.clusterName+"-control-plane", metav1.GetOptions{})
+	suite.Require().NoError(err, "failed to get the control-plane node")
+	nodeArch := controlPlaneNode.Status.NodeInfo.Architecture
+	suite.Require().NotEmpty(nodeArch, "control-plane node does not report its architecture")
+
 	expectedTags := []string{
 		`^os:linux$`,
-		`^arch:amd64$`,
+		`^arch:` + regexp.QuoteMeta(nodeArch) + `$`,
 		`^stackid:` + regexp.QuoteMeta(suite.clusterName) + `$`,
 		`^kube_node:` + regexp.QuoteMeta(suite.clusterName) + `-control-plane`,
 		`^cluster_name:` + regexp.QuoteMeta(suite.clusterName) + `$`,
@@ -451,4 +536,46 @@ func (suite *kindSuite) TestHostTags() {
 	}
 
 	suite.testHostTags(args)
+}
+
+// localKindProvisioner provisions the kind suite on a local kind cluster. It deploys what the kind
+// VM scenario deploys for TestKindSuite.
+func localKindProvisioner(agentOptions []kubernetesagentparams.Option) provisioners.TypedProvisioner[environments.Kubernetes] {
+	localAgentOptions := append([]kubernetesagentparams.Option{}, agentOptions...)
+	// The kind VM scenario enables the Datadog CSI driver in its base Helm values.
+	localAgentOptions = append(localAgentOptions, kubernetesagentparams.WithHelmValues(`
+datadog:
+    csi:
+        enabled: true
+`))
+
+	return localkubernetes.Provisioner(
+		localkubernetes.WithAgentOptions(localAgentOptions...),
+		localkubernetes.WithAgentDependentWorkloadApp(func(e config.Env, kubeProvider *kubernetes.Provider, dependsOnAgent pulumi.ResourceOption) (*kubeComp.Workload, error) {
+			vpaCrd, err := vpa.DeployCRD(e, kubeProvider)
+			if err != nil {
+				return nil, err
+			}
+			argoParams, err := argorollouts.NewParams()
+			if err != nil {
+				return nil, err
+			}
+			argoHelm, err := argorollouts.NewHelmInstallation(e, argoParams, kubeProvider)
+			if err != nil {
+				return nil, err
+			}
+			return nil, scenkind.DeployTestWorkload(e, kubeProvider, scenkind.TestWorkloadParams{
+				DependsOnAgent:          dependsOnAgent,
+				DependsOnVPA:            utils.PulumiDependsOn(vpaCrd),
+				DependsOnArgoRollout:    utils.PulumiDependsOn(argoHelm),
+				WithDogstatsdStandalone: true,
+				WithAgent:               true,
+				WithArgoRollout:         true,
+			})
+		}),
+		localkubernetes.WithFakeintakeWorkloadApp(func(e config.Env, kubeProvider *kubernetes.Provider, fakeIntake *fakeintakeComp.Fakeintake) (*kubeComp.Workload, error) {
+			// Like the kind VM scenario, the cluster name is the stack name.
+			return dogstatsdstandalone.K8sAppDefinition(e, kubeProvider, "dogstatsd-standalone", "/run/containerd/containerd.sock", fakeIntake, false, e.Ctx().Stack())
+		}),
+	)
 }

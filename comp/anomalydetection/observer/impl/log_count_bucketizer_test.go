@@ -50,7 +50,7 @@ func TestMaterializedLogCountBucketizerCountsAndZeros(t *testing.T) {
 	require.True(t, b.observe("logs", metric, "", 3, tags, testLogStorageKey("logs", metric, "", tags)))
 	b.flush(storage, 15)
 
-	series := storage.GetSeries("logs", "log.pattern.count", []string{"service:api"}, observerdef.AggregateAverage)
+	series := storage.GetSeries("logs", "log.pattern.count", []string{"service:api"})
 	require.NotNil(t, series)
 	assert.Equal(t, []observerdef.Point{
 		{Timestamp: 5, Value: 2},
@@ -62,8 +62,6 @@ func TestMaterializedLogCountBucketizerCountsAndZeros(t *testing.T) {
 	context, ok := storage.GetContext(meta[0].Ref)
 	require.True(t, ok)
 	assert.Equal(t, "request <*>", context.Pattern)
-	assert.True(t, storage.SupportsAggregate(meta[0].Ref, observerdef.AggregateAverage))
-	assert.False(t, storage.SupportsAggregate(meta[0].Ref, observerdef.AggregateCount))
 }
 
 func TestMaterializedLogCountBucketizerKeepsLatestContext(t *testing.T) {
@@ -117,7 +115,7 @@ func TestMaterializedLogCountBucketizerStopsAtIdleTTLAndReactivates(t *testing.T
 	require.True(t, b.observe("logs", metric, "", 21, tagset.CompositeTags{}, testLogStorageKey("logs", metric, "", tagset.CompositeTags{})))
 	b.flush(storage, 35)
 
-	series := storage.GetSeries("logs", "log.pattern.count", nil, observerdef.AggregateAverage)
+	series := storage.GetSeries("logs", "log.pattern.count", nil)
 	require.NotNil(t, series)
 	assert.Equal(t, []observerdef.Point{
 		{Timestamp: 5, Value: 1},
@@ -147,7 +145,7 @@ func TestMaterializedLogCountBucketizerAcceptsLateObservationForOpenBucket(t *te
 	require.True(t, b.observe("logs", metric, "", 3, tagset.CompositeTags{}, testLogStorageKey("logs", metric, "", tagset.CompositeTags{})))
 	b.flush(storage, 5)
 
-	series := storage.GetSeries("logs", "log.pattern.count", nil, observerdef.AggregateAverage)
+	series := storage.GetSeries("logs", "log.pattern.count", nil)
 	require.NotNil(t, series)
 	assert.Equal(t, []observerdef.Point{{Timestamp: 5, Value: 2}}, series.Points)
 }
@@ -170,7 +168,7 @@ func TestMaterializedLogCountBucketizerOverridesRetentionForLogSeries(t *testing
 	require.True(t, b.observe("logs", metric, "", 21, tagset.CompositeTags{}, testLogStorageKey("logs", metric, "", tagset.CompositeTags{})))
 	b.flush(storage, 25)
 
-	series := storage.GetSeries("logs", "log.pattern.count", nil, observerdef.AggregateAverage)
+	series := storage.GetSeries("logs", "log.pattern.count", nil)
 	require.NotNil(t, series)
 	assert.Equal(t, []observerdef.Point{
 		{Timestamp: 5, Value: 1},
@@ -191,7 +189,7 @@ func TestMergeLogCountBucketIntervalHandlesOutOfOrderActivity(t *testing.T) {
 
 func TestEngineMaterializesLogCountBucketsBeforeDetection(t *testing.T) {
 	storage := newTimeSeriesStorageWith(StorageConfig{})
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:    storage,
 		extractors: []observerdef.LogMetricsExtractor{&fixedLogCountExtractor{}},
 		logCountBuckets: LogCountBucketConfig{
@@ -205,12 +203,12 @@ func TestEngineMaterializesLogCountBucketsBeforeDetection(t *testing.T) {
 	e.IngestLog("logs", &logObs{timestampMs: 3_000, tags: []string{"service:api"}})
 	seriesTags := []string{"observer_source:logs", "service:api"}
 	assert.Nil(t, storage.GetSeries(
-		"fixed_log_count", "log.fixed.count", seriesTags, observerdef.AggregateAverage,
+		"fixed_log_count", "log.fixed.count", seriesTags,
 	))
 
 	e.Advance(5)
 	series := storage.GetSeries(
-		"fixed_log_count", "log.fixed.count", seriesTags, observerdef.AggregateAverage,
+		"fixed_log_count", "log.fixed.count", seriesTags,
 	)
 	require.NotNil(t, series)
 	assert.Equal(t, []observerdef.Point{{Timestamp: 5, Value: 2}}, series.Points)
@@ -221,7 +219,7 @@ func TestEngineCapacityEvictionDropsIdleBucketizerState(t *testing.T) {
 		MaxSeries:          1,
 		PointRetentionSecs: 60,
 	})
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:    storage,
 		extractors: []observerdef.LogMetricsExtractor{&fixedLogCountExtractor{}},
 		logCountBuckets: LogCountBucketConfig{
@@ -235,7 +233,7 @@ func TestEngineCapacityEvictionDropsIdleBucketizerState(t *testing.T) {
 	e.Advance(5)
 	logTags := []string{"observer_source:logs"}
 	require.NotNil(t, storage.GetSeries(
-		"fixed_log_count", "log.fixed.count", logTags, observerdef.AggregateAverage,
+		"fixed_log_count", "log.fixed.count", logTags,
 	))
 
 	// A real metric observed later reaches the hard admission limit and evicts
@@ -245,7 +243,7 @@ func TestEngineCapacityEvictionDropsIdleBucketizerState(t *testing.T) {
 	require.Empty(t, e.logCounts.series)
 	e.Advance(10)
 	require.Nil(t, storage.GetSeries(
-		"fixed_log_count", "log.fixed.count", logTags, observerdef.AggregateAverage,
+		"fixed_log_count", "log.fixed.count", logTags,
 	))
 	require.Empty(t, e.logCounts.series, "capacity eviction must stop scheduled zero buckets")
 
@@ -253,7 +251,7 @@ func TestEngineCapacityEvictionDropsIdleBucketizerState(t *testing.T) {
 	// series before storage evicted it again.
 	e.Advance(15)
 	assert.Nil(t, storage.GetSeries(
-		"fixed_log_count", "log.fixed.count", logTags, observerdef.AggregateAverage,
+		"fixed_log_count", "log.fixed.count", logTags,
 	))
 	assert.Equal(t, 1, storage.TotalSeriesCount())
 }
@@ -286,10 +284,12 @@ func TestLogDerivedMetricTypesReachStorage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pattern := NewLogPatternExtractor(DefaultLogPatternExtractorConfig())
 			pattern.config.MinClusterSizeBeforeEmit = 1
+			lmeCfg := DefaultLogMetricsExtractorConfig()
+			lmeCfg.MinClusterSizeBeforeEmit = 1
 			storage := newTimeSeriesStorageWith(StorageConfig{})
-			e := newEngine(engineConfig{
+			e := mustNewEngine(engineConfig{
 				storage:         storage,
-				extractors:      []observerdef.LogMetricsExtractor{NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig()), pattern, &ConnectionErrorExtractor{}},
+				extractors:      []observerdef.LogMetricsExtractor{NewLogMetricsExtractor(lmeCfg), pattern, &ConnectionErrorExtractor{}},
 				logCountBuckets: LogCountBucketConfig{Enabled: bucketed, BucketSeconds: 5, IdleTTLSeconds: 10},
 			})
 			// A numeric JSON field named count is still a gauge, despite the suffix.
@@ -315,9 +315,9 @@ func TestEngineCapacityEvictionDuringLogFlushPreservesRealObservations(t *testin
 	for range 64 {
 		storage := newTimeSeriesStorageWith(StorageConfig{MaxSeries: 1})
 		detector := &inactiveEvictionDetector{}
-		e := newEngine(engineConfig{
+		e := mustNewEngine(engineConfig{
 			storage:         storage,
-			detectors:       []observerdef.Detector{detector},
+			detectors:       []detectorRegistration{{detector: detector}},
 			extractors:      []observerdef.LogMetricsExtractor{&fixedLogCountExtractor{}},
 			logCountBuckets: LogCountBucketConfig{Enabled: true, BucketSeconds: 5, IdleTTLSeconds: 20},
 		})
@@ -334,15 +334,55 @@ func TestEngineCapacityEvictionDuringLogFlushPreservesRealObservations(t *testin
 		require.Nil(t, storage.GetSeriesMeta(idleRef))
 		require.Len(t, e.logCounts.series, 1)
 		activeTags := []string{"observer_source:logs", "service:active"}
-		active := storage.GetSeries("fixed_log_count", "log.fixed.count", activeTags, observerdef.AggregateAverage)
+		active := storage.GetSeries("fixed_log_count", "log.fixed.count", activeTags)
 		require.NotNil(t, active)
 		require.Equal(t, []observerdef.Point{{Timestamp: 10, Value: 1}}, active.Points)
 
 		e.Advance(15)
 		require.Equal(t, []observerdef.SeriesRef{idleRef}, detector.removed)
 		require.Equal(t, 1, storage.TotalSeriesCount())
-		active = storage.GetSeries("fixed_log_count", "log.fixed.count", activeTags, observerdef.AggregateAverage)
+		active = storage.GetSeries("fixed_log_count", "log.fixed.count", activeTags)
 		require.NotNil(t, active)
 		require.Equal(t, []observerdef.Point{{Timestamp: 10, Value: 1}, {Timestamp: 15, Value: 0}}, active.Points)
 	}
+}
+
+func TestLogCountBucketizer_IndexedRemovalConsistency(t *testing.T) {
+	b := newMaterializedLogCountBucketizer(LogCountBucketConfig{Enabled: true, BucketSeconds: 5, IdleTTLSeconds: 60})
+	storage := newTimeSeriesStorage()
+
+	obs := func(key uint64, name string, tag string) {
+		ok := b.observe("ns", observerdef.MetricOutput{
+			Name:       name,
+			Value:      1,
+			MetricType: metrics.CountType,
+		}, "", 1, tagset.CompositeTagsFromSlice([]string{tag}), key)
+		require.True(t, ok)
+	}
+
+	obs(1, "pat.a", "env:1")
+	obs(2, "pat.a", "env:2")
+	obs(3, "pat.a", "env:3")
+	obs(4, "pat.b", "env:1")
+	b.flush(storage, 5)
+	require.Len(t, b.series, 4)
+	require.Len(t, b.byStorageRef, 4)
+
+	// Remove middle slot by storageRef (exercises swap-with-last on byMetricName).
+	midRef := b.series[2].storageRef
+	b.removeSeriesByRefs([]observerdef.SeriesRef{midRef})
+	require.Len(t, b.series, 3)
+	require.Len(t, b.byStorageRef, 3)
+
+	// Remove remaining variants of ("ns", "pat.a") by metric name.
+	b.removeMetricName("ns", "pat.a")
+	require.Len(t, b.series, 1)
+	require.Contains(t, b.series, uint64(4))
+	require.Len(t, b.byStorageRef, 1)
+	require.Len(t, b.byMetricName, 1)
+
+	b.reset()
+	require.Empty(t, b.series)
+	require.Empty(t, b.byMetricName)
+	require.Empty(t, b.byStorageRef)
 }

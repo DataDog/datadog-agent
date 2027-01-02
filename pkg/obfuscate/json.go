@@ -7,7 +7,7 @@ package obfuscate
 
 import (
 	"bytes"
-	"strconv"
+	"encoding/json"
 	"strings"
 	"sync"
 )
@@ -169,14 +169,14 @@ func (p *jsonObfuscator) obfuscate(data []byte) (string, error) {
 			// done scanning value
 			st.setKey()
 			if st.transformingValue && p.transformer != nil {
-				v, err := strconv.Unquote(buf.String())
-				if err != nil {
+				// The value was scanned as JSON, so decode it as JSON: strconv.Unquote
+				// rejects JSON-only escapes such as \/ and UTF-16 surrogate pairs.
+				var v string
+				if err := json.Unmarshal(buf.Bytes(), &v); err != nil {
+					// not a string literal (e.g. a number): use it as is
 					v = buf.String()
 				}
-				result := p.transformer(v)
-				out.WriteByte('"')
-				out.WriteString(result)
-				out.WriteByte('"')
+				writeJSONString(&out, p.transformer(v))
 				st.transformingValue = false
 				buf.Reset()
 			} else if st.keeping && depth < st.keepDepth {
@@ -230,4 +230,14 @@ func (p *jsonObfuscator) obfuscate(data []byte) (string, error) {
 		return out.String(), st.scan.err
 	}
 	return out.String(), nil
+}
+
+// writeJSONString writes s to out as a quoted JSON string.
+func writeJSONString(out *strings.Builder, s string) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s) // encoding a string cannot fail
+	// Encode ends the value with a newline that is not part of the string.
+	out.Write(bytes.TrimSuffix(b.Bytes(), []byte{'\n'}))
 }

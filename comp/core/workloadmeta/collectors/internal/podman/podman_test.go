@@ -8,7 +8,7 @@
 package podman
 
 import (
-	"context"
+	"bytes"
 	"net"
 	"testing"
 	"time"
@@ -61,24 +61,18 @@ func TestPull(t *testing.T) {
 				Name:         "dd-agent",
 				Namespace:    "default",
 				RawImageName: "docker.io/datadog/agent:latest",
-				ContainerNetworkConfig: podman.ContainerNetworkConfig{
-					PortMappings: []ocicni.PortMapping{
-						{
-							HostPort:      1000,
-							ContainerPort: 2000,
-							Protocol:      "tcp",
-						},
+				PortMappings: []ocicni.PortMapping{
+					{
+						HostPort:      1000,
+						ContainerPort: 2000,
+						Protocol:      "tcp",
 					},
 				},
-				ContainerMiscConfig: podman.ContainerMiscConfig{
-					Labels: map[string]string{
-						"label-a": "value-a",
-						"label-b": "value-b",
-					},
+				Labels: map[string]string{
+					"label-a": "value-a",
+					"label-b": "value-b",
 				},
-				ContainerRootFSConfig: podman.ContainerRootFSConfig{
-					RootfsImageID: "my_image_id_1",
-				},
+				RootfsImageID: "my_image_id_1",
 			},
 			State: &podman.ContainerState{
 				State:       podman.ContainerStateRunning,
@@ -114,24 +108,18 @@ func TestPull(t *testing.T) {
 				Name:         "dd-agent-dev",
 				Namespace:    "dev",
 				RawImageName: "docker.io/datadog/agent-dev:latest",
-				ContainerNetworkConfig: podman.ContainerNetworkConfig{
-					PortMappings: []ocicni.PortMapping{
-						{
-							HostPort:      2000,
-							ContainerPort: 3000,
-							Protocol:      "tcp",
-						},
+				PortMappings: []ocicni.PortMapping{
+					{
+						HostPort:      2000,
+						ContainerPort: 3000,
+						Protocol:      "tcp",
 					},
 				},
-				ContainerMiscConfig: podman.ContainerMiscConfig{
-					Labels: map[string]string{
-						"label-a-dev": "value-a-dev",
-						"label-b-dev": "value-b-dev",
-					},
+				Labels: map[string]string{
+					"label-a-dev": "value-a-dev",
+					"label-b-dev": "value-b-dev",
 				},
-				ContainerRootFSConfig: podman.ContainerRootFSConfig{
-					RootfsImageID: "my_image_id_2",
-				},
+				RootfsImageID: "my_image_id_2",
 			},
 			State: &podman.ContainerState{
 				State:       podman.ContainerStateRunning,
@@ -159,21 +147,17 @@ func TestPull(t *testing.T) {
 			Type:   workloadmeta.EventTypeSet,
 			Source: workloadmeta.SourceRuntime,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   "123",
+				Kind:      workloadmeta.KindContainer,
+				ID:        "123",
+				Name:      "dd-agent",
+				Namespace: "default",
+				Annotations: map[string]string{
+					"some-annotation":  "some-value",
+					"other-annotation": "other-value",
 				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "dd-agent",
-					Namespace: "default",
-					Annotations: map[string]string{
-						"some-annotation":  "some-value",
-						"other-annotation": "other-value",
-					},
-					Labels: map[string]string{
-						"label-a": "value-a",
-						"label-b": "value-b",
-					},
+				Labels: map[string]string{
+					"label-a": "value-a",
+					"label-b": "value-b",
 				},
 				EnvVars: map[string]string{
 					"TEST_ENV": "TEST_VAL",
@@ -211,21 +195,17 @@ func TestPull(t *testing.T) {
 			Type:   workloadmeta.EventTypeSet,
 			Source: workloadmeta.SourceRuntime,
 			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{
-					Kind: workloadmeta.KindContainer,
-					ID:   "124",
+				Kind:      workloadmeta.KindContainer,
+				ID:        "124",
+				Name:      "dd-agent-dev",
+				Namespace: "dev",
+				Annotations: map[string]string{
+					"annotation-a": "value-a",
+					"annotation-b": "value-b",
 				},
-				EntityMeta: workloadmeta.EntityMeta{
-					Name:      "dd-agent-dev",
-					Namespace: "dev",
-					Annotations: map[string]string{
-						"annotation-a": "value-a",
-						"annotation-b": "value-b",
-					},
-					Labels: map[string]string{
-						"label-a-dev": "value-a-dev",
-						"label-b-dev": "value-b-dev",
-					},
+				Labels: map[string]string{
+					"label-a-dev": "value-a-dev",
+					"label-b-dev": "value-b-dev",
 				},
 				EnvVars:  map[string]string{},
 				Hostname: "agent-dev",
@@ -286,7 +266,7 @@ func TestPull(t *testing.T) {
 				seen:    make(map[workloadmeta.EntityID]struct{}),
 			}
 
-			err := podmanCollector.Pull(context.TODO())
+			err := podmanCollector.Pull(t.Context())
 
 			assert.NoError(t, err)
 			assert.Equal(t, test.expectedEvents, workloadmetaStore.notifiedEvents)
@@ -346,7 +326,7 @@ func TestPullMultipleClients(t *testing.T) {
 		seen:    make(map[workloadmeta.EntityID]struct{}),
 	}
 
-	err := podmanCollector.Pull(context.TODO())
+	err := podmanCollector.Pull(t.Context())
 	assert.NoError(t, err)
 
 	// Should get events for both containers
@@ -396,13 +376,95 @@ func TestPullAddsPodmanRootDirAnnotation(t *testing.T) {
 		seen:  make(map[workloadmeta.EntityID]struct{}),
 	}
 
-	err := podmanCollector.Pull(context.TODO())
+	err := podmanCollector.Pull(t.Context())
 	require.NoError(t, err)
 	require.Len(t, workloadmetaStore.notifiedEvents, 1)
 
 	ctr, ok := workloadmetaStore.notifiedEvents[0].Entity.(*workloadmeta.Container)
 	require.True(t, ok)
 	assert.Equal(t, "/home/testuser/.local/share/containers", ctr.Annotations[pkglog.ContainerRootDirAnnotationKey])
+}
+
+func TestConvertToEventDoesNotWarnOnImageParseFailure(t *testing.T) {
+	tests := []struct {
+		name            string
+		rawImageName    string
+		rootfsImageID   string
+		rootfsImageName string
+		isInfra         bool
+		expectedImage   workloadmeta.ContainerImage
+	}{
+		{
+			// Without an infra_image in containers.conf, Podman runs the pod
+			// infra container from a rootfs it prepares itself: no image ID or
+			// name is recorded.
+			name:          "pod infra container without image",
+			isInfra:       true,
+			expectedImage: workloadmeta.ContainerImage{},
+		},
+		{
+			name:          "container created from a rootfs",
+			expectedImage: workloadmeta.ContainerImage{},
+		},
+		{
+			name:          "image name is a bare digest",
+			rawImageName:  "sha256:0123456789abcdef",
+			rootfsImageID: "0123456789abcdef",
+			expectedImage: workloadmeta.ContainerImage{
+				ID:      "0123456789abcdef",
+				RawName: "sha256:0123456789abcdef",
+				Name:    "sha256:0123456789abcdef",
+			},
+		},
+		{
+			name:            "image name taken from rootfs image name",
+			rootfsImageID:   "image_id",
+			rootfsImageName: "docker.io/library/nginx:1.27",
+			expectedImage: workloadmeta.ContainerImage{
+				ID:        "image_id",
+				RawName:   "docker.io/library/nginx:1.27",
+				Name:      "docker.io/library/nginx",
+				Registry:  "docker.io",
+				ShortName: "nginx",
+				Tag:       "1.27",
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			level, err := pkglog.GetLogLevelSpec()
+			require.NoError(t, err)
+			var output bytes.Buffer
+			logger, err := pkglog.LoggerFromWriterWithMinLevelAndMsgFormat(&output, pkglog.WarnLvl)
+			require.NoError(t, err)
+			pkglog.SetupLogger(logger, "warn")
+			t.Cleanup(func() { pkglog.SetupLogger(pkglog.Default(), level) })
+
+			container := podman.Container{
+				Config: &podman.ContainerConfig{
+					Spec:            &specs.Spec{Process: &specs.Process{}},
+					ID:              "abc123",
+					RawImageName:    test.rawImageName,
+					RootfsImageID:   test.rootfsImageID,
+					RootfsImageName: test.rootfsImageName,
+					IsInfra:         test.isInfra,
+				},
+				State: &podman.ContainerState{
+					State: podman.ContainerStateRunning,
+				},
+			}
+
+			event := convertToEvent(&container, "")
+			pkglog.Flush()
+
+			// convertToEvent runs on every poll, so nothing may be logged at warn level.
+			assert.Empty(t, output.String())
+			ctr, ok := event.Entity.(*workloadmeta.Container)
+			require.True(t, ok)
+			assert.Equal(t, test.expectedImage, ctr.Image)
+		})
+	}
 }
 
 func TestParsePaths(t *testing.T) {
@@ -453,9 +515,7 @@ func TestNetworkIPS(t *testing.T) {
 			name: "no network names, but one network status reported",
 			container: podman.Container{
 				Config: &podman.ContainerConfig{
-					ContainerNetworkConfig: podman.ContainerNetworkConfig{
-						Networks: []string{},
-					},
+					Networks: []string{},
 				},
 				State: &podman.ContainerState{
 					NetworkStatus: []*cnitypes.Result{
@@ -479,10 +539,8 @@ func TestNetworkIPS(t *testing.T) {
 			name: "same number of network names and statuses reported",
 			container: podman.Container{
 				Config: &podman.ContainerConfig{
-					ContainerNetworkConfig: podman.ContainerNetworkConfig{
-						// Sorted by the order they appear in the run command.
-						Networks: []string{"network-b", "network-a", "network-c"},
-					},
+					// Sorted by the order they appear in the run command.
+					Networks: []string{"network-b", "network-a", "network-c"},
 				},
 				State: &podman.ContainerState{ // Sorted alphabetically by network name
 					NetworkStatus: []*cnitypes.Result{
@@ -531,9 +589,7 @@ func TestNetworkIPS(t *testing.T) {
 			name: "different number of network names and statutes reported",
 			container: podman.Container{
 				Config: &podman.ContainerConfig{
-					ContainerNetworkConfig: podman.ContainerNetworkConfig{
-						Networks: []string{"network-a"},
-					},
+					Networks: []string{"network-a"},
 				},
 				State: &podman.ContainerState{
 					NetworkStatus: []*cnitypes.Result{

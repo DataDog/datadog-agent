@@ -1,0 +1,21 @@
+---
+fixes:
+  - |
+    Fixed SBOM scans of hosts, and of containers from the Agent deployed as
+    a sidecar, with the ``languages`` analyzer reading in full the network,
+    FUSE and autofs mounts they found, such as NFS, CIFS, sshfs and EFS
+    shares, and waiting forever on a hard NFS mount whose server stopped
+    answering. The scans pass over those mounts, apart from those that hold
+    the OS package databases.
+  - |
+    Fixed host SBOMs with the ``languages`` analyzer listing the packages of
+    the images, containers and volumes of other container runtimes as
+    packages of the host: RKE2, k3s, k0s, microk8s, the Docker snap, LXC,
+    LXD, Incus, systemd-nspawn, nerdctl, the stargz, nydus and SOCI
+    snapshotters of containerd, and the rootless containers of Podman,
+    Docker, containerd, BuildKit, nerdctl and LXC.
+  - |
+    Fixed SBOM scans with the ``languages`` analyzer leaving out the Go and
+    Rust binaries in ``/bin``, ``/sbin``, ``/usr/bin`` and ``/usr/sbin``,
+    such as ``/bin/prometheus`` in the Prometheus image. The scans read them
+    now, apart from the files of packages from the distribution.

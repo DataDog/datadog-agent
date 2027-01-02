@@ -70,7 +70,7 @@ func TestSampleRateFallbackForNullableParquetColumn(t *testing.T) {
 }
 
 func TestParseMetricType(t *testing.T) {
-	for metricType := metrics.GaugeType; metricType < metrics.NumMetricTypes; metricType++ {
+	for metricType := range metrics.NumMetricTypes {
 		assert.Equal(t, metricType, parseMetricType(metricType.String()))
 	}
 	for _, name := range []string{"", "Unknown", "future-type"} {
@@ -79,11 +79,11 @@ func TestParseMetricType(t *testing.T) {
 }
 
 func TestParseSeriesKeyIncludesHost(t *testing.T) {
-	namespace, name, host, tags, ok := parseSeriesKey("parquet|system.cpu:avg|web-1|env:prod,service:api")
+	namespace, name, host, tags, ok := parseSeriesKey("parquet|system.cpu|web-1|env:prod,service:api")
 
 	assert.True(t, ok)
 	assert.Equal(t, "parquet", namespace)
-	assert.Equal(t, "system.cpu:avg", name)
+	assert.Equal(t, "system.cpu", name)
 	assert.Equal(t, "web-1", host)
 	assert.Equal(t, []string{"env:prod", "service:api"}, tags)
 }

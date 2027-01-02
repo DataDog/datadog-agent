@@ -24,14 +24,17 @@ type wmetaStore interface {
 	Subscribe(name string, priority workloadmeta.SubscriberPriority, filter *workloadmeta.Filter) chan workloadmeta.EventBundle
 	Unsubscribe(ch chan workloadmeta.EventBundle)
 	GetContainer(id string) (*workloadmeta.Container, error)
+	GetKubernetesPodForContainer(containerID string) (*workloadmeta.KubernetesPod, error)
 }
 
 // sourceProvider translates workloadmeta container events into LogSources,
 // publishing them to the provided LogSources instance.
 type sourceProvider struct {
-	wmeta       wmetaStore
-	logSources  *sources.LogSources
-	pauseFilter workloadfilter.FilterBundle
+	wmeta           wmetaStore
+	logSources      *sources.LogSources
+	pauseFilter     workloadfilter.FilterBundle
+	logsFilter      workloadfilter.FilterBundle
+	selfContainerID func() (string, error)
 
 	mu            sync.Mutex
 	activeSources map[string]*sources.LogSource // keyed by container ID
@@ -40,11 +43,12 @@ type sourceProvider struct {
 	stopped sync.WaitGroup
 }
 
-func newSourceProvider(wmeta wmetaStore, logSources *sources.LogSources, pauseFilter workloadfilter.FilterBundle) *sourceProvider {
+func newSourceProvider(wmeta wmetaStore, logSources *sources.LogSources, pauseFilter, logsFilter workloadfilter.FilterBundle) *sourceProvider {
 	return &sourceProvider{
 		wmeta:         wmeta,
 		logSources:    logSources,
 		pauseFilter:   pauseFilter,
+		logsFilter:    logsFilter,
 		activeSources: make(map[string]*sources.LogSource),
 		suppressedIDs: make(map[string]struct{}),
 	}
@@ -59,9 +63,7 @@ func (sp *sourceProvider) run(ctx context.Context) {
 		Build()
 	ch := sp.wmeta.Subscribe("observer-logssource", workloadmeta.NormalPriority, filter)
 
-	sp.stopped.Add(1)
-	go func() {
-		defer sp.stopped.Done()
+	sp.stopped.Go(func() {
 		defer sp.wmeta.Unsubscribe(ch)
 		for {
 			select {
@@ -86,14 +88,18 @@ func (sp *sourceProvider) run(ctx context.Context) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 func (sp *sourceProvider) handleSet(c *workloadmeta.Container) {
 	if !c.State.Running {
 		return
 	}
-	if sp.isPauseContainer(c) || isAgentContainer(c) {
+	if sp.isPauseContainer(c) || sp.isAgentContainer(c) {
+		return
+	}
+	if sp.isExcludedByLogsAnnotation(c) {
+		logging.Debugf("logssource skipped container source %s: excluded by pod annotation", c.EntityID.ID)
 		return
 	}
 	// For containerd/non-Docker runtimes on Kubernetes, wait for kubelet
@@ -122,10 +128,13 @@ func (sp *sourceProvider) handleSet(c *workloadmeta.Container) {
 		sp.mu.Unlock()
 		return // an AD source already owns this container; skip generic source
 	}
+	falseValue := false
 	src := sources.NewLogSource(c.EntityID.ID, &logsconfig.LogsConfig{
-		Type:       string(c.Runtime),
-		Source:     runtimeSource, // enables msg.Origin.Source() for log filter matching
-		Identifier: c.EntityID.ID,
+		Type:                          string(c.Runtime),
+		Source:                        runtimeSource, // enables msg.Origin.Source() for log filter matching
+		Identifier:                    c.EntityID.ID,
+		ExperimentalAdaptiveSampling:  &logsconfig.SourceAdaptiveSamplingOptions{Enabled: &falseValue},
+		ExperimentalNoisyLogDetection: &falseValue,
 	})
 	sp.activeSources[c.EntityID.ID] = src
 	sp.mu.Unlock()
@@ -173,11 +182,105 @@ func (sp *sourceProvider) isPauseContainer(c *workloadmeta.Container) bool {
 	return strings.Contains(strings.ToLower(c.Image.ShortName), "pause")
 }
 
+// isExcludedByLogsAnnotation returns true when the container's pod excludes its
+// logs with the standard AD logs annotations (for example
+// ad.datadoghq.com/<container>.logs_exclude).
+func (sp *sourceProvider) isExcludedByLogsAnnotation(c *workloadmeta.Container) bool {
+	if sp.logsFilter == nil || sp.wmeta == nil {
+		return false
+	}
+	pod, err := sp.wmeta.GetKubernetesPodForContainer(c.EntityID.ID)
+	if err != nil || pod == nil {
+		return false
+	}
+	return sp.logsFilter.IsExcluded(workloadfilterutil.CreateContainer(c, workloadfilterutil.CreatePod(pod)))
+}
+
+// isExcludedByLogsAnnotationID applies the same logs-annotation check to a
+// container identified by an AD log source.
+func (sp *sourceProvider) isExcludedByLogsAnnotationID(containerID string) bool {
+	if sp == nil || sp.logsFilter == nil || sp.wmeta == nil || containerID == "" {
+		return false
+	}
+	container, err := sp.wmeta.GetContainer(containerID)
+	if err != nil || container == nil {
+		return false
+	}
+	return sp.isExcludedByLogsAnnotation(container)
+}
+
 // isAgentContainer returns true for containers that appear to be Datadog agents,
 // preventing the observer from tailing its own logs — which would create an
 // unbounded feedback loop (agent logs → observer → more agent logs → ...).
-func isAgentContainer(c *workloadmeta.Container) bool {
-	return strings.Contains(strings.ToLower(c.Image.ShortName), "agent")
+// It also excludes Datadog Agent sidecars (such as host-profiler) by matching
+// known Agent component images and identifying sibling containers in the
+// running Agent's own DaemonSet pod.
+func (sp *sourceProvider) isAgentContainer(c *workloadmeta.Container) bool {
+	if isAgentImage(c.Image) {
+		return true
+	}
+	return sp.isInSelfAgentPod(c)
+}
+
+// isInSelfAgentPod reports whether c is the running Agent's own container or a
+// sibling container in the Agent's own DaemonSet pod. Requiring a DaemonSet
+// owner avoids excluding user application containers when the Agent runs as an
+// injected sidecar (for example on EKS Fargate).
+func (sp *sourceProvider) isInSelfAgentPod(c *workloadmeta.Container) bool {
+	if sp == nil || sp.selfContainerID == nil || c == nil || c.EntityID.ID == "" {
+		return false
+	}
+	selfID, err := sp.selfContainerID()
+	if err != nil || selfID == "" {
+		return false
+	}
+	if c.EntityID.ID == selfID {
+		return true
+	}
+	if sp.wmeta == nil || c.Owner == nil || c.Owner.Kind != workloadmeta.KindKubernetesPod {
+		return false
+	}
+	selfPod, err := sp.wmeta.GetKubernetesPodForContainer(selfID)
+	if err != nil || selfPod == nil || selfPod.EntityID.ID != c.Owner.ID {
+		return false
+	}
+	for _, owner := range selfPod.Owners {
+		if owner.Kind == "DaemonSet" {
+			return true
+		}
+	}
+	return false
+}
+
+// isAgentImage matches known standalone Datadog Agent component image names
+// without broadly excluding unrelated user containers (such as vault-agent,
+// consul-agent, or dogstatsd-exporter). DaemonSet Agent sidecars are handled
+// by isInSelfAgentPod regardless of image name.
+func isAgentImage(img workloadmeta.ContainerImage) bool {
+	shortName := strings.ToLower(img.ShortName)
+	if idx := strings.LastIndex(shortName, "/"); idx >= 0 {
+		shortName = shortName[idx+1:]
+	}
+	switch shortName {
+	case "datadog-agent",
+		"dd-agent",
+		"cluster-agent",
+		"dogstatsd",
+		"ddot-ebpf",
+		"ddot-collector",
+		"agent-ddot":
+		return true
+	case "agent":
+		fullName := strings.ToLower(img.Name)
+		if fullName == "" {
+			fullName = strings.ToLower(img.RawName)
+		}
+		if fullName == "" {
+			fullName = strings.ToLower(img.ShortName)
+		}
+		return strings.Contains(fullName, "datadog")
+	}
+	return false
 }
 
 // isAgentContainerID returns true when workloadmeta identifies containerID as
@@ -191,7 +294,7 @@ func (sp *sourceProvider) isAgentContainerID(containerID string) bool {
 	if err != nil {
 		return false
 	}
-	return isAgentContainer(container)
+	return sp.isAgentContainer(container)
 }
 
 // suppressIdentifier marks containerID as owned by an AD source.

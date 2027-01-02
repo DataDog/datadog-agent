@@ -67,6 +67,10 @@ type pipeProbe struct {
 // stand down while split mode is active.
 const parMonolithProcess = "datadog-agent-action"
 
+// inactiveProcessStates lists every non-alive state for a valid process
+// definition in dd-procmgrd (InvalidConfig is excluded so bad configs fail setup).
+var inactiveProcessStates = []string{"Created", "Skipped", "Stopped", "Exited", "Failed", "Crashed"}
+
 type windowsPARSplitLifecycleSuite struct {
 	e2e.BaseSuite[environments.Host]
 
@@ -115,11 +119,10 @@ func (s *windowsPARSplitLifecycleSuite) SetupSuite() {
 
 	_, err = s.Env().RemoteHost.Execute(`[Environment]::SetEnvironmentVariable('DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS', 'true', 'Machine')`)
 	s.Require().NoError(err)
-	s.Require().NoError(s.runProcmgr("stop", parControlProcess))
-	s.waitForProcessState(parControlProcess, "Stopped", 30*time.Second)
-	_ = s.runProcmgr("stop", parExecutorProcess)
-	s.waitForProcessStates(parExecutorProcess, []string{"Created", "Skipped", "Stopped", "Exited", "Failed"}, 30*time.Second)
-	s.Require().NoError(s.runProcmgr("start", parControlProcess))
+	s.stopProcess(parControlProcess, 2*time.Minute)
+	s.stopProcess(parExecutorProcess, 2*time.Minute)
+	s.startControl()
+	s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
 }
 
 // TestExecutorStartsForSignedWork proves the MSI's named-pipe mTLS path and
@@ -190,8 +193,10 @@ func (s *windowsPARSplitLifecycleSuite) TestExecutorPipeAdmitsOnlyIntendedAccoun
 		if !assert.NoError(c, json.Unmarshal([]byte(strings.TrimSpace(lines[len(lines)-1])), &probe), output) {
 			return
 		}
-		// The executor idled out between the two probes; try again.
+		// The executor can idle out between the pipe probes or before its
+		// account is read. Retry incomplete probes before checking permissions.
 		assert.NotEqual(c, errorFileNotFound, probe.ProbeError, "the executor pipe disappeared mid-probe")
+		assert.NotEmpty(c, probe.ExecutorSID, "the executor account was not captured before it exited")
 	}, 3*time.Minute, 5*time.Second, "could not probe the executor pipe")
 
 	s.T().Logf("executor pipe security descriptor: %s", probe.SDDL)
@@ -230,8 +235,10 @@ func (s *windowsPARSplitLifecycleSuite) TestMonolithStandsDown() {
 // and being force-killed once the 180s stop_timeout expires. The executor owns
 // its idle shutdown independently of the control plane.
 func (s *windowsPARSplitLifecycleSuite) TestControlStopsWithoutReenteringSupervisor() {
+	s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
+
 	defer func() {
-		s.Require().NoError(s.runProcmgr("start", parControlProcess))
+		s.startControl()
 		s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
 	}()
 
@@ -270,23 +277,60 @@ func (s *windowsPARSplitLifecycleSuite) runProcmgr(command, name string) error {
 	return err
 }
 
+// stopProcess brings a procmgr-managed process to an inactive state, tolerating
+// processes that are already inactive (for example auto_start: false) and
+// retrying transient supervisor errors or start races until describe confirms
+// the process is inactive.
+func (s *windowsPARSplitLifecycleSuite) stopProcess(name string, timeout time.Duration) {
+	s.T().Helper()
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		if err := s.runProcmgr("stop", name); err != nil && !strings.Contains(err.Error(), "is not running") {
+			assert.NoError(c, err, "stop %s", name)
+			return
+		}
+		state, err := s.describeProcessState(name)
+		if !assert.NoError(c, err, "describe %s", name) {
+			return
+		}
+		assert.Contains(c, inactiveProcessStates, state, "%s should be inactive", name)
+	}, timeout, 2*time.Second, "%s should enter an inactive state: %v", name, inactiveProcessStates)
+}
+
+func (s *windowsPARSplitLifecycleSuite) startControl() {
+	s.T().Helper()
+	err := s.runProcmgr("start", parControlProcess)
+	if err != nil {
+		// The startup gate or an on-failure restart may win the race with this explicit start.
+		s.Require().ErrorContains(err, "already running")
+	}
+}
+
+func (s *windowsPARSplitLifecycleSuite) describeProcessState(name string) (string, error) {
+	output, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`& "%s" describe --json %s`, s.procmgrCLI(), name))
+	if err != nil {
+		return "", err
+	}
+	var process struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(output)), &process); err != nil {
+		return "", fmt.Errorf("parse dd-procmgr describe output for %s: %w", name, err)
+	}
+	return process.State, nil
+}
+
 func (s *windowsPARSplitLifecycleSuite) waitForProcessState(name, state string, timeout time.Duration) {
+	s.T().Helper()
 	s.waitForProcessStates(name, []string{state}, timeout)
 }
 
 func (s *windowsPARSplitLifecycleSuite) waitForProcessStates(name string, states []string, timeout time.Duration) {
 	s.T().Helper()
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
-		output, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`& "%s" describe %s`, s.procmgrCLI(), name))
-		assert.NoError(c, err)
-		output = strings.ReplaceAll(output, " ", "")
-		assert.Condition(c, func() bool {
-			for _, state := range states {
-				if strings.Contains(output, "State:"+state) {
-					return true
-				}
-			}
-			return false
-		}, "%s should be in one of these states: %v", name, states)
+		state, err := s.describeProcessState(name)
+		if !assert.NoError(c, err, "describe %s", name) {
+			return
+		}
+		assert.Contains(c, states, state, "%s should be in one of these states: %v", name, states)
 	}, timeout, 2*time.Second, "%s should enter one of these states: %v", name, states)
 }

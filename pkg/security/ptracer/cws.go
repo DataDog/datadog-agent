@@ -24,6 +24,7 @@ import (
 	"github.com/cenkalti/backoff/v7"
 	"github.com/vmihailenco/msgpack/v5"
 
+	"github.com/DataDog/datadog-agent/pkg/security/otelthreadctx"
 	"github.com/DataDog/datadog-agent/pkg/security/proto/ebpfless"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 )
@@ -45,15 +46,16 @@ var (
 
 // Opts defines ptracer options
 type Opts struct {
-	Creds            Creds
-	Verbose          bool
-	Debug            bool
-	Async            bool
-	StatsDisabled    bool
-	ProcScanDisabled bool
-	ScanProcEvery    time.Duration
-	SeccompDisabled  bool
-	AttachedCb       func()
+	Creds               Creds
+	Verbose             bool
+	Debug               bool
+	Async               bool
+	StatsDisabled       bool
+	ProcScanDisabled    bool
+	ScanProcEvery       time.Duration
+	SeccompDisabled     bool
+	SpanContextDisabled bool
+	AttachedCb          func()
 
 	// internal
 	mode ebpfless.Mode
@@ -84,6 +86,7 @@ type CWSPtracerCtx struct {
 	processContextReader func(processIdentity) (*ebpfless.SyscallMsg, error)
 	helloMsg             *ebpfless.Message
 	processCache         *ProcessCache
+	otelTarget           *otelthreadctx.Target
 	traceesReported      []int
 	stopSignalForwarder  func()
 }
@@ -285,10 +288,7 @@ func (ctx *CWSPtracerCtx) sendMessagesLoop() error {
 }
 
 func (ctx *CWSPtracerCtx) handleClientConnection() {
-	ctx.wg.Add(1)
-	go func() {
-		defer ctx.wg.Done()
-
+	ctx.wg.Go(func() {
 		for {
 			// wait for the client to be ready or stopped
 			if err := ctx.waitClientToBeReady(); err != nil {
@@ -305,7 +305,7 @@ func (ctx *CWSPtracerCtx) handleClientConnection() {
 			logger.Debugf("try to reconnect to system-probe...")
 			ctx.tryReconnectClient()
 		}
-	}()
+	})
 
 }
 
@@ -348,12 +348,15 @@ func (ctx *CWSPtracerCtx) initCtxCommon() error {
 	ctx.msgDataChan = make(chan []byte, 100000)
 
 	ctx.processCache = NewProcessCache()
+	ctx.otelTarget = otelthreadctx.NewTarget(otelProcRoot)
 
 	ctx.helloMsg = &ebpfless.Message{
 		Type: ebpfless.MessageTypeHello,
 		Hello: &ebpfless.HelloMsg{
 			Mode:             ctx.opts.mode,
 			NSID:             getNSID(),
+			CGroupNSID:       getCGroupNSID(),
+			PID:              uint32(os.Getpid()),
 			ContainerContext: containerCtx,
 			CGroupID:         ctx.cgroupID,
 			EntrypointArgs:   ctx.Args,
@@ -376,11 +379,9 @@ func initCWSPtracerWrapp(args []string, envs []string, probeAddr string, opts Op
 	ctx := &CWSPtracerCtx{
 		opts:      &opts,
 		probeAddr: probeAddr,
-		Tracer: Tracer{
-			entry: entry,
-			Args:  args,
-			Envs:  envs,
-		},
+		entry:     entry,
+		Args:      args,
+		Envs:      envs,
 	}
 	ctx.opts.mode = ebpfless.WrappedMode
 	if err := ctx.initCtxCommon(); err != nil {
@@ -396,9 +397,7 @@ func initCWSPtracerAttach(pids []int, probeAddr string, opts Opts) (*CWSPtracerC
 	ctx := &CWSPtracerCtx{
 		opts:      &opts,
 		probeAddr: probeAddr,
-		Tracer: Tracer{
-			PIDs: pids,
-		},
+		PIDs:      pids,
 	}
 	ctx.opts.mode = ebpfless.AttachedMode
 	// force to true, can't use seccomp with the attach mode

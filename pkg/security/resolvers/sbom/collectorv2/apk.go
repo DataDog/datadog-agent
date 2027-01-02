@@ -31,7 +31,7 @@ func (s *apkScanner) Name() string {
 }
 
 func (s *apkScanner) ListPackages(_ context.Context, root *os.Root) ([]sbomtypes.PackageWithInstalledFiles, error) {
-	f, err := root.Open(apkInstalledPath)
+	f, err := openRegular(root, apkInstalledPath, maxTextSize)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open apk database (%s): %w", apkInstalledPath, err)
 	}
@@ -58,19 +58,19 @@ func parseAPKDatabase(r io.Reader) []sbomtypes.PackageWithInstalledFiles {
 			return
 		}
 		packages = append(packages, sbomtypes.PackageWithInstalledFiles{
-			Package: sbomtypes.Package{
-				Name:       current.name,
-				Version:    current.version,
-				Epoch:      current.epoch,
-				Release:    current.release,
-				SrcVersion: current.version,
-				SrcEpoch:   current.epoch,
-				SrcRelease: current.release,
-			},
+			Name:           current.name,
+			Version:        current.version,
+			Epoch:          current.epoch,
+			Release:        current.release,
+			SrcVersion:     current.version,
+			SrcEpoch:       current.epoch,
+			SrcRelease:     current.release,
 			InstalledFiles: current.files,
 		})
 	}
 
+	var malformed int
+	var first string
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -83,7 +83,10 @@ func parseAPKDatabase(r io.Reader) []sbomtypes.PackageWithInstalledFiles {
 		}
 
 		if len(line) < 2 || line[1] != ':' {
-			seclog.Warnf("apk: unexpected line format: %q", line)
+			if malformed == 0 {
+				first = line
+			}
+			malformed++
 			continue
 		}
 
@@ -102,6 +105,9 @@ func parseAPKDatabase(r io.Reader) []sbomtypes.PackageWithInstalledFiles {
 		}
 	}
 
+	if malformed > 0 {
+		seclog.Warnf("apk: skipped %d lines of unexpected format, the first: %.80q", malformed, first)
+	}
 	if err := scanner.Err(); err != nil {
 		seclog.Warnf("failed to scan apk database past %d packages: %v", len(packages), err)
 		return packages

@@ -48,7 +48,17 @@ type OrchestratorConfig struct {
 	IsManifestCollectionEnabled    bool
 	BufferedManifestEnabled        bool
 	ManifestBufferFlushInterval    time.Duration
+	ManifestPipelineEnabled        bool
+	ManifestsOnly                  bool
 	KubeletConfigCheckEnabled      bool
+}
+
+// ManifestPipelineEnabled reports whether the orchestrator checks send the manifests from the dedicated manifest
+// pipeline, which needs the manifest collection. With it, the checks always collect the deleted resources and batch
+// the manifests.
+func ManifestPipelineEnabled() bool {
+	return pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.enabled")) &&
+		pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.dedicated_pipeline.enabled"))
 }
 
 // NewDefaultOrchestratorConfig returns an NewDefaultOrchestratorConfig using a configuration file. It can be nil
@@ -63,7 +73,7 @@ func NewDefaultOrchestratorConfig(extraTags []string) *OrchestratorConfig {
 		ExtraTags:                extraTags,
 		Scrubber:                 redact.NewDefaultDataScrubber(),
 		MaxPerMessage:            100,
-		MaxWeightPerMessageBytes: 10000000,
+		MaxWeightPerMessageBytes: 4500000,
 		OrchestratorEndpoints:    []apicfg.Endpoint{{Endpoint: orchestratorEndpoint}},
 	}
 	return &oc
@@ -89,6 +99,9 @@ func (oc *OrchestratorConfig) Load() error {
 	oc.OrchestratorEndpoints[0].Endpoint = URL
 
 	if key := "api_key"; pkgconfigsetup.Datadog().IsConfigured(key) {
+		if utils.IsDelaDirective(pkgconfigsetup.Datadog().GetString(key)) {
+			pkglog.Warnf("api_key holds a delegated-auth directive; only settings enrolled for delegated auth (such as %s) are resolved, the directive will be sent as-is to the main orchestrator endpoint", OrchestratorNSKey("orchestrator_additional_endpoints"))
+		}
 		oc.OrchestratorEndpoints[0].APIKey = utils.SanitizeAPIKey(pkgconfigsetup.Datadog().GetString(key))
 		oc.OrchestratorEndpoints[0].ConfigSettingPath = "api_key"
 	}
@@ -119,6 +132,8 @@ func (oc *OrchestratorConfig) Load() error {
 	oc.IsManifestCollectionEnabled = pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.enabled"))
 	oc.BufferedManifestEnabled = pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.buffer_manifest"))
 	oc.ManifestBufferFlushInterval = pkgconfigsetup.Datadog().GetDuration(OrchestratorNSKey("manifest_collection.buffer_flush_interval"))
+	oc.ManifestPipelineEnabled = ManifestPipelineEnabled()
+	oc.ManifestsOnly = oc.ManifestPipelineEnabled && pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("manifest_collection.dedicated_pipeline.manifests_only"))
 	oc.KubeletConfigCheckEnabled = pkgconfigsetup.Datadog().GetBool(OrchestratorNSKey("kubelet_config_check.enabled"))
 	return nil
 }
@@ -142,12 +157,23 @@ func extractEndpoints(URL *url.URL, configPath string, endpoints *[]apicfg.Endpo
 		if err != nil {
 			return fmt.Errorf("invalid additional endpoint url '%s': %s", endpointURL, err)
 		}
-		for _, k := range apiKeys {
+		// DELA[...] directives are held aside as pending: the domain stays alive (with no
+		// key) until the delegatedauth component writes the resolved key back into the config.
+		realKeys, hasPending := utils.PartitionRealAndPendingKeys(apiKeys)
+		for _, k := range realKeys {
 			*endpoints = append(*endpoints, apicfg.Endpoint{
 				APIKey:            utils.SanitizeAPIKey(k),
 				Endpoint:          u,
 				ConfigSettingPath: configPath,
 				ConfigKey:         endpointURL,
+			})
+		}
+		if hasPending {
+			*endpoints = append(*endpoints, apicfg.Endpoint{
+				Endpoint:                u,
+				ConfigSettingPath:       configPath,
+				HasPendingDelegatedAuth: true,
+				ConfigKey:               endpointURL,
 			})
 		}
 	}

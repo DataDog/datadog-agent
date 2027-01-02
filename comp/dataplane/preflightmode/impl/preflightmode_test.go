@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"os/signal"
@@ -56,12 +58,18 @@ const (
 	modeNormal           = "normal"
 	modeErrors           = "errors"
 	modeInvalidAPIKey    = "invalid_api_key"
+	modeMRFAdvisory      = "mrf_advisory"
+	modeIncompatibleKeys = "incompatible_keys"
 	modeExitEarly        = "exit_early"
 	modeCrash            = "crash"
 	modePanic            = "panic"
 	modeIgnoreStopSignal = "ignore_stop_signal"
+	modeSlowStop         = "slow_stop"
 	modeNoListener       = "no_listener"
 )
+
+// slowStopDelay is how long the stand-in takes to exit after the stop signal in modeSlowStop.
+const slowStopDelay = 2 * time.Second
 
 func TestMain(m *testing.M) {
 	if os.Getenv(fakeEnabledVar) == "1" {
@@ -89,6 +97,9 @@ var (
 	siteDefault       = fakeSite{file: "bin/agent-data-plane/src/main.rs", line: 1}
 	siteNetError      = fakeSite{file: "lib/saluki-io/src/net/mod.rs", line: 412}
 	siteInvalidAPIKey = fakeSite{file: "lib/saluki-components/src/common/datadog/validation.rs", line: 286}
+	siteMRFAdvisory   = fakeSite{file: "bin/agent-data-plane/src/cli/run.rs", line: 341}
+	siteCompatError   = fakeSite{file: "lib/agent-data-plane-config-system/src/compatibility.rs", line: 59}
+	siteWorkerOverdue = fakeSite{file: "lib/saluki-core/src/runtime/worker_state.rs", line: 409}
 )
 
 // adpLog writes one log record in ADP's JSON format, from siteDefault.
@@ -100,14 +111,22 @@ func adpLog(w io.Writer, level, target, message string) {
 // the stand-in must emit the same shape as the real binary or the tests would be exercising
 // a format that never occurs — including the filename and line_number the real logger attaches.
 func adpLogAt(w io.Writer, level, target, message string, at fakeSite) {
-	rec, err := json.Marshal(map[string]any{
+	adpLogWith(w, level, target, message, at, nil)
+}
+
+// adpLogWith writes one log record in ADP's JSON format with extra structured fields. The real
+// logger flattens an event's fields into the top level of the record, next to message.
+func adpLogWith(w io.Writer, level, target, message string, at fakeSite, fields map[string]any) {
+	record := map[string]any{
 		"timestamp":   "2026-07-27T12:00:00.000000Z",
 		"level":       level,
 		"message":     message,
 		"target":      target,
 		"filename":    at.file,
 		"line_number": at.line,
-	})
+	}
+	maps.Copy(record, fields)
+	rec, err := json.Marshal(record)
 	if err != nil {
 		panic(err)
 	}
@@ -171,8 +190,9 @@ func runFakeDataPlane() int {
 	adpLog(os.Stdout, "INFO", "agent_data_plane::cli::run",
 		fmt.Sprintf("Agent Data Plane starting... (mode %s)", mode))
 	// The real binary always emits this because preflight mode sets standalone_mode. Every
-	// mode emits it so the expected-warning filter is exercised on every run.
-	adpLog(os.Stderr, "WARN", "agent_data_plane::internal::env",
+	// mode emits it so the expected-warning filter is exercised on every run. The target is the
+	// one ADP 1.8.0 and later log it under.
+	adpLog(os.Stderr, "WARN", "datadog_agent_runtime::env",
 		"Running in standalone mode. Origin detection/enrichment and other features dependent upon the Datadog Agent will not be available.")
 
 	switch mode {
@@ -226,23 +246,57 @@ func runFakeDataPlane() int {
 			"Failed to create internal supervisor.\n\nCaused by:\n    No such file or directory (os error 2)", siteDefault)
 	}
 
+	if mode == modeIncompatibleKeys {
+		// The real binary logs each incompatible key from the same site, and then exits.
+		for _, key := range []string{"heroku_dyno", "otlp_config.receiver.protocols.http.tls.cert_pem"} {
+			adpLogWith(os.Stderr, "ERROR", "agent_data_plane_config_system::compatibility",
+				"Unsupported configuration key with non-default value. ADP cannot run safely with this setting.",
+				siteCompatError, map[string]any{"key": key})
+		}
+		return 1
+	}
+
 	if mode == modeInvalidAPIKey {
 		// The real binary reports a rejected key at WARN, from this target.
 		adpLogAt(os.Stderr, "WARN", "saluki_components::common::datadog::validation",
 			"Datadog API key is invalid.", siteInvalidAPIKey)
 	}
 
-	// The real binary only handles SIGINT; see the stopSignal comment in terminate_nix.go.
+	if mode == modeMRFAdvisory {
+		// The real binary logs this at WARN when Multi-Region Failover is enabled without a
+		// failover API key or site.
+		adpLogAt(os.Stderr, "WARN", "agent_data_plane::cli::run",
+			"Multi-Region Failover is enabled, but multi_region_failover.api_key and one of "+
+				"multi_region_failover.dd_url or multi_region_failover.site are required for metrics forwarding.",
+			siteMRFAdvisory)
+	}
+
+	// Only SIGINT, like ADP 1.5.x and earlier; see requestStop in terminate_nix.go.
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT)
 
 	if mode == modeIgnoreStopSignal {
-		// Deliberately never returns: the component must escalate to a kill.
-		time.Sleep(2 * time.Minute)
-		return 0
+		// Swallows every stop signal, so the component must escalate to a kill. The timer only
+		// bounds how long the stand-in can outlive a test that failed to kill it.
+		giveUp := time.After(2 * time.Minute)
+		for {
+			select {
+			case <-sigs:
+			case <-giveUp:
+				return 0
+			}
+		}
 	}
 
 	<-sigs
+	if mode == modeSlowStop {
+		// A component overruns its shutdown timeout. The real binary halts it, logs which
+		// worker it halted, and then exits.
+		time.Sleep(slowStopDelay)
+		adpLogWith(os.Stderr, "WARN", "saluki_core::runtime::worker_state",
+			"Worker didn't stop within its shutdown timeout; halting it.", siteWorkerOverdue,
+			map[string]any{"worker_id": 16, "worker_name": "topology.primary.forwarders.dd_out"})
+	}
 	adpLog(os.Stdout, "INFO", "agent_data_plane::cli::run", "Agent Data Plane shut down successfully.")
 	return 0
 }
@@ -306,6 +360,15 @@ func setPreflightModeDuration(t *testing.T, cfg pkgconfigmodel.Config, d time.Du
 	cfg.Set(DataPlanePreflightModeDuration, d.String(), pkgconfigmodel.SourceAgentRuntime)
 }
 
+// setKillDeadlineTerms replaces adpStopBackstop and shutdownSlack for one test. With the real
+// values, every test that escalates to a kill would wait 20s.
+func setKillDeadlineTerms(t *testing.T, backstop, slack time.Duration) {
+	t.Helper()
+	originalBackstop, originalSlack := adpStopBackstop, shutdownSlack
+	adpStopBackstop, shutdownSlack = backstop, slack
+	t.Cleanup(func() { adpStopBackstop, shutdownSlack = originalBackstop, originalSlack })
+}
+
 // useFakeDataPlane points the component at this test binary and selects a behaviour.
 func useFakeDataPlane(t *testing.T, mode string) {
 	t.Helper()
@@ -331,12 +394,17 @@ func newHarness(t *testing.T, mode string, tweak func(pkgconfigmodel.Config)) *h
 	t.Helper()
 	useFakeDataPlane(t, mode)
 
-	cfg := configmock.New(t)
+	cfg := newPreflightConfig(t)
 	// The real window is 90s; every lifecycle test would pay that in wall clock.
 	setPreflightModeDuration(t, cfg, 3*time.Second)
 	cfg.Set("run_path", shortTempDir(t), pkgconfigmodel.SourceAgentRuntime)
+	// No fallback by default, so a test that breaks run_path sees that failure rather than a run
+	// in the host's real temporary directory. The fallback tests set their own.
+	useFallbackWorkDirParents(t)
 	cfg.Set("api_key", "0123456789abcdef0123456789abcdef", pkgconfigmodel.SourceFile)
 	cfg.Set(DataPlaneStopTimeout, 2, pkgconfigmodel.SourceAgentRuntime)
+	// The kill deadline is then 3s, which keeps the slack in play without the real 20s wait.
+	setKillDeadlineTerms(t, 0, time.Second)
 	if tweak != nil {
 		tweak(cfg)
 	}
@@ -427,11 +495,36 @@ func (h *harness) findingLocations(t *testing.T, f finding) []sourceLocation {
 			continue
 		}
 		locations = append(locations, sourceLocation{
-			file: m.Tags()[labelSourceFile],
-			line: m.Tags()[labelSourceLine],
+			file:       m.Tags()[labelSourceFile],
+			line:       m.Tags()[labelSourceLine],
+			configKey:  m.Tags()[labelConfigKey],
+			workerName: m.Tags()[labelWorkerName],
 		})
 	}
 	return locations
+}
+
+// spawnFailure returns the spawn stage and error class spawn_failed was reported with.
+func (h *harness) spawnFailure(t *testing.T) spawnFailure {
+	t.Helper()
+	return spawnFailureFrom(t, h.tlm)
+}
+
+// spawnFailureFrom returns the spawn stage and error class spawn_failed was reported with.
+func spawnFailureFrom(t *testing.T, tlm telemetry.Mock) spawnFailure {
+	t.Helper()
+	metrics, err := tlm.GetCountMetric(telemetrySubsystem, metricFinding)
+	require.NoError(t, err)
+	for _, m := range metrics {
+		if m.Tags()[labelFinding] == string(findingSpawnFailed) {
+			return spawnFailure{
+				stage: spawnStage(m.Tags()[labelSpawnStage]),
+				class: spawnErrorClass(m.Tags()[labelSpawnError]),
+			}
+		}
+	}
+	require.Fail(t, "spawn_failed was not reported")
+	return spawnFailure{}
 }
 
 // result returns the single reported result label.
@@ -494,6 +587,24 @@ func TestPreflightModeErrorsInLog(t *testing.T) {
 	assert.Equal(t, 2.0, h.findingCount(t, findingErrorsInLog))
 }
 
+// TestPreflightModeIncompatibleKeys covers the case the config_key tag exists for: ADP refuses
+// to start over incompatible settings and logs every one of them from the same site, so the log
+// site alone cannot say which settings are the problem.
+func TestPreflightModeIncompatibleKeys(t *testing.T) {
+	h := newHarness(t, modeIncompatibleKeys, nil)
+	h.runToCompletion(t)
+
+	assert.Equal(t, string(findingExitedEarly), h.result(t))
+	withKey := func(key string) sourceLocation {
+		loc := siteCompatError.location()
+		loc.configKey = key
+		return loc
+	}
+	assert.ElementsMatch(t,
+		[]sourceLocation{withKey("heroku_dyno"), withKey("otlp_config.receiver.protocols.http.tls.cert_pem")},
+		h.findingLocations(t, findingErrorsInLog))
+}
+
 // TestPreflightModeFindingsWithoutALogSite covers the other half of the location tags: a finding
 // the pre-flight observed about the process, rather than one ADP logged, has no source location
 // and must not be tagged with a made-up one.
@@ -502,7 +613,7 @@ func TestPreflightModeFindingsWithoutALogSite(t *testing.T) {
 	h.runToCompletion(t)
 
 	assert.Equal(t, []sourceLocation{{}}, h.findingLocations(t, findingProbeFailed),
-		"a finding with no log site must report both location tags empty")
+		"a finding with no log site must report every location tag empty")
 }
 
 // TestPreflightModeInvalidAPIKey is the end-to-end version of the case that motivated
@@ -519,6 +630,19 @@ func TestPreflightModeInvalidAPIKey(t *testing.T) {
 	// is not a finding, so it contributes no location either.
 	assert.Equal(t, []sourceLocation{siteInvalidAPIKey.location()},
 		h.findingLocations(t, findingWarningsInLog))
+}
+
+// TestPreflightModeMRFAdvisory covers a configuration problem the Core Agent has too: it is
+// reported as an advisory with its log site, and it does not make the run fail.
+func TestPreflightModeMRFAdvisory(t *testing.T) {
+	h := newHarness(t, modeMRFAdvisory, nil)
+	h.runToCompletion(t)
+
+	assert.Equal(t, resultClean, h.result(t), "an advisory must not become the run's result")
+	assert.Zero(t, h.findingCount(t, findingWarningsInLog), "an advisory must not count as a warning")
+	assert.Equal(t, 1.0, h.findingCount(t, findingConfigAdvisory))
+	assert.Equal(t, []sourceLocation{siteMRFAdvisory.location()},
+		h.findingLocations(t, findingConfigAdvisory))
 }
 
 func TestPreflightModeExitsEarly(t *testing.T) {
@@ -540,11 +664,93 @@ func TestPreflightModeCrashes(t *testing.T) {
 	assert.Equal(t, 1.0, h.findingCount(t, findingErrorsInLog), "the crash logged an ERROR line")
 }
 
+// TestPreflightModeStopTimeout covers an ADP that never stops. It is killed at the kill deadline,
+// not at data_plane.stop_timeout.
 func TestPreflightModeStopTimeout(t *testing.T) {
 	h := newHarness(t, modeIgnoreStopSignal, nil)
+	require.Greater(t, h.comp.killDeadline(), h.comp.stopTimeout(),
+		"the test only proves the deadline is used if the two differ")
+
+	started := time.Now()
 	h.runToCompletion(t)
 
 	assert.Equal(t, 1.0, h.findingCount(t, findingStopTimeout))
+	assert.GreaterOrEqual(t, time.Since(started), h.comp.duration()+h.comp.killDeadline(),
+		"ADP was killed before the kill deadline")
+}
+
+// TestPreflightModeSlowStopIsNotKilled covers an ADP that overruns data_plane.stop_timeout but
+// exits before the kill deadline. That used to be killed and reported as stop_timeout. Now ADP
+// gets to halt the slow component and log it, and the run reports the warning, with the name of
+// the worker it halted.
+func TestPreflightModeSlowStopIsNotKilled(t *testing.T) {
+	h := newHarness(t, modeSlowStop, func(cfg pkgconfigmodel.Config) {
+		cfg.Set(DataPlaneStopTimeout, 1, pkgconfigmodel.SourceAgentRuntime)
+	})
+	// A deadline of 4s: the stand-in exits 1s after data_plane.stop_timeout and 2s before the
+	// deadline, which leaves room for a slow test host on both sides.
+	setKillDeadlineTerms(t, 0, 3*time.Second)
+	require.Greater(t, slowStopDelay, h.comp.stopTimeout())
+	require.Less(t, slowStopDelay, h.comp.killDeadline())
+
+	h.runToCompletion(t)
+
+	assert.Zero(t, h.findingCount(t, findingStopTimeout), "ADP exited before the kill deadline")
+	assert.Equal(t, string(findingWarningsInLog), h.result(t))
+	assert.Equal(t, []sourceLocation{{
+		file:       siteWorkerOverdue.file,
+		line:       strconv.Itoa(siteWorkerOverdue.line),
+		workerName: "topology.primary.forwarders.dd_out",
+	}}, h.findingLocations(t, findingWarningsInLog))
+}
+
+func TestPreflightModeKillDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		stopTimeout any
+		want        time.Duration
+	}{
+		// The Agent derives 4s from aggregator_stop_timeout + forwarder_stop_timeout.
+		{name: "the derived default is raised to the backstop", stopTimeout: 4, want: 20 * time.Second},
+		{name: "unset falls back to the default, then the backstop", stopTimeout: nil, want: 20 * time.Second},
+		{name: "zero falls back to the default, then the backstop", stopTimeout: 0, want: 20 * time.Second},
+		{name: "exactly the backstop", stopTimeout: 15, want: 20 * time.Second},
+		{name: "a longer timeout is honoured", stopTimeout: 25, want: 30 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			if tc.stopTimeout != nil {
+				cfg.Set(DataPlaneStopTimeout, tc.stopTimeout, pkgconfigmodel.SourceFile)
+			}
+			d := &preflightModeComponent{config: cfg}
+			assert.Equal(t, tc.want, d.killDeadline())
+		})
+	}
+}
+
+func TestPreflightModeShutdownGrace(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		stopTimeout any
+		want        time.Duration
+	}{
+		// The kill deadline plus the probe's connect and write timeouts, with no second slack.
+		{name: "the derived default", stopTimeout: 4, want: 25 * time.Second},
+		{name: "unset", stopTimeout: nil, want: 25 * time.Second},
+		{name: "a timeout of 20s is the last one under the cap", stopTimeout: 20, want: 30 * time.Second},
+		{name: "a longer timeout is capped", stopTimeout: 60, want: maxShutdownGrace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			if tc.stopTimeout != nil {
+				cfg.Set(DataPlaneStopTimeout, tc.stopTimeout, pkgconfigmodel.SourceFile)
+			}
+			d := &preflightModeComponent{config: cfg}
+			assert.Equal(t, tc.want, d.shutdownGrace())
+			assert.GreaterOrEqual(t, d.shutdownGrace(), min(d.killDeadline(), maxShutdownGrace),
+				"stop must not give up on the run before terminate has had the chance to kill ADP")
+		})
+	}
 }
 
 // TestPreflightModePanicIsReported covers output that bypassed ADP's logger. A Rust panic goes
@@ -562,9 +768,9 @@ func TestPreflightModePanicIsReported(t *testing.T) {
 		h.findingLocations(t, findingErrorsInLog))
 }
 
-// TestPreflightModeStopsGracefully pins the stop signal. The real binary only handles SIGINT, so
-// sending SIGTERM would kill it outright and skip the graceful shutdown the pre-flight exists
-// to exercise.
+// TestPreflightModeStopsGracefully pins the stop signal. ADP 1.5.x and earlier only handle SIGINT,
+// so sending SIGTERM would kill them outright and skip the graceful shutdown the pre-flight exists
+// to exercise. The stand-in handles only SIGINT too.
 func TestPreflightModeStopsGracefully(t *testing.T) {
 	h := newHarness(t, modeNormal, nil)
 	h.runToCompletion(t)
@@ -612,7 +818,7 @@ func TestPreflightModeStopDuringRun(t *testing.T) {
 	}, 30*time.Second, 100*time.Millisecond, "the data plane never produced output")
 
 	stopped := make(chan error, 1)
-	go func() { stopped <- h.lc.stopErr(context.Background()) }()
+	go func() { stopped <- h.lc.stopErr(t.Context()) }()
 	select {
 	case err := <-stopped:
 		require.NoError(t, err)
@@ -652,7 +858,7 @@ func TestPreflightModeInterruptedStillReportsRealErrors(t *testing.T) {
 	}, 30*time.Second, 100*time.Millisecond, "the data plane never logged its errors")
 
 	stopped := make(chan error, 1)
-	go func() { stopped <- h.lc.stopErr(context.Background()) }()
+	go func() { stopped <- h.lc.stopErr(t.Context()) }()
 	select {
 	case err := <-stopped:
 		require.NoError(t, err)
@@ -808,7 +1014,7 @@ func TestPreflightModeInertWhenBinaryMissing(t *testing.T) {
 	resolveDataPlanePath = func() string { return missing }
 	t.Cleanup(func() { resolveDataPlanePath = old })
 
-	cfg := configmock.New(t)
+	cfg := newPreflightConfig(t)
 	cfg.Set("run_path", t.TempDir(), pkgconfigmodel.SourceAgentRuntime)
 	lc := &testLifecycle{}
 	tlm := telemetrymock.New(t)
@@ -824,6 +1030,59 @@ func TestPreflightModeInertWhenBinaryMissing(t *testing.T) {
 	assert.Error(t, err, "a missing binary must not be reported")
 }
 
+// TestReportCarriesEveryLabel checks that every finding point carries the full label set, with
+// the subject labels filled only for log findings and the spawn labels only for spawn_failed.
+// The two sets arrived in separate changes, so this pins that neither leaks into the other's
+// findings.
+func TestReportCarriesEveryLabel(t *testing.T) {
+	keyRec, ok := parseRecord(realErrorIncompatibleKey)
+	require.True(t, ok)
+	workerRec, ok := parseRecord(realErrorSupervisor)
+	require.True(t, ok)
+	// The MRF warning is logged from agent_data_plane::cli::run, which is a config_key subject
+	// target, but it carries no key field, so config_key must stay empty.
+	mrfRec, ok := parseRecord(realWarnMRFMissingAPIKey)
+	require.True(t, ok)
+
+	o := &outcome{records: []logRecord{keyRec, workerRec, mrfRec}}
+	o.addSpawnFailure(atStage(spawnStageWorkDir, &fs.PathError{Op: "mkdir", Path: "/x", Err: syscall.EROFS}))
+	o.add(findingErrorsInLog)
+	o.add(findingConfigAdvisory)
+
+	tlm := telemetrymock.New(t)
+	newReporter(logmock.New(t), tlm).report(o)
+
+	metrics, err := tlm.GetCountMetric(telemetrySubsystem, metricFinding)
+	require.NoError(t, err)
+
+	got := make([]map[string]string, 0, len(metrics))
+	for _, m := range metrics {
+		got = append(got, m.Tags())
+	}
+	// Exact maps, so a missing or extra label fails as surely as a wrong value.
+	assert.ElementsMatch(t, []map[string]string{
+		{
+			labelFinding: string(findingSpawnFailed), labelSourceFile: "", labelSourceLine: "",
+			labelConfigKey: "", labelWorkerName: "", labelSpawnStage: "workdir", labelSpawnError: "read_only",
+		},
+		{
+			labelFinding:    string(findingErrorsInLog),
+			labelSourceFile: "lib/agent-data-plane-config-system/src/compatibility.rs", labelSourceLine: "59",
+			labelConfigKey: "heroku_dyno", labelWorkerName: "", labelSpawnStage: "", labelSpawnError: "",
+		},
+		{
+			labelFinding:    string(findingErrorsInLog),
+			labelSourceFile: "lib/saluki-core/src/runtime/supervisor.rs", labelSourceLine: "938",
+			labelConfigKey: "", labelWorkerName: "primary", labelSpawnStage: "", labelSpawnError: "",
+		},
+		{
+			labelFinding:    string(findingConfigAdvisory),
+			labelSourceFile: "bin/agent-data-plane/src/cli/run.rs", labelSourceLine: "341",
+			labelConfigKey: "", labelWorkerName: "", labelSpawnStage: "", labelSpawnError: "",
+		},
+	}, got)
+}
+
 // TestPreflightModeReportsUnusableBinary is the flip side: a binary that is present but not
 // runnable is a genuine packaging or permissions problem and must be reported.
 func TestPreflightModeReportsUnusableBinary(t *testing.T) {
@@ -834,7 +1093,7 @@ func TestPreflightModeReportsUnusableBinary(t *testing.T) {
 	resolveDataPlanePath = func() string { return notExecutable }
 	t.Cleanup(func() { resolveDataPlanePath = old })
 
-	cfg := configmock.New(t)
+	cfg := newPreflightConfig(t)
 	cfg.Set("run_path", t.TempDir(), pkgconfigmodel.SourceAgentRuntime)
 	lc := &testLifecycle{}
 	tlm := telemetrymock.New(t)
@@ -849,11 +1108,13 @@ func TestPreflightModeReportsUnusableBinary(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, metrics, 1)
 	assert.Equal(t, string(findingSpawnFailed), metrics[0].Tags()[labelResult])
+	assert.Equal(t, spawnFailure{spawnStageBinary, spawnErrorNotExecutable}, spawnFailureFrom(t, tlm))
 }
 
 // TestPreflightModeUnbindableSocketPath covers a run_path long enough that the socket cannot be
 // bound. Without the up-front check this surfaces from ADP as a bare "invalid argument",
-// which is not diagnosable from telemetry alone.
+// which is not diagnosable from telemetry alone. The harness configures no fallback, so the
+// failure is reported; TestPrepareWorkDirFallsBackFromALongSocketPath covers the fallback.
 func TestPreflightModeUnbindableSocketPath(t *testing.T) {
 	base := shortTempDir(t)
 	// Nest until run_path alone is past the limit.
@@ -866,6 +1127,27 @@ func TestPreflightModeUnbindableSocketPath(t *testing.T) {
 	h.runToCompletion(t)
 
 	assert.Equal(t, string(findingSpawnFailed), h.result(t))
+	assert.Equal(t, spawnFailure{spawnStageSocketPath, spawnErrorNameTooLong}, h.spawnFailure(t))
+	assert.Empty(t, h.captured(), "the process must not have been started at all")
+}
+
+// TestPreflightModeUncreatableWorkDir covers a run_path the Agent cannot create the working
+// directory under for a reason other than a read-only filesystem or denied access, with no
+// fallback, and checks the error class is reported. Those two reasons are a skip instead; see
+// TestPreflightModeSkippedWithoutWritableDirectory.
+func TestPreflightModeUncreatableWorkDir(t *testing.T) {
+	// A regular file where run_path should be a directory: creating anything under it fails
+	// with ENOTDIR whatever user the test runs as, which a read-only mode would not.
+	runPath := filepath.Join(shortTempDir(t), "run")
+	require.NoError(t, os.WriteFile(runPath, nil, 0600))
+
+	h := newHarness(t, modeNormal, func(cfg pkgconfigmodel.Config) {
+		cfg.Set("run_path", runPath, pkgconfigmodel.SourceAgentRuntime)
+	})
+	h.runToCompletion(t)
+
+	assert.Equal(t, string(findingSpawnFailed), h.result(t))
+	assert.Equal(t, spawnFailure{spawnStageWorkDir, spawnErrorOther}, h.spawnFailure(t))
 	assert.Empty(t, h.captured(), "the process must not have been started at all")
 }
 
@@ -877,7 +1159,7 @@ func TestPreflightModeUnbindableSocketPath(t *testing.T) {
 func TestPreflightModePrepareRestrictsWorkDir(t *testing.T) {
 	h := newHarness(t, modeNormal, nil)
 
-	_, _, err := h.comp.prepare(context.Background())
+	_, _, err := h.comp.prepare(t.Context())
 	require.NoError(t, err)
 
 	workDir := filepath.Join(h.cfg.GetString("run_path"), workDirName)
@@ -909,6 +1191,7 @@ func TestPreflightModeAbortsWhenWorkDirCannotBeSecured(t *testing.T) {
 	h.runToCompletion(t)
 
 	assert.Equal(t, string(findingSpawnFailed), h.result(t))
+	assert.Equal(t, spawnFailure{spawnStageWorkDirPermissions, spawnErrorOther}, h.spawnFailure(t))
 	assert.Empty(t, h.captured(), "the process must not have been started at all")
 
 	// Nothing may be left behind, least of all a config we could not protect.

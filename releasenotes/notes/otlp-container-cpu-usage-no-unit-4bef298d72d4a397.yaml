@@ -1,0 +1,12 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Stop setting a unit on ``container.cpu.usage`` when sent via OTLP to avoid unit conflicts with Agent container checks.
+    If you ran into a unit conflict, set the unit back to ``nanocore`` in Metrics Summary.

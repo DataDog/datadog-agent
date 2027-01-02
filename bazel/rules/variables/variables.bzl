@@ -12,14 +12,8 @@ load("@agent_volatile//:env_vars.bzl", "env_vars")
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@dd_release_json//:release_json.bzl", "release_json")
+load("//bazel/rules/rewrite_rpath:rewrite_rpath.bzl", "EMBEDDED_LIB_DIR")
 load("//tasks:agent_payload_version.bzl", "AGENT_PAYLOAD_VERSION")
-
-# The location where the product should be installed on a user system.
-DEFAULT_PRODUCT_DIR = "/opt/datadog-agent"
-
-# The place we will install to if we run bazel pkg_install without a destdir.
-# We use /tmp for lack of a better safe space.
-DEFAULT_OUTPUT_CONFIG_DIR = "/tmp"
 
 DdBuildTimeInfo = provider(
     doc = "A dict of common build-time substitution values, computed once from " +
@@ -49,29 +43,6 @@ def _url_safe_to_standard(url_safe):
     if idx < 0:
         return url_safe
     return url_safe[:idx] + "+git." + url_safe[idx + 5:]
-
-def standard_to_url_safe(standard):
-    """Convert a standard SemVer agent version string to the URL-safe form.
-
-    Mirrors url_safe_to_standard(): only the SemVer '+' build-metadata
-    separator is replaced with '.', matching the convention used by
-    `dda inv agent.version --url-safe`. No other character is touched.
-
-    Examples:
-      "7.81.0-devel+git.635.e3326d4.pipeline.1" -> "7.81.0-devel.git.635.e3326d4.pipeline.1"
-      "7.81.0-rc.1+git.635.e3326d4"             -> "7.81.0-rc.1.git.635.e3326d4"
-      "7.81.0"                                   -> "7.81.0"  (clean release, no change)
-
-    Args:
-      standard: standard agent version strings
-
-    Returns:
-      URL sanitized version.
-    """
-    idx = standard.find("+git.")
-    if idx < 0:
-        return standard
-    return standard[:idx] + ".git." + standard[idx + 5:]
 
 def compute_version_variables():
     """Compute the subset of common variables derived purely from env vars and release.json.
@@ -103,8 +74,8 @@ def compute_version_variables():
     # pipeline id.
     agent_version = _url_safe_to_standard(agent_version_url_safe.split(".pipeline.")[0])
 
-    # CI_COMMIT_SHA is set in every CI job, but only package builds set
-    # PACKAGE_VERSION: stamping it elsewhere would relink binaries on each commit.
+    # Embedding the commit forces a relink on every commit, so only do it for
+    # builds that set PACKAGE_VERSION.
     full_commit = (env_vars.CI_COMMIT_SHA or "") if env_vars.PACKAGE_VERSION else ""
 
     return {
@@ -114,8 +85,8 @@ def compute_version_variables():
         "base_branch": release_json.get("base_branch"),
         "milestone": release_json.get("current_milestone"),
         "agent_payload_version": AGENT_PAYLOAD_VERSION,
-        # Length `git rev-parse --short` currently yields here, as invoke uses.
-        "commit": full_commit[:11],
+        # Keep the length in sync with get_version_ldflags() in tasks/libs/common/utils.py.
+        "commit": full_commit[:8],
         "full_commit": full_commit,
     }
 
@@ -123,10 +94,9 @@ def _variables_impl(ctx):
     values = {}
     values.update(compute_version_variables())
 
-    install_dir = DEFAULT_PRODUCT_DIR
-    if ctx.attr._install_dir and BuildSettingInfo in ctx.attr._install_dir:
-        install_dir = ctx.attr._install_dir[BuildSettingInfo].value
+    install_dir = ctx.attr._install_dir[BuildSettingInfo].value
     values["install_dir"] = install_dir
+    embedded_lib_dirs = [EMBEDDED_LIB_DIR.format(install_dir = install_dir)]
 
     # Mirrors get_version_ldflags() in tasks/libs/common/utils.py: versioned
     # installs such as /opt/datadog-packages/datadog-agent/<version> report it.
@@ -138,21 +108,18 @@ def _variables_impl(ctx):
         agent_package_version = paths.basename(install_dir)
         if agent_package_version == "datadog-agent":
             agent_package_version = env_vars.PACKAGE_VERSION or values["agent_version"]
+        else:  # upgrades run the new installer before unpacking its version (#56351)
+            embedded_lib_dirs.append(
+                EMBEDDED_LIB_DIR.format(install_dir = paths.join(paths.dirname(install_dir), "stable")),
+            )
     values["agent_package_version"] = agent_package_version
-
-    output_config_dir = DEFAULT_OUTPUT_CONFIG_DIR
-    if ctx.attr._output_config_dir and BuildSettingInfo in ctx.attr._output_config_dir:
-        output_config_dir = ctx.attr._output_config_dir[BuildSettingInfo].value.rstrip("/")
-    values["output_config_dir"] = output_config_dir
-
-    # TODO: decide if we should default etc to the output base or relative to install_dir.
-    # There are use cases for either. For now, we are relative to the output base.
-    values["etc_dir"] = output_config_dir + "/etc/datadog-agent"
+    values["etc_dir"] = ctx.attr.etc_dir
 
     return [
         DdBuildTimeInfo(values = values),
         platform_common.TemplateVariableInfo({
             "AGENT_PACKAGE_VERSION": agent_package_version,
+            "EMBEDDED_LIB_DIRS": ":".join(embedded_lib_dirs),
         }),
     ]
 
@@ -163,8 +130,7 @@ and version-stamping rules, and returns them as a DdBuildTimeInfo provider.
 
 Values provided:
   install_dir:  The value of the flag //:install_dir
-  output_config_dir: The value of the flag //:output_config_dir
-  etc_dir: output_config_dir + "/etc/datadog-agent"
+  etc_dir: The value of the etc_dir attribute
   build_version: The pipeline build version (PACKAGE_VERSION), raw.
   base_branch: Agent base branch from release.json.
   milestone: Next product milestone version from release.json.
@@ -175,12 +141,12 @@ Values provided:
     + "-1" on Windows, the install_dir basename for versioned installs,
     PACKAGE_VERSION otherwise. Also provided as the $(AGENT_PACKAGE_VERSION)
     make variable.
-  commit, full_commit: CI_COMMIT_SHA (short and full) in package builds, empty
-    otherwise.
+  commit, full_commit: CI_COMMIT_SHA (short and full) when PACKAGE_VERSION is
+    set, empty otherwise.
 """,
     attrs = {
+        "etc_dir": attr.string(doc = "The config root on the target system."),
         "_install_dir": attr.label(default = "//:install_dir"),
-        "_output_config_dir": attr.label(default = "//:output_config_dir"),
         "_windows": attr.label(default = "@platforms//os:windows"),
     },
 )

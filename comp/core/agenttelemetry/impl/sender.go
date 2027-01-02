@@ -170,12 +170,17 @@ type MetricPayload struct {
 
 // -------------------
 // Utilities
+// newTransport builds the transport of the sender client. Tests replace it to reach an in-memory intake.
+var newTransport = func(cfg config.Reader) http.RoundTripper {
+	// reusing core agent HTTP transport to benefit from proxy settings.
+	return httputils.CreateHTTPTransport(cfg)
+}
+
 func httpClientFactory(cfg config.Reader, timeout time.Duration) func() *http.Client {
 	return func() *http.Client {
 		return &http.Client{
-			Timeout: timeout,
-			// reusing core agent HTTP transport to benefit from proxy settings.
-			Transport: httputils.CreateHTTPTransport(cfg),
+			Timeout:   timeout,
+			Transport: newTransport(cfg),
 		}
 	}
 }
@@ -528,8 +533,12 @@ func (s *senderImpl) sendPayloadBytes(ctx context.Context, reqBodyRaw []byte, re
 	// re-enter the slog handler (see F1/F6 on PR #50607).
 	var errs error
 	for _, ep := range s.endpoints.Endpoints {
+		apiKey, ready := ep.GetAPIKeyIfReady()
+		if !ready {
+			continue
+		}
 		url := buildURL(ep)
-		status, sendErr := s.sendPayloadBody(ctx, reqBody, reqType, ep.GetAPIKey(), url, compressed)
+		status, sendErr := s.sendPayloadBody(ctx, reqBody, reqType, apiKey, url, compressed)
 		if sendErr != nil {
 			errs = errors.Join(errs, sendErr)
 			continue

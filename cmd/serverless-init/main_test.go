@@ -8,20 +8,25 @@
 package main
 
 import (
+	"bytes"
+	"net/http"
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/cmd/serverless-init/cloudservice"
 	serverlessInitLog "github.com/DataDog/datadog-agent/cmd/serverless-init/log"
 	"github.com/DataDog/datadog-agent/cmd/serverless-init/mode"
 	serverlessInitTag "github.com/DataDog/datadog-agent/cmd/serverless-init/tag"
 	delegatedauthmock "github.com/DataDog/datadog-agent/comp/core/delegatedauth/mock"
+	schemanoopimpl "github.com/DataDog/datadog-agent/comp/core/schema/noop-impl"
 	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	agentmock "github.com/DataDog/datadog-agent/comp/logs/agent/mock"
@@ -32,6 +37,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/serverless/metrics/metricstest"
 	serverlessTag "github.com/DataDog/datadog-agent/pkg/serverless/tags"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
+	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
+	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // TestMetricAgentNoOpWithoutDemux verifies that the methods called by the
@@ -73,6 +80,10 @@ func TestTagsSetup(t *testing.T) {
 	assert.ElementsMatch(t, slices.Concat(tagConfig.ConfiguredTags, baseTags, serverlessTag.MapToArray(cloudServiceEnhancedMetricTags), enhancedMetricVersionTags), serverlessTag.MapToArray(tagConfig.EnhancedMetricTags))
 	// The usage metric gets env, service, and version, but not other configured tags.
 	assert.ElementsMatch(t, slices.Concat(baseTags, serverlessTag.MapToArray(cloudServiceEnhancedUsageMetricTags), enhancedMetricVersionTags), serverlessTag.MapToArray(tagConfig.EnhancedUsageMetricTags))
+	// Function tags on traces get configured tags plus env, service, and version, sorted.
+	expectedFunctionTags := slices.Concat(tagConfig.ConfiguredTags, baseTags)
+	slices.Sort(expectedFunctionTags)
+	assert.Equal(t, expectedFunctionTags, tagConfig.FunctionTags)
 }
 
 // TestApplyCloudServiceOverrides verifies that AWS Lambda MicroVM keeps the 1ms
@@ -103,6 +114,101 @@ func TestApplyCloudServiceOverrides(t *testing.T) {
 			} else {
 				assert.Equal(t, time.Millisecond, cfg.GetDuration(key))
 			}
+		})
+	}
+}
+
+func TestUnreliableMountDefault(t *testing.T) {
+	tests := []struct {
+		name         string
+		cloudService cloudservice.CloudService
+		env          map[string]string
+		yaml         string
+		want         bool
+	}{
+		{name: "App Service turns it on", cloudService: &cloudservice.AppService{}, want: true},
+		{
+			name:         "App Service keeps false from the environment",
+			cloudService: &cloudservice.AppService{},
+			env:          map[string]string{"DD_LOGS_CONFIG_UNRELIABLE_MOUNT_ENABLED": "false"},
+			want:         false,
+		},
+		{
+			name:         "App Service keeps false from datadog.yaml",
+			cloudService: &cloudservice.AppService{},
+			yaml:         "logs_config:\n  unreliable_mount:\n    enabled: false\n",
+			want:         false,
+		},
+		{name: "Cloud Run keeps the default", cloudService: &cloudservice.CloudRun{}, want: false},
+		{name: "Container Apps keeps the default", cloudService: &cloudservice.ContainerApp{}, want: false},
+		{name: "LocalService keeps the default", cloudService: &cloudservice.LocalService{}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			cfg := configmock.NewFromYAML(t, tt.yaml)
+
+			applyCloudServiceOverrides(tt.cloudService)
+
+			assert.Equal(t, tt.want, cfg.GetBool(unreliableMountEnabledKey))
+		})
+	}
+}
+
+func TestUnreliableMountDisabledFingerprintWarning(t *testing.T) {
+	tests := []struct {
+		name     string
+		env      map[string]string
+		wantWarn bool
+	}{
+		{
+			name:     "disabled fingerprint strategy warns",
+			env:      map[string]string{"DD_LOGS_CONFIG_FINGERPRINT_CONFIG_FINGERPRINT_STRATEGY": "disabled"},
+			wantWarn: true,
+		},
+		{
+			name: "explicit unreliable mount with a disabled fingerprint strategy warns",
+			env: map[string]string{
+				"DD_LOGS_CONFIG_UNRELIABLE_MOUNT_ENABLED":                "true",
+				"DD_LOGS_CONFIG_FINGERPRINT_CONFIG_FINGERPRINT_STRATEGY": "disabled",
+			},
+			wantWarn: true,
+		},
+		{
+			name: "unreliable mount off does not warn",
+			env: map[string]string{
+				"DD_LOGS_CONFIG_UNRELIABLE_MOUNT_ENABLED":                "false",
+				"DD_LOGS_CONFIG_FINGERPRINT_CONFIG_FINGERPRINT_STRATEGY": "disabled",
+			},
+			wantWarn: false,
+		},
+		{name: "unset fingerprint strategy does not warn", wantWarn: false},
+		{
+			name:     "line_checksum fingerprint strategy does not warn",
+			env:      map[string]string{"DD_LOGS_CONFIG_FINGERPRINT_CONFIG_FINGERPRINT_STRATEGY": "line_checksum"},
+			wantWarn: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			configmock.New(t)
+
+			var logs bytes.Buffer
+			logger, err := pkglog.LoggerFromWriterWithMinLevelAndLvlMsgFormat(&logs, pkglog.WarnLvl)
+			require.NoError(t, err)
+			pkglog.SetupLogger(logger, "warn")
+			t.Cleanup(func() { pkglog.SetupLogger(pkglog.Default(), "off") })
+
+			applyCloudServiceOverrides(&cloudservice.AppService{})
+
+			assert.Equal(t, tt.wantWarn, strings.Contains(logs.String(), fingerprintStrategyKey), "logs: %s", logs.String())
 		})
 	}
 }
@@ -189,7 +295,7 @@ func TestSetupOtlpAgentNoPanic(t *testing.T) {
 	t.Setenv("DD_OTLP_CONFIG_RECEIVER_PROTOCOLS_GRPC_ENDPOINT", "0.0.0.0:4317")
 
 	configmock.New(t)
-	_ = pkgconfigsetup.LoadDatadog(pkgconfigsetup.Datadog(), secretsmock.New(t), delegatedauthmock.New(t))
+	_ = pkgconfigsetup.LoadDatadog(pkgconfigsetup.Datadog(), secretsmock.New(t), delegatedauthmock.New(t), &schemanoopimpl.SchemaNoop{}, false)
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
 	bundle := metricstest.New(t, fakeTagger)
 	metricAgent := metrics.New(bundle.Demux, metrics.Tags{})
@@ -251,4 +357,43 @@ func TestRun_LocalService_SidecarMode(t *testing.T) {
 		t.Fatal("RunSidecar did not return after SIGTERM")
 	}
 	<-guard // drain our own copy so it doesn't leak into later tests
+}
+
+// TestLoadEarlyConfigAppliesEnvProxy is a regression test for the metrics
+// forwarder ignoring DD_PROXY_HTTP / DD_PROXY_HTTPS: the forwarder's HTTP
+// transport is built by Fx (before setup() runs) and only gets a proxy function
+// if the proxy settings are already in the config at that point. With an
+// environment-only configuration (no datadog.yaml) the proxy settings must
+// therefore be loaded by the early config load in main().
+func TestLoadEarlyConfigAppliesEnvProxy(t *testing.T) {
+	configmock.New(t)
+	t.Setenv("DD_PROXY_HTTP", "http://proxy.example:8080")
+	t.Setenv("DD_PROXY_HTTPS", "http://proxy.example:8443")
+	t.Setenv("DD_PROXY_NO_PROXY", "no-proxy.example")
+
+	loadEarlyConfig()
+
+	cfg := pkgconfigsetup.Datadog()
+	proxies := cfg.GetProxies()
+	require.NotNil(t, proxies, "proxy settings must be in the config right after the early config load")
+	assert.Equal(t, "http://proxy.example:8080", proxies.HTTP)
+	assert.Equal(t, "http://proxy.example:8443", proxies.HTTPS)
+	assert.Contains(t, proxies.NoProxy, "no-proxy.example")
+
+	// A transport built now (as the Fx-constructed forwarder does) must use the proxy.
+	transport := httputils.CreateHTTPTransport(cfg)
+	require.NotNil(t, transport.Proxy, "transport built after the early config load must have a proxy function")
+
+	metricsReq, err := http.NewRequest(http.MethodPost, "https://app.agent.datadoghq.com/api/intake/metrics/v3/series", nil)
+	require.NoError(t, err)
+	proxyURL, err := transport.Proxy(metricsReq)
+	require.NoError(t, err)
+	require.NotNil(t, proxyURL)
+	assert.Equal(t, "http://proxy.example:8443", proxyURL.String())
+
+	noProxyReq, err := http.NewRequest(http.MethodPost, "https://no-proxy.example/", nil)
+	require.NoError(t, err)
+	proxyURL, err = transport.Proxy(noProxyReq)
+	require.NoError(t, err)
+	assert.Nil(t, proxyURL, "hosts in DD_PROXY_NO_PROXY must bypass the proxy")
 }

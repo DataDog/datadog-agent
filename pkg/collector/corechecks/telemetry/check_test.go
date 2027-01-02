@@ -63,6 +63,12 @@ func TestRunSendsOnlyDefaultMetrics(t *testing.T) {
 	haAgentRuns := tel.NewCounter("checks", "ha_agent_integration_runs", []string{"integration", "config_id"}, "Tracks number of HA integrations runs.")
 	haAgentRuns.Add(3, "snmp", "abc")
 
+	quotaDroppedEvents := tel.NewCounter("logs", "quota_dropped_events", []string{"quota_id"}, "Total number of logs dropped by quota enforcement")
+	quotaDroppedEvents.Add(5, "q-1")
+
+	quotaDroppedBytes := tel.NewCounter("logs", "quota_dropped_bytes", []string{"quota_id"}, "Total number of bytes dropped by quota enforcement")
+	quotaDroppedBytes.Add(640, "q-1")
+
 	// Not in defaultMetrics: must stay on the /telemetry endpoint only.
 	notDefault := tel.NewGauge("checks", "execution_time", []string{"check_name"}, "Check execution time")
 	notDefault.Set(123, "cpu")
@@ -78,6 +84,10 @@ func TestRunSendsOnlyDefaultMetrics(t *testing.T) {
 	s.On("Gauge", "datadog.agent.point.dropped", 2.0, "", []string{"domain:https://api.datadoghq.com"}).Return().Times(1)
 	s.On("MonotonicCountWithFlushFirstValue", "datadog.agent.ha_agent.integration_runs", 3.0, "",
 		[]string{"config_id:abc", "integration:snmp"}, true).Return().Times(1)
+	s.On("MonotonicCountWithFlushFirstValue", "datadog.agent.logs.quota_dropped_events", 5.0, "",
+		[]string{"quota_id:q-1"}, true).Return().Times(1)
+	s.On("MonotonicCountWithFlushFirstValue", "datadog.agent.logs.quota_dropped_bytes", 640.0, "",
+		[]string{"quota_id:q-1"}, true).Return().Times(1)
 	s.On("Commit").Return().Times(1)
 
 	require.NoError(t, c.Run())

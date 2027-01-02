@@ -24,7 +24,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha2"
@@ -42,11 +41,9 @@ func TestIsInPlaceResizeSupportedConcurrent(_ *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 50 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			u.isInPlaceResizeSupported()
-		}()
+		})
 	}
 	wg.Wait()
 }
@@ -58,39 +55,159 @@ func TestHasLimitIncrease_Detected(t *testing.T) {
 
 	pods := []*workloadmeta.KubernetesPod{
 		{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "pod-1", Namespace: "default",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
-			},
+			Name: "pod-1", Namespace: "default",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{Name: "container-1", Resources: workloadmeta.ContainerResources{CPULimit: &cpuLimit1, MemoryLimit: &memLimit1}},
 			},
 		},
 		{
 			// Pod already on current recommendation - must be skipped
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "pod-2", Namespace: "default",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: "new-rec"},
-			},
+			Name: "pod-2", Namespace: "default",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: "new-rec"},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{Name: "container-1", Resources: workloadmeta.ContainerResources{CPULimit: &cpuLimit2}},
 			},
 		},
 	}
 
-	// Higher CPU limit + removed memory limit (no memory in Limits = unlimited)
+	// Higher CPU limit (800m > 500m) with omitted memory limit.
 	recommendation := &model.VerticalScalingValues{
 		ContainerResources: []datadoghqcommon.DatadogPodAutoscalerContainerResources{
 			{
 				Name:     "container-1",
 				Limits:   corev1.ResourceList{"cpu": resource.MustParse("800m")},
 				Requests: corev1.ResourceList{"cpu": resource.MustParse("250m"), "memory": resource.MustParse("256Mi")},
-				// No memory in Limits -> pod-1's memory limit is being removed (= increase)
 			},
 		},
 	}
 
 	assert.True(t, hasLimitIncrease(recommendation, pods, "new-rec"))
+}
+
+func TestHasLimitIncrease_OmittedVsRemovedLimits(t *testing.T) {
+	cpuLimit := float64(50) // 500m
+	memLimit := uint64(512 * 1024 * 1024)
+
+	regularPod := &workloadmeta.KubernetesPod{
+		Name: "pod-regular", Namespace: "default",
+		Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
+		Containers: []workloadmeta.OrchestratorContainer{
+			{Name: "app", Resources: workloadmeta.ContainerResources{CPULimit: &cpuLimit, MemoryLimit: &memLimit}},
+		},
+	}
+	sidecarPod := &workloadmeta.KubernetesPod{
+		Name: "pod-sidecar", Namespace: "default",
+		Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
+		InitContainers: []workloadmeta.OrchestratorContainer{
+			{
+				Name:          "sidecar",
+				RestartPolicy: string(corev1.ContainerRestartPolicyAlways),
+				Resources:     workloadmeta.ContainerResources{CPULimit: &cpuLimit, MemoryLimit: &memLimit},
+			},
+		},
+	}
+	nonSidecarInitPod := &workloadmeta.KubernetesPod{
+		Name: "pod-init", Namespace: "default",
+		Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
+		InitContainers: []workloadmeta.OrchestratorContainer{
+			{Name: "setup", Resources: workloadmeta.ContainerResources{CPULimit: &cpuLimit, MemoryLimit: &memLimit}},
+		},
+	}
+	noLimitPod := &workloadmeta.KubernetesPod{
+		Name: "pod-nolimit", Namespace: "default",
+		Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
+		Containers:  []workloadmeta.OrchestratorContainer{{Name: "app"}},
+	}
+
+	tests := []struct {
+		name string
+		pod  *workloadmeta.KubernetesPod
+		reco datadoghqcommon.DatadogPodAutoscalerContainerResources
+		want bool
+	}{
+		{
+			name: "regular container: requests-only omits limits and is not a limit increase",
+			pod:  regularPod,
+			reco: datadoghqcommon.DatadogPodAutoscalerContainerResources{
+				Name:     "app",
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("250m"), corev1.ResourceMemory: resource.MustParse("256Mi")},
+			},
+			want: false,
+		},
+		{
+			name: "sidecar init container: requests-only omits limits and is not a limit increase",
+			pod:  sidecarPod,
+			reco: datadoghqcommon.DatadogPodAutoscalerContainerResources{
+				Name:     "sidecar",
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("250m")},
+			},
+			want: false,
+		},
+		{
+			name: "sidecar init container: higher CPU limit is a limit increase",
+			pod:  sidecarPod,
+			reco: datadoghqcommon.DatadogPodAutoscalerContainerResources{
+				Name:   "sidecar",
+				Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")},
+			},
+			want: true,
+		},
+		{
+			name: "non-sidecar init container: higher CPU limit is ignored",
+			pod:  nonSidecarInitPod,
+			reco: datadoghqcommon.DatadogPodAutoscalerContainerResources{
+				Name:   "setup",
+				Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")},
+			},
+			want: false,
+		},
+		{
+			name: "regular container: removeLimitSentinel on CPU detects limit removal",
+			pod:  regularPod,
+			reco: datadoghqcommon.DatadogPodAutoscalerContainerResources{
+				Name:   "app",
+				Limits: corev1.ResourceList{corev1.ResourceCPU: removeLimitSentinel},
+			},
+			want: true,
+		},
+		{
+			name: "sidecar init container: removeLimitSentinel on CPU detects limit removal",
+			pod:  sidecarPod,
+			reco: datadoghqcommon.DatadogPodAutoscalerContainerResources{
+				Name:   "sidecar",
+				Limits: corev1.ResourceList{corev1.ResourceCPU: removeLimitSentinel},
+			},
+			want: true,
+		},
+		{
+			name: "regular container: removeLimitSentinel on memory detects limit removal",
+			pod:  regularPod,
+			reco: datadoghqcommon.DatadogPodAutoscalerContainerResources{
+				Name:   "app",
+				Limits: corev1.ResourceList{corev1.ResourceMemory: removeLimitSentinel},
+			},
+			want: true,
+		},
+		{
+			name: "regular container: removeLimitSentinel when pod already has no limit returns false",
+			pod:  noLimitPod,
+			reco: datadoghqcommon.DatadogPodAutoscalerContainerResources{
+				Name:   "app",
+				Limits: corev1.ResourceList{corev1.ResourceCPU: removeLimitSentinel},
+			},
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reco := &model.VerticalScalingValues{
+				ContainerResources: []datadoghqcommon.DatadogPodAutoscalerContainerResources{tt.reco},
+			}
+			assert.Equal(t, tt.want, hasLimitIncrease(reco, []*workloadmeta.KubernetesPod{tt.pod}, "new-rec"))
+		})
+	}
 }
 
 func TestHasLimitIncrease_NotDetected(t *testing.T) {
@@ -103,30 +220,24 @@ func TestHasLimitIncrease_NotDetected(t *testing.T) {
 	pods := []*workloadmeta.KubernetesPod{
 		{
 			// No recommendation annotation -> skipped
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "pod-1", Namespace: "default",
-				Annotations: map[string]string{},
-			},
+			Name: "pod-1", Namespace: "default",
+			Annotations: map[string]string{},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{Name: "container-1", Resources: workloadmeta.ContainerResources{CPULimit: &cpuLimit1}},
 			},
 		},
 		{
 			// Already on current recommendation -> skipped
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "pod-2", Namespace: "default",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: "current-rec"},
-			},
+			Name: "pod-2", Namespace: "default",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: "current-rec"},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{Name: "container-1", Resources: workloadmeta.ContainerResources{CPULimit: &cpuLimit2, MemoryLimit: &memLimit2}},
 			},
 		},
 		{
 			// Old recommendation, but limits are higher than the new recommendation
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "pod-3", Namespace: "default",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
-			},
+			Name: "pod-3", Namespace: "default",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{Name: "container-1", Resources: workloadmeta.ContainerResources{CPULimit: &cpuLimit3, MemoryLimit: &memLimit3}},
 			},
@@ -152,10 +263,8 @@ func TestShouldTriggerRollout_Complete(t *testing.T) {
 	recommendationID := "rec-123"
 	pods := []*workloadmeta.KubernetesPod{
 		{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        "pod-1",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: recommendationID},
-			},
+			Name:        "pod-1",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: recommendationID},
 		},
 	}
 	podsPerRecommendationID := map[string]int32{recommendationID: 1}
@@ -180,10 +289,8 @@ func TestShouldTriggerRollout_AlreadyTriggered(t *testing.T) {
 	recommendationID := "rec-123"
 	pods := []*workloadmeta.KubernetesPod{
 		{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        "pod-1",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
-			},
+			Name:        "pod-1",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
 		},
 	}
 	podsPerRecommendationID := map[string]int32{"old-rec": 1, recommendationID: 0}
@@ -215,10 +322,8 @@ func TestShouldTriggerRollout_NewRecommendationNoRollout(t *testing.T) {
 	recommendationID := "rec-new"
 	pods := []*workloadmeta.KubernetesPod{
 		{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        "pod-1",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
-			},
+			Name:        "pod-1",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
 		},
 	}
 	podsPerRecommendationID := map[string]int32{"old-rec": 1, recommendationID: 0}
@@ -249,10 +354,8 @@ func TestShouldTriggerRollout_OngoingRolloutNoBypass(t *testing.T) {
 	recommendationID := "rec-new"
 	pods := []*workloadmeta.KubernetesPod{
 		{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        "pod-1",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
-			},
+			Name:        "pod-1",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
 		},
 	}
 	podsPerRecommendationID := map[string]int32{"old-rec": 1, recommendationID: 0}
@@ -281,10 +384,8 @@ func TestShouldTriggerRollout_BypassAllowed(t *testing.T) {
 	cpuLimit := float64(25) // 250m
 	pods := []*workloadmeta.KubernetesPod{
 		{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        "pod-1",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
-			},
+			Name:        "pod-1",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{
 					Name:      "container-1",
@@ -333,10 +434,8 @@ func TestShouldTriggerRollout_BypassRateLimited(t *testing.T) {
 	currentTime := time.Now()
 	pods := []*workloadmeta.KubernetesPod{
 		{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        "pod-1",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
-			},
+			Name:        "pod-1",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: "old-rec"},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{
 					Name:      "container-1",
@@ -422,10 +521,8 @@ func TestShouldTriggerRollout_BurstableTransitionBypassesOngoingRollout(t *testi
 	// Pod is still on the non-burstable recommendation
 	pods := []*workloadmeta.KubernetesPod{
 		{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name:        "pod-1",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: baseHash},
-			},
+			Name:        "pod-1",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: baseHash},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{
 					Name:      "app",
@@ -478,10 +575,8 @@ func TestHasLimitIncrease_BurstableRemovesCPULimit(t *testing.T) {
 	cpuLimit := float64(50) // 500m
 	pods := []*workloadmeta.KubernetesPod{
 		{
-			EntityMeta: workloadmeta.EntityMeta{
-				Name: "pod-1", Namespace: "default",
-				Annotations: map[string]string{model.RecommendationIDAnnotation: "hash"},
-			},
+			Name: "pod-1", Namespace: "default",
+			Annotations: map[string]string{model.RecommendationIDAnnotation: "hash"},
 			Containers: []workloadmeta.OrchestratorContainer{
 				{Name: "app", Resources: workloadmeta.ContainerResources{CPULimit: &cpuLimit}},
 			},
@@ -641,7 +736,7 @@ func TestApplyVerticalConstraints_AllFeatures(t *testing.T) {
 					corev1.ResourceCPU:    resource.MustParse("50m"),
 					corev1.ResourceMemory: resource.MustParse("64Mi"),
 				},
-				ControlledValues: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesRequestsOnly),
+				ControlledValues: new(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesRequestsOnly),
 			},
 			{
 				// Specific for "app": new top-level MinAllowed/MaxAllowed (apply to both requests and limits)
@@ -651,7 +746,7 @@ func TestApplyVerticalConstraints_AllFeatures(t *testing.T) {
 			},
 			{
 				Name:    "disabled",
-				Enabled: pointer.Ptr(false),
+				Enabled: new(false),
 			},
 			{
 				Name:                "filtered",
@@ -740,7 +835,7 @@ func TestApplyVerticalConstraints_CPURequestsRemoveLimits(t *testing.T) {
 		Containers: []datadoghqcommon.DatadogPodAutoscalerContainerConstraints{
 			{
 				Name:             "app",
-				ControlledValues: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesCPURequestsRemoveLimitsMemoryRequestsAndLimits),
+				ControlledValues: new(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesCPURequestsRemoveLimitsMemoryRequestsAndLimits),
 			},
 		},
 	}
@@ -795,7 +890,7 @@ func TestApplyVerticalConstraints_CPURequestsRemoveLimits_PerContainer(t *testin
 		Containers: []datadoghqcommon.DatadogPodAutoscalerContainerConstraints{
 			{
 				Name:             "app",
-				ControlledValues: pointer.Ptr(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesCPURequestsRemoveLimitsMemoryRequestsAndLimits),
+				ControlledValues: new(datadoghqcommon.DatadogPodAutoscalerContainerControlledValuesCPURequestsRemoveLimitsMemoryRequestsAndLimits),
 			},
 			{
 				// Plain constraint, no CPU-limit removal requested.
@@ -880,7 +975,7 @@ func TestFromAutoscalerToContainerResourcePatches_PreservesPodOrder(t *testing.T
 	}).Build()
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{ID: "pod1"},
+		ID: "pod1",
 		// Pod defines containers in a specific order that differs from the recommendation.
 		Containers: []workloadmeta.OrchestratorContainer{
 			{Name: "c1"},
@@ -889,12 +984,58 @@ func TestFromAutoscalerToContainerResourcePatches_PreservesPodOrder(t *testing.T
 		},
 	}
 
-	patches := fromAutoscalerToContainerResourcePatches(&ai, pod)
+	containers, initContainers := fromAutoscalerToContainerResourcePatches(&ai, pod)
 
-	require.Len(t, patches, 3)
-	assert.Equal(t, "c1", patches[0].Name, "patch order must follow pod container order")
-	assert.Equal(t, "c2", patches[1].Name)
-	assert.Equal(t, "c3", patches[2].Name)
+	require.Len(t, containers, 3)
+	assert.Empty(t, initContainers)
+	assert.Equal(t, "c1", containers[0].Name, "patch order must follow pod container order")
+	assert.Equal(t, "c2", containers[1].Name)
+	assert.Equal(t, "c3", containers[2].Name)
+}
+
+func TestFromAutoscalerToContainerResourcePatches_InitContainers(t *testing.T) {
+	sv := &model.VerticalScalingValues{
+		ResourcesHash: "r1",
+		ContainerResources: []datadoghqcommon.DatadogPodAutoscalerContainerResources{
+			{Name: "sidecar-2", Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("200m")}},
+			{Name: "setup-init", Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("300m")}},
+			{Name: "sidecar-1", Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m")}, Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("200m"), corev1.ResourceMemory: resource.MustParse("256Mi")}},
+			{Name: "app", Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m")}},
+		},
+	}
+	pod := &workloadmeta.KubernetesPod{
+		ID: "pod1",
+		InitContainers: []workloadmeta.OrchestratorContainer{
+			{Name: "sidecar-1", RestartPolicy: string(corev1.ContainerRestartPolicyAlways)},
+			{Name: "setup-init"},
+			{Name: "sidecar-2", RestartPolicy: string(corev1.ContainerRestartPolicyAlways)},
+		},
+		Containers: []workloadmeta.OrchestratorContainer{
+			{Name: "app"},
+		},
+	}
+
+	// The controller patches the constrained values, where burstable mode stamped the sentinel.
+	_, err := applyVerticalConstraints(sv, nil, true)
+	require.NoError(t, err)
+	ai := (&model.FakePodAutoscalerInternal{
+		Namespace:            "default",
+		Name:                 "ai",
+		ScalingValues:        model.ScalingValues{Vertical: sv},
+		PreviewAnnotationKey: `{"burstable":true}`,
+	}).Build()
+
+	containers, initContainers := fromAutoscalerToContainerResourcePatches(&ai, pod)
+
+	require.Len(t, containers, 1)
+	assert.Equal(t, "app", containers[0].Name)
+
+	require.Len(t, initContainers, 2)
+	assert.Equal(t, "sidecar-1", initContainers[0].Name)
+	assert.Equal(t, []string{"cpu"}, initContainers[0].LimitsToDelete)
+	assert.NotContains(t, initContainers[0].Limits, "cpu")
+	assert.Equal(t, "256Mi", initContainers[0].Limits["memory"])
+	assert.Equal(t, "sidecar-2", initContainers[1].Name)
 }
 
 func TestFromAutoscalerToContainerResourcePatches_Burstable(t *testing.T) {
@@ -910,21 +1051,26 @@ func TestFromAutoscalerToContainerResourcePatches_Burstable(t *testing.T) {
 	}
 
 	pod := &workloadmeta.KubernetesPod{
-		EntityID:   workloadmeta.EntityID{ID: "pod1"},
+		ID:         "pod1",
 		Containers: []workloadmeta.OrchestratorContainer{{Name: "app"}},
 	}
 
 	t.Run("burstable=true: cpu removed from limits, LimitsToDelete set", func(t *testing.T) {
+		// The controller patches the constrained values, where burstable mode stamped the sentinel.
+		constrained := sv.DeepCopy()
+		_, err := applyVerticalConstraints(constrained, nil, true)
+		require.NoError(t, err)
 		ai := (&model.FakePodAutoscalerInternal{
 			Namespace:            "default",
 			Name:                 "ai",
-			ScalingValues:        model.ScalingValues{Vertical: sv},
+			ScalingValues:        model.ScalingValues{Vertical: constrained},
 			PreviewAnnotationKey: `{"burstable":true}`,
 		}).Build()
 
-		patches := fromAutoscalerToContainerResourcePatches(&ai, pod)
+		patches, initPatches := fromAutoscalerToContainerResourcePatches(&ai, pod)
 
 		require.Len(t, patches, 1)
+		assert.Empty(t, initPatches)
 		p := patches[0]
 		assert.Equal(t, "app", p.Name)
 		assert.NotContains(t, p.Limits, "cpu", "cpu must not be set in limits when burstable")
@@ -939,13 +1085,63 @@ func TestFromAutoscalerToContainerResourcePatches_Burstable(t *testing.T) {
 			ScalingValues: model.ScalingValues{Vertical: sv},
 		}).Build()
 
-		patches := fromAutoscalerToContainerResourcePatches(&ai, pod)
+		patches, initPatches := fromAutoscalerToContainerResourcePatches(&ai, pod)
 
 		require.Len(t, patches, 1)
+		assert.Empty(t, initPatches)
 		p := patches[0]
 		assert.Equal(t, "500m", p.Limits["cpu"], "cpu limit must be set when not burstable")
 		assert.Empty(t, p.LimitsToDelete, "LimitsToDelete must be empty when not burstable")
 	})
+}
+
+func TestFromAutoscalerToContainerResourcePatches_RemoveLimitSentinel(t *testing.T) {
+	// CPURequestsRemoveLimitsMemoryRequestsAndLimits stamps the CPU limit with the sentinel
+	// on a non-burstable autoscaler.
+	sv := &model.VerticalScalingValues{
+		ResourcesHash: "r1",
+		ContainerResources: []datadoghqcommon.DatadogPodAutoscalerContainerResources{
+			{
+				Name:     "app",
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("250m")},
+				Limits:   corev1.ResourceList{corev1.ResourceCPU: removeLimitSentinel.DeepCopy(), corev1.ResourceMemory: resource.MustParse("512Mi")},
+			},
+			{
+				Name:   "sidecar",
+				Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m")},
+			},
+		},
+	}
+	pod := &workloadmeta.KubernetesPod{
+		ID:         "pod1",
+		Containers: []workloadmeta.OrchestratorContainer{{Name: "app"}, {Name: "sidecar"}},
+	}
+
+	for _, preview := range []string{"", `{"burstable":true}`} {
+		t.Run("preview="+preview, func(t *testing.T) {
+			ai := (&model.FakePodAutoscalerInternal{
+				Namespace:            "default",
+				Name:                 "ai",
+				ScalingValues:        model.ScalingValues{Vertical: sv},
+				PreviewAnnotationKey: preview,
+			}).Build()
+
+			patches, _ := fromAutoscalerToContainerResourcePatches(&ai, pod)
+
+			require.Len(t, patches, 2)
+			assert.Equal(t, map[string]string{"memory": "512Mi"}, patches[0].Limits, "the sentinel must not be sent as a limit")
+			assert.Equal(t, []string{"cpu"}, patches[0].LimitsToDelete)
+		})
+	}
+
+	ai := (&model.FakePodAutoscalerInternal{
+		Namespace:     "default",
+		Name:          "ai",
+		ScalingValues: model.ScalingValues{Vertical: sv},
+	}).Build()
+	patches, _ := fromAutoscalerToContainerResourcePatches(&ai, pod)
+	assert.Equal(t, "100m", patches[1].Limits["cpu"], "a container without the sentinel keeps its CPU limit")
+	assert.Empty(t, patches[1].LimitsToDelete)
 }
 
 const restartContainer = string(corev1.RestartContainer)
@@ -1026,6 +1222,41 @@ func TestIsDisruptiveResize(t *testing.T) {
 			name: "nil recommendation",
 			pod:  podWith(container(workloadmeta.ContainerResizePolicy{CPURestartPolicy: restartContainer})),
 			reco: nil,
+			want: false,
+		},
+		{
+			name: "sidecar init container RestartContainer + cpu changing",
+			pod: &workloadmeta.KubernetesPod{
+				InitContainers: []workloadmeta.OrchestratorContainer{{
+					Name:          "sidecar",
+					RestartPolicy: string(corev1.ContainerRestartPolicyAlways),
+					Resources:     workloadmeta.ContainerResources{CPURequest: &cpu500m},
+					ResizePolicy:  workloadmeta.ContainerResizePolicy{CPURestartPolicy: restartContainer},
+				}},
+			},
+			reco: disruptionReco("sidecar", "1000m", ""),
+			want: true,
+		},
+		{
+			name: "non-sidecar init container ignored",
+			pod: &workloadmeta.KubernetesPod{
+				InitContainers: []workloadmeta.OrchestratorContainer{{
+					Name:         "setup",
+					Resources:    workloadmeta.ContainerResources{CPURequest: &cpu500m},
+					ResizePolicy: workloadmeta.ContainerResizePolicy{CPURestartPolicy: restartContainer},
+				}},
+			},
+			reco: disruptionReco("setup", "1000m", ""),
+			want: false,
+		},
+		{
+			name: "cpu RestartContainer + request already at the limit that caps it",
+			pod: podWith(workloadmeta.OrchestratorContainer{
+				Name:         "app",
+				Resources:    workloadmeta.ContainerResources{CPURequest: &cpu500m, CPULimit: &cpu500m},
+				ResizePolicy: workloadmeta.ContainerResizePolicy{CPURestartPolicy: restartContainer},
+			}),
+			reco: disruptionReco("app", "1000m", ""),
 			want: false,
 		},
 	}
@@ -1137,9 +1368,7 @@ func podWithRuntimeValuesAnnotation(containerName string, rv datadoghqcommon.Dat
 		{Name: containerName, Runtime: &rv},
 	})
 	return &workloadmeta.KubernetesPod{
-		EntityMeta: workloadmeta.EntityMeta{
-			Annotations: map[string]string{model.RuntimeRecommendationIDAnnotation: hash},
-		},
+		Annotations: map[string]string{model.RuntimeRecommendationIDAnnotation: hash},
 	}
 }
 
@@ -1175,7 +1404,7 @@ func TestIsRolloutRequired_RuntimeValues(t *testing.T) {
 
 	t.Run("runtime values — pods missing annotation — rollout forced", func(t *testing.T) {
 		ai := buildAI(svWithRuntimeValues(datadoghqcommon.DatadogPodAutoscalerContainerRuntimeValues{Gomemlimit: "256MiB"}))
-		pods := []*workloadmeta.KubernetesPod{{EntityMeta: workloadmeta.EntityMeta{Annotations: map[string]string{}}}}
+		pods := []*workloadmeta.KubernetesPod{{Annotations: map[string]string{}}}
 		assert.True(t, isRolloutRequired(&ai, pods))
 	})
 
@@ -1205,9 +1434,9 @@ func TestIsRolloutRequired_RuntimeValues(t *testing.T) {
 		pods := []*workloadmeta.KubernetesPod{
 			podWithRuntimeValuesAnnotation("app", rv),
 			{
-				EntityMeta: workloadmeta.EntityMeta{Annotations: map[string]string{
+				Annotations: map[string]string{
 					model.RuntimeRecommendationIDAnnotation: "stale-hash",
-				}},
+				},
 				DeletionTimestamp: &deletionTime.Time,
 			},
 		}
@@ -1234,7 +1463,7 @@ func TestApplyVerticalConstraints_RuntimeValuesFiltered(t *testing.T) {
 
 	constraints := &datadoghqcommon.DatadogPodAutoscalerConstraints{
 		Containers: []datadoghqcommon.DatadogPodAutoscalerContainerConstraints{
-			{Name: "disabled", Enabled: pointer.Ptr(false)},
+			{Name: "disabled", Enabled: new(false)},
 		},
 	}
 
@@ -1330,5 +1559,90 @@ func TestShouldTriggerRollout_ForcedResources(t *testing.T) {
 			decision := shouldTriggerRollout(recommendationID, pods, podsPerRecommendationID, tt.lastAction, tt.rolloutInProgress, tt.recommendation, now, 10*time.Minute, "test-autoscaler", tt.forced)
 			assert.Equal(t, tt.expected, decision)
 		})
+	}
+}
+
+func TestIsRolloutRequired_InitContainerRuntime(t *testing.T) {
+	pkgconfigsetup.Datadog().SetInTest("autoscaling.workload.in_place_vertical_scaling.enabled", true)
+	t.Cleanup(func() {
+		pkgconfigsetup.Datadog().SetInTest("autoscaling.workload.in_place_vertical_scaling.enabled", false)
+	})
+
+	// A non-sidecar init container runs on new pods only, so its runtime values need a rollout too.
+	t.Run("GOMEMLIMIT on non-sidecar init container forces rollout when not applied", func(t *testing.T) {
+		ai := (&model.FakePodAutoscalerInternal{
+			Namespace: "default",
+			Name:      "ai",
+			ScalingValues: model.ScalingValues{Vertical: &model.VerticalScalingValues{
+				ResourcesHash: "r1",
+				ContainerResources: []datadoghqcommon.DatadogPodAutoscalerContainerResources{
+					{Name: "app", Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("200m")}},
+					{Name: "setup", Runtime: &datadoghqcommon.DatadogPodAutoscalerContainerRuntimeValues{Gomemlimit: "256MiB"}},
+				},
+			}},
+		}).Build()
+		pods := []*workloadmeta.KubernetesPod{{
+			Containers:     []workloadmeta.OrchestratorContainer{{Name: "app"}},
+			InitContainers: []workloadmeta.OrchestratorContainer{{Name: "setup"}},
+		}}
+		assert.True(t, isRolloutRequired(&ai, pods))
+	})
+
+	t.Run("GOMEMLIMIT on sidecar init container forces rollout when not applied", func(t *testing.T) {
+		ai := (&model.FakePodAutoscalerInternal{
+			Namespace: "default",
+			Name:      "ai",
+			ScalingValues: model.ScalingValues{Vertical: &model.VerticalScalingValues{
+				ResourcesHash: "r1",
+				ContainerResources: []datadoghqcommon.DatadogPodAutoscalerContainerResources{
+					{Name: "sidecar", Runtime: &datadoghqcommon.DatadogPodAutoscalerContainerRuntimeValues{Gomemlimit: "256MiB"}},
+				},
+			}},
+		}).Build()
+		pods := []*workloadmeta.KubernetesPod{{
+			Containers: []workloadmeta.OrchestratorContainer{{Name: "app"}},
+			InitContainers: []workloadmeta.OrchestratorContainer{{
+				Name:          "sidecar",
+				RestartPolicy: string(corev1.ContainerRestartPolicyAlways),
+			}},
+		}}
+		assert.True(t, isRolloutRequired(&ai, pods))
+	})
+}
+
+func TestCapRequestsToLimitsDoesNotModifyRecommendation(t *testing.T) {
+	reco := datadoghqcommon.DatadogPodAutoscalerContainerResources{
+		Name:     "app",
+		Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("2Gi")},
+	}
+	current := corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")}}
+
+	got, capped := capRequestsToLimits(reco, current)
+
+	require.Len(t, capped, 1)
+	assert.Equal(t, "1Gi", got.Requests.Memory().String())
+	assert.Equal(t, "2Gi", reco.Requests.Memory().String(), "the recommendation is shared with the store")
+}
+
+func TestRequestsAboveLimitsReasonDoesNotDependOnPodOrder(t *testing.T) {
+	// The recommendation only sets a limit: it is the same for all pods, but each one has its own request.
+	recommendation := &model.VerticalScalingValues{
+		ContainerResources: []datadoghqcommon.DatadogPodAutoscalerContainerResources{{
+			Name:   "app",
+			Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")},
+		}},
+	}
+	podWithMemoryRequest := func(request uint64) *workloadmeta.KubernetesPod {
+		return &workloadmeta.KubernetesPod{Containers: []workloadmeta.OrchestratorContainer{{
+			Name:      "app",
+			Resources: workloadmeta.ContainerResources{MemoryRequest: &request},
+		}}}
+	}
+	low, high := podWithMemoryRequest(2<<30), podWithMemoryRequest(3<<30)
+
+	for _, pods := range [][]*workloadmeta.KubernetesPod{{low, high}, {high, low}} {
+		err := requestsAboveLimitsReason(recommendation, pods)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "app (memory request 3Gi, limit 1Gi)")
 	}
 }

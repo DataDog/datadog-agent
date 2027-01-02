@@ -19,8 +19,10 @@ import (
 	"golang.org/x/sys/unix"
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
+	"github.com/DataDog/datadog-agent/pkg/ebpf/features"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/ksyms"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/names"
+	"github.com/DataDog/datadog-agent/pkg/util/funcs"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -44,7 +46,7 @@ func sleepableModifierMinimumKernelVersion() (bool, error) {
 // SleepableSyscallsSupported checks whether the kernel supports sleepable
 // BPF programs on syscall entry/exit points. It does this by attempting to
 // load a minimal sleepable fentry program on a syscall wrapper.
-func SleepableSyscallsSupported() (bool, error) {
+var SleepableSyscallsSupported = funcs.Memoize(func() (bool, error) {
 	ok, err := sleepableModifierMinimumKernelVersion()
 	if err != nil {
 		return false, err
@@ -76,13 +78,11 @@ func SleepableSyscallsSupported() (bool, error) {
 		spec.AttachTo = "__arm64_sys_openat"
 	}
 
-	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		LogDisabled: true,
-	})
+	prog, closer, err := features.FeatureCheck(spec)
 	if err != nil {
 		return false, err
 	}
-	defer prog.Close()
+	defer closer.Close()
 
 	l, err := link.AttachTracing(link.TracingOptions{
 		Program: prog,
@@ -95,7 +95,7 @@ func SleepableSyscallsSupported() (bool, error) {
 	}
 	l.Close()
 	return true, nil
-}
+})
 
 type SleepableProgramModifier struct {
 	ProbeIDs             []manager.ProbeIdentificationPair

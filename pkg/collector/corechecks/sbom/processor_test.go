@@ -8,11 +8,16 @@
 package sbom
 
 import (
-	"context"
+	"bytes"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/CycloneDX/cyclonedx-go"
@@ -29,6 +34,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core"
 	configcomp "github.com/DataDog/datadog-agent/comp/core/config"
+	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
@@ -39,16 +45,19 @@ import (
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
+	pkgconfigmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/sbom/collectors/host"
 	sbomscanner "github.com/DataDog/datadog-agent/pkg/sbom/scanner"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
+	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 func TestProcessEvents(t *testing.T) {
-	hname, _ := hostname.Get(context.TODO())
+	ensureBubbleGlobals(t) // also fixes the hostname used below and by the processors
+	hname, _ := hostname.Get(t.Context())
 	sbomGenerationTime := time.Now()
 
 	tests := []struct {
@@ -62,10 +71,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"datadog/agent:7-rc",
 							"datadog/agent:7.41.1-rc.1",
@@ -82,7 +89,7 @@ func TestProcessEvents(t *testing.T) {
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 							CycloneDXBOM: &cyclonedx_v1_4.Bom{
 								SpecVersion: cyclonedx.SpecVersion1_4.String(),
-								Version:     pointer.Ptr(int32(42)),
+								Version:     new(int32(42)),
 								Components: []*cyclonedx_v1_4.Component{
 									{
 										Name: "Foo",
@@ -126,7 +133,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -165,7 +172,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -204,7 +211,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -235,10 +242,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"gcr.io/datadoghq/agent:7-rc",
 							"public.ecr.aws/datadog/agent:7-rc",
@@ -250,7 +255,7 @@ func TestProcessEvents(t *testing.T) {
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 							CycloneDXBOM: &cyclonedx_v1_4.Bom{
 								SpecVersion: cyclonedx.SpecVersion1_4.String(),
-								Version:     pointer.Ptr(int32(42)),
+								Version:     new(int32(42)),
 								Components: []*cyclonedx_v1_4.Component{
 									{
 										Name: "Foo",
@@ -292,7 +297,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -316,20 +321,16 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
-						EntityMeta: workloadmeta.EntityMeta{
-							Name: "my-image:latest",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
+						Name: "my-image:latest",
 						RepoTags: []string{
 							"my-image:latest",
 						},
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 							CycloneDXBOM: &cyclonedx_v1_4.Bom{
 								SpecVersion: cyclonedx.SpecVersion1_4.String(),
-								Version:     pointer.Ptr(int32(42)),
+								Version:     new(int32(42)),
 								Components: []*cyclonedx_v1_4.Component{
 									{
 										Name: "Foo",
@@ -368,7 +369,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 							Components: []*cyclonedx_v1_4.Component{
 								{
 									Name: "Foo",
@@ -392,16 +393,14 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind:        workloadmeta.KindContainerImageMetadata,
+						ID:          "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags:    []string{"datadog/agent:7-rc"},
 						RepoDigests: []string{"datadog/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409"},
 						SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 							CycloneDXBOM: &cyclonedx_v1_4.Bom{
 								SpecVersion: cyclonedx.SpecVersion1_4.String(),
-								Version:     pointer.Ptr(int32(42)),
+								Version:     new(int32(42)),
 							},
 							GenerationTime:     sbomGenerationTime,
 							GenerationDuration: 10 * time.Second,
@@ -412,10 +411,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.Container{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainer,
-							ID:   "fb9843d6f3e4d9506b08f5ddada74262b7ebf1cf60edb49c71d6c856fd43b75a",
-						},
+						Kind: workloadmeta.KindContainer,
+						ID:   "fb9843d6f3e4d9506b08f5ddada74262b7ebf1cf60edb49c71d6c856fd43b75a",
 						Image: workloadmeta.ContainerImage{
 							ID: "datadog/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409",
 						},
@@ -449,7 +446,7 @@ func TestProcessEvents(t *testing.T) {
 					Sbom: &model.SBOMEntity_Cyclonedx{
 						Cyclonedx: &cyclonedx_v1_4.Bom{
 							SpecVersion: "1.4",
-							Version:     pointer.Ptr(int32(42)),
+							Version:     new(int32(42)),
 						},
 					},
 					Status: model.SBOMStatus_SUCCESS,
@@ -462,10 +459,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"datadog/agent:7-rc",
 							"datadog/agent:7.41.1-rc.1",
@@ -554,10 +549,8 @@ func TestProcessEvents(t *testing.T) {
 				{
 					Type: workloadmeta.EventTypeSet,
 					Entity: &workloadmeta.ContainerImageMetadata{
-						EntityID: workloadmeta.EntityID{
-							Kind: workloadmeta.KindContainerImageMetadata,
-							ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-						},
+						Kind: workloadmeta.KindContainerImageMetadata,
+						ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 						RepoTags: []string{
 							"datadog/agent:7-rc",
 							"datadog/agent:7.41.1-rc.1",
@@ -656,74 +649,66 @@ func TestProcessEvents(t *testing.T) {
 		"sbom.container_image.enabled":                  true,
 		"sbom.container_image.allow_missing_repodigest": true,
 	})
-	wmeta := fxutil.Test[option.Option[workloadmeta.Component]](t, fx.Options(
-		core.MockBundle(),
-		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-	))
-	_, err := sbomscanner.CreateGlobalScanner(cfg, wmeta)
-	assert.Nil(t, err)
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			SBOMsSent := atomic.NewInt32(0)
+			ensureBubbleGlobals(t)
+			synctest.Test(t, func(t *testing.T) {
+				workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+					fx.Provide(func() log.Component { return logmock.New(t) }),
+					fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
+					fx.Supply(t.Context()),
+					workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+				))
 
-			workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
-				fx.Provide(func() log.Component { return logmock.New(t) }),
-				fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
-				fx.Supply(context.Background()),
-				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-			))
+				sender := mocksender.NewMockSender(t, "")
+				sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
 
-			sender := mocksender.NewMockSender(t, "")
-			sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Run(func(_ mock.Arguments) {
-				SBOMsSent.Inc()
-			})
+				fakeTagger := taggerfxmock.SetupFakeTagger(t)
+				mockFilterStore := workloadfilterfxmock.SetupMockFilter(t)
 
-			fakeTagger := taggerfxmock.SetupFakeTagger(t)
-			mockFilterStore := workloadfilterfxmock.SetupMockFilter(t)
-
-			// Define a max size of 1 for the queue. With a size > 1, it's difficult to
-			// control the number of events sent on each call.
-			p, err := newProcessor(workloadmetaStore, mockFilterStore, sender, fakeTagger, cfg, 1, 50*time.Millisecond, time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			for _, ev := range test.inputEvents {
-				switch ev.Type {
-				case workloadmeta.EventTypeSet:
-					workloadmetaStore.Set(ev.Entity)
-				case workloadmeta.EventTypeUnset:
-					workloadmetaStore.Unset(ev.Entity)
+				// Define a max size of 1 for the queue. With a size > 1, it's difficult to
+				// control the number of events sent on each call.
+				p, err := newProcessor(workloadmetaStore, mockFilterStore, sender, fakeTagger, cfg, 1, 50*time.Millisecond, time.Second)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
 
-			p.processContainerImagesEvents(workloadmeta.EventBundle{
-				Events: test.inputEvents,
-				Ch:     make(chan struct{}),
-			})
+				for _, ev := range test.inputEvents {
+					switch ev.Type {
+					case workloadmeta.EventTypeSet:
+						workloadmetaStore.Set(ev.Entity)
+					case workloadmeta.EventTypeUnset:
+						workloadmetaStore.Unset(ev.Entity)
+					}
+				}
 
-			p.stop()
-
-			// The queue is processing the events in a different go routine and might
-			// need some time
-			assert.Eventually(t, func() bool {
-				return SBOMsSent.Load() == int32(len(test.expectedSBOMs))
-			}, 1*time.Second, 5*time.Millisecond)
-
-			envVarEnv := cfg.GetString("env")
-
-			for _, expectedSBOM := range test.expectedSBOMs {
-				encoded, err := proto.Marshal(&model.SBOMPayload{
-					Version:  1,
-					Host:     hname,
-					Source:   &sourceAgent,
-					Entities: []*model.SBOMEntity{expectedSBOM},
-					DdEnv:    &envVarEnv,
+				p.processContainerImagesEvents(workloadmeta.EventBundle{
+					Events: test.inputEvents,
+					Ch:     make(chan struct{}),
 				})
-				assert.Nil(t, err)
-				sender.AssertEventPlatformEvent(t, encoded, eventplatform.EventTypeContainerSBOM)
-			}
+
+				p.stop()
+
+				// The queue is processing the events in a different goroutine.
+				// Wait for it to be done with them.
+				synctest.Wait()
+				sender.AssertNumberOfCalls(t, "EventPlatformEvent", len(test.expectedSBOMs))
+
+				envVarEnv := cfg.GetString("env")
+
+				for _, expectedSBOM := range test.expectedSBOMs {
+					encoded, err := proto.Marshal(&model.SBOMPayload{
+						Version:  1,
+						Host:     hname,
+						Source:   &sourceAgent,
+						Entities: []*model.SBOMEntity{expectedSBOM},
+						DdEnv:    &envVarEnv,
+					})
+					assert.Nil(t, err)
+					sender.AssertEventPlatformEvent(t, encoded, eventplatform.EventTypeContainerSBOM)
+				}
+			})
 		})
 	}
 }
@@ -755,16 +740,14 @@ func TestInUseFlagAccuracy(t *testing.T) {
 	// second cannot be satisfied by the first.
 	imageWithSBOMVersion := func(version int32) *workloadmeta.ContainerImageMetadata {
 		return &workloadmeta.ContainerImageMetadata{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainerImageMetadata,
-				ID:   imageID,
-			},
+			Kind:        workloadmeta.KindContainerImageMetadata,
+			ID:          imageID,
 			RepoTags:    []string{"datadog/agent:7-rc"},
 			RepoDigests: []string{repoDigest},
 			SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
 				CycloneDXBOM: &cyclonedx_v1_4.Bom{
 					SpecVersion: cyclonedx.SpecVersion1_4.String(),
-					Version:     pointer.Ptr(version),
+					Version:     new(version),
 				},
 				GenerationTime:     sbomTime,
 				GenerationDuration: time.Second,
@@ -777,14 +760,14 @@ func TestInUseFlagAccuracy(t *testing.T) {
 	rescannedImageEntity := imageWithSBOMVersion(2)
 
 	runningContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: repoDigest},
-		State:    workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: repoDigest},
+		State: workloadmeta.ContainerState{Running: true},
 	}
 	stoppedContainer := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: repoDigest},
-		State:    workloadmeta.ContainerState{Running: false},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: repoDigest},
+		State: workloadmeta.ContainerState{Running: false},
 	}
 
 	makeExpectedSBOM := func(inUse bool, version int32) *model.SBOMEntity {
@@ -799,7 +782,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 			GenerationDuration: durationpb.New(time.Second),
 			Sbom: &model.SBOMEntity_Cyclonedx{Cyclonedx: &cyclonedx_v1_4.Bom{
 				SpecVersion: "1.4",
-				Version:     pointer.Ptr(version),
+				Version:     new(version),
 			}},
 			Status: model.SBOMStatus_SUCCESS,
 		}
@@ -813,7 +796,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 	assertSBOMSent := func(t *testing.T, sender *mocksender.MockSender, entity *model.SBOMEntity) {
 		t.Helper()
 
-		hname, _ := hostname.Get(context.TODO())
+		hname, _ := hostname.Get(t.Context())
 		envVarEnv := cfg.GetString("env")
 		encoded, err := proto.Marshal(&model.SBOMPayload{
 			Version:  1,
@@ -844,7 +827,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 		store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 			fx.Provide(func() log.Component { return logmock.New(t) }),
 			fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
-			fx.Supply(context.Background()),
+			fx.Supply(t.Context()),
 			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 		))
 		counter := atomic.NewInt32(0)
@@ -856,93 +839,107 @@ func TestInUseFlagAccuracy(t *testing.T) {
 		mockFilterStore := workloadfilterfxmock.SetupMockFilter(t)
 		// Queue size 1 so each entity becomes its own event, matching the assertion style.
 		p, err := newProcessor(store, mockFilterStore, sender, fakeTagger, cfg, 1, 50*time.Millisecond, time.Second)
-		assert.Nil(t, err)
+		require.NoError(t, err)
 		return p, sender, counter, store
 	}
 
 	// Test 1: container removal and image SBOM update in the same bundle
 	t.Run("container removed in the same bundle as the image SBOM", func(t *testing.T) {
-		p, sender, counter, store := newTestSetup(t)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, sender, counter, store := newTestSetup(t)
 
-		// Establish initial state: running container.
-		store.Set(imageEntity)
-		store.Set(runningContainer)
-		p.processContainerImagesEvents(makeBundle(
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: imageEntity},
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
-		))
-		// Wait for the single SBOM from the setup phase (inUse=true).
-		assert.Eventually(t, func() bool { return counter.Load() == 1 }, time.Second, 5*time.Millisecond)
-		counter.Store(0)
+			// Establish initial state: running container.
+			store.Set(imageEntity)
+			store.Set(runningContainer)
+			p.processContainerImagesEvents(makeBundle(
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: imageEntity},
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
+			))
+			// Wait for the single SBOM from the setup phase (inUse=true).
+			synctest.Wait()
+			assert.EqualValues(t, 1, counter.Load())
+			counter.Store(0)
 
-		// The container is removed AND a fresh SBOM arrives in the same bundle.
-		// The order the two events are handled in must not matter: the store
-		// has already dropped the container by the time the bundle arrives.
-		store.Unset(runningContainer)
-		store.Set(rescannedImageEntity)
-		p.processContainerImagesEvents(makeBundle(
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: rescannedImageEntity},
-			workloadmeta.Event{Type: workloadmeta.EventTypeUnset, Entity: runningContainer},
-		))
-		p.stop()
+			// The container is removed AND a fresh SBOM arrives in the same bundle.
+			// The order the two events are handled in must not matter: the store
+			// has already dropped the container by the time the bundle arrives.
+			store.Unset(runningContainer)
+			store.Set(rescannedImageEntity)
+			p.processContainerImagesEvents(makeBundle(
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: rescannedImageEntity},
+				workloadmeta.Event{Type: workloadmeta.EventTypeUnset, Entity: runningContainer},
+			))
+			p.stop()
 
-		assert.Eventually(t, func() bool { return counter.Load() == 1 }, time.Second, 5*time.Millisecond)
+			synctest.Wait()
+			assert.EqualValues(t, 1, counter.Load())
 
-		assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
+			assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
+		})
 	})
 
 	// Test 2: container transitions stopped then image SBOM updates
 	t.Run("stopped container does not keep inUse=true", func(t *testing.T) {
-		p, sender, counter, store := newTestSetup(t)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, sender, counter, store := newTestSetup(t)
 
-		// Step 1: image + running container → one SBOM with inUse=true.
-		store.Set(imageEntity)
-		store.Set(runningContainer)
-		p.processContainerImagesEvents(makeBundle(
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: imageEntity},
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
-		))
-		assert.Eventually(t, func() bool { return counter.Load() == 1 }, time.Second, 5*time.Millisecond)
-		counter.Store(0)
+			// Step 1: image + running container → one SBOM with inUse=true.
+			store.Set(imageEntity)
+			store.Set(runningContainer)
+			p.processContainerImagesEvents(makeBundle(
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: imageEntity},
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
+			))
+			synctest.Wait()
+			assert.EqualValues(t, 1, counter.Load())
+			counter.Store(0)
 
-		// Step 2: container stops (Running=false) and a new image SBOM arrives.
-		// The stopped container must no longer count as a user of the image.
-		store.Set(stoppedContainer)
-		store.Set(rescannedImageEntity)
-		p.processContainerImagesEvents(makeBundle(
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: stoppedContainer},
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: rescannedImageEntity},
-		))
-		p.stop()
+			// Step 2: container stops (Running=false) and a new image SBOM arrives.
+			// The stopped container must no longer count as a user of the image.
+			store.Set(stoppedContainer)
+			store.Set(rescannedImageEntity)
+			p.processContainerImagesEvents(makeBundle(
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: stoppedContainer},
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: rescannedImageEntity},
+			))
+			p.stop()
 
-		assert.Eventually(t, func() bool { return counter.Load() == 1 }, time.Second, 5*time.Millisecond)
+			synctest.Wait()
+			assert.EqualValues(t, 1, counter.Load())
 
-		assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
+			assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
+		})
 	})
 
 	// Test 3: containerd-style image ID (raw sha256, not repo digest)
 	t.Run("container names its image by config digest", func(t *testing.T) {
-		p, sender, counter, store := newTestSetup(t)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, sender, counter, store := newTestSetup(t)
 
-		// Container uses the raw image config digest as its Image.ID (containerd style).
-		containerdContainer := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-			Image:    workloadmeta.ContainerImage{ID: imageID}, // raw sha256, not repo digest
-			State:    workloadmeta.ContainerState{Running: true},
-		}
+			// Container uses the raw image config digest as its Image.ID (containerd style).
+			containerdContainer := &workloadmeta.Container{
+				Kind: workloadmeta.KindContainer, ID: containerID,
+				Image: workloadmeta.ContainerImage{ID: imageID}, // raw sha256, not repo digest
+				State: workloadmeta.ContainerState{Running: true},
+			}
 
-		store.Set(imageEntity)
-		store.Set(containerdContainer)
-		p.processContainerImagesEvents(makeBundle(
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: imageEntity},
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: containerdContainer},
-		))
-		p.stop()
+			store.Set(imageEntity)
+			store.Set(containerdContainer)
+			p.processContainerImagesEvents(makeBundle(
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: imageEntity},
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: containerdContainer},
+			))
+			p.stop()
 
-		// The image is matched by its ID rather than by a repo digest.
-		assert.Eventually(t, func() bool { return counter.Load() == 1 }, time.Second, 5*time.Millisecond)
+			// The image is matched by its ID rather than by a repo digest.
+			synctest.Wait()
+			assert.EqualValues(t, 1, counter.Load())
 
-		assertSBOMSent(t, sender, makeExpectedSBOM(true, 1))
+			assertSBOMSent(t, sender, makeExpectedSBOM(true, 1))
+		})
 	})
 
 	// Test 4: on Kubernetes the merged container entity names its image by
@@ -951,72 +948,82 @@ func TestInUseFlagAccuracy(t *testing.T) {
 	// registers the container under both spellings but only ever removes it
 	// from the last one, leaving the image in use forever.
 	t.Run("image ID changing shape does not leave the image in use", func(t *testing.T) {
-		p, sender, counter, store := newTestSetup(t)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, sender, counter, store := newTestSetup(t)
 
-		// The runtime is the only source: Image.ID is the config digest.
-		runtimeOnly := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-			Image:    workloadmeta.ContainerImage{ID: imageID},
-			State:    workloadmeta.ContainerState{Running: true},
-		}
+			// The runtime is the only source: Image.ID is the config digest.
+			runtimeOnly := &workloadmeta.Container{
+				Kind: workloadmeta.KindContainer, ID: containerID,
+				Image: workloadmeta.ContainerImage{ID: imageID},
+				State: workloadmeta.ContainerState{Running: true},
+			}
 
-		store.Set(imageEntity)
-		store.Set(runtimeOnly)
-		p.processContainerImagesEvents(makeBundle(
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: imageEntity},
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runtimeOnly},
-		))
+			store.Set(imageEntity)
+			store.Set(runtimeOnly)
+			p.processContainerImagesEvents(makeBundle(
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: imageEntity},
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runtimeOnly},
+			))
 
-		// The kubelet describes the container too and wins the merge, so
-		// Image.ID becomes the repo digest.
-		store.Set(runningContainer)
-		p.processContainerImagesEvents(makeBundle(
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
-		))
+			// The kubelet describes the container too and wins the merge, so
+			// Image.ID becomes the repo digest.
+			store.Set(runningContainer)
+			p.processContainerImagesEvents(makeBundle(
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
+			))
 
-		assert.Eventually(t, func() bool { return counter.Load() == 1 }, time.Second, 5*time.Millisecond)
-		counter.Store(0)
+			synctest.Wait()
+			assert.EqualValues(t, 1, counter.Load())
+			counter.Store(0)
 
-		// The container goes away and a fresh SBOM arrives for the image.
-		store.Unset(runningContainer)
-		store.Set(rescannedImageEntity)
-		p.processContainerImagesEvents(makeBundle(
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: rescannedImageEntity},
-			workloadmeta.Event{Type: workloadmeta.EventTypeUnset, Entity: runningContainer},
-		))
-		p.stop()
+			// The container goes away and a fresh SBOM arrives for the image.
+			store.Unset(runningContainer)
+			store.Set(rescannedImageEntity)
+			p.processContainerImagesEvents(makeBundle(
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: rescannedImageEntity},
+				workloadmeta.Event{Type: workloadmeta.EventTypeUnset, Entity: runningContainer},
+			))
+			p.stop()
 
-		assert.Eventually(t, func() bool { return counter.Load() == 1 }, time.Second, 5*time.Millisecond)
+			synctest.Wait()
+			assert.EqualValues(t, 1, counter.Load())
 
-		assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
+			assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
+		})
 	})
 
 	// Test 5: workloadmeta drops a whole event bundle when a subscriber is too
 	// slow to read it, so the container removal is never delivered. The state
 	// of the store is still the truth.
 	t.Run("missed container event does not leave the image in use", func(t *testing.T) {
-		p, sender, counter, store := newTestSetup(t)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, sender, counter, store := newTestSetup(t)
 
-		store.Set(imageEntity)
-		store.Set(runningContainer)
-		p.processContainerImagesEvents(makeBundle(
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: imageEntity},
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
-		))
-		assert.Eventually(t, func() bool { return counter.Load() == 1 }, time.Second, 5*time.Millisecond)
-		counter.Store(0)
+			store.Set(imageEntity)
+			store.Set(runningContainer)
+			p.processContainerImagesEvents(makeBundle(
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: imageEntity},
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
+			))
+			synctest.Wait()
+			assert.EqualValues(t, 1, counter.Load())
+			counter.Store(0)
 
-		// The container is removed but the event never reaches the check.
-		store.Unset(runningContainer)
-		store.Set(rescannedImageEntity)
-		p.processContainerImagesEvents(makeBundle(
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: rescannedImageEntity},
-		))
-		p.stop()
+			// The container is removed but the event never reaches the check.
+			store.Unset(runningContainer)
+			store.Set(rescannedImageEntity)
+			p.processContainerImagesEvents(makeBundle(
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: rescannedImageEntity},
+			))
+			p.stop()
 
-		assert.Eventually(t, func() bool { return counter.Load() == 1 }, time.Second, 5*time.Millisecond)
+			synctest.Wait()
+			assert.EqualValues(t, 1, counter.Load())
 
-		assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
+			assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
+		})
 	})
 
 	// Test 6: a periodic refresh emits SBOMs without an event bundle behind it,
@@ -1025,41 +1032,47 @@ func TestInUseFlagAccuracy(t *testing.T) {
 	// reported in use has to follow, or the container that starts the image
 	// again looks like one that changes nothing and is never reported.
 	t.Run("container starting an image a refresh reported idle is reported", func(t *testing.T) {
-		p, sender, counter, store := newTestSetup(t)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, sender, counter, store := newTestSetup(t)
 
-		store.Set(imageEntity)
-		store.Set(runningContainer)
-		p.processContainerImagesEvents(makeBundle(
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: imageEntity},
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
-		))
-		assert.Eventually(t, func() bool { return counter.Load() == 1 }, time.Second, 5*time.Millisecond)
-		counter.Store(0)
+			store.Set(imageEntity)
+			store.Set(runningContainer)
+			p.processContainerImagesEvents(makeBundle(
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: imageEntity},
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
+			))
+			synctest.Wait()
+			assert.EqualValues(t, 1, counter.Load())
+			counter.Store(0)
 
-		// The container goes away and the bundle saying so is dropped, so the
-		// refresh is what reports inUse=false. It is rescanned meanwhile, which
-		// tells the payloads emitted before and after this point apart.
-		store.Unset(runningContainer)
-		store.Set(rescannedImageEntity)
+			// The container goes away and the bundle saying so is dropped, so the
+			// refresh is what reports inUse=false. It is rescanned meanwhile, which
+			// tells the payloads emitted before and after this point apart.
+			store.Unset(runningContainer)
+			store.Set(rescannedImageEntity)
 
-		refresher := newBatchRefresher(time.Hour, store, p)
-		defer refresher.stop()
-		refresher.step()
+			refresher := newBatchRefresher(time.Hour, store, p)
+			defer refresher.stop()
+			refresher.step()
 
-		assert.Eventually(t, func() bool { return counter.Load() == 1 }, time.Second, 5*time.Millisecond)
-		assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
-		counter.Store(0)
+			synctest.Wait()
+			assert.EqualValues(t, 1, counter.Load())
+			assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
+			counter.Store(0)
 
-		// A container starts the image again.
-		store.Set(runningContainer)
-		p.processContainerImagesEvents(makeBundle(
-			workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
-		))
-		p.stop()
+			// A container starts the image again.
+			store.Set(runningContainer)
+			p.processContainerImagesEvents(makeBundle(
+				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
+			))
+			p.stop()
 
-		assert.Eventually(t, func() bool { return counter.Load() == 1 }, time.Second, 5*time.Millisecond)
+			synctest.Wait()
+			assert.EqualValues(t, 1, counter.Load())
 
-		assertSBOMSent(t, sender, makeExpectedSBOM(true, 2))
+			assertSBOMSent(t, sender, makeExpectedSBOM(true, 2))
+		})
 	})
 }
 
@@ -1069,10 +1082,8 @@ func TestInUseFlagAccuracy(t *testing.T) {
 // nothing recovers.
 func TestCorruptedSBOM(t *testing.T) {
 	imageEntity := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainerImageMetadata,
-			ID:   "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
-		},
+		Kind:        workloadmeta.KindContainerImageMetadata,
+		ID:          "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd",
 		RepoTags:    []string{"datadog/agent:7-rc"},
 		RepoDigests: []string{"datadog/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409"},
 		SBOM: &workloadmeta.CompressedSBOM{
@@ -1096,27 +1107,32 @@ func TestCorruptedSBOM(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
-	sent := atomic.NewInt32(0)
 	sender := mocksender.NewMockSender(t, "")
-	sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Run(func(_ mock.Arguments) {
-		sent.Inc()
+	sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
+
+	ensureBubbleGlobals(t)
+	synctest.Test(t, func(t *testing.T) {
+		p, err := newProcessor(store, workloadfilterfxmock.SetupMockFilter(t), sender, taggerfxmock.SetupFakeTagger(t), cfg, 1, 50*time.Millisecond, time.Second)
+		require.NoError(t, err)
+
+		store.Set(imageEntity)
+		p.processContainerImagesEvents(workloadmeta.EventBundle{
+			Events: []workloadmeta.Event{{Type: workloadmeta.EventTypeSet, Entity: imageEntity}},
+			Ch:     make(chan struct{}),
+		})
+		p.stop()
+
+		// Let the queue goroutine process everything, then let the retention
+		// time elapse: nothing must have been sent.
+		synctest.Wait()
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+		sender.AssertNumberOfCalls(t, "EventPlatformEvent", 0)
 	})
-
-	p, err := newProcessor(store, workloadfilterfxmock.SetupMockFilter(t), sender, taggerfxmock.SetupFakeTagger(t), cfg, 1, 50*time.Millisecond, time.Second)
-	assert.Nil(t, err)
-
-	store.Set(imageEntity)
-	p.processContainerImagesEvents(workloadmeta.EventBundle{
-		Events: []workloadmeta.Event{{Type: workloadmeta.EventTypeSet, Entity: imageEntity}},
-		Ch:     make(chan struct{}),
-	})
-	p.stop()
-
-	assert.Never(t, func() bool { return sent.Load() > 0 }, 100*time.Millisecond, 5*time.Millisecond)
 }
 
 func mustCompressSBOM(t *testing.T, sbom *workloadmeta.SBOM) *workloadmeta.CompressedSBOM {
@@ -1148,7 +1164,7 @@ func newHostScan(createdAt time.Time) sbom.ScanResult {
 			bom: &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{{
 				Name:    "bash",
 				Version: "5.2.26-6.el10",
-				Purl:    pointer.Ptr("pkg:rpm/redhat/bash@5.2.26-6.el10"),
+				Purl:    new("pkg:rpm/redhat/bash@5.2.26-6.el10"),
 			}}},
 		},
 		CreatedAt: createdAt,
@@ -1181,9 +1197,9 @@ func TestProcessHostUsage(t *testing.T) {
 		Name:    "bash",
 		Version: "5.2.26-6.el10",
 		Properties: []*cyclonedx_v1_4.Property{
-			{Name: sbom.LastAccessProperty, Value: pointer.Ptr("1700000000")},
-			{Name: sbom.HasSetSuidBitProperty, Value: pointer.Ptr("false")},
-			{Name: sbom.RunningAsRootProperty, Value: pointer.Ptr("true")},
+			{Name: sbom.LastAccessProperty, Value: new("1700000000")},
+			{Name: sbom.HasSetSuidBitProperty, Value: new("false")},
+			{Name: sbom.RunningAsRootProperty, Value: new("true")},
 		},
 	}}}
 	scanned := time.Unix(1700000000, 0)
@@ -1233,6 +1249,204 @@ func TestProcessHostUsage(t *testing.T) {
 	})
 }
 
+// TestHostSBOMForFlare checks that a flare carries the host SBOM the check sent
+// last, with its usage, and notes its age and the error of a failed scan.
+func TestHostSBOMForFlare(t *testing.T) {
+	provider := &host.FlareProvider{Config: configcomp.NewMockWithOverrides(t, map[string]interface{}{
+		"sbom.enabled":      true,
+		"sbom.host.enabled": true,
+	})}
+	// flare returns the host-sbom.json of a new flare, and the lines of its log
+	// on host-sbom.json.
+	flare := func(t *testing.T) (string, []string) {
+		t.Helper()
+		fb := helpers.NewFlareBuilderMock(t, false)
+		require.NoError(t, provider.ProvideFlare(t.Context(), fb))
+		flareLog, err := os.ReadFile(filepath.Join(fb.Root, "flare_creation.log"))
+		require.NoError(t, err)
+		data, err := os.ReadFile(filepath.Join(fb.Root, "host-sbom.json"))
+		require.NoError(t, err)
+		var lines []string
+		for line := range strings.SplitSeq(string(flareLog), "\n") {
+			if strings.HasPrefix(line, "host-sbom.json: ") {
+				lines = append(lines, line)
+			}
+		}
+		return string(data), lines
+	}
+	asJSON := func(t *testing.T, bom *cyclonedx_v1_4.Bom) string {
+		t.Helper()
+		data, err := json.MarshalIndent(bom, "", "  ")
+		require.NoError(t, err)
+		return string(data)
+	}
+	scanned := time.Unix(1700000000, 0)
+	stamp := func(d time.Duration) string { return scanned.Add(d).Local().Format(time.RFC3339) }
+	age := func(scan time.Duration) string { return "host-sbom.json: scanned at " + stamp(scan) }
+	ageBeat := func(scan, beat time.Duration) string { return age(scan) + ", last heartbeat at " + stamp(beat) }
+	sender := mocksender.NewMockSender(t, "")
+	sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
+	// sendIn hands the entity p queued to the callback of the queue, in the
+	// environment env.
+	sendIn := func(p *processor, env string) *model.SBOMEntity {
+		t.Helper()
+		require.Len(t, p.queue, 1, "one entity waits in the queue")
+		entity := <-p.queue
+		sendBatch(sender, "host", env, []*model.SBOMEntity{entity})
+		return entity
+	}
+	send := func(p *processor) *model.SBOMEntity { return sendIn(p, "") }
+	usage := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{{
+		Name:       "bash",
+		Version:    "5.2.26-6.el10",
+		Properties: []*cyclonedx_v1_4.Property{{Name: sbom.LastAccessProperty, Value: new("1700000000")}},
+	}}}
+	// scan returns a successful scan, taken at createdAt, of a host holding
+	// packages, whose list hashes to id.
+	scan := func(id string, createdAt time.Time, packages ...*cyclonedx_v1_4.Component) sbom.ScanResult {
+		return sbom.ScanResult{
+			Report:    hostReport{id: id, bom: &cyclonedx_v1_4.Bom{Components: packages}},
+			CreatedAt: createdAt,
+			Duration:  time.Second,
+		}
+	}
+	const failed = "host-sbom.json: the host scan sent last failed: rpmdb unreadable"
+
+	p := &processor{
+		queue:                 make(chan *model.SBOMEntity, 4),
+		hostname:              "host",
+		hostHeartbeatValidity: time.Hour,
+	}
+	p.processHostUsage(usage)
+	p.processHostScanResult(newHostScan(scanned))
+	sent := send(p).GetCyclonedx()
+	require.NotNil(t, sent)
+	require.Equal(t, "1700000000", lastSeenRunning(sent, "bash"))
+	want := asJSON(t, sent)
+	got, lines := flare(t)
+	assert.Equal(t, want, got, "the flare holds the host SBOM sent, usage included")
+	assert.Equal(t, []string{age(0)}, lines)
+
+	p.processHostScanResult(newHostScan(scanned.Add(time.Minute)))
+	require.True(t, send(p).GetHeartbeat())
+	got, lines = flare(t)
+	assert.Equal(t, want, got, "a heartbeat leaves the host SBOM")
+	assert.Equal(t, []string{ageBeat(0, time.Minute)}, lines)
+
+	p.processHostScanResult(sbom.ScanResult{Error: errors.New("rpmdb unreadable"), CreatedAt: scanned.Add(2 * time.Minute)})
+	require.Equal(t, model.SBOMStatus_FAILED, send(p).GetStatus())
+	got, lines = flare(t)
+	assert.Equal(t, want, got, "a failed scan leaves the host SBOM")
+	assert.Equal(t, []string{failed, ageBeat(0, time.Minute)}, lines)
+
+	p.processHostScanResult(newHostScan(scanned.Add(3 * time.Minute)))
+	require.True(t, send(p).GetHeartbeat(), "the next scan of the same packages is a heartbeat")
+	got, lines = flare(t)
+	assert.Equal(t, want, got)
+	assert.Equal(t, []string{ageBeat(0, 3*time.Minute)}, lines, "the heartbeat clears the failure")
+
+	p.processHostScanResult(scan("sha256:shells", scanned.Add(4*time.Minute), shellPackages()...))
+	got, lines = flare(t)
+	assert.Equal(t, want, got, "a host SBOM waiting in the queue leaves the flare")
+	assert.Equal(t, []string{ageBeat(0, 3*time.Minute)}, lines)
+	sent = send(p).GetCyclonedx()
+	require.NotNil(t, sent)
+	require.NotEqual(t, want, asJSON(t, sent))
+	want = asJSON(t, sent)
+	got, lines = flare(t)
+	assert.Equal(t, want, got, "the next host SBOM sent replaces the flare's")
+	assert.Equal(t, []string{age(4 * time.Minute)}, lines)
+
+	// Protobuf refuses the batch for the invalid UTF-8 of its environment.
+	p.processHostScanResult(newHostScan(scanned.Add(5 * time.Minute)))
+	require.NotNil(t, sendIn(p, "caf\xe9").GetCyclonedx())
+	sender.AssertNumberOfCalls(t, "EventPlatformEvent", 5)
+	got, lines = flare(t)
+	assert.Equal(t, want, got, "a host SBOM that failed to go out leaves the flare")
+	assert.Equal(t, []string{age(4 * time.Minute)}, lines)
+
+	sendBatch(sender, "host", "", []*model.SBOMEntity{
+		{Type: model.SBOMSourceType_CONTAINER_IMAGE_LAYERS, Id: "image@sha256:1", Status: model.SBOMStatus_SUCCESS, Sbom: &model.SBOMEntity_Cyclonedx{Cyclonedx: &cyclonedx_v1_4.Bom{Components: shellPackages()}}},
+		{Type: model.SBOMSourceType_CONTAINER_IMAGE_LAYERS, Id: "image@sha256:2", Status: model.SBOMStatus_FAILED, Sbom: &model.SBOMEntity_Error{Error: "image scan failed"}},
+	})
+	got, lines = flare(t)
+	assert.Equal(t, want, got, "image SBOMs leave the flare")
+	assert.Equal(t, []string{age(4 * time.Minute)}, lines)
+
+	p.processHostScanResult(sbom.ScanResult{Error: errors.New("rpmdb unreadable"), CreatedAt: scanned.Add(6 * time.Minute)})
+	p.processHostScanResult(scan("sha256:zsh", scanned.Add(7*time.Minute), shellPackages()[1]))
+	require.Len(t, p.queue, 2, "a failed scan and the next wait in the queue")
+	batch := []*model.SBOMEntity{<-p.queue, <-p.queue}
+	require.Equal(t, model.SBOMStatus_FAILED, batch[0].GetStatus())
+	require.NotNil(t, batch[1].GetCyclonedx())
+	sendBatch(sender, "host", "", batch)
+	want = asJSON(t, batch[1].GetCyclonedx())
+	got, lines = flare(t)
+	assert.Equal(t, want, got, "a host SBOM after a failed scan in one batch replaces the flare's")
+	assert.Equal(t, []string{age(7 * time.Minute)}, lines)
+
+	p.processHostScanResult(scan("sha256:bash", scanned.Add(8*time.Minute), shellPackages()[0]))
+	p.processHostScanResult(sbom.ScanResult{Error: errors.New("rpmdb unreadable"), CreatedAt: scanned.Add(9 * time.Minute)})
+	require.Len(t, p.queue, 2, "a host SBOM and the failed scan after it wait in the queue")
+	batch = []*model.SBOMEntity{<-p.queue, <-p.queue}
+	require.NotNil(t, batch[0].GetCyclonedx())
+	require.Equal(t, model.SBOMStatus_FAILED, batch[1].GetStatus())
+	sendBatch(sender, "host", "", batch)
+	want = asJSON(t, batch[0].GetCyclonedx())
+	got, lines = flare(t)
+	assert.Equal(t, want, got, "a failed scan after a host SBOM in one batch leaves that SBOM")
+	assert.Equal(t, []string{failed, age(8 * time.Minute)}, lines)
+
+	// The first scan of a check that waits for usage goes out when usage comes,
+	// with the time of the scan.
+	held := &processor{
+		queue:                 make(chan *model.SBOMEntity, 4),
+		hostname:              "host",
+		hostHeartbeatValidity: time.Hour,
+		usageEnrichment:       true,
+	}
+	held.processHostScanResult(scan("sha256:shells", scanned.Add(10*time.Minute), shellPackages()...))
+	assert.Empty(t, held.queue)
+	got, lines = flare(t)
+	assert.Equal(t, want, got, "a scan waiting for usage leaves the host SBOM sent before it")
+	assert.Equal(t, []string{failed, age(8 * time.Minute)}, lines)
+
+	held.processHostUsage(usage)
+	released := send(held).GetCyclonedx()
+	require.NotNil(t, released)
+	got, lines = flare(t)
+	assert.Equal(t, asJSON(t, released), got)
+	assert.Equal(t, []string{age(10 * time.Minute)}, lines)
+}
+
+// TestSendBatchNamesEntitiesThatFailToEncode checks that the error of a batch
+// that fails to encode names the SBOMs it drops.
+func TestSendBatchNamesEntitiesThatFailToEncode(t *testing.T) {
+	var logs bytes.Buffer
+	logger, err := pkglog.LoggerFromWriterWithMinLevelAndFullFormat(&logs, pkglog.ErrorLvl)
+	require.NoError(t, err)
+	pkglog.SetupLogger(logger, pkglog.ErrorStr)
+	t.Cleanup(func() {
+		pkglog.SetupLogger(pkglog.Default(), pkglog.DebugStr)
+		logger.Close()
+	})
+	sender := mocksender.NewMockSender(t, "")
+	sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
+
+	entities := []*model.SBOMEntity{
+		{Type: model.SBOMSourceType_HOST_FILE_SYSTEM, Id: "host", Status: model.SBOMStatus_SUCCESS, Sbom: &model.SBOMEntity_Cyclonedx{Cyclonedx: &cyclonedx_v1_4.Bom{Components: shellPackages()}}},
+		{Type: model.SBOMSourceType_CONTAINER_IMAGE_LAYERS, Id: "image@sha256:1", Status: model.SBOMStatus_FAILED, Sbom: &model.SBOMEntity_Error{Error: "image scan failed"}},
+	}
+	// Protobuf refuses the batch for the invalid UTF-8 of its environment.
+	env := "caf\xe9"
+	_, cause := proto.Marshal(&model.SBOMPayload{Version: 1, Host: "host", Source: &sourceAgent, Entities: entities, DdEnv: &env})
+	require.Error(t, cause)
+
+	sendBatch(sender, "host", env, entities)
+	sender.AssertNotCalled(t, "EventPlatformEvent", mock.Anything, mock.Anything)
+	assert.Contains(t, logs.String(), "Unable to encode an SBOM payload: "+cause.Error()+", dropping the SBOMs of host_file_system host, container_image_layers image@sha256:1")
+}
+
 // TestProcessProcfsScanGoesOutInFull checks that a container scan listing the
 // packages of the host SBOM sent last goes out in full, not as a heartbeat.
 func TestProcessProcfsScanGoesOutInFull(t *testing.T) {
@@ -1264,7 +1478,7 @@ func TestProcfsScansRunningContainers(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	scanner := &fakeScanner{}
@@ -1278,8 +1492,8 @@ func TestProcfsScansRunningContainers(t *testing.T) {
 	var events []workloadmeta.Event
 	for id, running := range map[string]bool{"running": true, "stopped": false} {
 		ctr := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-			State:    workloadmeta.ContainerState{Running: running},
+			Kind: workloadmeta.KindContainer, ID: id,
+			State: workloadmeta.ContainerState{Running: running},
 		}
 		store.Set(ctr)
 		events = append(events, workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: ctr})
@@ -1308,9 +1522,9 @@ func TestHostSBOMWaitsForUsage(t *testing.T) {
 		Name:    "bash",
 		Version: "5.2.26-6.el10",
 		Properties: []*cyclonedx_v1_4.Property{
-			{Name: sbom.LastAccessProperty, Value: pointer.Ptr("1700000000")},
-			{Name: sbom.HasSetSuidBitProperty, Value: pointer.Ptr("false")},
-			{Name: sbom.RunningAsRootProperty, Value: pointer.Ptr("true")},
+			{Name: sbom.LastAccessProperty, Value: new("1700000000")},
+			{Name: sbom.HasSetSuidBitProperty, Value: new("false")},
+			{Name: sbom.RunningAsRootProperty, Value: new("true")},
 		},
 	}}}
 	scanned := time.Unix(1700000000, 0)
@@ -1324,6 +1538,7 @@ func TestHostSBOMWaitsForUsage(t *testing.T) {
 			hostname:              "host",
 			hostHeartbeatValidity: time.Hour,
 			usageEnrichment:       true,
+			usageStream:           &sbom.UsageStream{},
 		}, scanner
 	}
 
@@ -1386,6 +1601,55 @@ func TestHostSBOMWaitsForUsage(t *testing.T) {
 		p.processHostScanResult(newHostScan(scanned.Add(time.Minute)))
 		assert.Empty(t, p.queue, "the first successful scan still waits")
 	})
+
+	t.Run("the scan goes out at once while usage cannot come", func(t *testing.T) {
+		p, _ := newHostProcessor()
+		p.usageStream.Unserved()
+
+		p.processHostScanResult(newHostScan(scanned))
+		require.Len(t, p.queue, 1)
+		assert.NotNil(t, (<-p.queue).GetCyclonedx())
+	})
+
+	t.Run("the held scan goes out once usage cannot come", func(t *testing.T) {
+		p, _ := newHostProcessor()
+
+		p.processHostScanResult(newHostScan(scanned))
+		now := time.Now()
+		p.releaseExpiredHolds(now)
+		assert.Empty(t, p.queue)
+
+		// system-probe has stayed out of reach for the whole wait.
+		p.usageStream.Lost(now.Add(-usageReachWait))
+		p.releaseExpiredHolds(now)
+		require.Len(t, p.queue, 1, "the scan goes out before its deadline")
+		assert.NotNil(t, (<-p.queue).GetCyclonedx())
+	})
+
+	t.Run("the held scan keeps waiting while system-probe starts", func(t *testing.T) {
+		p, _ := newHostProcessor()
+
+		p.processHostScanResult(newHostScan(scanned))
+		now := time.Now()
+		// system-probe has stayed out of reach for a grace period, as while it
+		// loads its eBPF programs and scans the host.
+		p.usageStream.Lost(now.Add(-usageGracePeriod))
+		p.releaseExpiredHolds(now)
+		assert.Empty(t, p.queue, "the scan waits for system-probe to start")
+	})
+
+	t.Run("a newer scan takes the place of the held one once usage cannot come", func(t *testing.T) {
+		p, _ := newHostProcessor()
+
+		p.processHostScanResult(newHostScan(scanned))
+		p.usageStream.Unserved()
+		p.processHostScanResult(newHostScan(scanned.Add(time.Minute)))
+		require.Len(t, p.queue, 1)
+		assert.Equal(t, scanned.Add(time.Minute).Unix(), (<-p.queue).GetGeneratedAt().AsTime().Unix())
+
+		p.releaseExpiredHolds(time.Now())
+		assert.Empty(t, p.queue, "the older scan stays behind")
+	})
 }
 
 // TestHostSBOMCCRID checks that every host SBOM, heartbeats and failures
@@ -1412,13 +1676,35 @@ func TestHostSBOMCCRID(t *testing.T) {
 	}
 }
 
+// TestScanErrorValidUTF8 checks that the error of a failed host or procfs scan,
+// which can quote a path holding any bytes, goes out as valid UTF-8, as proto3
+// requires.
+func TestScanErrorValidUTF8(t *testing.T) {
+	p := &processor{
+		queue:                 make(chan *model.SBOMEntity, 2),
+		hostSBOM:              true,
+		hostname:              "host",
+		hostHeartbeatValidity: time.Hour,
+	}
+	scanErr := errors.New("unknown error with usr/lib/caf\xe9: permission denied")
+	p.processHostScanResult(sbom.ScanResult{Error: scanErr, CreatedAt: time.Unix(1700000000, 0)})
+	p.processProcfsScanResult(sbom.ScanResult{Error: scanErr, RequestID: "container", CreatedAt: time.Unix(1700000000, 0)})
+
+	for range 2 {
+		entity := <-p.queue
+		assert.Equal(t, "unknown error with usr/lib/caf\uFFFD: permission denied", entity.GetError())
+		_, err := proto.Marshal(entity)
+		assert.NoError(t, err)
+	}
+}
+
 const graceImageID = "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd"
 
 // graceImage returns the image graceImageID with an SBOM of the given status
 // listing components.
 func graceImage(t *testing.T, status workloadmeta.SBOMStatus, components ...*cyclonedx_v1_4.Component) *workloadmeta.ContainerImageMetadata {
 	return &workloadmeta.ContainerImageMetadata{
-		EntityID:    workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: graceImageID},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: graceImageID,
 		RepoTags:    []string{"datadog/agent:7"},
 		RepoDigests: []string{"datadog/agent@sha256:052f1fdf4f9a7117d36a1838ab60782829947683007c34b69d4991576375c409"},
 		SBOM: mustCompressSBOM(t, &workloadmeta.SBOM{
@@ -1434,7 +1720,7 @@ func debPackage(properties ...*cyclonedx_v1_4.Property) *cyclonedx_v1_4.Componen
 	return &cyclonedx_v1_4.Component{
 		Name:       "bash",
 		Version:    "5.2.15-2",
-		Purl:       pointer.Ptr("pkg:deb/debian/bash@5.2.15-2?arch=amd64"),
+		Purl:       new("pkg:deb/debian/bash@5.2.15-2?arch=amd64"),
 		Properties: properties,
 	}
 }
@@ -1458,7 +1744,7 @@ func newImageGraceProcessor(t *testing.T) (*processor, workloadmetamock.Mock, <-
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
@@ -1476,6 +1762,7 @@ func newImageGraceProcessor(t *testing.T) (*processor, workloadmetamock.Mock, <-
 	p, err := newProcessor(store, workloadfilterfxmock.SetupMockFilter(t), sender, taggerfxmock.SetupFakeTagger(t), cfg, 1, 50*time.Millisecond, time.Second)
 	require.NoError(t, err)
 	p.usageEnrichment = true
+	p.usageStream = &sbom.UsageStream{}
 	t.Cleanup(p.stop)
 
 	return p, store, sent
@@ -1484,10 +1771,10 @@ func newImageGraceProcessor(t *testing.T) (*processor, workloadmetamock.Mock, <-
 // runGraceImage starts a container of the image graceImageID.
 func runGraceImage(store workloadmetamock.Mock) *workloadmeta.Container {
 	container := &workloadmeta.Container{
-		EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container"},
-		EntityMeta: workloadmeta.EntityMeta{Name: "container"},
-		Image:      workloadmeta.ContainerImage{ID: graceImageID},
-		State:      workloadmeta.ContainerState{Running: true},
+		Kind: workloadmeta.KindContainer, ID: "container",
+		Name:  "container",
+		Image: workloadmeta.ContainerImage{ID: graceImageID},
+		State: workloadmeta.ContainerState{Running: true},
 	}
 	store.Set(container)
 	return container
@@ -1506,19 +1793,18 @@ func notify(p *processor, store workloadmetamock.Mock, events ...workloadmeta.Ev
 	p.processContainerImagesEvents(workloadmeta.EventBundle{Events: events, Ch: make(chan struct{})})
 }
 
+// receiveSBOM and assertNoSBOM must be called from a synctest bubble.
 func receiveSBOM(t *testing.T, sent <-chan *model.SBOMEntity) *model.SBOMEntity {
 	t.Helper()
-	select {
-	case entity := <-sent:
-		return entity
-	case <-time.After(time.Second):
-		t.Fatal("no SBOM went out")
-		return nil
-	}
+	synctest.Wait()
+	require.NotEmpty(t, sent, "no SBOM went out")
+	return <-sent
 }
 
 func assertNoSBOM(t *testing.T, sent <-chan *model.SBOMEntity) {
 	t.Helper()
+	// Wait for the retention time of the queue to elapse, on the bubble's fake
+	// clock: the test fails as soon as an SBOM goes out.
 	select {
 	case entity := <-sent:
 		t.Fatalf("SBOM %s went out", entity.GetId())
@@ -1531,127 +1817,184 @@ func assertNoSBOM(t *testing.T, sent <-chan *model.SBOMEntity) {
 // goes out as it is once the wait ends.
 func TestImageSBOMWaitsForUsage(t *testing.T) {
 	used := debPackage(
-		&cyclonedx_v1_4.Property{Name: sbom.LastAccessProperty, Value: pointer.Ptr("1700000000")},
-		&cyclonedx_v1_4.Property{Name: sbom.HasSetSuidBitProperty, Value: pointer.Ptr("false")},
-		&cyclonedx_v1_4.Property{Name: sbom.RunningAsRootProperty, Value: pointer.Ptr("true")},
+		&cyclonedx_v1_4.Property{Name: sbom.LastAccessProperty, Value: new("1700000000")},
+		&cyclonedx_v1_4.Property{Name: sbom.HasSetSuidBitProperty, Value: new("false")},
+		&cyclonedx_v1_4.Property{Name: sbom.RunningAsRootProperty, Value: new("true")},
 	)
 	set := func(entity workloadmeta.Entity) workloadmeta.Event {
 		return workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: entity}
 	}
 
 	t.Run("the merged usage sends the SBOM", func(t *testing.T) {
-		p, store, sent := newImageGraceProcessor(t)
-		runGraceImage(store)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, store, sent := newImageGraceProcessor(t)
+			runGraceImage(store)
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
-		assertNoSBOM(t, sent)
+			notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
+			assertNoSBOM(t, sent)
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, used)))
-		entity := receiveSBOM(t, sent)
-		assert.True(t, entity.GetInUse())
-		assert.True(t, sbom.IsEnriched(entity.GetCyclonedx()), "the SBOM goes out with its usage")
-		assertNoSBOM(t, sent)
+			notify(p, store, set(graceImage(t, workloadmeta.Success, used)))
+			entity := receiveSBOM(t, sent)
+			assert.True(t, entity.GetInUse())
+			assert.True(t, sbom.IsEnriched(entity.GetCyclonedx()), "the SBOM goes out with its usage")
+			assertNoSBOM(t, sent)
+		})
 	})
 
 	t.Run("an SBOM of the OS packages alone goes out at once", func(t *testing.T) {
-		p, store, sent := newImageGraceProcessor(t)
-		runGraceImage(store)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, store, sent := newImageGraceProcessor(t)
+			runGraceImage(store)
 
-		fallback := graceImage(t, workloadmeta.Success, debPackage())
-		fallback.SBOM.OSFallback = true
-		notify(p, store, set(fallback))
-		assert.False(t, sbom.IsEnriched(receiveSBOM(t, sent).GetCyclonedx()))
+			fallback := graceImage(t, workloadmeta.Success, debPackage())
+			fallback.SBOM.OSFallback = true
+			notify(p, store, set(fallback))
+			assert.False(t, sbom.IsEnriched(receiveSBOM(t, sent).GetCyclonedx()))
 
-		// The full SBOM that replaces it waits for its usage.
-		notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
-		assertNoSBOM(t, sent)
+			// The full SBOM that replaces it waits for its usage.
+			notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
+			assertNoSBOM(t, sent)
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, used)))
-		assert.True(t, sbom.IsEnriched(receiveSBOM(t, sent).GetCyclonedx()), "the full SBOM goes out with its usage")
+			notify(p, store, set(graceImage(t, workloadmeta.Success, used)))
+			assert.True(t, sbom.IsEnriched(receiveSBOM(t, sent).GetCyclonedx()), "the full SBOM goes out with its usage")
+		})
 	})
 
 	t.Run("the wait ends without usage", func(t *testing.T) {
-		p, store, sent := newImageGraceProcessor(t)
-		runGraceImage(store)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, store, sent := newImageGraceProcessor(t)
+			runGraceImage(store)
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
-		p.releaseExpiredHolds(time.Now())
-		assertNoSBOM(t, sent)
+			notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
+			p.releaseExpiredHolds(time.Now())
+			assertNoSBOM(t, sent)
 
-		p.releaseExpiredHolds(time.Now().Add(usageGracePeriod))
-		entity := receiveSBOM(t, sent)
-		assert.True(t, entity.GetInUse())
-		assert.False(t, sbom.IsEnriched(entity.GetCyclonedx()))
+			p.releaseExpiredHolds(time.Now().Add(usageGracePeriod))
+			entity := receiveSBOM(t, sent)
+			assert.True(t, entity.GetInUse())
+			assert.False(t, sbom.IsEnriched(entity.GetCyclonedx()))
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
-		receiveSBOM(t, sent)
+			notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
+			receiveSBOM(t, sent)
+		})
 	})
 
 	t.Run("a refresh leaves the waiting SBOM alone", func(t *testing.T) {
-		p, store, sent := newImageGraceProcessor(t)
-		runGraceImage(store)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, store, sent := newImageGraceProcessor(t)
+			runGraceImage(store)
 
-		img := graceImage(t, workloadmeta.Success, debPackage())
-		notify(p, store, set(img))
-		p.processImageSBOM(img, runningImages(store))
-		assertNoSBOM(t, sent)
+			img := graceImage(t, workloadmeta.Success, debPackage())
+			notify(p, store, set(img))
+			p.processImageSBOM(img, runningImages(store))
+			assertNoSBOM(t, sent)
+		})
 	})
 
 	t.Run("an unset image stops waiting", func(t *testing.T) {
-		p, store, sent := newImageGraceProcessor(t)
-		runGraceImage(store)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, store, sent := newImageGraceProcessor(t)
+			runGraceImage(store)
 
-		img := graceImage(t, workloadmeta.Success, debPackage())
-		notify(p, store, set(img))
-		notify(p, store, workloadmeta.Event{Type: workloadmeta.EventTypeUnset, Entity: img})
-		p.releaseExpiredHolds(time.Now().Add(usageGracePeriod))
-		assertNoSBOM(t, sent)
+			img := graceImage(t, workloadmeta.Success, debPackage())
+			notify(p, store, set(img))
+			notify(p, store, workloadmeta.Event{Type: workloadmeta.EventTypeUnset, Entity: img})
+			p.releaseExpiredHolds(time.Now().Add(usageGracePeriod))
+			assertNoSBOM(t, sent)
+		})
 	})
 
 	t.Run("an image sent unused waits once a container runs it", func(t *testing.T) {
-		p, store, sent := newImageGraceProcessor(t)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, store, sent := newImageGraceProcessor(t)
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
-		assert.False(t, receiveSBOM(t, sent).GetInUse())
+			notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
+			assert.False(t, receiveSBOM(t, sent).GetInUse())
 
-		notify(p, store, set(runGraceImage(store)))
-		assertNoSBOM(t, sent)
+			notify(p, store, set(runGraceImage(store)))
+			assertNoSBOM(t, sent)
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, used)))
-		entity := receiveSBOM(t, sent)
-		assert.True(t, entity.GetInUse())
-		assert.True(t, sbom.IsEnriched(entity.GetCyclonedx()), "the first SBOM in use goes out with its usage")
+			notify(p, store, set(graceImage(t, workloadmeta.Success, used)))
+			entity := receiveSBOM(t, sent)
+			assert.True(t, entity.GetInUse())
+			assert.True(t, sbom.IsEnriched(entity.GetCyclonedx()), "the first SBOM in use goes out with its usage")
+		})
 	})
 
 	t.Run("an image left unused during the wait waits again", func(t *testing.T) {
-		p, store, sent := newImageGraceProcessor(t)
-		container := runGraceImage(store)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, store, sent := newImageGraceProcessor(t)
+			container := runGraceImage(store)
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
-		assertNoSBOM(t, sent)
+			notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
+			assertNoSBOM(t, sent)
 
-		store.Unset(container)
-		p.releaseExpiredHolds(time.Now().Add(usageGracePeriod))
-		assert.False(t, receiveSBOM(t, sent).GetInUse(), "the wait ends with the image unused")
+			store.Unset(container)
+			p.releaseExpiredHolds(time.Now().Add(usageGracePeriod))
+			assert.False(t, receiveSBOM(t, sent).GetInUse(), "the wait ends with the image unused")
 
-		notify(p, store, set(runGraceImage(store)))
-		assertNoSBOM(t, sent)
+			notify(p, store, set(runGraceImage(store)))
+			assertNoSBOM(t, sent)
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, used)))
-		entity := receiveSBOM(t, sent)
-		assert.True(t, entity.GetInUse())
-		assert.True(t, sbom.IsEnriched(entity.GetCyclonedx()), "the SBOM in use goes out with its usage")
+			notify(p, store, set(graceImage(t, workloadmeta.Success, used)))
+			entity := receiveSBOM(t, sent)
+			assert.True(t, entity.GetInUse())
+			assert.True(t, sbom.IsEnriched(entity.GetCyclonedx()), "the SBOM in use goes out with its usage")
+		})
 	})
 
 	t.Run("an image sent in use goes out at once", func(t *testing.T) {
-		p, store, sent := newImageGraceProcessor(t)
-		runGraceImage(store)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, store, sent := newImageGraceProcessor(t)
+			runGraceImage(store)
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, used)))
-		receiveSBOM(t, sent)
+			notify(p, store, set(graceImage(t, workloadmeta.Success, used)))
+			receiveSBOM(t, sent)
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
-		assert.False(t, sbom.IsEnriched(receiveSBOM(t, sent).GetCyclonedx()), "a rescan after the first SBOM in use goes out at once")
+			notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
+			assert.False(t, sbom.IsEnriched(receiveSBOM(t, sent).GetCyclonedx()), "a rescan after the first SBOM in use goes out at once")
+		})
+	})
+
+	t.Run("an SBOM goes out at once while usage cannot come", func(t *testing.T) {
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, store, sent := newImageGraceProcessor(t)
+			p.usageStream.Unserved()
+			runGraceImage(store)
+
+			notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
+			entity := receiveSBOM(t, sent)
+			assert.True(t, entity.GetInUse())
+			assert.False(t, sbom.IsEnriched(entity.GetCyclonedx()))
+		})
+	})
+
+	t.Run("a waiting SBOM goes out once usage cannot come", func(t *testing.T) {
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, store, sent := newImageGraceProcessor(t)
+			runGraceImage(store)
+
+			notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
+			assertNoSBOM(t, sent)
+
+			// system-probe has stayed out of reach for the whole wait.
+			now := time.Now()
+			p.usageStream.Lost(now.Add(-usageReachWait))
+			p.releaseExpiredHolds(now)
+			entity := receiveSBOM(t, sent)
+			assert.True(t, entity.GetInUse())
+			assert.False(t, sbom.IsEnriched(entity.GetCyclonedx()))
+		})
 	})
 
 	for _, tt := range []struct {
@@ -1665,18 +2008,21 @@ func TestImageSBOMWaitsForUsage(t *testing.T) {
 		{name: "no OS package", inUse: true, img: graceImage(t, workloadmeta.Success, &cyclonedx_v1_4.Component{
 			Name:    "lodash",
 			Version: "4.17.21",
-			Purl:    pointer.Ptr("pkg:npm/lodash@4.17.21"),
+			Purl:    new("pkg:npm/lodash@4.17.21"),
 		})},
 		{name: "already enriched", inUse: true, img: graceImage(t, workloadmeta.Success, used)},
 	} {
 		t.Run(tt.name+" goes out at once", func(t *testing.T) {
-			p, store, sent := newImageGraceProcessor(t)
-			if tt.inUse {
-				runGraceImage(store)
-			}
+			ensureBubbleGlobals(t)
+			synctest.Test(t, func(t *testing.T) {
+				p, store, sent := newImageGraceProcessor(t)
+				if tt.inUse {
+					runGraceImage(store)
+				}
 
-			notify(p, store, set(tt.img))
-			receiveSBOM(t, sent)
+				notify(p, store, set(tt.img))
+				receiveSBOM(t, sent)
+			})
 		})
 	}
 }
@@ -1698,9 +2044,9 @@ func usageReport(since time.Time) *cyclonedx_v1_4.Bom {
 			Name:    name,
 			Version: "5.2",
 			Properties: []*cyclonedx_v1_4.Property{
-				{Name: sbom.LastAccessProperty, Value: pointer.Ptr(lastSeen)},
-				{Name: sbom.HasSetSuidBitProperty, Value: pointer.Ptr("false")},
-				{Name: sbom.RunningAsRootProperty, Value: pointer.Ptr("false")},
+				{Name: sbom.LastAccessProperty, Value: new(lastSeen)},
+				{Name: sbom.HasSetSuidBitProperty, Value: new("false")},
+				{Name: sbom.RunningAsRootProperty, Value: new("false")},
 			},
 		}
 	}
@@ -1708,7 +2054,7 @@ func usageReport(since time.Time) *cyclonedx_v1_4.Bom {
 	bom := &cyclonedx_v1_4.Bom{Components: []*cyclonedx_v1_4.Component{used("bash", "1700000000"), used("zsh", "0")}}
 	if !since.IsZero() {
 		bom.Metadata = &cyclonedx_v1_4.Metadata{Properties: []*cyclonedx_v1_4.Property{
-			{Name: sbom.UsageObservedSinceProperty, Value: pointer.Ptr(strconv.FormatInt(since.Unix(), 10))},
+			{Name: sbom.UsageObservedSinceProperty, Value: new(strconv.FormatInt(since.Unix(), 10))},
 		}}
 	}
 	return bom
@@ -1717,8 +2063,8 @@ func usageReport(since time.Time) *cyclonedx_v1_4.Bom {
 // shellPackages returns the rpm packages bash and zsh.
 func shellPackages() []*cyclonedx_v1_4.Component {
 	return []*cyclonedx_v1_4.Component{
-		{Name: "bash", Version: "5.2", Purl: pointer.Ptr("pkg:rpm/redhat/bash@5.2")},
-		{Name: "zsh", Version: "5.2", Purl: pointer.Ptr("pkg:rpm/redhat/zsh@5.2")},
+		{Name: "bash", Version: "5.2", Purl: new("pkg:rpm/redhat/bash@5.2")},
+		{Name: "zsh", Version: "5.2", Purl: new("pkg:rpm/redhat/zsh@5.2")},
 	}
 }
 
@@ -1772,7 +2118,7 @@ func TestHostSBOMHidesUnobservedDuringWindow(t *testing.T) {
 		p.clock = func() time.Time { return scanned.Add(2 * time.Hour) }
 		p.processHostUsage(usageReport(scanned))
 
-		packages := append(shellPackages(), &cyclonedx_v1_4.Component{Name: "fish", Version: "3.7", Purl: pointer.Ptr("pkg:rpm/redhat/fish@3.7")})
+		packages := append(shellPackages(), &cyclonedx_v1_4.Component{Name: "fish", Version: "3.7", Purl: new("pkg:rpm/redhat/fish@3.7")})
 		p.processHostScanResult(sbom.ScanResult{
 			Report:    hostReport{id: "sha256:packages", bom: &cyclonedx_v1_4.Bom{Components: packages}},
 			CreatedAt: scanned.Add(2 * time.Hour),
@@ -1809,29 +2155,58 @@ func TestImageSBOMHidesUnobservedDuringWindow(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		since   time.Time
+		age     time.Duration // how long ago the usage started to be recorded
 		wantZsh string
 	}{
-		{name: "window open", since: time.Now(), wantZsh: ""},
-		{name: "window closed", since: time.Now().Add(-2 * time.Hour), wantZsh: "0"},
+		{name: "window open", age: 0, wantZsh: ""},
+		{name: "window closed", age: 2 * time.Hour, wantZsh: "0"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, store, sent := newImageGraceProcessor(t)
-			p.imageUsageWindow = time.Hour
+			ensureBubbleGlobals(t)
+			synctest.Test(t, func(t *testing.T) {
+				p, store, sent := newImageGraceProcessor(t)
+				p.imageUsageWindow = time.Hour
 
-			img := merged(tt.since)
-			notify(p, store, workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: img})
-			entity := receiveSBOM(t, sent)
-			assert.Equal(t, "1700000000", lastSeenRunning(entity.GetCyclonedx(), "bash"))
-			assert.Equal(t, tt.wantZsh, lastSeenRunning(entity.GetCyclonedx(), "zsh"))
+				img := merged(time.Now().Add(-tt.age))
+				notify(p, store, workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: img})
+				entity := receiveSBOM(t, sent)
+				assert.Equal(t, "1700000000", lastSeenRunning(entity.GetCyclonedx(), "bash"))
+				assert.Equal(t, tt.wantZsh, lastSeenRunning(entity.GetCyclonedx(), "zsh"))
 
-			stored, err := store.GetImage(img.ID)
-			require.NoError(t, err)
-			bom, err := sbomutil.UncompressSBOM(stored.SBOM)
-			require.NoError(t, err)
-			assert.Equal(t, "0", lastSeenRunning(bom.CycloneDXBOM, "zsh"), "the stored SBOM keeps what the report says")
+				stored, err := store.GetImage(img.ID)
+				require.NoError(t, err)
+				bom, err := sbomutil.UncompressSBOM(stored.SBOM)
+				require.NoError(t, err)
+				assert.Equal(t, "0", lastSeenRunning(bom.CycloneDXBOM, "zsh"), "the stored SBOM keeps what the report says")
+			})
 		})
 	}
+}
+
+// ensureBubbleGlobals initializes, outside of any synctest bubble, the global
+// state whose background goroutines never stop (the hostname drift checker and
+// the workqueue of the global SBOM scanner). Created inside a bubble, they
+// would prevent synctest.Test from returning.
+func ensureBubbleGlobals(t *testing.T) {
+	t.Helper()
+
+	// Resolve the hostname from the configuration so that no provider is probed.
+	pkgconfigmock.New(t).SetInTest("hostname", "test-hostname")
+	_, _ = hostname.Get(t.Context())
+
+	if sbomscanner.GetGlobalScanner() != nil {
+		return
+	}
+	cfg := configcomp.NewMockWithOverrides(t, map[string]interface{}{
+		"sbom.cache_directory":         t.TempDir(),
+		"sbom.container_image.enabled": true,
+	})
+	wmeta := fxutil.Test[option.Option[workloadmeta.Component]](t, fx.Options(
+		core.MockBundle(),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+	))
+	_, err := sbomscanner.CreateGlobalScanner(cfg, wmeta)
+	require.NoError(t, err)
 }

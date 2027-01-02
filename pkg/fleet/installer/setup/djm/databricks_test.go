@@ -7,13 +7,14 @@
 package djm
 
 import (
-	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/setup/common"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/setup/config"
@@ -223,7 +224,7 @@ func TestSetupCommonHostTags(t *testing.T) {
 			for k, v := range tt.env {
 				require.NoError(t, os.Setenv(k, v))
 			}
-			span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+			span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 			s := &common.Setup{Span: span}
 
 			setupCommonHostTags(s)
@@ -385,7 +386,7 @@ func TestLoadLogProcessingRules(t *testing.T) {
 
 			output := &common.Output{}
 
-			span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+			span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 			s := &common.Setup{
 				Span: span,
 				Out:  output,
@@ -413,7 +414,7 @@ func TestSetupGPUIntegration(t *testing.T) {
 			env: map[string]string{
 				"DD_GPU_ENABLED": "true",
 			},
-			expectedEnableGPUM:     config.BoolToPtr(true),
+			expectedEnableGPUM:     new(true),
 			expectedSystemProbeGPU: true,
 		},
 		{
@@ -439,7 +440,7 @@ func TestSetupGPUIntegration(t *testing.T) {
 				require.NoError(t, os.Setenv(k, v))
 			}
 
-			span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+			span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 			output := &common.Output{}
 			s := &common.Setup{
 				Span: span,
@@ -456,4 +457,21 @@ func TestSetupGPUIntegration(t *testing.T) {
 			assert.Equal(t, tt.expectedEnableGPUM, s.Config.DatadogYAML.GPUCheck.Enabled)
 		})
 	}
+}
+
+func TestSetupDatabricksAPMConfig(t *testing.T) {
+	s := &common.Setup{}
+	setupDatabricksAPMConfig(s)
+
+	dir := t.TempDir()
+	require.NoError(t, config.WriteConfigs(s.Config, dir))
+	raw, err := os.ReadFile(filepath.Join(dir, "datadog.yaml"))
+	require.NoError(t, err)
+	var written struct {
+		APMConfig struct {
+			TraceWriter map[string]any `yaml:"trace_writer"`
+		} `yaml:"apm_config"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &written))
+	assert.Equal(t, map[string]any{"flush_period_seconds": 1}, written.APMConfig.TraceWriter)
 }

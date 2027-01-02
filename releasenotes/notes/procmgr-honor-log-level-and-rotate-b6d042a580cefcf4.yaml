@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    ``dd-procmgrd`` now honors ``log_level`` (and ``DD_LOG_LEVEL``) from ``datadog.yaml``
+    for its own logs instead of always logging at ``info``. On Windows it also rotates
+    ``dd-procmgr.log`` according to ``log_file_max_size`` and ``log_file_max_rolls``
+    instead of letting the file grow without bound.

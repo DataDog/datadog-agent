@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/metrics"
@@ -195,7 +197,7 @@ func (m *mockMetadataReporter) ReportMetadata(id string) {
 func (m *mockMetadataReporter) getIDs() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]string{}, m.ids...)
+	return slices.Clone(m.ids)
 }
 
 func TestHandleRun_MetadataReporter_InvokedWithInstanceID(t *testing.T) {
@@ -260,6 +262,35 @@ func TestHandleRun_NilMetadataReporter_NoPanic(t *testing.T) {
 		srv.handleRun(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, pathRun, body))
 		srv.handleResume(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, pathResume, nil))
 	})
+}
+
+func TestMetadataReporterPanic_ReleasesLock(t *testing.T) {
+	srv, _, _, _, _, _ := newTestServer()
+	reporter := &mockMetadataReporter{}
+	panicked := false
+	srv.SetMetadataReporter(MetadataReporterFunc(func(id string) {
+		if !panicked {
+			panicked = true
+			panic("reporter failure")
+		}
+		reporter.ReportMetadata(id)
+	}))
+
+	assert.Panics(t, func() {
+		srv.handleRun(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, pathRun, strings.NewReader(`{"microvmId":"vm-abc123"}`)))
+	})
+
+	resumed := make(chan struct{})
+	go func() {
+		defer close(resumed)
+		srv.handleResume(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, pathResume, nil))
+	}()
+	select {
+	case <-resumed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("resume blocked on the metadata lock after a reporter panic")
+	}
+	assert.Equal(t, []string{"vm-abc123"}, reporter.getIDs())
 }
 
 // TestHandleRun_BodyReadError_Returns500 verifies that a body read failure
@@ -557,6 +588,10 @@ func TestHandleTerminate_ForceFlushesTraceFlusherWithoutStop(t *testing.T) {
 // outlasts the flush budget (e.g. the trace receiver waiting on an in-flight
 // request) doesn't hold up the /terminate response.
 func TestHandleTerminate_BlockedTraceStopReturnsWithinBudget(t *testing.T) {
+	synctest.Test(t, syncTestHandleTerminateBlockedTraceStopReturnsWithinBudget)
+}
+
+func syncTestHandleTerminateBlockedTraceStopReturnsWithinBudget(t *testing.T) {
 	trace := &mockTraceStopper{stopBlock: make(chan struct{})}
 	defer close(trace.stopBlock)
 	const flushTimeout = 100 * time.Millisecond
@@ -566,7 +601,7 @@ func TestHandleTerminate_BlockedTraceStopReturnsWithinBudget(t *testing.T) {
 	start := time.Now()
 	srv.handleTerminate(rec, httptest.NewRequest(http.MethodPost, pathTerminate, nil))
 
-	assert.Less(t, time.Since(start), 10*flushTimeout, "/terminate must return within the flush budget")
+	assert.Equal(t, flushTimeout, time.Since(start), "/terminate must return as soon as the flush budget expires")
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, int32(1), trace.stopCount.Load(), "/terminate must call Stop")
 }
@@ -1132,7 +1167,7 @@ func TestHandleSuspend_WithForwarder_FlushCompletesBeforeForwardReturns(t *testi
 	const flushWorkerCount = 3 // metric, trace, logs flushers signaled below
 	flushesDone := make(chan struct{}, flushWorkerCount)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		for i := 0; i < flushWorkerCount; i++ {
+		for i := range flushWorkerCount {
 			select {
 			case <-flushesDone:
 			case <-time.After(2 * time.Second):
@@ -1462,14 +1497,14 @@ func TestHandleTerminate_WithForwarder_WaitsForSlowForward(t *testing.T) {
 // the contract main.go's defer chain depends on for non-MicroVM modes.
 func TestStopOnNilServerReturnsNil(t *testing.T) {
 	var srv *Server
-	require.NoError(t, srv.Stop(context.Background()))
+	require.NoError(t, srv.Stop(t.Context()))
 }
 
 // Stop on a constructed-but-never-Started server is also safe — http.Server.Shutdown
 // is documented to return immediately when there are no listeners.
 func TestStopWithoutStartReturnsNil(t *testing.T) {
 	srv, _, _, _, _, _ := newTestServer()
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	require.NoError(t, srv.Stop(ctx))
 }
@@ -1501,7 +1536,7 @@ func TestServeAndStopGracefulShutdown(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	require.NoError(t, srv.Stop(ctx))
 
@@ -1586,7 +1621,7 @@ func TestListenAndServe_StopDoesNotInvokeOnServeError(t *testing.T) {
 	called := atomic.NewBool(false)
 	require.NoError(t, srv.ListenAndServe(func(error) { called.Store(true) }))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	require.NoError(t, srv.Stop(ctx))
 
@@ -1784,7 +1819,7 @@ func TestDispatchHook_WithForwarder_MirrorsUserAppResponse(t *testing.T) {
 func TestFlushAllDrainTimeoutDoesNotBlock(t *testing.T) {
 	srv := NewServer(0, &mockFlusher{}, &mockFlusher{}, &mockLogsAgent{}, &mockMetricEmitter{}, &neverDrainer{}, metrics.MetricSourceAWSMicroVMEnhanced, 50*time.Millisecond, nil, nil, HookToggles{}, nil)
 
-	ctx, cancel := context.WithTimeout(context.Background(), srv.flushTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), srv.flushTimeout)
 	defer cancel()
 	start := time.Now()
 	srv.flushForSuspend(ctx)
@@ -1808,7 +1843,7 @@ func TestFlushAllNilLogsFlusherDoesNotPanic(t *testing.T) {
 	drainer := &mockSampleDrainer{}
 	srv := NewServer(0, metric, trace, nil, &mockMetricEmitter{}, drainer, metrics.MetricSourceAWSMicroVMEnhanced, 2*time.Second, nil, nil, HookToggles{}, nil)
 
-	ctx, cancel := context.WithTimeout(context.Background(), srv.flushTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), srv.flushTimeout)
 	defer cancel()
 	start := time.Now()
 	assert.NotPanics(t, func() { srv.flushForSuspend(ctx) })
@@ -1947,7 +1982,7 @@ func TestServerStop_AlsoStopsHeartbeat(t *testing.T) {
 	srv.heartbeat.Start()
 	require.True(t, started())
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	require.NoError(t, srv.Stop(ctx))
 
@@ -2137,9 +2172,7 @@ func (m *mockTraceTagSetter) SetTraceTags(tags map[string]string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cp := make(map[string]string, len(tags))
-	for k, v := range tags {
-		cp[k] = v
-	}
+	maps.Copy(cp, tags)
 	m.calls = append(m.calls, cp)
 }
 

@@ -1,0 +1,10 @@
+---
+security:
+  - |
+    On Linux and macOS, Live Processes and process discovery now scrub a
+    process's command line again when it changes under the same PID and
+    start time, as after an ``exec``. When a process first seen with
+    nothing to hide changed its command line to one with a secret, Live
+    Processes sent the new command line unredacted for up to 24 check
+    runs, four minutes by default, and process discovery sent it until the
+    Agent restarted.

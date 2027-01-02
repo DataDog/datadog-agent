@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -23,7 +24,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cilium/ebpf"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/hashicorp/golang-lru/v2/simplelru"
 
@@ -99,12 +99,16 @@ type SSHSessionValue struct {
 	unresolved bool
 }
 
+type sessionsMap interface {
+	Lookup(key, valueOut interface{}) error
+}
+
 // Resolver is used to resolve the user sessions context
 type Resolver struct {
 	sync.RWMutex
 	k8suserSessions *simplelru.LRU[uint64, *model.K8SSessionContext]
 
-	userSessionsMap *ebpf.Map
+	userSessionsMap sessionsMap
 
 	sshEnabled       bool
 	sshLogReader     *incrementalFileReader
@@ -169,30 +173,35 @@ func (r *Resolver) ResolveK8SUserSession(id uint64) *model.K8SSessionContext {
 	}
 
 	// lookup the session in kernel space
-	key := UserSessionKey{
-		ID:     id,
-		Cursor: 1,
+	var (
+		rawData     strings.Builder
+		sessionType usersession.Type
+		found       bool
+	)
+	key := UserSessionKey{ID: id}
+	// stop before the cursor wraps around so that each segment is read at most once
+	for cursor := 1; cursor <= math.MaxUint8; cursor++ {
+		key.Cursor = byte(cursor)
+		var segment UserSessionData
+		if err := r.userSessionsMap.Lookup(&key, &segment); err != nil {
+			break
+		}
+		found = true
+		sessionType = segment.SessionType
+		rawData.WriteString(segment.RawData)
 	}
-
-	value := UserSessionData{}
-	err := r.userSessionsMap.Lookup(&key, &value)
-	for err == nil {
-		key.Cursor++
-		err = r.userSessionsMap.Lookup(&key, &value)
-	}
-	if key.Cursor == 1 && err != nil {
+	if !found {
 		// the session doesn't exist, leave now
 		return nil
 	}
-	sessionType := int(value.SessionType)
-	if sessionType != int(usersession.UserSessionTypeK8S) {
+	if sessionType != usersession.UserSessionTypeK8S {
 		seclog.Debugf("session %d is not a k8s session: %v", id, sessionType)
 	}
 	ctx := &model.K8SSessionContext{
 		K8SSessionID: id,
 	}
 	// parse the content of the user session context
-	err = json.Unmarshal([]byte(value.RawData), ctx)
+	err := json.Unmarshal([]byte(rawData.String()), ctx)
 	if err != nil {
 		seclog.Debugf("failed to parse user session data: %v", err)
 		return nil
@@ -601,16 +610,26 @@ func getIPfromEnv(ipStr string) net.IPNet {
 	return net.IPNet{}
 }
 
-// HandleSSHUserSessionFromProcFS handles the ssh user session from snapshot using resolvers
+// HandleSSHUserSessionFromPCE handles the ssh user session from a ProcessCacheEntry
 func (r *Resolver) HandleSSHUserSessionFromPCE(pce *model.ProcessCacheEntry) {
-	if r.sshEnabled {
-		HandleSSHUserSession(&pce.ProcessContext, pce.EnvsEntry.Values)
+	if r == nil || !r.sshEnabled || pce == nil {
+		return
 	}
+
+	var envp []string
+	if pce.EnvsEntry != nil {
+		envp = pce.EnvsEntry.Values
+	}
+	HandleSSHUserSession(&pce.ProcessContext, envp)
 }
 
 // HandleSSHUserSession handles the ssh user session
 // This function is triggered only if ssh is enabled
 func HandleSSHUserSession(pc *model.ProcessContext, envp []string) {
+	if pc == nil {
+		return
+	}
+
 	// First, we check if this event is link to an existing ssh session from his parent
 	parent := pc.Parent
 
@@ -641,7 +660,10 @@ func getSSHDPid(pc *model.ProcessContext) uint32 {
 	currentPid := pc.Pid
 	// Get first parent to handle only pce after
 	pce := pc.Ancestor
-	if pce != nil && strings.HasPrefix(pce.Comm, "sshd") && pce.Pid != currentPid {
+	if pce == nil {
+		return 0
+	}
+	if strings.HasPrefix(pce.Comm, "sshd") && pce.Pid != currentPid {
 		numberOfSSHD++
 	}
 	for pce.Ancestor != nil && numberOfSSHD < 2 {

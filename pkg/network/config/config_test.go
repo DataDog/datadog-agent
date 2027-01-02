@@ -8,6 +8,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"runtime"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	schemanoopimpl "github.com/DataDog/datadog-agent/comp/core/schema/noop-impl"
 	"github.com/DataDog/datadog-agent/pkg/config/mock"
 	sysconfig "github.com/DataDog/datadog-agent/pkg/system-probe/config"
 )
@@ -37,7 +39,7 @@ func TestDisablingDNSInspection(t *testing.T) {
 		t.Setenv("DD_DISABLE_DNS_INSPECTION", "true")
 		cfg := New()
 
-		_, err := sysconfig.New("", "")
+		_, err := sysconfig.New("", "", &schemanoopimpl.SchemaNoop{})
 		require.NoError(t, err)
 
 		assert.False(t, cfg.DNSInspection)
@@ -57,7 +59,7 @@ func TestDisablingProtocolClassification(t *testing.T) {
 		mock.NewSystemProbe(t)
 		t.Setenv("DD_ENABLE_PROTOCOL_CLASSIFICATION", "false")
 		cfg := New()
-		_, err := sysconfig.New("", "")
+		_, err := sysconfig.New("", "", &schemanoopimpl.SchemaNoop{})
 		require.NoError(t, err)
 
 		assert.False(t, cfg.ProtocolClassificationEnabled)
@@ -69,7 +71,7 @@ func TestDisableGatewayLookup(t *testing.T) {
 		mockSystemProbe := mock.NewSystemProbe(t)
 		cfg := New()
 		// default config
-		_, err := sysconfig.New("", "")
+		_, err := sysconfig.New("", "", &schemanoopimpl.SchemaNoop{})
 		require.NoError(t, err)
 
 		assert.True(t, cfg.EnableGatewayLookup)
@@ -84,7 +86,7 @@ func TestDisableGatewayLookup(t *testing.T) {
 		mock.NewSystemProbe(t)
 		t.Setenv("DD_SYSTEM_PROBE_NETWORK_ENABLE_GATEWAY_LOOKUP", "false")
 		cfg := New()
-		_, err := sysconfig.New("", "")
+		_, err := sysconfig.New("", "", &schemanoopimpl.SchemaNoop{})
 		require.NoError(t, err)
 
 		assert.False(t, cfg.EnableGatewayLookup)
@@ -105,7 +107,7 @@ func TestIgnoreConntrackInitFailure(t *testing.T) {
 		t.Setenv("DD_SYSTEM_PROBE_NETWORK_IGNORE_CONNTRACK_INIT_FAILURE", "true")
 		cfg := New()
 
-		_, err := sysconfig.New("", "")
+		_, err := sysconfig.New("", "", &schemanoopimpl.SchemaNoop{})
 		require.NoError(t, err)
 
 		assert.Nil(t, err)
@@ -127,13 +129,13 @@ func TestEnablingDNSStatsCollection(t *testing.T) {
 		t.Setenv("DD_COLLECT_DNS_STATS", "false")
 		cfg := New()
 
-		_, err := sysconfig.New("", "")
+		_, err := sysconfig.New("", "", &schemanoopimpl.SchemaNoop{})
 		require.NoError(t, err)
 
 		assert.False(t, cfg.CollectDNSStats)
 
 		t.Setenv("DD_COLLECT_DNS_STATS", "true")
-		_, err = sysconfig.New("", "")
+		_, err = sysconfig.New("", "", &schemanoopimpl.SchemaNoop{})
 		require.NoError(t, err)
 		cfg = New()
 		assert.True(t, cfg.CollectDNSStats)
@@ -156,14 +158,14 @@ func TestDisablingDNSDomainCollection(t *testing.T) {
 		t.Setenv("DD_COLLECT_DNS_DOMAINS", "false")
 		cfg := New()
 
-		_, err := sysconfig.New("", "")
+		_, err := sysconfig.New("", "", &schemanoopimpl.SchemaNoop{})
 		require.NoError(t, err)
 
 		assert.False(t, cfg.CollectDNSDomains)
 
 		mock.NewSystemProbe(t)
 		t.Setenv("DD_COLLECT_DNS_DOMAINS", "true")
-		_, err = sysconfig.New("", "")
+		_, err = sysconfig.New("", "", &schemanoopimpl.SchemaNoop{})
 		require.NoError(t, err)
 		cfg = New()
 
@@ -185,13 +187,13 @@ func TestSettingMaxDNSStats(t *testing.T) {
 		mock.NewSystemProbe(t)
 		cfg := New()
 		os.Unsetenv("DD_SYSTEM_PROBE_CONFIG_MAX_DNS_STATS")
-		_, err := sysconfig.New("", "")
+		_, err := sysconfig.New("", "", &schemanoopimpl.SchemaNoop{})
 		require.NoError(t, err)
 
 		assert.Equal(t, 20000, cfg.MaxDNSStats) // default value
 
 		t.Setenv("DD_SYSTEM_PROBE_CONFIG_MAX_DNS_STATS", "10000")
-		_, err = sysconfig.New("", "")
+		_, err = sysconfig.New("", "", &schemanoopimpl.SchemaNoop{})
 		require.NoError(t, err)
 		cfg = New()
 
@@ -271,7 +273,7 @@ func TestNetworkConfigEnabled(t *testing.T) {
 
 			mock.NewSystemProbe(t)
 			cfg := New()
-			_, err = sysconfig.New(f.Name(), "")
+			_, err = sysconfig.New(f.Name(), "", &schemanoopimpl.SchemaNoop{})
 			require.NoError(t, err)
 
 			assert.Equal(t, tc.npmEnabled, cfg.NPMEnabled, "npm state")
@@ -511,6 +513,82 @@ func TestEnableCertCollectionMapCleanerInterval(t *testing.T) {
 	})
 }
 
+func TestCertCollectionMaxTrackedCerts(t *testing.T) {
+	t.Run("default value", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		cfg := New()
+
+		assert.Equal(t, uint32(4096), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("unset, scaled from max_tracked_connections", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", 524288)
+		cfg := New()
+
+		assert.Equal(t, uint32(16384), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("unset, scaled past the cap for explicit values", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", 4194304)
+		cfg := New()
+
+		assert.Equal(t, uint32(131072), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("set below max_tracked_connections/32", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", 524288)
+		mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", 1024)
+		cfg := New()
+
+		assert.Equal(t, uint32(1024), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("via YAML", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", 1024)
+		cfg := New()
+
+		assert.Equal(t, uint32(1024), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("via ENV variable", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		t.Setenv("DD_NETWORK_CONFIG_CERT_COLLECTION_MAX_TRACKED_CERTS", "2048")
+		cfg := New()
+
+		assert.Equal(t, uint32(2048), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	for _, tc := range []struct {
+		value      int
+		maxTracked int
+		expected   uint32
+	}{
+		{0, 0, 4096},
+		{-1, 0, 4096},
+		{1 << 30, 0, 1 << 16},
+		// with many tracked connections, out of range values never give less than leaving it unset
+		{0, 4194304, 131072},
+		{200000, 4194304, 131072},
+		{1 << 30, 4194304, 131072},
+		{100000, 4194304, 100000},
+	} {
+		t.Run(fmt.Sprintf("value %d with %d connections", tc.value, tc.maxTracked), func(t *testing.T) {
+			mockSystemProbe := mock.NewSystemProbe(t)
+			mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", tc.value)
+			if tc.maxTracked != 0 {
+				mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", tc.maxTracked)
+			}
+			cfg := New()
+
+			assert.Equal(t, tc.expected, cfg.CertCollectionMaxTrackedCerts)
+		})
+	}
+}
+
 func TestEnableContainerStore(t *testing.T) {
 	t.Run("default value", func(t *testing.T) {
 		mock.NewSystemProbe(t)
@@ -638,7 +716,7 @@ func TestDNSMonitoringPorts(t *testing.T) {
 	t.Run("via YAML - dedup applies before truncation cap", func(t *testing.T) {
 		// 33 raw entries but only 2 distinct (32×53 + 5353).
 		ports := make([]int, 0, 33)
-		for i := 0; i < 32; i++ {
+		for range 32 {
 			ports = append(ports, 53)
 		}
 		ports = append(ports, 5353)
@@ -748,4 +826,34 @@ func TestDNSMonitoringPorts(t *testing.T) {
 		cfg := New()
 		assert.Equal(t, []int{53, 5353}, cfg.DNSMonitoringPortList)
 	})
+}
+
+func TestNetNSContainerAttributionDefaults(t *testing.T) {
+	mock.NewSystemProbe(t)
+	cfg := New()
+
+	assert.False(t, cfg.EnableNetNSContainerAttribution)
+	assert.Equal(t, []string{"ztunnel"}, cfg.NetNSContainerAttributionOwnerImages)
+	assert.Equal(t, []string{"vault-agent", "vault-agent-init", "cloud-sql-proxy"}, cfg.NetNSContainerAttributionIgnoredContainers)
+	assert.Equal(t, []int{15008}, cfg.NetNSContainerAttributionPorts)
+}
+
+func TestNetNSContainerAttributionPorts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  any
+		want []int
+	}{
+		{"custom ports", []int{15008, 15009}, []int{15008, 15009}},
+		{"invalid ports are dropped", []int{0, 15008, 70000}, []int{15008}},
+		{"empty falls back to the default", []int{}, []int{15008}},
+		{"only invalid ports fall back to the default", []int{-1, 70000}, []int{15008}},
+		{"unparseable falls back to the default", "not-a-port-list", []int{15008}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockSystemProbe := mock.NewSystemProbe(t)
+			mockSystemProbe.SetInTest("network_config.netns_container_attribution_ports", tc.set)
+			assert.Equal(t, tc.want, New().NetNSContainerAttributionPorts)
+		})
+	}
 }

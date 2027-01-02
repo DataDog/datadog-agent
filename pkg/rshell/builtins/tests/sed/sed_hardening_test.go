@@ -30,7 +30,7 @@ func TestHardenLongLine(t *testing.T) {
 func TestHardenPatternSpaceLimit(t *testing.T) {
 	// Use N command to accumulate lines until pattern space limit is hit.
 	var sb strings.Builder
-	for i := 0; i < 2000; i++ {
+	for range 2000 {
 		sb.WriteString(strings.Repeat("a", 600))
 		sb.WriteByte('\n')
 	}
@@ -45,7 +45,7 @@ func TestHardenPatternSpaceLimit(t *testing.T) {
 
 func TestHardenHoldSpaceLimit(t *testing.T) {
 	var sb strings.Builder
-	for i := 0; i < 2000; i++ {
+	for range 2000 {
 		sb.WriteString(strings.Repeat("b", 600))
 		sb.WriteByte('\n')
 	}
@@ -73,7 +73,7 @@ func TestHardenContextCancellation(t *testing.T) {
 	dir := setupDir(t, map[string]string{
 		"big.txt": strings.Repeat("line\n", 100000),
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	_, _, code := runScriptCtx(ctx, t, `sed 's/line/LINE/g' big.txt`, dir)
 	// Should either complete or be cancelled — both are acceptable.
@@ -206,7 +206,7 @@ func TestHardenRegexComplexPattern(t *testing.T) {
 	dir := setupDir(t, map[string]string{
 		"f.txt": strings.Repeat("a", 100) + "\n",
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	_, _, code := runScriptCtx(ctx, t, `sed -E 's/(a+)+b/x/' f.txt`, dir, interp.AllowedPaths([]string{dir}))
 	// Should complete without timeout (RE2 handles this in linear time).

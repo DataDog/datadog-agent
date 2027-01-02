@@ -28,8 +28,12 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
-// kataRuntimePrefix is the prefix used by Kata Containers runtime
-const kataRuntimePrefix = "io.containerd.kata"
+const (
+	// kataRuntimePrefix is the prefix used by Kata Containers runtime
+	kataRuntimePrefix = "io.containerd.kata"
+	// gVisorRuntimePrefix is the prefix used by the gVisor (runsc) runtime
+	gVisorRuntimePrefix = "io.containerd.runsc"
+)
 
 // buildWorkloadMetaContainer generates a workloadmeta.Container from a containerd.Container
 func buildWorkloadMetaContainer(namespace string, container containerd.Container, containerdClient cutil.ContainerdItf, store workloadmeta.Component) (workloadmeta.Container, error) {
@@ -116,14 +120,10 @@ func buildWorkloadMetaContainer(namespace string, container containerd.Container
 	// Some attributes in workloadmeta.Container cannot be fetched from
 	// containerd. I've marked those as "Not available".
 	workloadContainer := workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainer,
-			ID:   container.ID(),
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:   "", // Not available
-			Labels: info.Labels,
-		},
+		Kind:          workloadmeta.KindContainer,
+		ID:            container.ID(),
+		Name:          "", // Not available
+		Labels:        info.Labels,
 		Image:         image,
 		Ports:         nil, // Not available
 		Runtime:       workloadmeta.ContainerRuntimeContainerd,
@@ -133,8 +133,8 @@ func buildWorkloadMetaContainer(namespace string, container containerd.Container
 			Running:    status == containerd.Running,
 			Status:     extractStatus(status),
 			CreatedAt:  info.CreatedAt,
-			StartedAt:  info.CreatedAt, // StartedAt not available in containerd, mapped to CreatedAt
-			FinishedAt: time.Time{},    // Not available
+			StartedAt:  time.Time{}, // Not available
+			FinishedAt: time.Time{}, // Not available
 		},
 		NetworkIPs:   networkIPs,
 		PID:          pid, // PID will be 0 for non-running containers
@@ -195,8 +195,11 @@ func extractStatus(status containerd.ProcessStatus) workloadmeta.ContainerStatus
 
 // extractRuntimeFlavor extracts the runtime from a runtime string.
 func extractRuntimeFlavor(runtime string) workloadmeta.ContainerRuntimeFlavor {
-	if strings.HasPrefix(runtime, kataRuntimePrefix) {
+	switch {
+	case strings.HasPrefix(runtime, kataRuntimePrefix):
 		return workloadmeta.ContainerRuntimeFlavorKata
+	case strings.HasPrefix(runtime, gVisorRuntimePrefix):
+		return workloadmeta.ContainerRuntimeFlavorGVisor
 	}
 	return workloadmeta.ContainerRuntimeFlavorDefault
 }

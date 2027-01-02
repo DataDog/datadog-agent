@@ -30,6 +30,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/api/security"
 	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	rcflare "github.com/DataDog/datadog-agent/pkg/config/remote/flare"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
@@ -58,7 +59,7 @@ func getProcessAPIAddressPort() (string, error) {
 
 // ExtraFlareProviders returns flare providers that are not given via fx.
 // This function should only be called by the flare component.
-func ExtraFlareProviders(workloadmeta option.Option[workloadmeta.Component], ipc ipc.Component) []*flaretypes.FlareFiller {
+func ExtraFlareProviders(cfg model.Reader, workloadmeta option.Option[workloadmeta.Component], ipc ipc.Component) []*flaretypes.FlareFiller {
 	/** WARNING
 	 *
 	 * When adding data to flares, carefully analyze what is being added and ensure that it contains no credentials
@@ -82,14 +83,16 @@ func ExtraFlareProviders(workloadmeta option.Option[workloadmeta.Component], ipc
 		}),
 		flaretypes.NewFiller(getRegistryJSON),
 		flaretypes.NewFiller(getVersionHistory),
-		flaretypes.NewFiller(getWindowsData),
-		flaretypes.NewFiller(common.GetExpVar),
+		flaretypes.NewFiller(func(ctx context.Context, fb flaretypes.FlareBuilder) error {
+			return common.GetExpVar(ctx, fb, ipc.GetClient())
+		}),
 		flaretypes.NewFiller(provideInstallInfo),
 		flaretypes.NewFiller(provideAuthTokenPerm),
-		flaretypes.NewFiller(provideContainers(workloadmeta)),
+		flaretypes.NewFiller(provideContainers(cfg, workloadmeta)),
 		flaretypes.NewFiller(provideRuntimeDebugInfo),
 		flaretypes.NewFiller(getUlimitData),
 		flaretypes.NewFiller(getSvmonData),
+		flaretypes.NewFiller(getErrptData),
 		flaretypes.NewFiller(provideCertificateSources),
 	}
 
@@ -105,6 +108,7 @@ func ExtraFlareProviders(workloadmeta option.Option[workloadmeta.Component], ipc
 		))
 	}
 
+	providers = append(providers, windowsFlareProviders()...)
 	return providers
 }
 
@@ -172,11 +176,11 @@ func getEndpointDNS() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func provideContainers(workloadmeta option.Option[workloadmeta.Component]) func(context.Context, flaretypes.FlareBuilder) error {
+func provideContainers(cfg model.Reader, workloadmeta option.Option[workloadmeta.Component]) func(context.Context, flaretypes.FlareBuilder) error {
 	return func(_ context.Context, fb flaretypes.FlareBuilder) error {
 		fb.AddFileFromFunc("docker_ps.log", getDockerPs)                                                               //nolint:errcheck
-		fb.AddFileFromFunc("k8s/kubelet_config.yaml", getKubeletConfig)                                                //nolint:errcheck
-		fb.AddFileFromFunc("k8s/kubelet_pods.yaml", getKubeletPods)                                                    //nolint:errcheck
+		fb.AddFileFromFunc("k8s/kubelet_config.yaml", func() ([]byte, error) { return getKubeletConfig(cfg) })         //nolint:errcheck
+		fb.AddFileFromFunc("k8s/kubelet_pods.yaml", func() ([]byte, error) { return getKubeletPods(cfg) })             //nolint:errcheck
 		fb.AddFileFromFunc("ecs_metadata.json", getECSMeta)                                                            //nolint:errcheck
 		fb.AddFileFromFunc("docker_inspect.log", func() ([]byte, error) { return getDockerSelfInspect(workloadmeta) }) //nolint:errcheck
 

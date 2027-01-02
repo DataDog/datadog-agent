@@ -3,14 +3,13 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build e2eunit
-
 package e2e
 
 import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components"
@@ -55,6 +54,29 @@ type testSuite struct {
 
 func testRawResources(key, value string) provisioners.RawResources {
 	return provisioners.RawResources{key: []byte(fmt.Sprintf(`{"myField":"%s"}`, value))}
+}
+
+// TestMain makes the runner use its local profile with an isolated home dir holding its config file.
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "home")
+	if err != nil {
+		panic(err)
+	}
+	for key, value := range map[string]string{
+		"CI":          "false",
+		"E2E_PROFILE": "local",
+		"HOME":        home, // for os.UserHomeDir on Unix
+		"USERPROFILE": home, // and on Windows
+	} {
+		if err := os.Setenv(key, value); err != nil {
+			panic(err)
+		}
+	}
+	code := m.Run()
+	if err := os.RemoveAll(home); err != nil {
+		panic(err)
+	}
+	os.Exit(code)
 }
 
 func TestCreateEnv(t *testing.T) {
@@ -235,4 +257,50 @@ func TestTCleanupHookIsNoOpAfterNormalTeardown(t *testing.T) {
 	// The t.Cleanup hook fired after the sub-test completed. If it had erroneously
 	// re-run cleanup, Destroy would have been called twice.
 	p.AssertNumberOfCalls(t, "Destroy", 1)
+}
+
+// existingEnvProvisioner records, at each provisioning, whether the suite marked the environment as existing.
+type existingEnvProvisioner struct {
+	id       string
+	existing []bool
+}
+
+var _ provisioners.UntypedProvisioner = &existingEnvProvisioner{}
+
+func (p *existingEnvProvisioner) ID() string {
+	return p.id
+}
+
+func (p *existingEnvProvisioner) Provision(ctx context.Context, _ string, _ io.Writer) (provisioners.RawResources, error) {
+	p.existing = append(p.existing, provisioners.IsExistingEnv(ctx))
+	return makeTestEnvResources(), nil
+}
+
+func (p *existingEnvProvisioner) Destroy(context.Context, string, io.Writer) error {
+	return nil
+}
+
+type testExistingEnvSuite struct {
+	BaseSuite[testEnv]
+
+	updated *existingEnvProvisioner
+}
+
+func (s *testExistingEnvSuite) TestA() {
+	s.UpdateEnv(s.updated)
+}
+
+// TestB makes BeforeTest restore the original provisioner.
+func (s *testExistingEnvSuite) TestB() {}
+
+// TestExistingEnvOnlyAfterSetupSuite verifies that provisioners are told the environment exists,
+// so must not be recreated, by UpdateEnv and BeforeTest but not by the initial provisioning.
+func TestExistingEnvOnlyAfterSetupSuite(t *testing.T) {
+	original := &existingEnvProvisioner{id: "original"}
+	updated := &existingEnvProvisioner{id: "updated"}
+
+	Run(t, &testExistingEnvSuite{updated: updated}, WithProvisioner(original))
+
+	require.Equal(t, []bool{false, true}, original.existing, "SetupSuite, then BeforeTest of TestB")
+	require.Equal(t, []bool{true}, updated.existing, "UpdateEnv in TestA")
 }

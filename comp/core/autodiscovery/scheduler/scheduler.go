@@ -11,6 +11,7 @@ package scheduler
 
 import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 )
 
 // Scheduler is the interface that should be implemented if you want to schedule and
@@ -27,4 +28,12 @@ type Scheduler interface {
 	// method.  Note that currently-scheduled configs are _not_ unscheduled when
 	// the Controller stops.
 	Stop()
+
+	// ExclusionScopes returns the filter scopes whose exclusion flags on a
+	// config the scheduler honors, or nil if it ignores them. The digest of a
+	// config leaves out those flags, so when a scheduled config changes only in
+	// its exclusion for one of these scopes, the Controller unschedules the old
+	// config and schedules the new one on this scheduler, and leaves the other
+	// schedulers alone.
+	ExclusionScopes() []workloadfilter.Scope
 }

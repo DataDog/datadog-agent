@@ -7,7 +7,6 @@ package interp_test
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"runtime"
@@ -47,7 +46,7 @@ func runMeasured(t *testing.T, script string, stdin io.Reader, stderr io.Writer,
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	_ = runner.Run(context.Background(), prog)
+	_ = runner.Run(t.Context(), prog)
 	runtime.ReadMemStats(&after)
 	return outBuf.String(), after.TotalAlloc - before.TotalAlloc
 }
@@ -66,7 +65,7 @@ func TestVULN4760BraceExpansionBoundedBeforeCommandGate(t *testing.T) {
 		stderr string
 	}{
 		"command not allowed": {"not_allowed {1..3000000}\n", "not_allowed: command not allowed"},
-		"command allowed":     {"echo {1..3000000}\n", "brace expansion would exceed"},
+		"command allowed":     {"echo {1..3000000}\n", "expansion exceeds maximum field count"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stderr bytes.Buffer
@@ -79,6 +78,32 @@ func TestVULN4760BraceExpansionBoundedBeforeCommandGate(t *testing.T) {
 			assert.Less(t, time.Since(start), 5*time.Second)
 		})
 	}
+}
+
+// TestBraceSequenceRepeatsBoundedBeforeExpansion pins that many near-cap
+// sequences in one word are rejected before any of them is materialized.
+func TestBraceSequenceRepeatsBoundedBeforeExpansion(t *testing.T) {
+	var stderr bytes.Buffer
+	start := time.Now()
+	_, alloc := runMeasured(t,
+		"echo "+strings.Repeat("{9223372036854759424..9223372036854775807}", 1000)+"\n", nil, &stderr,
+		interp.AllowedCommands([]string{"rshell:echo"}))
+
+	assert.Contains(t, stderr.String(), "brace expansion exceeds maximum word complexity")
+	assert.Less(t, alloc, uint64(maxAttackAllocBytes))
+	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
+// TestBraceChainBoundedBeforeExpansion pins that a long chain of braces, whose
+// expansion holds a copy of the remaining parts per brace level, is rejected
+// before that memory is allocated.
+func TestBraceChainBoundedBeforeExpansion(t *testing.T) {
+	var stderr bytes.Buffer
+	_, alloc := runMeasured(t, "true "+strings.Repeat("{a..a}", 5000)+"\n", nil, &stderr,
+		interp.AllowedCommands([]string{"rshell:true"}))
+
+	assert.Contains(t, stderr.String(), "brace expansion exceeds maximum word complexity")
+	assert.Less(t, alloc, uint64(maxAttackAllocBytes))
 }
 
 // TestVULN5664UnquotedSplitBoundedBeforeExpansion pins that the field cap is

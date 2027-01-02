@@ -13,22 +13,32 @@ import (
 
 // validateUniqueExtractorNames rejects duplicate runtime extractor names since
 // they are used as namespaces in storage and context lookup.
-func validateUniqueExtractorNames(extractors []observer.LogMetricsExtractor) {
+func validateUniqueExtractorNames(extractors []observer.LogMetricsExtractor) error {
 	seen := make(map[string]struct{}, len(extractors))
 	for _, ext := range extractors {
 		name := ext.Name()
 		if _, ok := seen[name]; ok {
-			panic(fmt.Sprintf("duplicate log extractor name: %q", name))
+			return fmt.Errorf("duplicate log extractor name: %q", name)
 		}
 		seen[name] = struct{}{}
 	}
+	return nil
 }
 
-// truncate shortens s to maxLen, appending "..." if truncated.
+// truncate shortens s to maxLen runes, appending "..." if truncated.
 func truncate(s string, maxLen int) string {
-	runes := []rune(s)
-	if len(runes) <= maxLen {
+	if maxLen < 0 {
+		maxLen = 0
+	}
+	if len(s) <= maxLen {
 		return s
 	}
-	return string(runes[:maxLen]) + "..."
+	count := 0
+	for i := range s {
+		if count == maxLen {
+			return s[:i] + "..."
+		}
+		count++
+	}
+	return s
 }

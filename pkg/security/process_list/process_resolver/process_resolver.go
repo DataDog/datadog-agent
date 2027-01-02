@@ -15,7 +15,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
-// Stats represents the node counts in an activity dump
+// Stats represents the node counts in a security profile
 type Stats struct {
 	// TODO
 	Hit          int64
@@ -82,7 +82,7 @@ func (pr *ProcessResolver) GetParentProcessCacheKey(event *model.Event) interfac
 	return nil
 }
 
-// IsAValidRootNode evaluates if the provided process entry is allowed to become a root node of an Activity Dump
+// IsAValidRootNode evaluates if the provided process entry is allowed to become a root node of a Security Profile
 func (pr *ProcessResolver) IsAValidRootNode(entry *model.Process) bool {
 	return entry.Pid == 1
 }

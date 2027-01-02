@@ -17,13 +17,7 @@ import (
 // emit a single anomaly with a runaway score.
 const tbGlitchZCap = 50.0
 
-// tbStateKey identifies per-series state by ref and aggregation.
-type tbStateKey struct {
-	ref observer.SeriesRef
-	agg observer.Aggregate
-}
-
-// tbSeriesState holds streaming state per (series, aggregate) pair.
+// tbSeriesState holds streaming state per series.
 //
 // Memory footprint per key is limited to cursor and cooldown scalars. The
 // scoring window is read from bounded storage into a detector-wide scratch
@@ -46,70 +40,39 @@ type tbSeriesState struct {
 	lastFireTime int64
 }
 
-// TukeyBiweightDetector implements a streaming Tukey biweight M-estimator
-// changepoint detector (Tukey 1977; Beaton & Tukey 1974; Holland & Welsch
-// 1977; Maronna, Martin & Yohai 2006 §2.6 / §6.4). On each scoring tick it
-// fits a redescending biweight location/scale pair (mu, sigma) over the most
-// recent WindowSize values via 4 IRLS sweeps, then standardizes the latest
-// point against the IMMUNIZED baseline. Points beyond c·sigma get zero weight
-// during baseline estimation, so a single historical spike does NOT contaminate
-// the reference — unlike rank/AR detectors whose MAD or autocorrelation gets
-// poisoned for the entire window. This is the structural property that makes
-// biweight robust to "one historical glitch followed by a real shift later".
-//
-// Implements observer.Detector and observer.SeriesRemover. The iteration
-// shape matches the other streaming metric detectors: cache series, bulk-fetch
-// per-ref status, then advance each per-series cursor with ForEachPoint.
+// TukeyBiweightDetector scores recent values against a robust IRLS baseline.
 type TukeyBiweightDetector struct {
-	ready bool
-	// WindowSize is the number of recent points held in the IRLS window.
-	// Default: 80, enough context for a robust local baseline without making
-	// each scoring tick too expensive.
-	WindowSize int
-	// MinPoints is the minimum window fill before scoring runs.
-	// Default: WindowSize.
-	MinPoints int
-	// BiweightC is the Tukey biweight tuning constant. Default: 4.685, the
-	// canonical 95% Gaussian-efficiency value (Holland & Welsch 1977 fig. 2).
-	// Tightening to 4.0 trades efficiency for outlier rejection.
-	BiweightC float64
-	// IRLSIterations bounds the number of biweight reweighting sweeps.
-	// Default: 4. Maronna et al. §6.4 recommend 3-5; 3 is faster but
-	// occasionally non-convergent on bimodal windows.
-	IRLSIterations int
-	// ZThreshold is the |z| score above which the latest point is flagged.
-	// Default: 5.0 to keep the per-tick false-positive rate strict.
-	ZThreshold float64
-	// ScoreEvery amortizes IRLS cost: scoreBiweight runs every Nth point
-	// once the window is full. Default: 4.
-	ScoreEvery int
-	// CooldownPoints is the per-series suppression window after a fire.
-	// Default: 30.
-	CooldownPoints int
-	// Aggregations to run detection on. Default: [Average, Count].
-	Aggregations []observer.Aggregate
+	ready  bool
+	config TukeyBiweightConfig
 
-	// per-series state keyed by ref+agg
-	series map[tbStateKey]*tbSeriesState
+	// per-series state keyed by ref
+	series map[observer.SeriesRef]*tbSeriesState
 	// scoreBuf is shared by the single-writer detector while it scores each
 	// series. Keeping it here avoids retaining a raw window for every series.
 	scoreBuf []observer.Point
 
 	// Cache the discovered series list across Detect calls.
-	cachedSeries []observer.SeriesMeta
-	cachedGen    uint64
+	selection detectorSeriesSelection
 }
 
-// TukeyBiweightConfig holds catalog/testbench tunables for TukeyBiweightDetector.
+func (d *TukeyBiweightDetector) effectiveConfig() any { return d.config }
+
+// TukeyBiweightConfig contains construction-time statistical parameters.
 type TukeyBiweightConfig struct {
-	WindowSize     int      `json:"window_size"`
-	MinPoints      int      `json:"min_points"`
-	BiweightC      float64  `json:"biweight_c"`
-	IRLSIterations int      `json:"irls_iterations"`
-	ZThreshold     float64  `json:"z_threshold"`
-	ScoreEvery     int      `json:"score_every"`
-	CooldownPoints int      `json:"cooldown_points"`
-	Aggregations   []string `json:"aggregations,omitempty"`
+	// WindowSize bounds the IRLS window (default: 80).
+	WindowSize int `json:"window_size"`
+	// MinPoints is the minimum window fill (default: WindowSize).
+	MinPoints int `json:"min_points"`
+	// BiweightC tunes outlier rejection (default: 4.685, 95% Gaussian efficiency).
+	BiweightC float64 `json:"biweight_c"`
+	// IRLSIterations bounds reweighting sweeps (default: 4).
+	IRLSIterations int `json:"irls_iterations"`
+	// ZThreshold is the firing |z| threshold (default: 5).
+	ZThreshold float64 `json:"z_threshold"`
+	// ScoreEvery runs IRLS every Nth point (default: 4).
+	ScoreEvery int `json:"score_every"`
+	// CooldownPoints suppresses this many points after a fire (default: 30).
+	CooldownPoints int `json:"cooldown_points"`
 }
 
 // DefaultTukeyBiweightConfig returns the production/testbench defaults.
@@ -122,31 +85,43 @@ func DefaultTukeyBiweightConfig() TukeyBiweightConfig {
 		ZThreshold:     5.0,
 		ScoreEvery:     4,
 		CooldownPoints: 30,
-		Aggregations: []string{
-			observer.AggregateString(observer.AggregateAverage),
-			observer.AggregateString(observer.AggregateCount),
-		},
 	}
 }
 
-// NewTukeyBiweightDetector returns a TukeyBiweightDetector with default
-// settings. Hyperparameter derivations are documented inline on each field.
-func NewTukeyBiweightDetector() *TukeyBiweightDetector {
-	return NewTukeyBiweightDetectorWithConfig(DefaultTukeyBiweightConfig())
-}
-
-// NewTukeyBiweightDetectorWithConfig returns a detector configured from cfg.
-func NewTukeyBiweightDetectorWithConfig(cfg TukeyBiweightConfig) *TukeyBiweightDetector {
+// NewTukeyBiweightDetector normalizes and copies configuration once at construction.
+func NewTukeyBiweightDetector(cfg TukeyBiweightConfig) *TukeyBiweightDetector {
+	defaults := DefaultTukeyBiweightConfig()
+	if cfg.WindowSize <= 0 {
+		cfg.WindowSize = defaults.WindowSize
+	}
+	if cfg.MinPoints <= 0 {
+		cfg.MinPoints = cfg.WindowSize
+	}
+	if cfg.MinPoints > cfg.WindowSize {
+		// Scoring requires a full window, so cap MinPoints.
+		cfg.MinPoints = cfg.WindowSize
+	}
+	if cfg.BiweightC <= 0 {
+		cfg.BiweightC = defaults.BiweightC
+	}
+	if cfg.IRLSIterations <= 0 {
+		cfg.IRLSIterations = defaults.IRLSIterations
+	}
+	if cfg.ZThreshold <= 0 {
+		cfg.ZThreshold = defaults.ZThreshold
+	}
+	if cfg.ScoreEvery <= 0 {
+		cfg.ScoreEvery = defaults.ScoreEvery
+	}
+	if cfg.CooldownPoints < 0 {
+		cfg.CooldownPoints = 0
+	}
+	if cfg.CooldownPoints == 0 {
+		cfg.CooldownPoints = defaults.CooldownPoints
+	}
 	return &TukeyBiweightDetector{
-		WindowSize:     cfg.WindowSize,
-		MinPoints:      cfg.MinPoints,
-		BiweightC:      cfg.BiweightC,
-		IRLSIterations: cfg.IRLSIterations,
-		ZThreshold:     cfg.ZThreshold,
-		ScoreEvery:     cfg.ScoreEvery,
-		CooldownPoints: cfg.CooldownPoints,
-		Aggregations:   parseAggregateConfig(cfg.Aggregations),
-		series:         make(map[tbStateKey]*tbSeriesState),
+		config: cfg,
+		series: make(map[observer.SeriesRef]*tbSeriesState),
 	}
 }
 
@@ -157,15 +132,13 @@ func (d *TukeyBiweightDetector) Ready() bool { return d.ready }
 
 // DetectorPointWindow implements observer.DetectorPointWindowRequirement.
 func (d *TukeyBiweightDetector) DetectorPointWindow() observer.DetectorPointWindow {
-	d.ensureDefaults()
-	return observer.DetectorPointWindow{MinPoints: d.MinPoints, MaxPoints: d.WindowSize}
+	return observer.DetectorPointWindow{MinPoints: d.config.MinPoints, MaxPoints: d.config.WindowSize}
 }
 
 // Reset clears all per-series state for replay/reanalysis.
 func (d *TukeyBiweightDetector) Reset() {
-	d.series = make(map[tbStateKey]*tbSeriesState)
-	d.cachedSeries = nil
-	d.cachedGen = 0
+	d.series = make(map[observer.SeriesRef]*tbSeriesState)
+	d.selection = detectorSeriesSelection{}
 	d.ready = false
 }
 
@@ -174,131 +147,110 @@ func (d *TukeyBiweightDetector) Reset() {
 // cumulative number of series ever observed even after storage shrinks
 // because each entry owns a rolling window.
 func (d *TukeyBiweightDetector) RemoveSeries(refs []observer.SeriesRef) {
-	d.ensureDefaults()
 	if len(refs) == 0 || len(d.series) == 0 {
 		return
 	}
 	for _, ref := range refs {
-		for _, agg := range d.Aggregations {
-			delete(d.series, tbStateKey{ref: ref, agg: agg})
-		}
+		delete(d.series, ref)
 	}
-	d.cachedSeries = nil
-	d.cachedGen = 0
+	d.selection = detectorSeriesSelection{}
 }
 
 // Detect implements observer.Detector. If storage mutates an already-processed
 // bucket via a same-bucket merge or out-of-order backfill, the per-series state
 // is rebuilt from visible storage to keep incremental processing equivalent to
 // replaying the final stored points.
-func (d *TukeyBiweightDetector) Detect(storage observer.StorageReader, dataTime int64) observer.DetectionResult {
-	d.ensureDefaults()
-
-	gen := storage.SeriesGeneration()
-	if d.cachedSeries == nil || gen != d.cachedGen {
-		d.cachedSeries = storage.ListSeries(observer.WorkloadSeriesFilter())
-		d.cachedGen = gen
-	}
-
-	refs := make([]observer.SeriesRef, len(d.cachedSeries))
-	for i, meta := range d.cachedSeries {
-		refs[i] = meta.Ref
-	}
-	bulkStatus := bulkSeriesStatus(storage, refs, dataTime)
+func (d *TukeyBiweightDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
+	d.selection.refresh(storage, filter)
+	bulkStatus := d.selection.bulkStatus(storage, dataTime)
 
 	var allAnomalies []observer.Anomaly
 
-	for i, meta := range d.cachedSeries {
+	for i, ref := range d.selection.refs {
 		status := bulkStatus[i]
 
-		for _, agg := range d.Aggregations {
-			if !supportsSeriesAggregate(storage, meta.Ref, agg) {
-				continue
-			}
-			sk := tbStateKey{ref: meta.Ref, agg: agg}
+		state, exists := d.series[ref]
+		if !exists && status.pointCount < d.config.MinPoints {
+			continue
+		}
+		if !exists {
+			state = &tbSeriesState{}
+			d.series[ref] = state
+		}
 
-			state, exists := d.series[sk]
-			if !exists && status.pointCount < d.MinPoints {
-				continue
-			}
-			if !exists {
-				state = &tbSeriesState{}
-				d.series[sk] = state
-			}
+		if status.pointCount <= state.lastProcessedCount && status.writeGeneration == state.lastWriteGen {
+			continue
+		}
+		startTime := state.lastProcessedTime
+		countIncreased := status.pointCount > state.lastProcessedCount
+		prefixCount := storage.PointCountUpTo(ref, state.lastProcessedTime)
+		// A full point window can evict an old bucket while appending a new
+		// one. That changes the generation without changing the total count;
+		// the smaller prefix shows the lost bucket was before our cursor.
+		mergeOccurred := status.pointCount == state.lastProcessedCount && status.writeGeneration != state.lastWriteGen &&
+			prefixCount >= state.lastProcessedCount
+		cursorBucketChangedWithAppend := countIncreased && status.writeGeneration != state.lastWriteGen &&
+			prefixCount == state.lastProcessedCount && d.cursorPointChanged(storage, ref, state)
+		if mergeOccurred || prefixCount > state.lastProcessedCount || cursorBucketChangedWithAppend {
+			state = &tbSeriesState{}
+			d.series[ref] = state
+			startTime = 0
+		}
 
-			if status.pointCount <= state.lastProcessedCount && status.writeGeneration == state.lastWriteGen {
-				continue
+		var seriesMeta *observer.Series
+		pointsSeen := false
+		storage.ForEachPoint(ref, startTime, dataTime, func(s *observer.Series, p observer.Point) {
+			pointsSeen = true
+			if seriesMeta == nil {
+				sCopy := *s
+				seriesMeta = &sCopy
 			}
-			startTime := state.lastProcessedTime
-			countIncreased := status.pointCount > state.lastProcessedCount
-			prefixCount := storage.PointCountUpTo(meta.Ref, state.lastProcessedTime)
-			// A full point window can evict an old bucket while appending a new
-			// one. That changes the generation without changing the total count;
-			// the smaller prefix shows the lost bucket was before our cursor.
-			mergeOccurred := status.pointCount == state.lastProcessedCount && status.writeGeneration != state.lastWriteGen &&
-				prefixCount >= state.lastProcessedCount
-			cursorBucketChangedWithAppend := countIncreased && status.writeGeneration != state.lastWriteGen &&
-				prefixCount == state.lastProcessedCount && d.cursorPointChanged(storage, meta.Ref, agg, state)
-			if mergeOccurred || prefixCount > state.lastProcessedCount || cursorBucketChangedWithAppend {
-				state = &tbSeriesState{}
-				d.series[sk] = state
-				startTime = 0
+			// Decrement cooldown per ingested point so it expires
+			// regardless of whether scoring runs this tick.
+			if state.cooldownLeft > 0 {
+				state.cooldownLeft--
 			}
+			state.ticksSinceScore++
 
-			var seriesMeta *observer.Series
-			pointsSeen := false
-			storage.ForEachPoint(meta.Ref, startTime, dataTime, agg, func(s *observer.Series, p observer.Point) {
-				pointsSeen = true
-				if seriesMeta == nil {
-					sCopy := *s
-					seriesMeta = &sCopy
-				}
-				// Decrement cooldown per ingested point so it expires
-				// regardless of whether scoring runs this tick.
-				if state.cooldownLeft > 0 {
-					state.cooldownLeft--
-				}
-				state.ticksSinceScore++
-
-				if status.pointCount >= d.MinPoints && state.cooldownLeft == 0 && state.ticksSinceScore >= d.ScoreEvery {
-					seriesMeta, d.scoreBuf = collectLastPoints(storage, meta.Ref, p.Timestamp, d.WindowSize, agg, d.scoreBuf)
-					if len(d.scoreBuf) >= d.MinPoints {
-						state.ticksSinceScore = 0
-						d.ready = true
-						if anomaly, fired := d.scoreBiweight(d.scoreBuf, seriesMeta, agg, p.Timestamp); fired {
-							anomaly.SourceRef = &observer.QueryHandle{Ref: meta.Ref, Aggregate: agg}
-							allAnomalies = append(allAnomalies, anomaly)
-							state.cooldownLeft = d.CooldownPoints
-							state.lastFireTime = p.Timestamp
-						}
+			if status.pointCount >= d.config.MinPoints && state.cooldownLeft == 0 && state.ticksSinceScore >= d.config.ScoreEvery {
+				seriesMeta, d.scoreBuf = collectLastPoints(storage, ref, p.Timestamp, d.config.WindowSize, d.scoreBuf)
+				if len(d.scoreBuf) >= d.config.MinPoints {
+					state.ticksSinceScore = 0
+					d.ready = true
+					if anomaly, fired := d.scoreBiweight(d.scoreBuf, seriesMeta, p.Timestamp); fired {
+						seriesRef := ref
+						anomaly.SourceRef = &seriesRef
+						allAnomalies = append(allAnomalies, anomaly)
+						state.cooldownLeft = d.config.CooldownPoints
+						state.lastFireTime = p.Timestamp
 					}
 				}
-
-				state.lastProcessedTime = p.Timestamp
-				state.lastProcessedValue = p.Value
-			})
-
-			if !pointsSeen && status.writeGeneration != state.lastWriteGen {
-				state.lastProcessedCount = status.pointCount
-				state.lastWriteGen = status.writeGeneration
-				continue
 			}
-			if pointsSeen {
-				state.lastProcessedCount = status.pointCount
-				state.lastWriteGen = status.writeGeneration
-			}
+
+			state.lastProcessedTime = p.Timestamp
+			state.lastProcessedValue = p.Value
+		})
+
+		if !pointsSeen && status.writeGeneration != state.lastWriteGen {
+			state.lastProcessedCount = status.pointCount
+			state.lastWriteGen = status.writeGeneration
+			continue
+		}
+		if pointsSeen {
+			state.lastProcessedCount = status.pointCount
+			state.lastWriteGen = status.writeGeneration
 		}
 	}
 
 	return observer.DetectionResult{Anomalies: allAnomalies}
 }
 
-func (d *TukeyBiweightDetector) cursorPointChanged(storage observer.StorageReader, ref observer.SeriesRef, agg observer.Aggregate, state *tbSeriesState) bool {
+func (d *TukeyBiweightDetector) cursorPointChanged(storage observer.StorageReader, ref observer.SeriesRef, state *tbSeriesState) bool {
 	if state.lastProcessedCount == 0 {
 		return false
 	}
 	changed := false
-	storage.ForEachPoint(ref, state.lastProcessedTime-1, state.lastProcessedTime, agg, func(_ *observer.Series, p observer.Point) {
+	storage.ForEachPoint(ref, state.lastProcessedTime-1, state.lastProcessedTime, func(_ *observer.Series, p observer.Point) {
 		if p.Timestamp == state.lastProcessedTime && p.Value != state.lastProcessedValue {
 			changed = true
 		}
@@ -314,7 +266,7 @@ func (d *TukeyBiweightDetector) cursorPointChanged(storage observer.StorageReade
 // so a single historical glitch CANNOT poison (mu, sigma). This is the property
 // that distinguishes biweight from rank/AR detectors and motivates the
 // "robust-to-historical-outlier" test case.
-func (d *TukeyBiweightDetector) scoreBiweight(points []observer.Point, series *observer.Series, agg observer.Aggregate, dataTime int64) (observer.Anomaly, bool) {
+func (d *TukeyBiweightDetector) scoreBiweight(points []observer.Point, series *observer.Series, dataTime int64) (observer.Anomaly, bool) {
 	if series == nil {
 		return observer.Anomaly{}, false
 	}
@@ -337,14 +289,14 @@ func (d *TukeyBiweightDetector) scoreBiweight(points []observer.Point, series *o
 		sigma = math.Max(math.Abs(mu)*0.01, 1e-6)
 	}
 
-	c := d.BiweightC
+	c := d.config.BiweightC
 
 	// (c) IRLS sweeps: at each step compute biweight weights w_j = (1-u_j^2)^2
 	// for |u_j| < 1, zero otherwise (redescending psi), then update mu as the
 	// weighted mean. Break early on convergence.
-	for iter := 0; iter < d.IRLSIterations; iter++ {
+	for iter := 0; iter < d.config.IRLSIterations; iter++ {
 		num, den := 0.0, 0.0
-		for j := 0; j < n; j++ {
+		for j := range n {
 			u := (xs[j] - mu) / (c * sigma)
 			if math.Abs(u) >= 1.0 {
 				continue
@@ -368,7 +320,7 @@ func (d *TukeyBiweightDetector) scoreBiweight(points []observer.Point, series *o
 	// (d) Recompute sigma from the biweight-weighted residuals. Same trimming
 	// rule as the mu update so points beyond c·sigma still contribute zero.
 	s2num, s2den := 0.0, 0.0
-	for j := 0; j < n; j++ {
+	for j := range n {
 		u := (xs[j] - mu) / (c * sigma)
 		if math.Abs(u) >= 1.0 {
 			continue
@@ -393,7 +345,7 @@ func (d *TukeyBiweightDetector) scoreBiweight(points []observer.Point, series *o
 	latest := xs[n-1]
 	z := (latest - mu) / denom
 	zAbs := math.Abs(z)
-	if zAbs < d.ZThreshold {
+	if zAbs < d.config.ZThreshold {
 		return observer.Anomaly{}, false
 	}
 
@@ -409,7 +361,7 @@ func (d *TukeyBiweightDetector) scoreBiweight(points []observer.Point, series *o
 
 	anomaly := observer.Anomaly{
 		Type:                observer.AnomalyTypeMetric,
-		Source:              observer.SeriesDescriptor{Namespace: series.Namespace, Name: series.Name, Host: series.Host, Tags: series.Tags, Aggregate: agg},
+		Source:              observer.SeriesDescriptor{Namespace: series.Namespace, Name: series.Name, Host: series.Host, Tags: series.Tags},
 		DetectorName:        d.Name(),
 		SamplingIntervalSec: medianPointInterval(points),
 		Timestamp:           dataTime,
@@ -424,46 +376,4 @@ func (d *TukeyBiweightDetector) scoreBiweight(points []observer.Point, series *o
 		},
 	}
 	return anomaly, true
-}
-
-// ensureDefaults fills in zero-valued config fields with sensible defaults so
-// struct-literal construction (&TukeyBiweightDetector{}) still works.
-func (d *TukeyBiweightDetector) ensureDefaults() {
-	if d.WindowSize <= 0 {
-		d.WindowSize = 80
-	}
-	if d.MinPoints <= 0 {
-		d.MinPoints = d.WindowSize
-	}
-	if d.MinPoints > d.WindowSize {
-		// Scoring requires a full window, so cap MinPoints.
-		d.MinPoints = d.WindowSize
-	}
-	if d.BiweightC <= 0 {
-		d.BiweightC = 4.685
-	}
-	if d.IRLSIterations <= 0 {
-		d.IRLSIterations = 4
-	}
-	if d.ZThreshold <= 0 {
-		d.ZThreshold = 5.0
-	}
-	if d.ScoreEvery <= 0 {
-		d.ScoreEvery = 4
-	}
-	if d.CooldownPoints < 0 {
-		d.CooldownPoints = 0
-	}
-	if d.CooldownPoints == 0 {
-		d.CooldownPoints = 30
-	}
-	if d.series == nil {
-		d.series = make(map[tbStateKey]*tbSeriesState)
-	}
-	if len(d.Aggregations) == 0 {
-		d.Aggregations = []observer.Aggregate{
-			observer.AggregateAverage,
-			observer.AggregateCount,
-		}
-	}
 }

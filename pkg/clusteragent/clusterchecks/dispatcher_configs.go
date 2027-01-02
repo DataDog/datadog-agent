@@ -74,9 +74,7 @@ func (d *dispatcher) getState(scrub bool) (types.StateResponse, error) {
 		node.RLock()
 		if len(node.clcRunnerStats) > 0 {
 			stats = make(types.CLCRunnersStats, len(node.clcRunnerStats))
-			for k, v := range node.clcRunnerStats {
-				stats[k] = v
-			}
+			maps.Copy(stats, node.clcRunnerStats)
 		}
 		nodeType, workers, heartbeat := node.nodetype, node.workers, node.heartbeat
 		node.RUnlock()
@@ -158,7 +156,7 @@ func (d *dispatcher) getState(scrub bool) (types.StateResponse, error) {
 // each runner that reports its workers.
 func (d *dispatcher) runnerUtilization() map[string]float64 {
 	utilization := make(map[string]float64)
-	for name, runner := range d.currentDistribution().Runners {
+	for name, runner := range d.currentDistribution().runners {
 		if runner.Workers > 0 {
 			utilization[name] = runner.utilization()
 		}
@@ -214,7 +212,11 @@ func (d *dispatcher) unassignedReason(checkName string) string {
 func (d *dispatcher) addConfig(config integration.Config, targetNodeName string) bool {
 	d.store.Lock()
 	defer d.store.Unlock()
+	return d.addConfigLocked(config, targetNodeName)
+}
 
+// addConfigLocked must be called with the store locked.
+func (d *dispatcher) addConfigLocked(config integration.Config, targetNodeName string) bool {
 	// Register config
 	digest := config.Digest()
 	fastDigest := config.FastDigest()
@@ -231,7 +233,7 @@ func (d *dispatcher) addConfig(config integration.Config, targetNodeName string)
 	if targetNodeName == "" {
 		// Only update if it's a new dangling config
 		if _, found := d.store.danglingConfigs[digest]; !found {
-			danglingConfigs.Inc(le.JoinLeaderValue)
+			danglingConfigs.Inc(le.JoinLeaderValue, d.checkGroup[config.Name])
 			d.store.danglingConfigs[digest] = createDanglingConfig(config)
 		}
 		return false
@@ -282,7 +284,6 @@ func (d *dispatcher) removeConfig(digest string) {
 	}
 
 	if !found { // Dangling config. Not assigned to any node.
-		danglingConfigs.Dec(le.JoinLeaderValue)
 		return
 	}
 
@@ -306,21 +307,12 @@ func (d *dispatcher) shouldDispatchDangling() bool {
 	return len(d.store.danglingConfigs) > 0 && len(d.store.nodes) > 0
 }
 
-// retrieveDangling extracts dangling configs from the store
-func (d *dispatcher) retrieveDangling() []integration.Config {
-	d.store.RLock()
-	defer d.store.RUnlock()
-
-	configs := makeConfigArrayFromDangling(d.store.danglingConfigs)
-	return configs
-}
-
 // deleteDangling clears the dangling configs from the store
 func (d *dispatcher) deleteDangling(ids []string) {
 	for _, id := range ids {
 		if c, found := d.store.danglingConfigs[id]; found {
 			delete(d.store.danglingConfigs, id)
-			danglingConfigs.Dec(le.JoinLeaderValue)
+			danglingConfigs.Dec(le.JoinLeaderValue, d.checkGroup[c.config.Name])
 			if c.unscheduledCheck {
 				unscheduledCheck.Dec(le.JoinLeaderValue, c.config.Name, c.config.Source)
 			}

@@ -9,7 +9,7 @@ import (
 	"context"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	"github.com/DataDog/datadog-agent/comp/logs-library/diagnostic"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs-library/processor"
@@ -45,8 +45,8 @@ func newObserverPipeline(
 		outputChan,
 		processingRules,
 		nil, // Tag filters are intake-only; AAD reads canonical Origin tags.
-		processor.PassthroughEncoder,
-		diagnostic.NewBufferedMessageReceiver(nil, hostname, cfg),
+		observerEncoder{},
+		&diagnostic.NoopMessageReceiver{},
 		hostname,
 		pipelineMonitor,
 		pipelineID,
@@ -109,6 +109,17 @@ func (p *observerPipeline) Flush(ctx context.Context) {
 	p.proc.Flush(ctx)
 }
 
+// observerEncoder preserves rendered log content like PassthroughEncoder while
+// filling msg.Hostname from the resolved host so logs match metric host identity.
+type observerEncoder struct{}
+
+func (observerEncoder) Encode(msg *message.Message, hostname string) error {
+	if msg.Hostname == "" && hostname != "" {
+		msg.Hostname = hostname
+	}
+	return processor.PassthroughEncoder.Encode(msg, hostname)
+}
+
 // messageLogView adapts *message.Message to observer.LogView.
 // GetContent performs the single []byte→string conversion at the pipeline
 // boundary; downstream extractors receive an immutable string with zero copies.
@@ -121,6 +132,12 @@ func (v *messageLogView) GetSource() string {
 		return ""
 	}
 	return v.msg.Origin.Source()
+}
+func (v *messageLogView) GetService() string {
+	if v.msg == nil || v.msg.Origin == nil {
+		return ""
+	}
+	return v.msg.Origin.Service()
 }
 func (v *messageLogView) GetContent() string           { return string(v.msg.GetContent()) }
 func (v *messageLogView) GetStatus() string            { return v.msg.GetStatus() }

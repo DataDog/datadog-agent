@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 )
 
 // RemoteWindowsInstallerAssertions provides assertions for the Datadog Installer on Windows.
@@ -41,10 +42,29 @@ func (d *RemoteWindowsInstallerAssertions) Status() *RemoteWindowsInstallerStatu
 	}
 }
 
+// ExperimentConfig returns the experiment config ID reported by the status output
+// for the given package. Unlike Status, it does not fail the test on error, so it
+// can be polled while the installer is still rolling back a config experiment.
+func (d *RemoteWindowsInstallerAssertions) ExperimentConfig(name string) (string, error) {
+	output, err := d.execute("status --json")
+	if err != nil {
+		return "", err
+	}
+	status, err := parseStatusOutput(output)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse status output %q: %w", output, err)
+	}
+	configState, ok := status.Packages.ConfigStates[name]
+	if !ok {
+		return "", fmt.Errorf("package %s has no config state in status output", name)
+	}
+	return configState.Experiment, nil
+}
+
 // RemoteWindowsInstallerStatusAssertions provides assertions on the status output of the Datadog Installer.
 type RemoteWindowsInstallerStatusAssertions struct {
 	*RemoteWindowsInstallerAssertions
-	status installerStatus
+	status daemon.InstallerStatus
 }
 
 // HasPackage verifies that a package is present in the status output.
@@ -61,13 +81,6 @@ func (d *RemoteWindowsInstallerStatusAssertions) HasPackage(name string) *Remote
 type RemoteWindowsInstallerPackageAssertions struct {
 	*RemoteWindowsInstallerStatusAssertions
 	name string
-}
-
-// WithStableVersionEqual verifies the stable version of a package matches what's expected.
-func (d *RemoteWindowsInstallerPackageAssertions) WithStableVersionEqual(version string) *RemoteWindowsInstallerPackageAssertions {
-	d.context.T().Helper()
-	d.require.Equal(version, d.status.Packages.States[d.name].Stable, "expected matching stable version for package %s", d.name)
-	return d
 }
 
 // WithExperimentVersionEqual verifies the experiment version of a package matches what's expected.
@@ -121,24 +134,9 @@ func (d *RemoteWindowsInstallerConfigStateAssertions) WithExperimentConfigEqual(
 	return d
 }
 
-type packageStatus struct {
-	States       map[string]stableExperimentStatus `json:"states"`
-	ConfigStates map[string]stableExperimentStatus `json:"config_states"`
-}
-
-type stableExperimentStatus struct {
-	Stable     string `json:"Stable"`
-	Experiment string `json:"Experiment"`
-}
-
-type installerStatus struct {
-	Version  string        `json:"version"`
-	Packages packageStatus `json:"packages"`
-}
-
 // parseStatusOutput parses the json status output of the Datadog Installer.
-func parseStatusOutput(output string) (installerStatus, error) {
-	var status installerStatus
+func parseStatusOutput(output string) (daemon.InstallerStatus, error) {
+	var status daemon.InstallerStatus
 
 	err := json.Unmarshal([]byte(output), &status)
 	if err != nil {

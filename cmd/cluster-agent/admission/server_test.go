@@ -16,87 +16,211 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	jsonpatch "github.com/evanphx/json-patch/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	admiv1 "k8s.io/api/admission/v1"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	admicommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
-func TestIsProbe(t *testing.T) {
+const testProbeNamespace = "datadog-agent"
+
+func probeRequest() *Request {
+	dryRun := true
+	return &Request{
+		Kind:      metav1.GroupVersionKind{Group: "", Version: "v1", Kind: "ConfigMap"},
+		Namespace: testProbeNamespace,
+		Operation: admissionregistrationv1.Create,
+		DryRun:    &dryRun,
+		Object:    []byte(`{"metadata":{"generateName":"datadog-admission-probe-","labels":{"` + admicommon.ProbeLabelKey + `":"true"}}}`),
+	}
+}
+
+func setProbeConfig(t *testing.T, enabled bool) {
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("admission_controller.probe.enabled", enabled)
+	mockConfig.SetInTest("kube_resources_namespace", testProbeNamespace)
+}
+
+func TestProbeResponse(t *testing.T) {
+	notDryRun := false
+	tests := []struct {
+		name         string
+		probeEnabled bool
+		webhookType  admicommon.WebhookType
+		modify       func(*Request)
+		expectProbe  bool
+	}{
+		{name: "probe configmap", probeEnabled: true, webhookType: admicommon.MutatingWebhook, expectProbe: true},
+		{name: "probe disabled", probeEnabled: false, webhookType: admicommon.MutatingWebhook},
+		{name: "validating webhook", probeEnabled: true, webhookType: admicommon.ValidatingWebhook},
+		{name: "pod", probeEnabled: true, webhookType: admicommon.MutatingWebhook, modify: func(r *Request) {
+			r.Kind = metav1.GroupVersionKind{Group: "", Version: "v1", Kind: "Pod"}
+		}},
+		{name: "other namespace", probeEnabled: true, webhookType: admicommon.MutatingWebhook, modify: func(r *Request) {
+			r.Namespace = "default"
+		}},
+		{name: "update", probeEnabled: true, webhookType: admicommon.MutatingWebhook, modify: func(r *Request) {
+			r.Operation = admissionregistrationv1.Update
+		}},
+		{name: "not dry-run", probeEnabled: true, webhookType: admicommon.MutatingWebhook, expectProbe: true, modify: func(r *Request) {
+			r.DryRun = &notDryRun
+		}},
+		{name: "dry-run unset", probeEnabled: true, webhookType: admicommon.MutatingWebhook, expectProbe: true, modify: func(r *Request) {
+			r.DryRun = nil
+		}},
+		{name: "without label", probeEnabled: true, webhookType: admicommon.MutatingWebhook, modify: func(r *Request) {
+			r.Object = []byte(`{"metadata":{"labels":{"app":"nginx"}}}`)
+		}},
+		{name: "label not true", probeEnabled: true, webhookType: admicommon.MutatingWebhook, modify: func(r *Request) {
+			r.Object = []byte(`{"metadata":{"labels":{"` + admicommon.ProbeLabelKey + `":"false"}}}`)
+		}},
+		{name: "invalid JSON", probeEnabled: true, webhookType: admicommon.MutatingWebhook, modify: func(r *Request) {
+			r.Object = []byte(`not json`)
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setProbeConfig(t, tt.probeEnabled)
+			req := probeRequest()
+			if tt.modify != nil {
+				tt.modify(req)
+			}
+
+			resp := probeResponse(tt.webhookType, req)
+			if !tt.expectProbe {
+				assert.Nil(t, resp)
+				return
+			}
+			require.NotNil(t, resp)
+			assert.True(t, resp.Allowed)
+			require.NotNil(t, resp.PatchType)
+			assert.Equal(t, admiv1.PatchTypeJSONPatch, *resp.PatchType)
+		})
+	}
+}
+
+func TestProbeResponsePatchKeepsAnnotations(t *testing.T) {
 	tests := []struct {
 		name     string
-		raw      string
-		expected bool
+		object   string
+		expected map[string]string
 	}{
 		{
-			name:     "object with probe label",
-			raw:      `{"metadata":{"labels":{"` + admicommon.ProbeLabelKey + `":"true"}}}`,
-			expected: true,
+			name:     "no annotations",
+			object:   `{"metadata":{"labels":{"` + admicommon.ProbeLabelKey + `":"true"}}}`,
+			expected: map[string]string{admicommon.ProbeReceivedAnnotationKey: "true"},
 		},
 		{
-			name:     "object without probe label",
-			raw:      `{"metadata":{"labels":{"app":"nginx"}}}`,
-			expected: false,
+			name:     "null annotations",
+			object:   `{"metadata":{"labels":{"` + admicommon.ProbeLabelKey + `":"true"},"annotations":null}}`,
+			expected: map[string]string{admicommon.ProbeReceivedAnnotationKey: "true"},
 		},
 		{
-			name:     "object with no labels",
-			raw:      `{"metadata":{}}`,
-			expected: false,
-		},
-		{
-			name:     "invalid JSON",
-			raw:      `not json`,
-			expected: false,
-		},
-		{
-			name:     "empty object",
-			raw:      `{}`,
-			expected: false,
+			name:     "existing annotations",
+			object:   `{"metadata":{"labels":{"` + admicommon.ProbeLabelKey + `":"true"},"annotations":{"my.org/keep":"value"}}}`,
+			expected: map[string]string{"my.org/keep": "value", admicommon.ProbeReceivedAnnotationKey: "true"},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, isProbe([]byte(tt.raw)))
+			setProbeConfig(t, true)
+			req := probeRequest()
+			req.Object = []byte(tt.object)
+
+			resp := probeResponse(admicommon.MutatingWebhook, req)
+			require.NotNil(t, resp)
+
+			patch, err := jsonpatch.DecodePatch(resp.Patch)
+			require.NoError(t, err)
+			patched, err := patch.Apply(req.Object)
+			require.NoError(t, err)
+
+			var meta probeMeta
+			require.NoError(t, json.Unmarshal(patched, &meta))
+			assert.Equal(t, tt.expected, meta.Metadata.Annotations)
 		})
 	}
 }
 
-func TestProbeResponse_NonProbeObject(t *testing.T) {
-	raw := []byte(`{"metadata":{"labels":{"app":"nginx"}}}`)
-	resp := probeResponse(raw)
-	assert.Nil(t, resp)
-}
+func TestHandleProbeLabel(t *testing.T) {
+	probeObject := `{"metadata":{"generateName":"datadog-admission-probe-","labels":{"` + admicommon.ProbeLabelKey + `":"true"}}}`
+	podObject := `{"metadata":{"name":"app","labels":{"` + admicommon.ProbeLabelKey + `":"true"},"annotations":{"my.org/keep":"value"}}}`
+	tests := []struct {
+		name          string
+		apiVersion    string
+		request       string
+		expectWebhook bool
+	}{
+		{
+			name:       "v1 probe configmap",
+			apiVersion: "admission.k8s.io/v1",
+			request:    `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"ConfigMap"},"namespace":"` + testProbeNamespace + `","operation":"CREATE","dryRun":true,"object":` + probeObject + `}`,
+		},
+		{
+			name:       "v1beta1 probe configmap",
+			apiVersion: "admission.k8s.io/v1beta1",
+			request:    `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"ConfigMap"},"namespace":"` + testProbeNamespace + `","operation":"CREATE","dryRun":true,"object":` + probeObject + `}`,
+		},
+		{
+			name:       "v1 labelled configmap not dry-run",
+			apiVersion: "admission.k8s.io/v1",
+			request:    `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"ConfigMap"},"namespace":"` + testProbeNamespace + `","operation":"CREATE","dryRun":false,"object":` + probeObject + `}`,
+		},
+		{
+			name:          "v1 labelled pod",
+			apiVersion:    "admission.k8s.io/v1",
+			request:       `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"Pod"},"namespace":"tenant","operation":"CREATE","object":` + podObject + `}`,
+			expectWebhook: true,
+		},
+		{
+			name:          "v1beta1 labelled pod",
+			apiVersion:    "admission.k8s.io/v1beta1",
+			request:       `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"Pod"},"namespace":"tenant","operation":"CREATE","object":` + podObject + `}`,
+			expectWebhook: true,
+		},
+	}
 
-func TestProbeResponse_ProbeObject(t *testing.T) {
-	raw := []byte(`{"metadata":{"labels":{"` + admicommon.ProbeLabelKey + `":"true"}}}`)
-	resp := probeResponse(raw)
-	require.NotNil(t, resp)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setProbeConfig(t, true)
+			s := NewServer(nil)
+			called := false
+			s.Register("/injectconfig", "test", admicommon.MutatingWebhook, func(*Request) *admiv1.AdmissionResponse {
+				called = true
+				return &admiv1.AdmissionResponse{Allowed: true}
+			}, nil, nil)
 
-	assert.True(t, resp.Allowed)
-	assert.NotNil(t, resp.PatchType)
-	assert.Equal(t, admiv1.PatchTypeJSONPatch, *resp.PatchType)
+			body := `{"apiVersion":"` + tt.apiVersion + `","kind":"AdmissionReview","request":` + tt.request + `}`
+			req := httptest.NewRequest(http.MethodPost, "/injectconfig", bytes.NewReader([]byte(body)))
+			req.Header.Set("Content-Type", jsonContentType)
+			w := httptest.NewRecorder()
 
-	var patch []map[string]interface{}
-	err := json.Unmarshal(resp.Patch, &patch)
-	require.NoError(t, err)
-	require.Len(t, patch, 1)
-	assert.Equal(t, "add", patch[0]["op"])
-	assert.Equal(t, "/metadata/annotations", patch[0]["path"])
+			s.mux.ServeHTTP(w, req)
+			require.Equal(t, http.StatusOK, w.Code)
+			assert.Equal(t, tt.expectWebhook, called)
 
-	annotations, ok := patch[0]["value"].(map[string]interface{})
-	require.True(t, ok)
-	assert.Equal(t, "true", annotations[admicommon.ProbeReceivedAnnotationKey])
-}
-
-// newTestServer skips NewServer to avoid leaking a health.RegisterReadiness
-// goroutine that these tests never drain or deregister.
-func newTestServer(t *testing.T) *Server {
-	t.Helper()
-	s := &Server{mux: http.NewServeMux()}
-	s.initDecoder()
-	return s
+			var review struct {
+				Response struct {
+					UID   string `json:"uid"`
+					Patch []byte `json:"patch"`
+				} `json:"response"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &review))
+			assert.Equal(t, "test-uid", review.Response.UID)
+			if tt.expectWebhook {
+				assert.Empty(t, review.Response.Patch)
+			} else {
+				assert.Contains(t, string(review.Response.Patch), admicommon.ProbeReceivedAnnotationKey)
+			}
+		})
+	}
 }
 
 // countingFiller hands out up to `remaining` bytes without allocating them
@@ -170,7 +294,7 @@ func TestHandleBodyLimits(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := newTestServer(t)
+			s := NewServer(nil)
 			hit := false
 			s.Register("/injectconfig", "test", admicommon.MutatingWebhook, func(_ *Request) *admiv1.AdmissionResponse {
 				hit = true
@@ -204,7 +328,7 @@ func TestHandleBodyLimits(t *testing.T) {
 }
 
 func TestHandlePassesRequestContextToWebhook(t *testing.T) {
-	s := newTestServer(t)
+	s := NewServer(nil)
 	var webhookContext context.Context
 	s.Register("/injectconfig", "test", admicommon.MutatingWebhook, func(request *Request) *admiv1.AdmissionResponse {
 		webhookContext = request.Context
@@ -226,7 +350,7 @@ func TestHandlePassesRequestContextToWebhook(t *testing.T) {
 }
 
 func TestHandleBodyLimitAppliesToEveryRoute(t *testing.T) {
-	s := newTestServer(t)
+	s := NewServer(nil)
 	for _, uri := range []string{"/injectconfig", "/autoscaling"} {
 		s.Register(uri, "test", admicommon.MutatingWebhook, func(*Request) *admiv1.AdmissionResponse {
 			t.Fatalf("webhook func should not be called for an oversized request to %s", uri)
@@ -244,5 +368,79 @@ func TestHandleBodyLimitAppliesToEveryRoute(t *testing.T) {
 
 		assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code, "route %s", uri)
 		assert.LessOrEqual(t, filler.read, maxRequestBodyBytes()+int64(64<<10), "route %s", uri)
+	}
+}
+
+func TestHandleReviewWithoutRequest(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "v1 review without request", body: `{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview"}`},
+		{name: "v1 review with null request", body: `{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":null}`},
+		{name: "v1beta1 review without request", body: `{"apiVersion":"admission.k8s.io/v1beta1","kind":"AdmissionReview"}`},
+		{name: "v1beta1 review with null request", body: `{"apiVersion":"admission.k8s.io/v1beta1","kind":"AdmissionReview","request":null}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewServer(nil)
+			hit := false
+			s.Register("/injectconfig", "test", admicommon.MutatingWebhook, func(*Request) *admiv1.AdmissionResponse {
+				hit = true
+				return &admiv1.AdmissionResponse{Allowed: true}
+			}, nil, nil)
+
+			req := httptest.NewRequest(http.MethodPost, "/injectconfig", bytes.NewReader([]byte(tt.body)))
+			req.Header.Set("Content-Type", jsonContentType)
+			w := httptest.NewRecorder()
+
+			assert.NotPanics(t, func() { s.mux.ServeHTTP(w, req) })
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.False(t, hit, "webhook func should not be called without a request")
+		})
+	}
+}
+
+func TestHandleWebhookResponse(t *testing.T) {
+	tests := []struct {
+		name       string
+		apiVersion string
+		response   *admiv1.AdmissionResponse
+		wantStatus int
+	}{
+		{name: "v1 webhook without response", apiVersion: "admission.k8s.io/v1", wantStatus: http.StatusInternalServerError},
+		{name: "v1beta1 webhook without response", apiVersion: "admission.k8s.io/v1beta1", wantStatus: http.StatusInternalServerError},
+		{name: "v1 webhook with response", apiVersion: "admission.k8s.io/v1", response: &admiv1.AdmissionResponse{Allowed: true}, wantStatus: http.StatusOK},
+		{name: "v1beta1 webhook with response", apiVersion: "admission.k8s.io/v1beta1", response: &admiv1.AdmissionResponse{Allowed: true}, wantStatus: http.StatusOK},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewServer(nil)
+			s.Register("/injectconfig", "test", admicommon.MutatingWebhook, func(*Request) *admiv1.AdmissionResponse {
+				return tt.response
+			}, nil, nil)
+
+			body := `{"apiVersion":"` + tt.apiVersion + `","kind":"AdmissionReview","request":{"uid":"test-uid","operation":"UPDATE"}}`
+			req := httptest.NewRequest(http.MethodPost, "/injectconfig", bytes.NewReader([]byte(body)))
+			req.Header.Set("Content-Type", jsonContentType)
+			w := httptest.NewRecorder()
+
+			assert.NotPanics(t, func() { s.mux.ServeHTTP(w, req) })
+			require.Equal(t, tt.wantStatus, w.Code)
+			if tt.wantStatus != http.StatusOK {
+				return
+			}
+			var review struct {
+				Response struct {
+					UID     string `json:"uid"`
+					Allowed bool   `json:"allowed"`
+				} `json:"response"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &review))
+			assert.Equal(t, "test-uid", review.Response.UID)
+			assert.True(t, review.Response.Allowed)
+		})
 	}
 }

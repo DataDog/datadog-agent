@@ -33,7 +33,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/discovery/core"
@@ -318,10 +318,8 @@ func deletedProcessesToWorkloadmetaProcesses(deletedProcs []*procutil.Process) [
 	wlmProcs := make([]*workloadmeta.Process, len(deletedProcs))
 	for i, proc := range deletedProcs {
 		wlmProcs[i] = &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   strconv.Itoa(int(proc.Pid)),
-			},
+			Kind: workloadmeta.KindProcess,
+			ID:   strconv.Itoa(int(proc.Pid)),
 		}
 	}
 	return wlmProcs
@@ -631,10 +629,8 @@ func (c *collector) getProcessEntitiesFromServices(newPids []int32, heartbeatPid
 		}
 
 		entity := &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   strconv.Itoa(int(pid)),
-			},
+			Kind:           workloadmeta.KindProcess,
+			ID:             strconv.Itoa(int(pid)),
 			Pid:            pid,
 			InjectionState: injectionState,
 			UsesGPU:        gpuPids.Has(pid),
@@ -679,10 +675,8 @@ func (c *collector) getProcessEntitiesFromServices(newPids []int32, heartbeatPid
 
 		// The following fields are preserved across the lifetime of the process.
 		entity := &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   strconv.Itoa(service.PID),
-			},
+			Kind:           workloadmeta.KindProcess,
+			ID:             strconv.Itoa(service.PID),
 			Pid:            int32(service.PID),
 			Service:        &preservedService,
 			InjectionState: existingProcess.InjectionState,
@@ -1052,10 +1046,8 @@ func (c *collector) collectServicesCachedOnce(ctx context.Context) {
 		}
 
 		wlmDeletedProcs = append(wlmDeletedProcs, &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   strconv.Itoa(int(pid)),
-			},
+			Kind: workloadmeta.KindProcess,
+			ID:   strconv.Itoa(int(pid)),
 		})
 	}
 
@@ -1066,10 +1058,8 @@ func (c *collector) collectServicesCachedOnce(ctx context.Context) {
 		}
 
 		wlmDeletedProcs = append(wlmDeletedProcs, &workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   strconv.Itoa(int(pid)),
-			},
+			Kind: workloadmeta.KindProcess,
+			ID:   strconv.Itoa(int(pid)),
 		})
 	}
 
@@ -1150,10 +1140,8 @@ func (c *collector) stream(ctx context.Context) {
 // processToWorkloadMetaProcess maps a procutil process to a workloadmeta process
 func processToWorkloadMetaProcess(process *procutil.Process) *workloadmeta.Process {
 	return &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   strconv.Itoa(int(process.Pid)),
-		},
+		Kind:         workloadmeta.KindProcess,
+		ID:           strconv.Itoa(int(process.Pid)),
 		Pid:          process.Pid,
 		NsPid:        process.NsPid,
 		Ppid:         process.Ppid,

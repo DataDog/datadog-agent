@@ -7,6 +7,8 @@ package observerimpl
 
 import (
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
+	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 )
 
 // DebugView is a read-only introspection surface implemented by observerImpl.
@@ -24,20 +26,25 @@ type DebugView interface {
 	// Reset clears all engine state, resets storage, and reconfigures components.
 	// storageCfg is forwarded to the engine so callers control retention policy
 	// (e.g. testbench passes StorageConfig{PointRetentionSecs: 0} for unbounded replay storage).
-	Reset(settings ComponentSettings, storageCfg StorageConfig)
+	// It returns an error if the new component set is invalid.
+	Reset(settings ComponentSettings, storageCfg StorageConfig) error
 	// GetReplayProgress returns lock-free replay progress counters.
 	GetReplayProgress() ReplayProgress
+	// GetEffectiveConfig builds the resolved, post-normalization observer
+	// configuration currently active in the engine.
+	GetEffectiveConfig() (EffectiveObserverConfig, error)
 	// SetReplayPhase updates the replay phase string for progress reporting.
 	SetReplayPhase(phase string)
 	// ExtractorCount returns the number of extractors active in the engine.
 	ExtractorCount() int
 	// AddTelemetry writes a data point into the engine's telemetry namespace.
 	// Used by the testbench to store per-detector timing stats for UI display.
-	AddTelemetry(name string, value float64, timestamp int64, tags []string)
+	AddTelemetry(name string, value float64, timestamp int64, tags []string, metricType metrics.MetricType)
 	// ReplayStoredData resets analysis state (preserving extractor context)
 	// then replays all data currently in storage through the scheduler in
-	// chronological order. Call after Flush().
-	ReplayStoredData()
+	// chronological order. Call after Flush(). It returns an error if the
+	// analysis state cannot be reset.
+	ReplayStoredData() error
 	// StorageReader returns a read-only view of the engine's time-series storage.
 	// Used by the testbench to compute windowed log rates in change messages.
 	StorageReader() observerdef.StorageReader
@@ -66,7 +73,8 @@ type DebugView interface {
 type StateView interface {
 	// Storage
 	ListSeries(filter observerdef.SeriesFilter) []observerdef.SeriesMeta
-	GetSeriesRange(ref observerdef.SeriesRef, start, end int64, agg observerdef.Aggregate) *observerdef.Series
+	GetSeriesRange(ref observerdef.SeriesRef, start, end int64) *observerdef.Series
+	PointCountUpTo(ref observerdef.SeriesRef, endTime int64) int
 	ScenarioBounds() (start, end int64, ok bool)
 
 	// Anomalies (full history is available only when replay/debug tracking is enabled)
@@ -78,6 +86,9 @@ type StateView interface {
 
 	// Scoring
 	ScoreState() observerdef.AnomalyScoreState
+	// ScorerHistory returns the original replay's scorer timeline when history
+	// tracking is enabled.
+	ScorerHistory() ScorerHistory
 	UniqueAnomalySourceCount() int
 	DetectorAnomalies(name string) []observerdef.Anomaly
 	AnomaliesByDetector() map[string][]observerdef.Anomaly
@@ -99,15 +110,46 @@ type StateView interface {
 	// Storage stats
 	TotalSeriesCount() int
 	TotalSampleCount(excludeNamespace string) int64
-
-	// GetSeriesAll returns all points for a series.
-	GetSeriesAll(ref observerdef.SeriesRef, agg observerdef.Aggregate) *observerdef.Series
+	GetSeriesMeta(ref observerdef.SeriesRef) *observerdef.SeriesMeta
 }
 
 // ComponentStateInfo describes a component currently active in the engine.
 type ComponentStateInfo struct {
 	Name    string
 	Enabled bool
+}
+
+// ScorerHistory is the replay-only record of one scorer run.
+type ScorerHistory struct {
+	Available    bool                              `json:"available"`
+	Buckets      []observerdef.AnomalyScoreBucket  `json:"buckets"`
+	Events       []severityeventsdef.SeverityEvent `json:"events"`
+	Reports      []ScorerHistoryReport             `json:"reports"`
+	Inputs       []ScorerHistoryInput              `json:"inputs"`
+	Arrivals     []observerdef.Anomaly             `json:"arrivals"`
+	Advances     []ScorerHistoryAdvance            `json:"advances"`
+	Config       observerdef.AnomalyScorerConfig   `json:"config"`
+	CooldownSecs int64                             `json:"cooldown_secs"`
+}
+
+// ScorerHistoryReport is the contributor snapshot captured when an episode
+// starts.
+type ScorerHistoryReport struct {
+	Timestamp    int64                           `json:"timestamp"`
+	Contributors []observerdef.ScorerContributor `json:"contributors"`
+}
+
+// ScorerHistoryInput records when the scorer actually consumed an anomaly.
+type ScorerHistoryInput struct {
+	ScoringSecond int64               `json:"scoring_second"`
+	Anomaly       observerdef.Anomaly `json:"anomaly"`
+}
+
+// ScorerHistoryAdvance records one Advance call boundary so a replay can
+// reproduce the exact arrival batching.
+type ScorerHistoryAdvance struct {
+	DataTime   int64 `json:"data_time"`
+	ArrivalEnd int   `json:"arrival_end"`
 }
 
 // Ensure observerImpl satisfies DebugView at compile time.

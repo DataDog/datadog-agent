@@ -34,7 +34,17 @@ pub fn prepare(_path: &Path) -> Result<()> {
 
 pub fn set_permissions(_path: &Path) {}
 
-pub fn cleanup(_path: &Path) {}
+/// Named pipes leave nothing on disk, so there is no ownership to track.
+pub struct BoundSocket;
+
+pub fn cleanup(_path: &Path, _bound: BoundSocket) {}
+
+/// Matches the Unix `serve` return.
+pub struct SocketCleanup;
+
+impl SocketCleanup {
+    pub async fn wait(self) {}
+}
 
 #[derive(Clone)]
 pub struct PipeCallerAuth {
@@ -152,7 +162,10 @@ impl AsyncWrite for NamedPipeIo {
     }
 }
 
-pub async fn serve<F>(router: tonic::transport::server::Router, shutdown: F) -> Result<()>
+pub async fn serve<F>(
+    router: tonic::transport::server::Router,
+    shutdown: F,
+) -> Result<SocketCleanup>
 where
     F: Future<Output = ()>,
 {
@@ -161,8 +174,8 @@ where
 
     let mut server_options = ServerOptions::new();
     server_options.first_pipe_instance(true);
-    let server =
-        create_pipe_server(&server_options, &pipe_name).context("failed to create named pipe")?;
+    let server = create_pipe_server(&server_options, &pipe_name)
+        .with_context(|| format!("failed to create named pipe {}", path.display()))?;
 
     info!("gRPC server listening on {}", path.display());
 
@@ -194,19 +207,18 @@ where
     }
 
     info!("gRPC server stopped");
-    Ok(())
+    Ok(SocketCleanup)
 }
 
 /// Hands connected pipe instances to the gRPC server until it stops taking them.
 ///
 /// Never returns because an accept failed. This task is the supervisor's whole control
 /// plane: once it returns, `serve` runs out of instances to hand over and stops
-/// listening, and `manager` does not look at the outcome until the daemon shuts down, so
-/// every later `dd-procmgr status`, `stop` or `reload` fails until the service is
-/// restarted. A failure here is not worth that. mio already reports the benign races (a
-/// client that connected before we asked, or left before we looked) as success, so what
-/// reaches us is either resource pressure, which passes, or an instance in a state a
-/// fresh one replaces.
+/// listening, and `manager` does not start it again, so every later
+/// `dd-procmgr status`, `stop` or `reload` fails until the service is restarted. A failure
+/// here is not worth that. mio already reports the benign races (a client that connected before
+/// we asked, or left before we looked) as success, so what reaches us is either
+/// resource pressure, which passes, or an instance in a state a fresh one replaces.
 async fn accept_loop(
     pipe_name: OsString,
     mut server: NamedPipeServer,

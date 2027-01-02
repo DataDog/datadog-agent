@@ -9,8 +9,11 @@ package egressimpl
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -18,6 +21,7 @@ import (
 
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	forwarderdef "github.com/DataDog/datadog-agent/comp/healthplatform/forwarder/def"
 	forwardermock "github.com/DataDog/datadog-agent/comp/healthplatform/forwarder/mock"
 	storedef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
@@ -36,6 +40,7 @@ func newTestEgress(t *testing.T, store storedef.Component, forwarder forwarderde
 		agentFlavor: "agent",
 		store:       store,
 		forwarder:   forwarder,
+		reportsSent: telemetrymock.New(t).NewCounter("health_platform", "reports_sent", []string{"status", "error_type"}, ""),
 		resolvedCh:  make(chan *healthplatformpayload.Issue, resolvedChBuf),
 		resolved:    make(map[string]*healthplatformpayload.Issue),
 		stopCh:      make(chan struct{}),
@@ -89,6 +94,44 @@ func TestTickSkipsWhenEmpty(t *testing.T) {
 	e.tick()
 
 	assert.False(t, called)
+	assert.Zero(t, e.reportsSent.WithValues("success", "none").Get())
+	for _, errorType := range []string{"timeout", "http_4xx", "http_5xx", "other"} {
+		assert.Zero(t, e.reportsSent.WithValues("error", errorType).Get())
+	}
+}
+
+func TestReportsSentTelemetry(t *testing.T) {
+	for _, test := range []struct {
+		name, status, errorType string
+		err                     error
+	}{
+		{name: "success", status: "success", errorType: "none"},
+		{name: "4xx", status: "error", errorType: "http_4xx", err: &forwarderdef.StatusCodeError{Code: 400}},
+		{name: "5xx wrapped", status: "error", errorType: "http_5xx", err: fmt.Errorf("wrapped: %w", &forwarderdef.StatusCodeError{Code: 503})},
+		{name: "deadline wrapped", status: "error", errorType: "timeout", err: fmt.Errorf("wrapped: %w", context.DeadlineExceeded)},
+		{name: "net timeout", status: "error", errorType: "timeout", err: &net.DNSError{IsTimeout: true}},
+		{name: "other", status: "error", errorType: "other", err: assert.AnError},
+		{name: "3xx", status: "error", errorType: "other", err: &forwarderdef.StatusCodeError{Code: 302}},
+		{name: "net non-timeout", status: "error", errorType: "other", err: &net.DNSError{IsNotFound: true}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := storemock.New(t, storemock.WithIssue(&healthplatformpayload.Issue{Id: "test:1"}))
+			fwd := forwardermock.New(t, forwardermock.WithSendFunc(func(context.Context, *healthplatformpayload.HealthReport) (int, error) {
+				return 0, test.err
+			}))
+			e := newTestEgress(t, store, fwd)
+			for attempt := 1; attempt <= 2; attempt++ {
+				e.tick()
+				for _, tags := range [][2]string{{"success", "none"}, {"error", "timeout"}, {"error", "http_4xx"}, {"error", "http_5xx"}, {"error", "other"}} {
+					want := 0.0
+					if tags[0] == test.status && tags[1] == test.errorType {
+						want = float64(attempt)
+					}
+					assert.Equal(t, want, e.reportsSent.WithValues(tags[:]...).Get(), tags)
+				}
+			}
+		})
+	}
 }
 
 func TestTickLogsOnForwarderError(t *testing.T) {
@@ -108,62 +151,68 @@ func TestTickLogsOnForwarderError(t *testing.T) {
 }
 
 func TestLifecycleStartStop(t *testing.T) {
-	e := newTestEgress(t, storemock.New(t), forwardermock.New(t))
-	e.interval = 50 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		e := newTestEgress(t, storemock.New(t), forwardermock.New(t))
+		e.interval = 50 * time.Millisecond
 
-	require.NoError(t, e.start(context.Background()))
-	time.Sleep(30 * time.Millisecond)
-	require.NoError(t, e.stop(context.Background()))
+		require.NoError(t, e.start(context.Background()))
+		time.Sleep(30 * time.Millisecond) // virtual: partway into the first tick
+		require.NoError(t, e.stop(context.Background()))
+	})
 }
 
 // TestTickFiresOnInterval verifies run()'s ticker loop actually repeats, not
 // just fires once — a property bundle_test.go's Eventually(count > 0) checks
 // don't cover, since they're satisfied by a single tick.
 func TestTickFiresOnInterval(t *testing.T) {
-	store := storemock.New(t, storemock.WithIssue(&healthplatformpayload.Issue{Id: "issue-1"}))
-	var sendCount atomic.Int32
-	fwd := forwardermock.New(t, forwardermock.WithSendFunc(func(_ context.Context, _ *healthplatformpayload.HealthReport) (int, error) {
-		sendCount.Add(1)
-		return 0, nil
-	}))
-	e := newTestEgress(t, store, fwd)
-	e.interval = 30 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		store := storemock.New(t, storemock.WithIssue(&healthplatformpayload.Issue{Id: "issue-1"}))
+		var sendCount atomic.Int32
+		fwd := forwardermock.New(t, forwardermock.WithSendFunc(func(_ context.Context, _ *healthplatformpayload.HealthReport) (int, error) {
+			sendCount.Add(1)
+			return 0, nil
+		}))
+		e := newTestEgress(t, store, fwd)
+		e.interval = 30 * time.Millisecond
 
-	require.NoError(t, e.start(context.Background()))
-	require.Eventually(t, func() bool {
-		return sendCount.Load() >= 2
-	}, 2*time.Second, 10*time.Millisecond, "expected at least 2 ticks")
-	require.NoError(t, e.stop(context.Background()))
+		require.NoError(t, e.start(context.Background()))
+		require.Eventually(t, func() bool {
+			return sendCount.Load() >= 2
+		}, 2*time.Second, 10*time.Millisecond, "expected at least 2 ticks")
+		require.NoError(t, e.stop(context.Background()))
+	})
 }
 
 // TestErrorThenRecovery verifies a failing tick does not kill run()'s loop:
 // once the forwarder recovers, the next tick still fires and succeeds.
 func TestErrorThenRecovery(t *testing.T) {
-	store := storemock.New(t, storemock.WithIssue(&healthplatformpayload.Issue{Id: "issue-1"}))
-	var attempts atomic.Int32
-	var erroring atomic.Bool
-	erroring.Store(true)
-	var successes atomic.Int32
-	fwd := forwardermock.New(t, forwardermock.WithSendFunc(func(_ context.Context, _ *healthplatformpayload.HealthReport) (int, error) {
-		attempts.Add(1)
-		if erroring.Load() {
-			return 0, assert.AnError
-		}
-		successes.Add(1)
-		return 0, nil
-	}))
-	e := newTestEgress(t, store, fwd)
-	e.interval = 20 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		store := storemock.New(t, storemock.WithIssue(&healthplatformpayload.Issue{Id: "issue-1"}))
+		var attempts atomic.Int32
+		var erroring atomic.Bool
+		erroring.Store(true)
+		var successes atomic.Int32
+		fwd := forwardermock.New(t, forwardermock.WithSendFunc(func(_ context.Context, _ *healthplatformpayload.HealthReport) (int, error) {
+			attempts.Add(1)
+			if erroring.Load() {
+				return 0, assert.AnError
+			}
+			successes.Add(1)
+			return 0, nil
+		}))
+		e := newTestEgress(t, store, fwd)
+		e.interval = 20 * time.Millisecond
 
-	require.NoError(t, e.start(context.Background()))
-	require.Eventually(t, func() bool { return attempts.Load() >= 1 }, 2*time.Second, 5*time.Millisecond)
+		require.NoError(t, e.start(context.Background()))
+		require.Eventually(t, func() bool { return attempts.Load() >= 1 }, 2*time.Second, 5*time.Millisecond)
 
-	erroring.Store(false)
+		erroring.Store(false)
 
-	require.Eventually(t, func() bool { return successes.Load() >= 1 }, 2*time.Second, 5*time.Millisecond,
-		"expected successful send after error recovery")
+		require.Eventually(t, func() bool { return successes.Load() >= 1 }, 2*time.Second, 5*time.Millisecond,
+			"expected successful send after error recovery")
 
-	require.NoError(t, e.stop(context.Background()))
+		require.NoError(t, e.stop(context.Background()))
+	})
 }
 
 func TestBuildReport(t *testing.T) {
@@ -375,7 +424,7 @@ func TestStatusStaysHealthyDuringIdlePeriodAfterSuccess(t *testing.T) {
 	// Simulate several more ticker cycles with nothing to report each time:
 	// each skip tick still refreshes lastAttemptAt, so Status stays healthy
 	// no matter how long the idle period lasts.
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		e.tick()
 	}
 
@@ -446,7 +495,7 @@ func TestStatusStaysUnhealthyWhenPersistentFailureOutlivesResolvedIssue(t *testi
 	store.ResolveIssue("issue-1")
 	drainResolved(e)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		e.tick()
 	}
 

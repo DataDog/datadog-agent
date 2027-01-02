@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
+	healthplatformdef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	cctypes "github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
@@ -63,12 +65,25 @@ type dispatcher struct {
 	excludedChecks                   map[string]struct{}
 	excludedChecksFromDispatching    map[string]struct{}
 	rebalancingPeriod                time.Duration
+	rebalanceMinPercImprovement      int
+	stickiness                       stickinessConfig
+	rebalanceMu                      sync.Mutex // the ticker and the rebalance API can run concurrently
 	shardingStrategies               []shardingStrategy
 	shards                           *shardTracker
 	// checkGroup maps each check claimed by a runner group to
 	// that group; runnerGroups is the set of declared groups.
 	checkGroup   map[string]string
 	runnerGroups map[string]struct{}
+	// healthPlatform reports/resolves the "missing cluster check runners"
+	// health issue. It is nil when health platform reporting is unavailable
+	// (e.g. the cloudfoundry cluster agent or unit tests).
+	healthPlatform healthplatformdef.Component
+	// reportedMissingRunnerIDs holds the issue ids this leader reported during the
+	// current term. ReportIssue is asynchronous, so a report may not yet appear in
+	// the store's active-id index when we clean up; resolving these alongside the
+	// indexed ids guarantees a resolve is queued after each report. Only accessed
+	// from the dispatch goroutine (report in run()'s loop; teardown after it stops).
+	reportedMissingRunnerIDs map[string]struct{}
 }
 
 // runnerGroup is an entry of cluster_checks.runner_groups.
@@ -119,10 +134,12 @@ func parseRunnerGroups(groups []runnerGroup) (checkGroup map[string]string, runn
 	return checkGroup, runnerGroups
 }
 
-func newDispatcher(tagger tagger.Component) *dispatcher {
+func newDispatcher(tagger tagger.Component, healthPlatform healthplatformdef.Component) *dispatcher {
 	d := &dispatcher{
-		store:  newClusterStore(),
-		shards: newShardTracker(),
+		store:                    newClusterStore(),
+		shards:                   newShardTracker(),
+		healthPlatform:           healthPlatform,
+		reportedMissingRunnerIDs: make(map[string]struct{}),
 	}
 	d.nodeExpirationSeconds = pkgconfigsetup.Datadog().GetInt64("cluster_checks.node_expiration_timeout")
 	d.unscheduledCheckThresholdSeconds = pkgconfigsetup.Datadog().GetInt64("cluster_checks.unscheduled_check_threshold")
@@ -184,6 +201,13 @@ func newDispatcher(tagger tagger.Component) *dispatcher {
 	d.shardingStrategies = []shardingStrategy{ksmSharding, instanceSharding}
 
 	d.rebalancingPeriod = pkgconfigsetup.Datadog().GetDuration("cluster_checks.rebalance_period")
+	d.rebalanceMinPercImprovement = pkgconfigsetup.Datadog().GetInt("cluster_checks.rebalance_min_percentage_improvement")
+	d.stickiness = stickinessConfig{
+		enabled:    pkgconfigsetup.Datadog().GetBool("cluster_checks.stickiness_enabled"),
+		factor:     pkgconfigsetup.Datadog().GetFloat64("cluster_checks.stickiness_factor"),
+		upperLimit: pkgconfigsetup.Datadog().GetFloat64("cluster_checks.stickiness_upper_limit"),
+		lowerLimit: pkgconfigsetup.Datadog().GetFloat64("cluster_checks.stickiness_lower_limit"),
+	}
 	advancedDispatchingEnabled := pkgconfigsetup.Datadog().GetBool("cluster_checks.advanced_dispatching_enabled")
 	if !advancedDispatchingEnabled {
 		d.setAdvancedDispatchingOffReason("disabled by cluster_checks.advanced_dispatching_enabled")
@@ -204,6 +228,11 @@ func newDispatcher(tagger tagger.Component) *dispatcher {
 // Stop implements the scheduler.Scheduler interface
 // no-op for now
 func (d *dispatcher) Stop() {
+}
+
+// ExclusionScopes implements scheduler.Scheduler#ExclusionScopes.
+func (d *dispatcher) ExclusionScopes() []workloadfilter.Scope {
+	return []workloadfilter.Scope{workloadfilter.MetricsFilter}
 }
 
 // Schedule implements the scheduler.Scheduler interface
@@ -330,21 +359,36 @@ func (d *dispatcher) Unschedule(configs []integration.Config) {
 	}
 }
 
-// reschdule sends configurations to dispatching without checking or patching them as Schedule does.
-func (d *dispatcher) reschedule(configs []integration.Config) []string {
-	addedConfigIDs := make([]string, 0, len(configs))
-	for _, c := range configs {
-		log.Debugf("Rescheduling the check %s:%s", c.Name, c.Digest())
-		if d.add(c) {
-			addedConfigIDs = append(addedConfigIDs, c.Digest())
+// dispatchDangling places dangling configs on eligible nodes. The store stays
+// locked throughout so that a concurrent Unschedule can't be undone.
+func (d *dispatcher) dispatchDangling() {
+	d.store.Lock()
+	defer d.store.Unlock()
+
+	for digest, c := range d.store.danglingConfigs {
+		target, anyNode := d.getNodeToScheduleCheck(c.config.Name)
+		if target == "" {
+			log.Warnf("No eligible node to dispatch %s:%s on, will retry later", c.config.Name, digest)
+			if anyNode {
+				configsNoEligibleWorker.Inc(le.JoinLeaderValue)
+			}
+			continue
 		}
+		log.Infof("Dispatching dangling configuration %s:%s to node %s", c.config.Name, digest, target)
+		d.addConfigLocked(c.config, target)
+		d.deleteDangling([]string{digest})
 	}
-	return addedConfigIDs
 }
 
 // add stores and delegates a given configuration
 func (d *dispatcher) add(config integration.Config) bool {
+	// Pick and place under one lock: a node expired in between would
+	// otherwise be recreated by addConfig, without IP or heartbeat.
+	d.store.Lock()
 	target, anyNode := d.getNodeToScheduleCheck(config.Name)
+	added := d.addConfigLocked(config, target)
+	d.store.Unlock()
+
 	if target == "" {
 		log.Warnf("No eligible node to dispatch %s:%s on, will retry later", config.Name, config.Digest())
 		if anyNode {
@@ -354,7 +398,7 @@ func (d *dispatcher) add(config integration.Config) bool {
 		log.Infof("Dispatching configuration %s:%s to node %s", config.Name, config.Digest(), target)
 	}
 
-	return d.addConfig(config, target)
+	return added
 }
 
 // reset empties the store and resets all states
@@ -385,28 +429,14 @@ func (d *dispatcher) scanUnscheduledChecks() {
 
 // logWarmupSummary logs the nodes seen by the leader at the end of the warmup phase.
 func (d *dispatcher) logWarmupSummary() {
-	d.store.RLock()
-	defer d.store.RUnlock()
-
-	clcCount, nodeAgentCount := 0, 0
-	for _, node := range d.store.nodes {
-		node.RLock()
-		nodetype := node.nodetype
-		node.RUnlock()
-		switch nodetype {
-		case cctypes.NodeTypeCLCRunner:
-			clcCount++
-		case cctypes.NodeTypeNodeAgent:
-			nodeAgentCount++
-		}
-	}
+	clcCount, nodeAgentCount := d.store.countNodeTypes()
 	log.Infof("Warmup summary: %d nodes registered (%d CLC runners, %d node agents)",
-		len(d.store.nodes), clcCount, nodeAgentCount)
+		clcCount+nodeAgentCount, clcCount, nodeAgentCount)
 }
 
-// UpdateAdvancedDispatchingMode checks if any node agents are in the pool
+// updateAdvancedDispatchingMode checks if any node agents are in the pool
 // and disables advanced dispatching if found
-func (d *dispatcher) UpdateAdvancedDispatchingMode() {
+func (d *dispatcher) updateAdvancedDispatchingMode() {
 	if !d.advancedDispatching.Load() {
 		return
 	}
@@ -461,6 +491,11 @@ func (d *dispatcher) run(ctx context.Context) {
 	unscheduledCheckTicker := time.NewTicker(time.Duration(d.unscheduledCheckThresholdSeconds) * time.Second)
 	defer unscheduledCheckTicker.Stop()
 
+	// Give nodes a chance to (re-)report before evaluating runner health: the
+	// first tick fires one node-expiration window after warmup completes.
+	runnersHealthTicker := time.NewTicker(time.Duration(d.nodeExpirationSeconds) * time.Second)
+	defer runnersHealthTicker.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -473,19 +508,20 @@ func (d *dispatcher) run(ctx context.Context) {
 
 			// Re-dispatch dangling configs
 			if d.shouldDispatchDangling() {
-				danglingConfigs := d.retrieveDangling()
-				scheduledConfigIDs := d.reschedule(danglingConfigs)
-				d.store.Lock()
-				d.deleteDangling(scheduledConfigIDs)
-				d.store.Unlock()
+				d.dispatchDangling()
 			}
 		case <-unscheduledCheckTicker.C:
 			// Check for configs that have been dangling longer than expected
 			d.scanUnscheduledChecks()
 		case <-rebalanceTicker.C:
 			if d.advancedDispatching.Load() {
-				d.rebalance(false)
+				if _, err := d.rebalance(false); err != nil {
+					log.Infof("Skipping periodic rebalance: %v", err)
+				}
 			}
+		case <-runnersHealthTicker.C:
+			// Report/resolve the missing cluster check runners health issue
+			d.checkCLCRunnersHealth()
 		}
 	}
 }

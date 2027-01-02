@@ -6,19 +6,18 @@
 package installer
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"path/filepath"
 	"strings"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/optional"
-	installer "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/pipeline"
 )
@@ -56,12 +55,7 @@ func (b *baseInstaller) getInstallerURL(params Params) (string, error) {
 		return params.installerURL, nil
 	}
 
-	pipelineID := params.pipelineID
-	if pipelineID == "" {
-		// fallback to profile pipeline if set, else empty
-		pipelineID, _ = runner.GetProfile().ParamStore().GetWithDefault(parameters.PipelineID, "")
-	}
-	artifactURL, err := pipeline.GetPipelineArtifact(pipelineID, pipeline.AgentS3BucketTesting, pipeline.DefaultMajorVersion, func(artifact string) bool {
+	artifactURL, err := pipeline.GetPipelineArtifact(cmp.Or(params.pipelineID, packages.PipelineID()), pipeline.AgentS3BucketTesting, pipeline.DefaultMajorVersion, func(artifact string) bool {
 		return strings.Contains(artifact, "datadog-installer") && strings.HasSuffix(artifact, ".exe")
 	})
 	if err != nil {
@@ -72,19 +66,19 @@ func (b *baseInstaller) getInstallerURL(params Params) (string, error) {
 
 // getBaseEnvVars returns the common environment variables for installation.
 // It combines the default environment variables with any extra variables provided in params.
-// Always sets DD_REMOTE_UPDATES to true to ensure remote updates are enabled.
+// DD_REMOTE_UPDATES defaults to true so remote updates are enabled unless the extra variables override it.
 func (b *baseInstaller) getBaseEnvVars() map[string]string {
-	envVars := installer.InstallScriptEnv(e2eos.AMD64Arch)
-	envVars["DD_API_KEY"] = installer.GetAPIKey()
+	envVars := packages.Env()
+	maps.Copy(envVars, packages.PipelineEnv(packages.PipelineID(), e2eos.AMD64Arch))
+	envVars["DD_REMOTE_UPDATES"] = "true"
 	// Skip the version-handoff in `setup` by default so each test exercises the
 	// locally-uploaded installer.exe rather than re-execing into the OCI-
-	// published one (which would otherwise fire because InstallScriptEnv pins
+	// published one (which would otherwise fire because PipelineEnv pins
 	// DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT to pipeline-<id>). Tests
 	// that specifically want to exercise the handoff override this to "" via
 	// extraEnvVars (see TestSetupHandoff).
 	envVars["DD_INSTALLER_FROM_VERSION_HANDOFF"] = "true"
 	maps.Copy(envVars, b.params.extraEnvVars)
-	envVars["DD_REMOTE_UPDATES"] = "true"
 	return envVars
 }
 

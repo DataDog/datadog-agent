@@ -55,7 +55,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/kafka"
 	protocolsmongo "github.com/DataDog/datadog-agent/pkg/network/protocols/mongo"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/mysql"
-	pgutils "github.com/DataDog/datadog-agent/pkg/network/protocols/postgres"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/postgres"
+	pgutils "github.com/DataDog/datadog-agent/pkg/network/protocols/postgres/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/redis"
 	protocolsUtils "github.com/DataDog/datadog-agent/pkg/network/protocols/testutil"
 	gotlstestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/tls/gotls/testutil"
@@ -254,7 +255,10 @@ func testProtocolConnectionProtocolMapCleanup(t *testing.T, tr *tracer.Tracer, c
 
 		go srv.Serve(lis)
 		t.Cleanup(func() {
-			_ = srv.Shutdown(context.Background())
+			// t.Context() is canceled before Cleanup functions run, so it cannot be used here.
+			timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout) //nolint:usetesting
+			defer cancel()
+			_ = srv.Shutdown(timedContext)
 			_ = lis.Close()
 		})
 		_, port, err := net.SplitHostPort(srv.Addr)
@@ -280,7 +284,7 @@ func testProtocolConnectionProtocolMapCleanup(t *testing.T, tr *tracer.Tracer, c
 		}, false)
 		require.NoError(t, err)
 		defer grpcClient.Close()
-		_ = grpcClient.HandleUnary(context.Background(), "test")
+		_ = grpcClient.HandleUnary(t.Context(), "test")
 		waitForConnectionsWithProtocol(t, tr, targetAddr, srv.Addr, &protocols.Stack{API: protocols.GRPC, Application: protocols.HTTP2})
 	})
 }
@@ -753,48 +757,222 @@ func testUnclassifiedProtocol(t *testing.T, tr *tracer.Tracer, clientHost, targe
 
 			},
 			validation: func(t *testing.T, ctx testContext, tr *tracer.Tracer) {
-				m, err := tr.GetMap(probes.ConnectionProtocolMap)
-				require.NoError(t, err)
-
 				client := ctx.extras["client"].(net.Conn)
 				defer client.Close()
-				localAddrString, _, err := net.SplitHostPort(client.LocalAddr().(*net.TCPAddr).String())
-				require.NoError(t, err)
-				localAddr, err := netip.ParseAddr(localAddrString)
-				require.NoError(t, err)
-				remoteAddrString, _, err := net.SplitHostPort(client.RemoteAddr().(*net.TCPAddr).String())
-				require.NoError(t, err)
-				remoteAddr, err := netip.ParseAddr(remoteAddrString)
-				require.NoError(t, err)
-
-				ll, lh := util.ToLowHighIP(localAddr)
-				rl, rh := util.ToLowHighIP(remoteAddr)
-				key := netebpf.ConnTuple{
-					Saddr_h:  lh,
-					Saddr_l:  ll,
-					Daddr_h:  rh,
-					Daddr_l:  rl,
-					Sport:    uint16(client.LocalAddr().(*net.TCPAddr).Port),
-					Dport:    uint16(client.RemoteAddr().(*net.TCPAddr).Port),
-					Metadata: uint32(netebpf.TCP),
-				}
-				inverseKey := netebpf.ConnTuple{
-					Saddr_h:  key.Daddr_h,
-					Saddr_l:  key.Daddr_l,
-					Daddr_h:  key.Saddr_h,
-					Daddr_l:  key.Saddr_l,
-					Sport:    key.Dport,
-					Dport:    key.Sport,
-					Metadata: key.Metadata,
-				}
-				value := netebpf.ProtocolStackWrapper{}
-				keyExistence := m.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&value))
-				require.ErrorIs(t, keyExistence, ebpf.ErrKeyNotExist)
-				keyExistence = m.Lookup(unsafe.Pointer(&inverseKey), unsafe.Pointer(&value))
-				require.ErrorIs(t, keyExistence, ebpf.ErrKeyNotExist)
+				requireNoProtocolMapEntry(t, tr, client)
 			},
 		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testProtocolClassificationInner(t, tt, tr)
+		})
+	}
+}
+
+// requireNoProtocolMapEntry asserts that the classifier recorded nothing for
+// the client's connection: no entry in ConnectionProtocolMap under either the
+// connection tuple or its inverse. This is stricter than looking for a
+// connection with an empty protocol stack, which can be satisfied by any
+// connection between the same addresses. The connection must still be open.
+func requireNoProtocolMapEntry(t *testing.T, tr *tracer.Tracer, client net.Conn) {
+	t.Helper()
+	m, err := tr.GetMap(probes.ConnectionProtocolMap)
+	require.NoError(t, err)
+
+	localAddrString, _, err := net.SplitHostPort(client.LocalAddr().(*net.TCPAddr).String())
+	require.NoError(t, err)
+	localAddr, err := netip.ParseAddr(localAddrString)
+	require.NoError(t, err)
+	remoteAddrString, _, err := net.SplitHostPort(client.RemoteAddr().(*net.TCPAddr).String())
+	require.NoError(t, err)
+	remoteAddr, err := netip.ParseAddr(remoteAddrString)
+	require.NoError(t, err)
+
+	ll, lh := util.ToLowHighIP(localAddr)
+	rl, rh := util.ToLowHighIP(remoteAddr)
+	key := netebpf.ConnTuple{
+		Saddr_h:  lh,
+		Saddr_l:  ll,
+		Daddr_h:  rh,
+		Daddr_l:  rl,
+		Sport:    uint16(client.LocalAddr().(*net.TCPAddr).Port),
+		Dport:    uint16(client.RemoteAddr().(*net.TCPAddr).Port),
+		Metadata: uint32(netebpf.TCP),
+	}
+	inverseKey := netebpf.ConnTuple{
+		Saddr_h:  key.Daddr_h,
+		Saddr_l:  key.Daddr_l,
+		Daddr_h:  key.Saddr_h,
+		Daddr_l:  key.Saddr_l,
+		Sport:    key.Dport,
+		Dport:    key.Sport,
+		Metadata: key.Metadata,
+	}
+	value := netebpf.ProtocolStackWrapper{}
+	keyExistence := m.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&value))
+	require.ErrorIs(t, keyExistence, ebpf.ErrKeyNotExist, "unexpected protocol map entry %+v", value)
+	keyExistence = m.Lookup(unsafe.Pointer(&inverseKey), unsafe.Pointer(&value))
+	require.ErrorIs(t, keyExistence, ebpf.ErrKeyNotExist, "unexpected protocol map entry for inverse tuple %+v", value)
+}
+
+// testRedisRESPValidation exercises is_redis() over a raw socket, covering both
+// directions of the guarantee it has to provide: valid RESP frames must still be
+// classified as Redis, and payloads that merely begin with a RESP type byte must
+// not be.
+//
+// The second half is the regression test for the TLS-reported-as-plaintext bug.
+// is_redis() used to accept any buffer whose first byte was one of the 14 RESP
+// type bytes, i.e. ~5.5% of arbitrary payloads. TLS ciphertext hit that often
+// enough to lock the application layer to Redis, and once the app layer is set,
+// protocol_classifier_entrypoint stops calling is_tls() for the life of the
+// connection — so encrypted connections were reported with tls_encrypted:false.
+// On one staging cluster that was 6.00k connections in an hour.
+//
+// Deliberately raw-socket rather than Docker-based: this asserts on the byte
+// validation itself, so it must not depend on a Redis server being reachable.
+func testRedisRESPValidation(t *testing.T, tr *tracer.Tracer, clientHost, targetHost, serverHost string) {
+	// Each case gets its own server, on its own ephemeral port. Sharing one
+	// would make the positive assertions meaningless: validateProtocolConnection
+	// matches *any* connection between the target and server addresses carrying
+	// the expected stack, so a case expecting Redis can be satisfied by a
+	// connection an earlier case already classified — it passes without the
+	// payload under test ever having been accepted. Observed: with a
+	// deliberately crippled validator that cannot accept "+PONG\r\n", the
+	// simple-string case still passed, matching a leftover connection from a
+	// previous case. Ephemeral rather than fixed ports so the test cannot
+	// collide with a real service on the host.
+	defaultDialer := &net.Dialer{
+		LocalAddr: &net.TCPAddr{
+			IP: net.ParseIP(clientHost),
+		},
+	}
+
+	// Stand-in for TLS ciphertext. Contains no \r and no \n on purpose: that
+	// makes rejection deterministic rather than dependent on whether the bytes
+	// chosen happen to contain a CRLF.
+	cipherTail := []byte{0x9f, 0x1a, 0x03, 0xc7, 0x5e, 0xb2, 0x41, 0xf8, 0x2d, 0x96, 0x77, 0x08, 0xe4, 0x3b, 0xa1, 0x60}
+	withCipherTail := func(prefix string) []byte {
+		return append([]byte(prefix), cipherTail...)
+	}
+
+	redisStack := &protocols.Stack{Application: protocols.Redis}
+	unclassified := &protocols.Stack{}
+
+	cases := []struct {
+		name     string
+		payload  []byte
+		expected *protocols.Stack
+	}{
+		// Valid RESP must still be classified as Redis.
+		{"resp array command", []byte("*1\r\n$4\r\nPING\r\n"), redisStack},
+		{"resp bulk string", []byte("$6\r\nfoobar\r\n"), redisStack},
+		{"resp simple string", []byte("+PONG\r\n"), redisStack},
+		{"resp error", []byte("-ERR unknown command\r\n"), redisStack},
+		// Not -ERR or -WRONGTYPE, so this goes through the text class.
+		{"resp error via text class", []byte("-NOPE x\r\n"), redisStack},
+		{"resp integer", []byte(":42\r\n"), redisStack},
+		{"resp negative integer", []byte(":-1\r\n"), redisStack},
+		{"resp explicitly positive integer", []byte(":+5\r\n"), redisStack},
+		{"resp null bulk string", []byte("$-1\r\n"), redisStack},
+		{"resp null array", []byte("*-1\r\n"), redisStack},
+		{"resp simple string with digits", []byte("+123\r\n"), redisStack},
+		{"resp3 null", []byte("_\r\n"), redisStack},
+		{"resp3 boolean", []byte("#t\r\n"), redisStack},
+		{"resp3 big number", []byte("(12345\r\n"), redisStack},
+		{"resp3 bulk error", []byte("!21\r\n"), redisStack},
+		{"resp3 set", []byte("~2\r\n"), redisStack},
+		{"resp3 double", []byte(",1.5\r\n"), redisStack},
+		{"resp3 double with negative exponent", []byte(",1e-7\r\n"), redisStack},
+		{"resp3 double with positive exponent", []byte(",1e+7\r\n"), redisStack},
+		{"resp3 double inf", []byte(",inf\r\n"), redisStack},
+		{"resp3 double negative inf", []byte(",-inf\r\n"), redisStack},
+		{"resp3 double nan", []byte(",nan\r\n"), redisStack},
+		{"resp 100MB bulk string", []byte("$100000000\r\n"), redisStack},
+		// RESP_FIELD_MAX_LEN is 10: the longest first field accepted.
+		{"resp integer at max field length", []byte(":1000000000\r\n"), redisStack},
+		{"resp integer past max field length", []byte(":10000000000\r\n"), unclassified},
+
+		// A RESP type byte followed by ciphertext must not be classified as
+		// Redis. Every one of these was a false positive before the fix.
+		{"array prefix then ciphertext", withCipherTail("*"), unclassified},
+		{"bulk prefix then ciphertext", withCipherTail("$"), unclassified},
+		{"simple string prefix then ciphertext", withCipherTail("+"), unclassified},
+		{"error prefix then ciphertext", withCipherTail("-"), unclassified},
+		{"integer prefix then ciphertext", withCipherTail(":"), unclassified},
+		{"map prefix then ciphertext", withCipherTail("%"), unclassified},
+		{"push prefix then ciphertext", withCipherTail(">"), unclassified},
+		{"verbatim string prefix then ciphertext", withCipherTail("="), unclassified},
+
+		// Payloads that get past buf[1], so a validator that only looks at
+		// the byte after the type prefix would wrongly accept them.
+		{"empty field", []byte("*\r\n"), unclassified},
+		{"CR without LF", []byte("*12\rX"), unclassified},
+		{"bad character mid-field", []byte("$12a\r\n"), unclassified},
+		{"count with no terminator in buffer", withCipherTail("*12"), unclassified},
+		{"simple string with no CRLF", withCipherTail("+OK"), unclassified},
+		{"resp3 null with payload", []byte("_x\r\n"), unclassified},
+		{"resp3 boolean not t or f", []byte("#x\r\n"), unclassified},
+		{"sign-only length", []byte("$-\r\n"), unclassified},
+		{"sign-only integer", []byte(":+\r\n"), unclassified},
+		{"plus-signed length", []byte("$+5\r\n"), unclassified},
+		{"double with a character outside its class", []byte(",1_5\r\n"), unclassified},
+	}
+
+	tests := make([]protocolClassificationAttributes, 0, len(cases))
+	for _, tc := range cases {
+		server := tracertestutil.NewTCPServerOnAddress(net.JoinHostPort(serverHost, "0"), func(c net.Conn) {
+			_, _ = io.Copy(c, c)
+		})
+		require.NoError(t, server.Run())
+		t.Cleanup(server.Shutdown)
+
+		// DNAT rewrites only the destination address, so the target shares
+		// the server's port.
+		port := strconv.Itoa(server.Addr().(*net.TCPAddr).Port)
+		serverAddress := net.JoinHostPort(serverHost, port)
+		targetAddress := net.JoinHostPort(targetHost, port)
+
+		validation := validateProtocolConnection(tc.expected)
+		if tc.expected == unclassified {
+			// Finding a connection with an empty stack is not enough on its
+			// own: also require that the classifier recorded nothing at all
+			// for this exact connection, as testUnclassifiedProtocol does.
+			validation = func(t *testing.T, ctx testContext, tr *tracer.Tracer) {
+				validateProtocolConnection(unclassified)(t, ctx, tr)
+				requireNoProtocolMapEntry(t, tr, ctx.extras["client"].(net.Conn))
+			}
+		}
+
+		tests = append(tests, protocolClassificationAttributes{
+			name: tc.name,
+			context: testContext{
+				serverPort:    port,
+				serverAddress: serverAddress,
+				targetAddress: targetAddress,
+				extras:        make(map[string]interface{}),
+			},
+			postTracerSetup: func(t *testing.T, ctx testContext) {
+				c, err := defaultDialer.Dial("tcp", ctx.targetAddress)
+				require.NoError(t, err)
+				// Closed in cleanup, after validation, so that the connection
+				// is still open when its protocol map entry is looked up.
+				t.Cleanup(func() { _ = c.Close() })
+				ctx.extras["client"] = c
+
+				_, err = c.Write(tc.payload)
+				require.NoError(t, err)
+
+				// Read the echo back, so the server-to-client direction carries
+				// the same bytes and the exchange has completed before the
+				// classification is inspected.
+				_, err = io.ReadFull(c, make([]byte, len(tc.payload)))
+				require.NoError(t, err)
+			},
+			validation: validation,
+		})
+	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			testProtocolClassificationInner(t, tt, tr)
@@ -875,10 +1053,9 @@ func testMySQLProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 				require.NoError(t, err)
 				ctx.extras["conn"] = c
 			},
-			// We classify on MySQL's Server Greeting messages,
-			// which are sent in plaintext, before a TLS handshake
-			// could occur.
-			validation: validateProtocolConnection(&protocols.Stack{Application: protocols.MySQL}),
+			// We classify on MySQL's Server Greeting messages, which are sent in plaintext, and keep looking for the
+			// TLS handshake that can follow them.
+			validation: validateProtocolConnection(expectedStack),
 			teardown:   mysqlTeardown,
 		},
 		{
@@ -1468,7 +1645,7 @@ func testMongoProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 			postTracerSetup: func(t *testing.T, ctx testContext) {
 				client := ctx.extras["client"].(*protocolsmongo.Client)
 				db := client.C.Database("test")
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				require.NoError(t, db.CreateCollection(timedContext, "collection"))
 			},
@@ -1491,7 +1668,7 @@ func testMongoProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 				require.NoError(t, err)
 				ctx.extras["client"] = client
 				db := client.C.Database("test")
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				require.NoError(t, db.CreateCollection(timedContext, "collection"))
 				ctx.extras["collection"] = db.Collection("collection")
@@ -1499,7 +1676,7 @@ func testMongoProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 			postTracerSetup: func(t *testing.T, ctx testContext) {
 				collection := ctx.extras["collection"].(*mongo.Collection)
 				input := map[string]string{"test": "test"}
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				_, err := collection.InsertOne(timedContext, input)
 				require.NoError(t, err)
@@ -1523,12 +1700,12 @@ func testMongoProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 				require.NoError(t, err)
 				ctx.extras["client"] = client
 				db := client.C.Database("test")
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				require.NoError(t, db.CreateCollection(timedContext, "collection"))
 				cancel()
 				collection := db.Collection("collection")
 				ctx.extras["input"] = map[string]string{"test": "test"}
-				timedContext, cancel = context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel = context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				_, err = collection.InsertOne(timedContext, ctx.extras["input"])
 				require.NoError(t, err)
@@ -1537,7 +1714,7 @@ func testMongoProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 			},
 			postTracerSetup: func(t *testing.T, ctx testContext) {
 				collection := ctx.extras["collection"].(*mongo.Collection)
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				res := collection.FindOne(timedContext, bson.M{"test": "test"})
 				require.NoError(t, res.Err())
@@ -1612,7 +1789,8 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 
 	redisTeardown := func(_ *testing.T, ctx testContext) {
 		if client, ok := ctx.extras["client"].(*redis2.Client); ok {
-			timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+			// t.Context() is canceled before Cleanup functions run, so it cannot be used here.
+			timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout) //nolint:usetesting
 			defer cancel()
 			require.NoError(t, client.FlushDB(timedContext).Err())
 		}
@@ -1632,17 +1810,17 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 				targetAddress: targetAddress,
 				extras:        make(map[string]interface{}),
 			},
-			preTracerSetup: func(_ *testing.T, ctx testContext) {
+			preTracerSetup: func(t *testing.T, ctx testContext) {
 				client, err := redis.NewClient(ctx.targetAddress, defaultDialer, withTLS, redisProtocolVersion)
 				require.NoError(t, err)
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				client.Ping(timedContext)
 				ctx.extras["client"] = client
 			},
-			postTracerSetup: func(_ *testing.T, ctx testContext) {
+			postTracerSetup: func(t *testing.T, ctx testContext) {
 				client := ctx.extras["client"].(*redis2.Client)
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				client.Set(timedContext, "key", "value", time.Minute)
 			},
@@ -1657,17 +1835,17 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 				targetAddress: targetAddress,
 				extras:        make(map[string]interface{}),
 			},
-			preTracerSetup: func(_ *testing.T, ctx testContext) {
+			preTracerSetup: func(t *testing.T, ctx testContext) {
 				client, err := redis.NewClient(ctx.targetAddress, defaultDialer, withTLS, redisProtocolVersion)
 				require.NoError(t, err)
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				client.Set(timedContext, "key", "value", time.Minute)
 				ctx.extras["client"] = client
 			},
 			postTracerSetup: func(t *testing.T, ctx testContext) {
 				client := ctx.extras["client"].(*redis2.Client)
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				res := client.Get(timedContext, "key")
 				val, err := res.Result()
@@ -1685,17 +1863,17 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 				targetAddress: targetAddress,
 				extras:        make(map[string]interface{}),
 			},
-			preTracerSetup: func(_ *testing.T, ctx testContext) {
+			preTracerSetup: func(t *testing.T, ctx testContext) {
 				client, err := redis.NewClient(ctx.targetAddress, defaultDialer, withTLS, redisProtocolVersion)
 				require.NoError(t, err)
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				client.Ping(timedContext)
 				ctx.extras["client"] = client
 			},
 			postTracerSetup: func(t *testing.T, ctx testContext) {
 				client := ctx.extras["client"].(*redis2.Client)
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				res := client.Get(timedContext, "unknown")
 				require.Error(t, res.Err())
@@ -1712,7 +1890,7 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 				extras:        make(map[string]interface{}),
 			},
 			postTracerSetup: func(t *testing.T, ctx testContext) {
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				conn, err := defaultDialer.DialContext(timedContext, "tcp", ctx.targetAddress)
 				require.NoError(t, err)
@@ -1729,17 +1907,17 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 				targetAddress: targetAddress,
 				extras:        make(map[string]interface{}),
 			},
-			preTracerSetup: func(_ *testing.T, ctx testContext) {
+			preTracerSetup: func(t *testing.T, ctx testContext) {
 				client, err := redis.NewClient(ctx.targetAddress, defaultDialer, withTLS, redisProtocolVersion)
 				require.NoError(t, err)
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				client.Ping(timedContext)
 				ctx.extras["client"] = client
 			},
 			postTracerSetup: func(t *testing.T, ctx testContext) {
 				client := ctx.extras["client"].(*redis2.Client)
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				res := client.ClientID(timedContext)
 				require.NoError(t, res.Err())
@@ -2008,7 +2186,7 @@ func testHTTP2ProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 				}, false)
 				require.NoError(t, err)
 				defer c.Close()
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				require.NoError(t, c.HandleUnary(timedContext, "test"))
 			},
@@ -2023,7 +2201,7 @@ func testHTTP2ProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost
 				}, false)
 				require.NoError(t, err)
 				defer c.Close()
-				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()
 				require.NoError(t, c.HandleStream(timedContext, 5))
 			},
@@ -2229,6 +2407,10 @@ func testProtocolClassificationLinux(t *testing.T, tr *tracer.Tracer, clientHost
 			testFunc: testRedisProtocolClassification,
 		},
 		{
+			name:     "redis RESP validation",
+			testFunc: testRedisRESPValidation,
+		},
+		{
 			name:     "amqp",
 			testFunc: testAMQPProtocolClassification,
 		},
@@ -2423,17 +2605,17 @@ func testKafkaSketches(t *testing.T, tr *tracer.Tracer) {
 	require.NoError(t, client.CreateTopic(topicName2))
 
 	record1 := &kgo.Record{Topic: topicName1, Value: []byte("Hello Kafka!")}
-	ctxTimeout, cancel := context.WithTimeout(context.Background(), time.Second*5)
+	ctxTimeout, cancel := context.WithTimeout(t.Context(), time.Second*5)
 	defer cancel()
 	require.NoError(t, client.Client.ProduceSync(ctxTimeout, record1, record1).FirstErr(), "record had a produce error while synchronously producing")
 
 	record2 := &kgo.Record{Topic: topicName2, Value: []byte("Hello Kafka!")}
-	ctxTimeout, cancel = context.WithTimeout(context.Background(), time.Second*5)
+	ctxTimeout, cancel = context.WithTimeout(t.Context(), time.Second*5)
 	defer cancel()
 	require.NoError(t, client.Client.ProduceSync(ctxTimeout, record2).FirstErr(), "record had a produce error while synchronously producing")
 
 	client.Client.AddConsumeTopics(topicName2)
-	fetches := client.Client.PollFetches(context.Background())
+	fetches := client.Client.PollFetches(t.Context())
 	require.Empty(t, fetches.Errors())
 	require.Len(t, fetches.Records(), 1)
 
@@ -2524,7 +2706,7 @@ func testPostgresSketches(t *testing.T, tr *tracer.Tracer) {
 	require.NoError(t, pg.RunInsertQuery(2))
 	require.NoError(t, pg.RunSelectQuery())
 
-	var insertRequestStats, selectRequestsStats *pgutils.RequestStat
+	var insertRequestStats, selectRequestsStats *postgres.RequestStat
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		conns, cleanup := getConnections(ct, tr)
 		// Calling cleanup will restore the requestStats to a pool, and can modify/empty it.
@@ -2541,11 +2723,11 @@ func testPostgresSketches(t *testing.T, tr *tracer.Tracer) {
 				break
 			}
 
-			if key.Parameters == "dummy" && key.Operation == pgutils.SelectOP {
+			if key.Parameters == "dummy" && key.Operation == postgres.SelectOP {
 				selectRequestsStats = stats
 				continue
 			}
-			if key.Parameters == "dummy" && key.Operation == pgutils.InsertOP {
+			if key.Parameters == "dummy" && key.Operation == postgres.InsertOP {
 				insertRequestStats = stats
 				continue
 			}
@@ -2572,18 +2754,19 @@ func testRedisSketches(t *testing.T, tr *tracer.Tracer) {
 	client, err := redis.NewClient(serverAddress, &net.Dialer{}, false, redisProtocolVersion)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+		// t.Context() is canceled before Cleanup functions run, so it cannot be used here.
+		timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout) //nolint:usetesting
 		defer cancel()
 		require.NoError(t, client.FlushDB(timedContext).Err())
 		require.NoError(t, client.Close())
 	})
 
-	timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+	timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 	defer cancel()
 	keyName := "key"
 	require.NoError(t, client.Set(timedContext, keyName, "value", time.Minute).Err())
 
-	timedContext2, cancel2 := context.WithTimeout(context.Background(), defaultTimeout)
+	timedContext2, cancel2 := context.WithTimeout(t.Context(), defaultTimeout)
 	defer cancel2()
 	for i := 0; i < 2; i++ {
 		res := client.Get(timedContext2, keyName)

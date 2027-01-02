@@ -24,7 +24,6 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 	k8sutils "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/k8s"
 	sshutils "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/ssh"
 )
@@ -89,7 +88,15 @@ func DumpEKSClusterState(ctx context.Context, name string) (ret string, err erro
 	return
 }
 
+// DumpKindClusterState dumps the state of the kind-on-VM cluster of the stack name, provisioned with the default
+// scenario name. See DumpKindClusterStateOfScenario.
 func DumpKindClusterState(ctx context.Context, name string) (ret string, err error) {
+	return DumpKindClusterStateOfScenario(ctx, name, "kind")
+}
+
+// DumpKindClusterStateOfScenario dumps the state of the kind-on-VM cluster of the Pulumi stack stackName, provisioned
+// with the scenario name scenarioName (see kindvm.WithName), by reading its kubeconfig from the VM over SSH.
+func DumpKindClusterStateOfScenario(ctx context.Context, stackName, scenarioName string) (ret string, err error) {
 	var out strings.Builder
 	defer func() { ret = out.String() }()
 
@@ -100,19 +107,20 @@ func DumpKindClusterState(ctx context.Context, name string) (ret string, err err
 	ec2Client := awsec2.NewFromConfig(cfg)
 
 	user, _ := user.Current()
-	instanceName := name + "-aws-kind"
+	// The VM is named by the AWS namer of the scenario: <stack>-aws-<scenario name>.
+	instanceName := stackName + "-aws-" + scenarioName
 	instancesDescription, err := ec2Client.DescribeInstances(ctx, &awsec2.DescribeInstancesInput{
 		Filters: []awsec2types.Filter{
 			{
-				Name:   pointer.Ptr("tag:managed-by"),
+				Name:   new("tag:managed-by"),
 				Values: []string{"pulumi"},
 			},
 			{
-				Name:   pointer.Ptr("tag:username"),
+				Name:   new("tag:username"),
 				Values: []string{user.Username},
 			},
 			{
-				Name:   pointer.Ptr("tag:Name"),
+				Name:   new("tag:Name"),
 				Values: []string{instanceName},
 			},
 		},
@@ -157,7 +165,9 @@ func DumpKindClusterState(ctx context.Context, name string) (ret string, err err
 		return ret, fmt.Errorf("failed to create stderr pipe: %v", err)
 	}
 
-	err = sshSession.Start("kind get kubeconfig --name \"$(kind get clusters | head -n 1)\"")
+	// The AMI has one kind binary per kind version, named kind0<minor> (see kubernetes.KindBinaryName); the cluster
+	// was created by one of them.
+	err = sshSession.Start(`kind=$(command -v kind || ls /usr/local/bin/kind0* | sort -V | tail -n 1) && "$kind" get kubeconfig --name "$("$kind" get clusters | head -n 1)"`)
 	if err != nil {
 		return ret, fmt.Errorf("failed to start remote command: %v", err)
 	}
@@ -230,9 +240,9 @@ func DumpKubeadmClusterState(ctx context.Context, name string) (ret string, err 
 	instanceName := name + "-aws-kubeadm"
 	instancesDescription, err := ec2Client.DescribeInstances(ctx, &awsec2.DescribeInstancesInput{
 		Filters: []awsec2types.Filter{
-			{Name: pointer.Ptr("tag:managed-by"), Values: []string{"pulumi"}},
-			{Name: pointer.Ptr("tag:username"), Values: []string{currentUser.Username}},
-			{Name: pointer.Ptr("tag:Name"), Values: []string{instanceName}},
+			{Name: new("tag:managed-by"), Values: []string{"pulumi"}},
+			{Name: new("tag:username"), Values: []string{currentUser.Username}},
+			{Name: new("tag:Name"), Values: []string{instanceName}},
 		},
 	})
 	if err != nil {

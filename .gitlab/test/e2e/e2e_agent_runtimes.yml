@@ -3,13 +3,19 @@
 # Owned by: agent-runtimes, fleet-remediation, agent-devx
 
 .on_arun_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/agent-runtimes/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - cmd/**/*
         - pkg/**/*
         - comp/**/*
-        - test/new-e2e/tests/agent-runtimes/**/*
       compare_to: $COMPARE_TO_BRANCH
 
 new-e2e-agent-runtimes:
@@ -20,8 +26,51 @@ new-e2e-agent-runtimes:
   variables:
     TARGETS: ./tests/agent-runtimes
     TEAM: agent-runtimes
-    EXTRA_PARAMS: --skip "Windows"
+    EXTRA_PARAMS: --skip "Windows|TestProcmgrAIODockerSuite"
     ON_NIGHTLY_FIPS: "true"
+
+.on_procmgr_aio_or_e2e_changes:
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/agent-runtimes/procmgr/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
+  - changes:
+      paths:
+        - Dockerfiles/agent/Dockerfile
+        - Dockerfiles/agent/entrypoint.sh
+        - Dockerfiles/agent/cont-init.d/**/*
+        - Dockerfiles/agent/entrypoint.d/_default
+        - Dockerfiles/agent/entrypoint.d/procmgr-all-in-one
+        - Dockerfiles/agent/probe.sh
+        - Dockerfiles/agent/entrypoint.d/s6-all-in-one
+        - Dockerfiles/agent/processes.d/aio/**/*
+        - Dockerfiles/agent/s6-services/**/*
+        - Dockerfiles/agent/init-stage3*
+        - pkg/procmgr/**/*
+        # Sets the data_plane.enabled default that the procmgr gate mirrors.
+        - pkg/config/setup/config.go
+        - test/new-e2e/tests/agent-metric-pipelines/common/**/*
+      compare_to: $COMPARE_TO_BRANCH
+
+new-e2e-agent-runtimes-procmgr-aio-docker:
+  extends: .new_e2e_template
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - qa_agent_linux
+  rules:
+    - !reference [.except_disable_e2e_tests]
+    - !reference [.except_light_pipeline]
+    - !reference [.on_procmgr_aio_or_e2e_changes]
+    - !reference [.manual]
+  variables:
+    TARGETS: ./tests/agent-runtimes/procmgr
+    TEAM: agent-runtimes
+    DYNAMIC_TESTS_FLAG: "" # Never skip on non-Go procmgr/Dockerfile or mixed PRs
+    EXTRA_PARAMS: --run "TestProcmgrAIODockerSuite"
 
 new-e2e-fips-compliance-test:
   extends: .new_e2e_template

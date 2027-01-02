@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -24,13 +26,24 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	connlib "github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/connection"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/httpdomain"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 	privateactionspb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/privateactions"
 )
 
 const (
 	maxCredentialsFileSize = 1 * 1024 * 1024 // 1 MB
+)
+
+// File-derived values and paths must never appear in these errors: they are returned to the backend.
+var (
+	errCredentialFileNotFound     = errors.New("credentials file not found")
+	errCredentialFilePermission   = errors.New("permission denied reading credentials file")
+	errCouldNotOpenCredentialFile = errors.New("could not open credentials file")
+	errCouldNotReadCredentialFile = errors.New("could not read credentials file")
+	errCredentialFileInvalidJSON  = errors.New("credentials file is not valid JSON")
 )
 
 type PrivateCredentialResolver interface {
@@ -52,7 +65,8 @@ func allowsAction(task *types.Task, patterns []string) bool {
 }
 
 type privateCredentialResolver struct {
-	config model.Reader
+	config  model.Reader
+	keyring *runnerkey.Keyring
 }
 
 type PrivateConnectionConfig struct {
@@ -69,14 +83,15 @@ type Credential struct {
 
 // NewPrivateCredentialResolver validates configured credentials and retains the
 // live config so subsequent tasks pick up secret refreshes. A nil config supports
-// connections that do not reference runner credentials.
-func NewPrivateCredentialResolver(config model.Reader) (PrivateCredentialResolver, error) {
+// connections that do not reference runner credentials. keyring opens secrets
+// Datadog seals to the runner encryption key; it is nil for runners without one.
+func NewPrivateCredentialResolver(config model.Reader, keyring *runnerkey.Keyring) (PrivateCredentialResolver, error) {
 	if config != nil {
 		if _, err := readCredentialValues(config); err != nil {
 			return nil, err
 		}
 	}
-	return &privateCredentialResolver{config: config}, nil
+	return &privateCredentialResolver{config: config, keyring: keyring}, nil
 }
 
 func readCredentialValues(config model.Reader) (map[string]par.CredentialConfig, error) {
@@ -88,7 +103,7 @@ func readCredentialValues(config model.Reader) (map[string]par.CredentialConfig,
 		// A null policy must not become an omitted (unrestricted) policy. Also
 		// avoid the config helper's weak conversions of scalars into lists.
 		DecodeHook: func(from, to reflect.Value) (any, error) {
-			if to.Type() == reflect.TypeOf([]string(nil)) && (from.Kind() != reflect.Slice || from.IsNil()) {
+			if to.Type() == reflect.TypeFor[[]string]() && (from.Kind() != reflect.Slice || from.IsNil()) {
 				return nil, errors.New("credential restrictions must be non-null lists")
 			}
 			return from.Interface(), nil
@@ -102,7 +117,7 @@ func readCredentialValues(config model.Reader) (map[string]par.CredentialConfig,
 		return nil, fmt.Errorf("failed to decode %s", par.CredentialsValues)
 	}
 	for _, credential := range values {
-		if err := validateHTTPDomains(credential.AllowedHTTPDomains); err != nil {
+		if err := httpdomain.ValidatePatterns(credential.AllowedHTTPDomains); err != nil {
 			return nil, fmt.Errorf("invalid allowed_http_domains in %s: expected hostnames, IP addresses, or *.domain patterns", par.CredentialsValues)
 		}
 		for _, pattern := range credential.AllowedActions {
@@ -123,6 +138,11 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 	if connInfo == nil {
 		return nil, nil
 	}
+	for _, token := range connInfo.GetTokens() {
+		if token == nil || len(token.GetNameSegments()) == 0 {
+			return nil, errors.New("connection token and its name must not be empty")
+		}
+	}
 	tokens, details := privateconnection.ExtractConnectionDetails(connInfo)
 	switch connInfo.CredentialsType {
 	case privateactionspb.CredentialsType_TOKEN_AUTH:
@@ -137,7 +157,11 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 		}, nil
 	case privateactionspb.CredentialsType_BASIC_AUTH:
 		if len(connInfo.GetTokensV2()) > 0 {
-			resolvedTokens, err := p.resolveConnectionTokensV2(connInfo.GetTokensV2(), task)
+			refreshTokens, tokensV2 := splitOAuth2RefreshTokens(connInfo.GetTokensV2())
+			if len(refreshTokens) > 0 {
+				return nil, errInvalidOAuth2Refresh
+			}
+			resolvedTokens, err := p.resolveConnectionTokensV2(ctx, tokensV2, task)
 			if err != nil {
 				return nil, err
 			}
@@ -158,7 +182,12 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 			HttpDetails: details,
 		}, nil
 	case privateactionspb.CredentialsType_CONNECTION_TOKENS_V2:
-		resolvedTokens, err := p.resolveConnectionTokensV2(connInfo.GetTokensV2(), task)
+		refreshTokens, tokensV2 := splitOAuth2RefreshTokens(connInfo.GetTokensV2())
+		resolvedTokens, err := p.resolveConnectionTokensV2(ctx, tokensV2, task)
+		if err != nil {
+			return nil, err
+		}
+		refresh, err := p.resolveOAuth2Refresh(ctx, refreshTokens)
 		if err != nil {
 			return nil, err
 		}
@@ -167,12 +196,12 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 		if err != nil {
 			return nil, err
 		}
-		return &privateconnection.PrivateCredentials{Tokens: credentialTokens, Type: privateconnection.TokenAuthType, HttpDetails: details}, nil
+		return &privateconnection.PrivateCredentials{Tokens: credentialTokens, Type: privateconnection.TokenAuthType, HttpDetails: details, OAuth2Refresh: refresh}, nil
 	}
 	return nil, fmt.Errorf("unsupported credential type: %s", connInfo.CredentialsType)
 }
 
-func (p *privateCredentialResolver) resolveConnectionTokensV2(tokens []*privateactionspb.ConnectionTokenV2, task *types.Task) ([]*privateactionspb.ConnectionToken, error) {
+func (p *privateCredentialResolver) resolveConnectionTokensV2(ctx context.Context, tokens []*privateactionspb.ConnectionTokenV2, task *types.Task) ([]*privateactionspb.ConnectionToken, error) {
 	resolved := make([]*privateactionspb.ConnectionToken, 0, len(tokens))
 	var domainRestrictions [][]string
 	var credentialValues map[string]par.CredentialConfig
@@ -211,6 +240,12 @@ func (p *privateCredentialResolver) resolveConnectionTokensV2(tokens []*privatea
 				domainRestrictions = append(domainRestrictions, credential.AllowedHTTPDomains)
 			}
 			value = credential.Value
+		case *privateactionspb.ConnectionTokenV2_Sealed_:
+			opened, err := p.openSealedToken(ctx, source.Sealed)
+			if err != nil {
+				return nil, fmt.Errorf("could not resolve connection token %q: %w", connlib.GetName(token), err)
+			}
+			value = opened
 		default:
 			return nil, fmt.Errorf("unsupported source for connection token %q", connlib.GetName(token))
 		}
@@ -223,12 +258,32 @@ func (p *privateCredentialResolver) resolveConnectionTokensV2(tokens []*privatea
 			return nil, errors.New("cannot authorize runner credential: invalid HTTP destination")
 		}
 		for _, domains := range domainRestrictions {
-			if !allowsHTTPURL(domains, target) {
+			if !httpdomain.AllowsURL(domains, target) {
 				return nil, errors.New("request domain is not allowed by runner credential policy")
 			}
 		}
 	}
 	return resolved, nil
+}
+
+// openSealedToken opens a secret Datadog sealed to the runner encryption key.
+// Errors never include the plaintext.
+func (p *privateCredentialResolver) openSealedToken(ctx context.Context, sealed *privateactionspb.ConnectionTokenV2_Sealed) (string, error) {
+	if keyType := sealed.GetKeyType(); keyType != privateactionspb.ConnectionTokenV2_Sealed_RUNNER_ENCRYPTION_KEY {
+		return "", fmt.Errorf("unsupported sealed key type %s", keyType)
+	}
+	if p.keyring == nil {
+		return "", errors.New("secret is sealed to a runner encryption key, but this runner has no encryption key")
+	}
+	key, err := p.keyring.Lookup(ctx, sealed.GetKeyId())
+	if err != nil {
+		return "", err
+	}
+	plaintext, err := key.Open(sealed.GetEncryptedValue())
+	if err != nil {
+		return "", err
+	}
+	return string(plaintext), nil
 }
 
 // httpDestination reads only the verified payload. It does not constrain
@@ -293,7 +348,7 @@ func resolveTokenAuthTokens(ctx context.Context, tokens []*privateactionspb.Conn
 func resolveYamlFileToken(ctx context.Context, path string) (string, error) {
 	data, err := validateAndReadFile(ctx, path)
 	if err != nil {
-		return "", err
+		return "", credentialsFileError(ctx, path, err)
 	}
 	// TODO: this should probably also do the yaml parsing and validation but for now we're using runtimepb.Credential_TokenCredential_Token which only supports strings
 	// so its the responsibility of the action to desarialize the yaml and validate it
@@ -338,7 +393,7 @@ func getSecretFromDockerLocation(
 ) (secret string, err error) {
 	privateCredentialConfig, err := loadConnectionCredentials(ctx, dockerSecretPath)
 	if err != nil {
-		return "", err
+		return "", credentialsFileError(ctx, dockerSecretPath, err)
 	}
 	switch privateCredentialConfig.AuthType {
 	case privateconnection.TokenAuthType:
@@ -354,7 +409,7 @@ func getSecretFromDockerLocation(
 			}
 		}
 	default:
-		return "", fmt.Errorf("the credential provided in the config file is not supported: invalid auth_type \"%s\"", privateCredentialConfig.AuthType)
+		return "", credentialsFileError(ctx, dockerSecretPath, fmt.Errorf("the credential provided in the config file is not supported: auth_type must be %q or %q", privateconnection.TokenAuthType, privateconnection.BasicAuthType))
 	}
 	log.FromContext(ctx).Warn("credential not found in file", log.String("path", dockerSecretPath), log.String("secretName", secretName))
 	return "", nil
@@ -395,11 +450,20 @@ func loadConnectionCredentials(ctx context.Context, path string) (config *Privat
 	if err != nil {
 		return config, err
 	}
-	err = json.Unmarshal(data, &config)
+	err = json.Unmarshal(data, config)
 	if err != nil {
-		return config, fmt.Errorf("could not unmarshal credentials file: %v", err)
+		return config, errCredentialFileInvalidJSON
 	}
 	return config, nil
+}
+
+// errCredentialsFile is returned for every credentials file failure because task
+// errors are reported to Datadog and the details describe the runner host.
+var errCredentialsFile = errors.New("could not load credentials file; see the Agent log for details")
+
+func credentialsFileError(ctx context.Context, path string, err error) error {
+	log.FromContext(ctx).Warn("could not load credentials file", log.String("path", path), log.ErrorField(err))
+	return errCredentialsFile
 }
 
 func validateAndReadFile(ctx context.Context, path string) ([]byte, error) {
@@ -408,27 +472,42 @@ func validateAndReadFile(ctx context.Context, path string) ([]byte, error) {
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("could not open credentials file: %v ", err)
+		return nil, openCredentialFileError(err)
 	}
 	defer closeSafely(ctx, file)
 
 	stat, err := file.Stat()
 	if err != nil {
-		return nil, err
+		return nil, errCouldNotReadCredentialFile
+	}
+	// AIX reads directories successfully and returns raw directory entries.
+	if runtime.GOOS == "aix" && stat.IsDir() {
+		return nil, errCouldNotReadCredentialFile
 	}
 	if stat.Size() == 0 {
 		return nil, errors.New("the credentials file is empty")
 	}
 	if stat.Size() > maxCredentialsFileSize {
-		return nil, errors.New("the credentials file is too large")
+		return nil, fmt.Errorf("the credentials file is too large (maximum %d MB)", maxCredentialsFileSize>>20)
 	}
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("could not load credentials file: %v", err)
+		return nil, errCouldNotReadCredentialFile
 	}
 
 	return data, nil
+}
+
+func openCredentialFileError(err error) error {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return errCredentialFileNotFound
+	case errors.Is(err, fs.ErrPermission):
+		return errCredentialFilePermission
+	default:
+		return errCouldNotOpenCredentialFile
+	}
 }
 
 func closeSafely(ctx context.Context, closer io.Closer) {

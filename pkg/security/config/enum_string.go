@@ -19,10 +19,10 @@ const _StorageFormat_name = "jsonprotobufdotprofile"
 var _StorageFormat_index = [...]uint8{0, 4, 12, 15, 22}
 
 func (i StorageFormat) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_StorageFormat_index)-1 {
+	if i < 0 || i > 3 {
 		return "StorageFormat(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := int64(i) - 0
 	return _StorageFormat_name[_StorageFormat_index[idx]:_StorageFormat_index[idx+1]]
 }
 func _() {
@@ -38,9 +38,9 @@ const _StorageType_name = "local_storageremote_storage"
 var _StorageType_index = [...]uint8{0, 13, 27}
 
 func (i StorageType) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_StorageType_index)-1 {
+	if i < 0 || i > 1 {
 		return "StorageType(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := int64(i) - 0
 	return _StorageType_name[_StorageType_index[idx]:_StorageType_index[idx+1]]
 }

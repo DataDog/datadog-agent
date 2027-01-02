@@ -18,7 +18,6 @@ import (
 	"os"
 	"regexp"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/DataDog/datadog-agent/pkg/version"
@@ -26,7 +25,8 @@ import (
 
 // Replacer represents a replacement of sensitive information with a "clean" version.
 type Replacer struct {
-	// Regex must match the sensitive information
+	// Regex must match the sensitive information. The default replacers of all scrubbers share their Regex and
+	// YAMLKeyRegex, so never call Longest() on them.
 	Regex *regexp.Regexp
 	// YAMLKeyRegex matches the key of sensitive information in a dict/map. This is used when iterating over a
 	// map[string]interface{} to scrub data for all matching key before being serialized.
@@ -35,10 +35,19 @@ type Replacer struct {
 	// value is passed to the function and replaced by the returned interface. This is useful to produce custom
 	// scrubbing. Example: keeping the last 5 digit of an api key.
 	ProcessValue func(data interface{}) interface{}
+	// processValueAtPath is like ProcessValue, but also receives the dotted path of the value. It is used by
+	// replacers that re-enter the scrubber on the value, so the nested paths they record are complete.
+	processValueAtPath func(data interface{}, path string) interface{}
 	// Hints, if given, are strings which must also be present in the text for the regexp to match.
 	// Especially in single-line replacers, this can be used to limit the contexts where an otherwise
 	// very broad Regex is actually replaced.
 	Hints []string
+	// hintsIgnoreCase makes the search for Hints, then given in lower case, ignore case, for a Regex that does
+	hintsIgnoreCase bool
+	// replFuncKeepingENC, if set, is called instead of ReplFunc with the matched bytes, and whether to leave their
+	// ENC[] patterns as they are. A match holding one is then still replaced when ENC[] patterns are preserved, for
+	// matches that hold more than the secrets they mask.
+	replFuncKeepingENC func(b []byte, keepENC bool) []byte
 	// Repl is the text to replace the substring matching Regex.  It can use the regexp package's
 	// replacement characters ($1, etc.) (see regexp#Regexp.ReplaceAll).
 	Repl []byte
@@ -49,7 +58,19 @@ type Replacer struct {
 	// LastUpdated is the last version when the replacer was updated.
 	// This is used to track when a replacer was last updated to compare with the flare version on the rapid side to decide to apply the replacer or not.
 	LastUpdated *version.Version
+
+	// jsonKey is the key pattern of a replacer built by a matchYAMLKey* helper. Such a replacer also gets a
+	// replacer for the key written in JSON, see matchJSONKey.
+	jsonKey string
+	// jsonOnly marks a replacer that only matches a JSON key, skipped on text that holds none
+	jsonOnly bool
+	// hintSlot, when not 0, is the slot of the hint answer shared by a key replacer and its JSON form, which have
+	// the same hints: scrub looks for them once per text
+	hintSlot int
 }
+
+// maxHintSlots is the number of hint answer slots, a replacer with a higher hintSlot looks for its hints itself
+const maxHintSlots = 32
 
 func parseVersion(versionString string) *version.Version {
 	v, err := version.New(versionString, "")
@@ -73,6 +94,18 @@ const (
 
 var commentRegex = regexp.MustCompile(`^\s*#.*$`)
 var blankRegex = regexp.MustCompile(`^\s*$`)
+
+func (r Replacer) hasProcessValue() bool {
+	return r.ProcessValue != nil || r.processValueAtPath != nil
+}
+
+// processValue calls processValueAtPath, or ProcessValue if it is not set
+func (r Replacer) processValue(data interface{}, path string) interface{} {
+	if r.processValueAtPath != nil {
+		return r.processValueAtPath(data, path)
+	}
+	return r.ProcessValue(data)
+}
 
 // Scrubber implements support for cleaning sensitive information out of strings
 // and files.  Its intended use is to "clean" data before it is logged or
@@ -98,7 +131,7 @@ type Scrubber struct {
 	// This is primarily used by the flare to preserve ENC value in yaml files.
 	preserveENC bool
 
-	// strippedKeys records the keys whose values were scrubbed by ScrubDataObj
+	// strippedKeys records the paths of the settings whose values were scrubbed by ScrubDataObj
 	strippedKeys      map[string]struct{}
 	strippedKeysMutex sync.Mutex
 }
@@ -141,10 +174,11 @@ func (c *Scrubber) SetPreserveENC(preserve bool) {
 	c.preserveENC = preserve
 }
 
-// GetStrippedKeys returns the sorted keys whose values were scrubbed by ScrubDataObj (and so ScrubYaml and ScrubJSON).
-// This includes keys known to hold sensitive data (ex: "password", "authKey", or any key added through AddStrippedKeys)
-// as well as keys whose value was detected to be a credential (ex: a raw API key, a bearer token or a password in a
-// URL). Elements of a list are reported under the key holding the list.
+// GetStrippedKeys returns the sorted full dotted paths of the settings whose values were scrubbed by ScrubDataObj (and
+// so ScrubYaml and ScrubJSON). This includes keys known to hold sensitive data (ex: "password", "authKey", or any key
+// added through AddStrippedKeys) as well as keys whose value was detected to be a credential (ex: a raw API key, a
+// bearer token or a password in a URL). Elements of a list use their index in the path (ex:
+// "instances.0.community_string").
 func (c *Scrubber) GetStrippedKeys() []string {
 	c.strippedKeysMutex.Lock()
 	defer c.strippedKeysMutex.Unlock()
@@ -253,7 +287,17 @@ func (c *Scrubber) scrubReader(file io.Reader, sizeHint int) ([]byte, error) {
 // If isSingleLineReplacer is true, replacers will skip matches that contain valid ENC[] patterns.
 // This should be true for single-line replacers and false for multiline replacers when preserving ENC.
 func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer bool) []byte {
+	// What scrub learns about data, forgotten once a replacer has changed it: whether it may hold a JSON key, and
+	// whether it holds the hints of the replacers of each hint slot (0 not checked, 1 found, -1 not found)
+	jsonKeyChecked, mayHoldJSONKey := false, false
+	var hintAnswers [maxHintSlots]int8
+	changed := false
 	for _, repl := range replacers {
+		if changed {
+			jsonKeyChecked, changed = false, false
+			clear(hintAnswers[:]) // all hint answers back to "not checked"
+		}
+
 		if repl.Regex == nil {
 			// ignoring YAML only replacers
 			continue
@@ -263,15 +307,23 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 			continue
 		}
 
-		containsHint := false
-		for _, hint := range repl.Hints {
-			if bytes.Contains(data, []byte(hint)) {
-				containsHint = true
-				break
+		// The replacers of JSON keys skip text without a JSON key: a cheap check shared by all of them saves most
+		// log lines their hint searches and regexes.
+		if repl.jsonOnly {
+			if !jsonKeyChecked {
+				jsonKeyChecked, mayHoldJSONKey = true, holdsJSONKey(data)
+			}
+			if !mayHoldJSONKey {
+				continue
 			}
 		}
-		if len(repl.Hints) == 0 || containsHint {
+
+		if containsHint(data, repl, &hintAnswers) {
 			data = repl.Regex.ReplaceAllFunc(data, func(match []byte) []byte {
+				changed = true
+				if repl.replFuncKeepingENC != nil {
+					return repl.replFuncKeepingENC(match, isSingleLineReplacer && c.preserveENC)
+				}
 				if isSingleLineReplacer && c.preserveENC && containsValidENC(match) {
 					return match
 				}
@@ -285,15 +337,87 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 	return data
 }
 
-// IsEnc returns true is the string match the 'ENC[...]' format
-// Borrowed from comp/core/secrets/utils
-func IsEnc(str string) bool {
-	// trimming space and tabs
-	str = strings.Trim(str, " \t")
-	if strings.HasPrefix(str, "ENC[") && strings.HasSuffix(str, "]") {
+// containsHint tells if data holds one of the hints of repl, or if repl has none. The answer is kept in the hint
+// slot of repl, for the other replacer of the slot.
+func containsHint(data []byte, repl Replacer, hintAnswers *[maxHintSlots]int8) bool {
+	if len(repl.Hints) == 0 {
 		return true
 	}
-	return false
+	shared := repl.hintSlot > 0 && repl.hintSlot < maxHintSlots
+	if shared && hintAnswers[repl.hintSlot] != 0 {
+		return hintAnswers[repl.hintSlot] > 0
+	}
+	found := false
+	for _, hint := range repl.Hints {
+		if repl.hintsIgnoreCase && containsFold(data, hint) || !repl.hintsIgnoreCase && bytes.Contains(data, []byte(hint)) {
+			found = true
+			break
+		}
+	}
+	if shared {
+		hintAnswers[repl.hintSlot] = -1
+		if found {
+			hintAnswers[repl.hintSlot] = 1
+		}
+	}
+	return found
+}
+
+// containsFold tells if data holds hint, a lower case ASCII string, in any case. It looks for the first character of
+// hint in either case with bytes.IndexByte, which is fast, and compares the rest only there. The next position of
+// each case is searched again only once passed, so that the search takes linear time: data full of the lower case
+// first character but without the upper case one must not be searched again for the latter at each position.
+func containsFold(data []byte, hint string) bool {
+	if hint == "" {
+		return true
+	}
+	lower, upper := hint[0], hint[0]
+	if 'a' <= lower && lower <= 'z' {
+		upper = lower - 'a' + 'A'
+	}
+	nextLower, nextUpper := indexByteFrom(data, 0, lower), -1
+	if upper != lower {
+		nextUpper = indexByteFrom(data, 0, upper)
+	}
+	for {
+		i := nextLower
+		if i < 0 || (nextUpper >= 0 && nextUpper < i) {
+			i = nextUpper
+		}
+		if i < 0 || len(data)-i < len(hint) {
+			return false
+		}
+		if equalFoldASCII(data[i+1:i+len(hint)], hint[1:]) {
+			return true
+		}
+		if i == nextLower {
+			nextLower = indexByteFrom(data, i+1, lower)
+		} else {
+			nextUpper = indexByteFrom(data, i+1, upper)
+		}
+	}
+}
+
+// indexByteFrom returns the position of the first c in data from from on, -1 if none
+func indexByteFrom(data []byte, from int, c byte) int {
+	if j := bytes.IndexByte(data[from:], c); j >= 0 {
+		return from + j
+	}
+	return -1
+}
+
+// equalFoldASCII tells if b equals lower, a lower case ASCII string, in any case
+func equalFoldASCII(b []byte, lower string) bool {
+	for i := 0; i < len(lower); i++ {
+		c := b[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
 }
 
 var encPattern = regexp.MustCompile(`ENC\[[^\]]*\]`)

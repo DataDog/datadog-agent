@@ -14,6 +14,8 @@
 
 #define PATH_ID_HIGH_MAP_SIZE 16384 // mount part of the path id
 #define PATH_ID_LOW_MAP_SIZE 32768 // inode part of the path id
+#define PATH_ID_LOW_MASK 0xFFFF
+#define PATH_ID(high, low) ((u32)((high << 16) | (low & PATH_ID_LOW_MASK)))
 
 #define MAX_PERF_STR_BUFF_LEN 256
 #define MAX_STR_BUFF_LEN (1 << 15)
@@ -31,7 +33,7 @@
 #define DENTRY_ERROR -3
 #define FAKE_INODE_MSW 0xdeadc001UL
 #define DR_MAX_TAIL_CALL 29
-#define DR_MAX_ITERATION_DEPTH 40
+#define DR_MAX_ITERATION_DEPTH 32
 #define DR_MAX_SEGMENT_LENGTH 255
 #define DR_NO_CALLBACK -1
 
@@ -48,7 +50,6 @@ enum SOCKET_APPROVER_KEYS {
 
 enum DENTRY_RESOLVER_KEYS {
     DR_DENTRY_RESOLVER_KERN_KEY,
-    DR_AD_FILTER_KEY,
     DR_DENTRY_RESOLVER_KERN_INPUTS,
     DR_ERPC_KEY,
 };
@@ -63,6 +64,7 @@ enum DENTRY_ERPC_RESOLUTION_CODE {
     DR_ERPC_TAIL_CALL_ERROR,
     DR_ERPC_READ_PAGE_FAULT,
     DR_ERPC_UNKNOWN_ERROR,
+    DR_ERPC_KEY_MISMATCH,
     DR_ERPC_LAST,
 };
 
@@ -102,6 +104,8 @@ enum TC_TAIL_CALL_KEYS {
 
 // see probes/rawpacket/pcap.go
 #define RAW_PACKET_MAX_TAIL_CALL 5
+// see MaxDropActionFilters in probes/rawpacket/bpffilter.go
+#define RAW_PACKET_MAX_FILTERS 256
 
 enum TC_RAWPACKET_KEYS {
     RAW_PACKET_FILTER,
@@ -137,8 +141,6 @@ enum CREDENTIAL_SOURCE {
 #define FSTYPE_LEN 16
 
 #define SYSCALL_ENCODING_TABLE_SIZE 64 // 64 * 8 = 512 > 450, bytes should be enough to hold all 450 syscalls
-#define SYSCALL_MONITOR_TYPE_DUMP 1
-#define SYSCALL_MONITOR_TYPE_DRIFT 2
 
 // reasons for sending a syscall monitor event, mirrored by model.SyscallDriftEventReason
 #define SYSCALL_MONITOR_REASON_NONE 0
@@ -154,9 +156,6 @@ enum CREDENTIAL_SOURCE {
 #define SELINUX_WRITE_BUFFER_LEN 64
 #define SELINUX_ENFORCE_STATUS_DISABLE_KEY 0
 #define SELINUX_ENFORCE_STATUS_ENFORCE_KEY 1
-
-#define EXIT_SYSCALL_KEY 1
-#define EXECVE_SYSCALL_KEY 2
 
 #ifndef USE_RING_BUFFER
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
@@ -197,12 +196,6 @@ enum CREDENTIAL_SOURCE {
 
 #define OTEL_SPAN_ATTRS_MAX_ENTRIES 4096
 
-static __always_inline u64 is_cgroup_activity_dumps_enabled() {
-    u64 cgroup_activity_dumps_enabled;
-    LOAD_CONSTANT("cgroup_activity_dumps_enabled", cgroup_activity_dumps_enabled);
-    return cgroup_activity_dumps_enabled != 0;
-}
-
 #define CGROUP_DEFAULT 1
 #define CGROUP_CENTOS_7 2
 
@@ -238,28 +231,10 @@ static __attribute__((always_inline)) u32 get_netns() {
     return (u32)netns;
 }
 
-static __attribute__((always_inline)) u64 get_syscall_monitor_event_period() {
-    u64 syscall_monitor_event_period;
-    LOAD_CONSTANT("syscall_monitor_event_period", syscall_monitor_event_period);
-    return syscall_monitor_event_period;
-}
-
 static __attribute__((always_inline)) u64 is_send_signal_available() {
     u64 send_signal;
     LOAD_CONSTANT("send_signal", send_signal);
     return send_signal;
-};
-
-static __attribute__((always_inline)) u64 is_anomaly_syscalls_enabled() {
-    u64 anomaly;
-    LOAD_CONSTANT("anomaly_syscalls", anomaly);
-    return anomaly;
-};
-
-static __attribute__((always_inline)) u64 is_syscall_monitor_enabled() {
-    u64 enabled;
-    LOAD_CONSTANT("syscall_monitor_enabled", enabled);
-    return enabled;
 };
 
 static __attribute__((always_inline)) u64 is_raw_syscall_kill_enabled() {
@@ -268,9 +243,9 @@ static __attribute__((always_inline)) u64 is_raw_syscall_kill_enabled() {
     return enabled;
 };
 
-static __attribute__((always_inline)) u64 is_security_profile_v2_enabled() {
+static __attribute__((always_inline)) u64 is_security_profile_enabled() {
     u64 enabled;
-    LOAD_CONSTANT("security_profile_v2_enabled", enabled);
+    LOAD_CONSTANT("security_profile_enabled", enabled);
     return enabled;
 };
 
@@ -373,8 +348,7 @@ enum link_target_dentry_origin {
 };
 
 enum global_rate_limiter_type {
-    RAW_PACKET_FILTER_LIMITER = 0,
-    RAW_PACKET_ACTION_LIMITER,
+    RAW_PACKET_ACTION_LIMITER = 0,
     OPEN_SAMPLE_LIMITER,
     CONNECT_SAMPLE_LIMITER,
     BIND_SAMPLE_LIMITER,

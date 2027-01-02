@@ -102,10 +102,7 @@ static __always_inline int handle_open(ctx_t *ctx, struct path *path) {
 
     set_file_inode(dentry, &syscall->open.file, PATH_ID_INVALIDATE_TYPE_NONE);
 
-    approve_syscall(syscall, open_approvers);
-    if (syscall->policy.mode == ACCEPT && approve_open_sample(syscall->open.dentry, &syscall->open.file, syscall) == SAMPLED) {
-        syscall->resolver.flags |= RESOLVER_FLAG_SAMPLED;
-    }
+    approve_open_syscall(syscall);
 
     // the runtime itself opens cgroupfs paths during cgroup resolution; those reads
     // must not be promoted to INTERNAL events or they would feed the resolver in a loop.
@@ -113,6 +110,10 @@ static __always_inline int handle_open(ctx_t *ctx, struct path *path) {
 
     if (syscall->state != ACCEPTED && syscall->state != APPROVED && is_cgroupfs) {
         syscall->state = INTERNAL;
+    }
+
+    if (syscall->state == DISCARDED) {
+        return 0;
     }
 
     syscall->resolver.key = syscall->open.file.path_key;
@@ -126,6 +127,9 @@ static __always_inline int handle_open(ctx_t *ctx, struct path *path) {
 
     // tail call
     resolve_dentry(ctx, KPROBE_OR_FENTRY_TYPE);
+
+    // if the tail call fails, we need to pop the syscall cache entry
+    pop_syscall(EVENT_OPEN);
 
     return 0;
 }
@@ -270,7 +274,7 @@ static __always_inline int _sys_open_ret_impl(void *ctx, struct syscall_cache_t 
         goto pop_and_exit;
     }
 
-    if (syscall->resolver.ret == DENTRY_INVALID) {
+    if (syscall->resolver.ret <= 0) {
         goto pop_and_exit;
     }
 
@@ -281,8 +285,7 @@ static __always_inline int _sys_open_ret_impl(void *ctx, struct syscall_cache_t 
     event->syscall.retval = syscall->retval;
     event->syscall_ctx.id = syscall->ctx_id;
     event->event.flags = (syscall->async ? EVENT_FLAGS_ASYNC : 0) |
-                         (syscall->resolver.flags & RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP ? EVENT_FLAGS_SAVED_BY_AD : 0) |
-                         (syscall->resolver.flags & RESOLVER_FLAG_ACTIVITY_DUMP_RUNNING ? EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE : 0) |
+                         (syscall->resolver.flags & RESOLVER_FLAG_SAVED_BY_SECURITY_PROFILE ? EVENT_FLAGS_SAVED_BY_SECURITY_PROFILE : 0) |
                          (syscall->state == INTERNAL ? EVENT_FLAGS_INTERNAL : 0);
     event->file = syscall->open.file;
     event->flags = syscall->open.flags;

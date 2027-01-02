@@ -30,6 +30,7 @@ dd_agent_go_test(
     name = "gotls_test",
     srcs = ["go_tls_types_linux_test.go"],
     embed = [":gotls"],
+    gotags_sets = [["bpf"]],  # keep: transitive bpf dep in closure_tags.bzl
     deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/ebpf/ebpftest",

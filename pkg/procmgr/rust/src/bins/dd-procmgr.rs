@@ -7,14 +7,16 @@ use clap::{Parser, Subcommand};
 use dd_procmgr_client::proto;
 use dd_procmgr_client::proto::process_manager_client::ProcessManagerClient;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tonic::transport::Channel;
 
 #[derive(Parser)]
 #[command(name = "dd-procmgr", about = "CLI for dd-procmgrd process manager")]
 struct Cli {
-    /// Override the daemon socket path (default: DD_PM_SOCKET_PATH or /var/run/datadog/dd-procmgrd.sock)
+    /// Override the daemon socket path (default: DD_PM_SOCKET_PATH, else the platform
+    /// default. On Unix, if the platform default is absent and the fallback socket
+    /// /opt/datadog-agent/run/dd-procmgrd.sock exists, that socket is used instead)
     #[arg(long, global = true)]
     socket: Option<String>,
 
@@ -88,10 +90,10 @@ enum Commands {
         /// Do not start the process automatically
         #[arg(long)]
         no_auto_start: bool,
-        /// Start after this process (repeatable)
+        /// Start after this process (repeatable). Shutdown stops this process before it.
         #[arg(long)]
         after: Vec<String>,
-        /// Start before this process (repeatable)
+        /// Start before this process (repeatable). Shutdown stops this process after it.
         #[arg(long)]
         before: Vec<String>,
     },
@@ -105,28 +107,89 @@ async fn main() -> ExitCode {
     match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("Error: {e}");
-            ExitCode::FAILURE
+            eprintln!("Error: {}", e.message);
+            ExitCode::from(e.exit_code)
         }
     }
 }
 
+/// Exit code of `reload` when the daemon refused it and kept its current processes. Callers
+/// tell a refused reload from other failures by this code, so it must not change.
+const RELOAD_REFUSED_EXIT_CODE: u8 = 3;
+
+const FAILURE_EXIT_CODE: u8 = 1;
+
+struct CliError {
+    message: String,
+    exit_code: u8,
+}
+
+impl From<String> for CliError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            exit_code: FAILURE_EXIT_CODE,
+        }
+    }
+}
+
+/// Fallback socket path when `/var/run/datadog-procmgrd/dd-procmgrd.sock` is absent.
+/// Used by `docker exec` / `kubectl exec` when an entrypoint falls back to `/opt/datadog-agent/run`
+/// (entrypoint-exported `DD_PM_SOCKET_PATH` is not inherited by exec sessions). Note that if
+/// `/opt/datadog-agent/run` is shared across containers, a stale or foreign socket there can be
+/// picked up while the container's own default socket is absent.
+#[cfg(unix)]
+const AIO_SOCKET_PATH: &str = "/opt/datadog-agent/run/dd-procmgrd.sock";
+
+fn socket_candidates(socket_override: Option<&str>, env_socket: Option<String>) -> Vec<PathBuf> {
+    if let Some(path) = socket_override.map(str::to_owned).or(env_socket) {
+        return vec![PathBuf::from(path)];
+    }
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut candidates = vec![dd_procmgr_client::default_ipc_path()];
+    #[cfg(unix)]
+    candidates.push(PathBuf::from(AIO_SOCKET_PATH));
+    candidates
+}
+
+/// A single candidate is not probed, because probing a Windows named pipe opens it.
+fn select_socket_path(candidates: &[PathBuf]) -> &Path {
+    let first = &candidates[0];
+    if candidates.len() == 1 {
+        return first;
+    }
+    candidates
+        .iter()
+        .find(|path| path.exists())
+        .unwrap_or(first)
+}
+
+fn connect_error(path: &Path, candidates: &[PathBuf], err: impl std::fmt::Display) -> String {
+    let mut msg = format!("failed to connect to {}: {err}", path.display());
+    if candidates.len() > 1 {
+        let tried: Vec<String> = candidates.iter().map(|p| p.display().to_string()).collect();
+        msg.push_str(&format!(
+            " (looked for {}, pass --socket or set DD_PM_SOCKET_PATH to choose)",
+            tried.join(" and ")
+        ));
+    }
+    msg
+}
+
 async fn connect(socket_override: Option<&str>) -> Result<ProcessManagerClient<Channel>, String> {
-    let path: PathBuf = match socket_override {
-        Some(s) => PathBuf::from(s),
-        None => dd_procmgr_client::ipc_path(),
-    };
-    let channel = dd_procmgr_client::connect(&path)
+    let candidates = socket_candidates(socket_override, std::env::var("DD_PM_SOCKET_PATH").ok());
+    let path = select_socket_path(&candidates);
+    let channel = dd_procmgr_client::connect(path)
         .await
-        .map_err(|e| format!("failed to connect to {}: {e}", path.display()))?;
+        .map_err(|e| connect_error(path, &candidates, e))?;
     Ok(ProcessManagerClient::new(channel))
 }
 
-async fn run(cli: Cli) -> Result<(), String> {
+async fn run(cli: Cli) -> Result<(), CliError> {
     let mut client = connect(cli.socket.as_deref()).await?;
     let json = cli.json;
 
-    match cli.command {
+    let result = match cli.command {
         Commands::List => cmd_list(&mut client, json).await,
         Commands::Describe { name_or_uuid } => cmd_describe(&mut client, &name_or_uuid, json).await,
         Commands::Status => cmd_status(&mut client, json).await,
@@ -170,8 +233,9 @@ async fn run(cli: Cli) -> Result<(), String> {
             )
             .await
         }
-        Commands::Reload => cmd_reload(&mut client, json).await,
-    }
+        Commands::Reload => return cmd_reload(&mut client, json).await,
+    };
+    Ok(result?)
 }
 
 fn parse_env_args(args: &[String]) -> Result<HashMap<String, String>, String> {
@@ -666,11 +730,31 @@ async fn cmd_create(
     Ok(())
 }
 
-async fn cmd_reload(client: &mut ProcessManagerClient<Channel>, json: bool) -> Result<(), String> {
+/// A reload the daemon refused has its own exit code. Only an `Unavailable` carrying the marker
+/// counts, so an `Unavailable` raised by the transport stays an ordinary failure.
+fn reload_error(status: tonic::Status) -> CliError {
+    let refused = status.code() == tonic::Code::Unavailable
+        && status
+            .metadata()
+            .contains_key(dd_procmgr_client::RELOAD_REFUSED_METADATA_KEY);
+    CliError {
+        message: grpc_err(status),
+        exit_code: if refused {
+            RELOAD_REFUSED_EXIT_CODE
+        } else {
+            FAILURE_EXIT_CODE
+        },
+    }
+}
+
+async fn cmd_reload(
+    client: &mut ProcessManagerClient<Channel>,
+    json: bool,
+) -> Result<(), CliError> {
     let resp = client
         .reload_config(proto::ReloadConfigRequest {})
         .await
-        .map_err(grpc_err)?
+        .map_err(reload_error)?
         .into_inner();
 
     if json {
@@ -709,6 +793,35 @@ async fn cmd_reload(client: &mut ProcessManagerClient<Channel>, json: bool) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn refused_status(code: tonic::Code) -> tonic::Status {
+        let mut status = tonic::Status::new(code, "config reload refused");
+        status.metadata_mut().insert(
+            dd_procmgr_client::RELOAD_REFUSED_METADATA_KEY,
+            tonic::metadata::MetadataValue::from_static("1"),
+        );
+        status
+    }
+
+    #[test]
+    fn test_reload_refused_exit_code_is_the_installer_contract() {
+        assert_eq!(RELOAD_REFUSED_EXIT_CODE, 3);
+    }
+
+    #[test]
+    fn test_reload_error_exit_codes() {
+        let marked = refused_status(tonic::Code::Unavailable);
+        assert_eq!(reload_error(marked).exit_code, RELOAD_REFUSED_EXIT_CODE);
+
+        let unmarked = tonic::Status::unavailable("transport closed");
+        assert_eq!(reload_error(unmarked).exit_code, FAILURE_EXIT_CODE);
+
+        let marked_other = refused_status(tonic::Code::Internal);
+        assert_eq!(reload_error(marked_other).exit_code, FAILURE_EXIT_CODE);
+
+        let denied = tonic::Status::permission_denied("no");
+        assert_eq!(reload_error(denied).exit_code, FAILURE_EXIT_CODE);
+    }
 
     #[test]
     fn test_state_name_all_variants() {
@@ -832,6 +945,71 @@ mod tests {
         let args: Vec<String> = vec![];
         let map = parse_env_args(&args).unwrap();
         assert!(map.is_empty());
+    }
+
+    #[test]
+    fn test_socket_candidates_explicit_path_wins() {
+        assert_eq!(
+            socket_candidates(Some("/flag.sock"), Some("/env.sock".to_string())),
+            [PathBuf::from("/flag.sock")]
+        );
+        assert_eq!(
+            socket_candidates(None, Some("/env.sock".to_string())),
+            [PathBuf::from("/env.sock")]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_socket_candidates_default_then_aio() {
+        assert_eq!(
+            socket_candidates(None, None),
+            [
+                dd_procmgr_client::default_ipc_path(),
+                PathBuf::from(AIO_SOCKET_PATH)
+            ]
+        );
+    }
+
+    #[test]
+    fn test_select_socket_path_prefers_first_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let primary = dir.path().join("primary.sock");
+        let fallback = dir.path().join("fallback.sock");
+        let candidates = [primary.clone(), fallback.clone()];
+
+        assert_eq!(select_socket_path(&candidates), primary, "neither exists");
+
+        std::fs::write(&fallback, b"").unwrap();
+        assert_eq!(select_socket_path(&candidates), fallback, "only fallback");
+
+        std::fs::write(&primary, b"").unwrap();
+        assert_eq!(select_socket_path(&candidates), primary, "both exist");
+
+        std::fs::remove_file(&fallback).unwrap();
+        assert_eq!(select_socket_path(&candidates), primary, "only primary");
+    }
+
+    #[test]
+    fn test_select_socket_path_single_candidate_is_not_probed() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.sock");
+        assert_eq!(select_socket_path(std::slice::from_ref(&missing)), missing);
+    }
+
+    #[test]
+    fn test_connect_error_names_every_candidate() {
+        let primary = PathBuf::from("/a/dd-procmgrd.sock");
+        let fallback = PathBuf::from("/b/dd-procmgrd.sock");
+        let msg = connect_error(&fallback, &[primary.clone(), fallback.clone()], "refused");
+        assert!(msg.starts_with("failed to connect to /b/dd-procmgrd.sock: refused"));
+        assert!(msg.contains("/a/dd-procmgrd.sock and /b/dd-procmgrd.sock"));
+
+        let explicit = connect_error(&primary, std::slice::from_ref(&primary), "refused");
+        assert_eq!(
+            explicit,
+            "failed to connect to /a/dd-procmgrd.sock: refused"
+        );
     }
 
     #[test]

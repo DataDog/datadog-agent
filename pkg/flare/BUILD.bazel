@@ -48,6 +48,7 @@ go_library(
         "//pkg/util/containers/metrics",
         "//pkg/util/docker",
         "//pkg/util/ecs",
+        "//pkg/util/hostname",
         "//pkg/util/installinfo",
         "//pkg/util/kubernetes/kubelet",
         "//pkg/util/log",
@@ -56,7 +57,6 @@ go_library(
         "@com_github_moby_moby_client//:client",
         "@in_yaml_go_yaml_v3//:yaml",
         "@io_k8s_api//core/v1:core",
-        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
     ] + select({
         "@rules_go//go/platform:android": [
             "//pkg/system-probe/config/types",
@@ -69,6 +69,7 @@ go_library(
         "@rules_go//go/platform:windows": [
             "//pkg/util/winutil",
             "@org_golang_x_sys//windows",
+            "@org_golang_x_sys//windows/registry",
             "@org_golang_x_sys//windows/svc",
             "@org_golang_x_sys//windows/svc/mgr",
         ],
@@ -79,8 +80,11 @@ go_library(
 dd_agent_go_test(
     name = "flare_test",
     srcs = [
+        "archive_aix_test.go",
         "archive_docker_test.go",
+        "archive_k8s_test.go",
         "archive_test.go",
+        "archive_win_test.go",
         "certificates_test.go",
         "config_check_test.go",
         "runtime_debug_test.go",
@@ -88,6 +92,13 @@ dd_agent_go_test(
     ],
     embed = [":flare"],
     gotags_sets = [
+        [
+            "cel",
+            "clusterchecks",
+            "docker",
+            "kubeapiserver",
+            "kubelet",
+        ],
         [
             "cel",
             "clusterchecks",
@@ -122,6 +133,8 @@ dd_agent_go_test(
         "//pkg/config/mock",
         "//pkg/config/model",
         "//pkg/util/fxutil",
+        "//pkg/util/kubernetes/kubelet",
+        "//pkg/util/kubernetes/kubelet/mock",
         "@com_github_datadog_agent_payload_v5//process",
         "@com_github_fatih_color//:color",
         "@com_github_stretchr_testify//assert",

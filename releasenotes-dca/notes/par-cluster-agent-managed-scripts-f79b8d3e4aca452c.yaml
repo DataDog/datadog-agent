@@ -1,0 +1,5 @@
+---
+features:
+  - |
+    Private Action Runner: add experimental support for executing
+    Datadog managed scripts in the Cluster Agent.

@@ -61,7 +61,7 @@ func extensionType(s string) string {
 
 // NotifyConfigSnapshot implements the ConfigSnapshotWatcher interface, which allows this extension
 // to be notified of the Collector's effective configuration. See interface:
-// https://github.com/open-telemetry/opentelemetry-collector/blob/v0.164.0/extension/extensioncapabilities/interfaces.go#L88.
+// https://github.com/open-telemetry/opentelemetry-collector/blob/v0.165.0/extension/extensioncapabilities/interfaces.go#L88-L95.
 
 // This method is called during the startup process by the Collector's Service right after
 // calling Start.
@@ -229,21 +229,17 @@ func (ext *ddExtension) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	envvars := getEnvironmentAsMap()
 
 	resp := extensionTypes.Response{
-		BuildInfoResponse: extensionTypes.BuildInfoResponse{
-			AgentVersion:     version.AgentVersion,
-			AgentCommand:     ext.info.Command,
-			AgentDesc:        ext.info.Description,
-			ExtensionVersion: ext.info.Version,
-			BYOC:             ext.byoc,
-		},
-		ConfigResponse: extensionTypes.ConfigResponse{
-			CustomerConfig:        ext.configStore.getProvidedConf(),
-			RuntimeConfig:         ext.configStore.getEnhancedConf(),
-			RuntimeOverrideConfig: "", // TODO: support RemoteConfig
-			EnvConfig:             ext.configStore.getEnvConf(),
-		},
-		DebugSourceResponse: ext.debug,
-		Environment:         envvars,
+		AgentVersion:          version.AgentVersion,
+		AgentCommand:          ext.info.Command,
+		AgentDesc:             ext.info.Description,
+		ExtensionVersion:      ext.info.Version,
+		BYOC:                  ext.byoc,
+		CustomerConfig:        ext.configStore.getProvidedConf(),
+		RuntimeConfig:         ext.configStore.getEnhancedConf(),
+		RuntimeOverrideConfig: "", // TODO: support RemoteConfig
+		EnvConfig:             ext.configStore.getEnvConf(),
+		DebugSourceResponse:   ext.debug,
+		Environment:           envvars,
 	}
 
 	j, err := json.MarshalIndent(resp, "", "  ")

@@ -116,11 +116,13 @@ type netflowPathMatch struct {
 
 // TestNetflowDynamicPathSuite runs the Network Path Dynamic Tests suite backed by NetFlow traffic.
 func TestNetflowDynamicPathSuite(t *testing.T) {
+	t.Parallel()
 	e2e.Run(t, &netflowDynamicPathSuite{}, e2e.WithProvisioner(netflowDynamicPathProvisioner(netflowDynamicPathDatadogYaml)))
 }
 
 // TestNetflowDynamicPathDisabledSuite verifies NetFlow payloads do not schedule dynamic paths when disabled.
 func TestNetflowDynamicPathDisabledSuite(t *testing.T) {
+	t.Parallel()
 	e2e.Run(t, &netflowDynamicPathDisabledSuite{}, e2e.WithProvisioner(netflowDynamicPathProvisioner(netflowDynamicPathDisabledDatadogYaml)))
 }
 

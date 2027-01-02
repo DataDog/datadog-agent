@@ -8,7 +8,6 @@
 package listeners
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -45,7 +44,7 @@ type testWorkloadmetaListener struct {
 }
 
 // Listen is not implemented
-func (l *testWorkloadmetaListener) Listen(_ chan<- Service, _ chan<- Service) {
+func (l *testWorkloadmetaListener) Listen(_, _ chan<- Service, _ chan<- ServiceUpdate) {
 	panic("not implemented")
 }
 
@@ -116,7 +115,7 @@ func newTestWorkloadmetaListener(t *testing.T) *testWorkloadmetaListener {
 		fx.Supply(log.Params{}),
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
@@ -129,10 +128,8 @@ func newTestWorkloadmetaListener(t *testing.T) *testWorkloadmetaListener {
 
 func TestProcessSetEntity(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindKubernetesPod,
-			ID:   "pod1",
-		},
+		Kind: workloadmeta.KindKubernetesPod,
+		ID:   "pod1",
 	}
 	svcID := "kubernetes_pod://pod1"
 
@@ -198,10 +195,8 @@ func TestProcessSetEntityAfterTagWaitTimeout(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		pod := &workloadmeta.KubernetesPod{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindKubernetesPod,
-				ID:   "pod1",
-			},
+			Kind: workloadmeta.KindKubernetesPod,
+			ID:   "pod1",
 		}
 
 		listener.processSetEntity(pod)
@@ -228,7 +223,7 @@ func newTestListenerWithWait(
 		t,
 		fx.Options(
 			core.MockBundle(),
-			fx.Supply(context.TODO()),
+			fx.Supply(t.Context()),
 			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 		),
 	)
@@ -245,4 +240,31 @@ func newTestListenerWithWait(
 	require.NoError(t, err)
 
 	return listener.(*workloadmetaListenerImpl)
+}
+
+func TestAddServiceSendsUpdateAsOneEvent(t *testing.T) {
+	listener := newTestListenerWithWait(t, func(workloadmeta.Entity) {}, nil, time.Second)
+	newSvc := make(chan Service, 2)
+	delSvc := make(chan Service, 2)
+	updSvc := make(chan ServiceUpdate, 2)
+	listener.newService = newSvc
+	listener.delService = delSvc
+	listener.updService = updSvc
+
+	container := &workloadmeta.Container{
+		Kind: workloadmeta.KindContainer, ID: "foo",
+		Runtime: workloadmeta.ContainerRuntimeContainerd,
+	}
+	running := &WorkloadService{entity: container}
+	stopped := &WorkloadService{entity: container, metricsExcluded: true}
+	svcID := running.GetServiceID()
+
+	listener.AddService(svcID, running, "")
+	require.Equal(t, running, <-newSvc)
+
+	listener.AddService(svcID, stopped, "")
+	require.Equal(t, ServiceUpdate{Old: running, New: stopped}, <-updSvc)
+	require.Empty(t, newSvc)
+	require.Empty(t, delSvc)
+	require.Same(t, stopped, listener.services[svcID])
 }

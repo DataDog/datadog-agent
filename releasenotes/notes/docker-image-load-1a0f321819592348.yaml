@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    On Docker hosts, the Agent now collects an image that
+    ``docker load`` adds. The image stayed unknown to the Agent until a
+    later event named it or the Agent restarted.

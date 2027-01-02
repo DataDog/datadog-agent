@@ -109,7 +109,7 @@ func createBenchmarkEvents(numberOfItem int) []*event.Event {
 	events := make([]*event.Event, 0, numberOfItem)
 
 	maxValue := int(math.Sqrt(float64(numberOfItem)))
-	for i := 0; i < numberOfItem; i++ {
+	for i := range numberOfItem {
 		events = append(events, createEvent(strconv.Itoa(i%maxValue)))
 	}
 	return events
@@ -126,15 +126,16 @@ func runBenchmark(b *testing.B, bench func(*testing.B, int)) {
 
 func TestEventsMarshaler2(t *testing.T) {
 	tests := map[string]struct {
-		kind string
+		kind           string
+		maxPayloadSize int
 	}{
-		"zlib": {kind: compression.ZlibKind},
-		"zstd": {kind: compression.ZstdKind},
+		"zlib": {kind: compression.ZlibKind, maxPayloadSize: 735},
+		"zstd": {kind: compression.ZstdKind, maxPayloadSize: 500},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			mockConfig := configmock.New(t)
-			mockConfig.SetInTest("serializer_max_payload_size", 500)
+			mockConfig.SetInTest("serializer_max_payload_size", tc.maxPayloadSize)
 			mockConfig.SetInTest("serializer_compressor_kind", tc.kind)
 			events := createEvents("3", "3", "2", "2", "1", "1")
 
@@ -157,16 +158,17 @@ func TestEventsMarshaler2(t *testing.T) {
 
 func TestEventsMarshaler2Split(t *testing.T) {
 	tests := map[string]struct {
-		kind      string
-		npayloads int
+		kind           string
+		npayloads      int
+		maxPayloadSize int
 	}{
-		"zlib": {kind: compression.ZlibKind, npayloads: 2},
-		"zstd": {kind: compression.ZstdKind, npayloads: 6},
+		"zlib": {kind: compression.ZlibKind, npayloads: 2, maxPayloadSize: 635},
+		"zstd": {kind: compression.ZstdKind, npayloads: 6, maxPayloadSize: 400},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			mockConfig := configmock.New(t)
-			mockConfig.SetInTest("serializer_max_payload_size", 400)
+			mockConfig.SetInTest("serializer_max_payload_size", tc.maxPayloadSize)
 			mockConfig.SetInTest("serializer_compressor_kind", tc.kind)
 			events := createEvents("3", "3", "2", "2", "1", "1")
 
@@ -189,11 +191,12 @@ func TestEventsMarshaler2Split(t *testing.T) {
 
 func TestEventsMarshaler2Drop(t *testing.T) {
 	tests := map[string]struct {
-		kind      string
-		npayloads int
+		kind           string
+		npayloads      int
+		maxPayloadSize int
 	}{
-		"zlib": {kind: compression.ZlibKind, npayloads: 2},
-		"zstd": {kind: compression.ZstdKind, npayloads: 6},
+		"zlib": {kind: compression.ZlibKind, npayloads: 2, maxPayloadSize: 635},
+		"zstd": {kind: compression.ZstdKind, npayloads: 6, maxPayloadSize: 400},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -201,7 +204,7 @@ func TestEventsMarshaler2Drop(t *testing.T) {
 
 			largeText := strings.Repeat("1", 500)
 
-			mockConfig.SetInTest("serializer_max_payload_size", 400)
+			mockConfig.SetInTest("serializer_max_payload_size", tc.maxPayloadSize)
 			mockConfig.SetInTest("serializer_compressor_kind", tc.kind)
 			events := createEvents("3", "3", "2", "2", "2", "1", "1", largeText)
 			events[3].Text = largeText

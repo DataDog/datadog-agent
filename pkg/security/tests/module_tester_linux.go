@@ -85,10 +85,15 @@ event_monitoring_config:
       enabled: {{ .NetworkIngressEnabled }}
     raw_packet:
       enabled: {{ .NetworkRawPacketEnabled}}
+    tcx:
+      enabled: {{ .NetworkTCXEnabled }}
   flush_discarder_window: 0
   event_stream:
     use_fentry: true
     use_kprobe_fallback: false
+{{if gt .EventStreamBufferSize 0}}
+    buffer_size: {{ .EventStreamBufferSize }}
+{{end}}
 {{if .DisableFilters}}
   enable_kernel_filters: false
 {{end}}
@@ -130,43 +135,81 @@ runtime_security_config:
     enabled: {{ .SBOMEnabled }}
     host:
       enabled: {{ .HostSBOMEnabled }}
-  activity_dump:
-    enabled: false
-{{if .EnableSecurityProfile}}
-    cgroup_differentiate_args: {{ .WorkloadProfileDifferentiateArgs }}
-{{if gt .WorkloadProfilePersistencePeriod 0}}
-    dump_duration: {{ .WorkloadProfilePersistencePeriod }}
-{{end}}
+  security_profile:
+    enabled: true
 {{if .WorkloadProfileStorageDir}}
     local_storage:
       output_directory: {{ .WorkloadProfileStorageDir }}
 {{end}}
+{{if gt .SecurityProfileMaxImageTags 0}}
+    max_image_tags: {{ .SecurityProfileMaxImageTags }}
 {{end}}
-  security_profile:
-    enabled: {{ .EnableSecurityProfile }}
-    v2:
-      enabled: true
 {{if .EnableSecurityProfile}}
-      profile_reporting_delay:
-        time_based: {{ not .ProfileReportingWaitPersistence }}
-        duration: 0s
-      profiling_startup_delay: {{ .ProfilingStartupDelay }}
+    cgroup_differentiate_args: {{ .WorkloadProfileDifferentiateArgs }}
+{{if gt .WorkloadProfilePersistencePeriod 0}}
+    period: {{ .WorkloadProfilePersistencePeriod }}
+{{end}}
+    profile_reporting_delay:
+      time_based: {{ not .ProfileReportingWaitPersistence }}
+      duration: 0s
+    profiling_startup_delay: {{ .ProfilingStartupDelay }}
 {{if gt .SecurityProfileSampleRefreshPeriod 0}}
-      sample_refresh_period: {{ .SecurityProfileSampleRefreshPeriod }}
+    sample_refresh_period: {{ .SecurityProfileSampleRefreshPeriod }}
 {{end}}
 {{if .WorkloadProfileEventTypes}}
-      event_types: {{range .WorkloadProfileEventTypes}}
-      - {{. -}}
-      {{- end}}
+    event_types: {{range .WorkloadProfileEventTypes}}
+    - {{. -}}
+    {{- end}}
 {{end}}
     node_eviction_timeout: {{ .SecurityProfileNodeEvictionTimeout }}
     anomaly_detection:
       enabled: {{ .EnableAnomalyDetection }}
+{{if .AnomalyDetectionPerImageTag}}
+      per_image_tag: true
 {{end}}
-{{if .EventSamplingOpenRateUnlimited}}
+{{if gt .AnomalyDetectionEventCooldown 0}}
+      event_cooldown: {{ .AnomalyDetectionEventCooldown }}
+{{end}}
+{{end}}
+{{if .DisableEventSampling}}
   event_sampling:
     open:
+      enabled: false
+    bind:
+      enabled: false
+    connect:
+      enabled: false
+{{else if .HasEventSamplingOverrides}}
+  event_sampling:
+{{if or .EventSamplingOpenRateUnlimited .EventSamplingOpenEnabled}}
+    open:
+{{if .EventSamplingOpenEnabled}}
+      enabled: {{ .EventSamplingOpenEnabled }}
+{{end}}
+{{if .EventSamplingOpenRateUnlimited}}
       rate: 0
+{{end}}
+{{end}}
+{{if .EventSamplingConnectEnabled}}
+    connect:
+      enabled: {{ .EventSamplingConnectEnabled }}
+{{end}}
+{{if or .EventSamplingBindEnabled .EventSamplingBindRate .EventSamplingBindThreshold}}
+    bind:
+{{if .EventSamplingBindEnabled}}
+      enabled: {{ .EventSamplingBindEnabled }}
+{{end}}
+{{if .EventSamplingBindRate}}
+      rate: {{ .EventSamplingBindRate }}
+{{end}}
+{{if .EventSamplingBindThreshold}}
+      threshold: {{ .EventSamplingBindThreshold }}
+{{end}}
+{{end}}
+{{if .EventSamplingDynamicEnabled}}
+    dynamic:
+      enabled: {{ .EventSamplingDynamicEnabled }}
+{{end}}
 {{end}}
 
   self_test:
@@ -707,7 +750,7 @@ func newTestModule(t testing.TB, macroDefs []*rules.MacroDefinition, ruleDefs []
 	if testEnvironment == DockerEnvironment || ebpfLessEnabled {
 		cmdWrapper = newStdCmdWrapper()
 	} else {
-		wrapper, err := newDockerCmdWrapper(st.Root(), st.Root(), "ubuntu", "")
+		wrapper, err := newDockerCmdWrapper(t, st.Root(), st.Root(), "ubuntu", "")
 		if err == nil {
 			cmdWrapper = newMultiCmdWrapper(wrapper, newStdCmdWrapper())
 		} else {
@@ -777,6 +820,12 @@ func newTestModule(t testing.TB, macroDefs []*rules.MacroDefinition, ruleDefs []
 
 	statsdClient := statsdclient.NewStatsdClient()
 
+	// the IPC component is only needed for TCP sockets
+	grpcServer, err := grpcutils.NewServer("unix", "/tmp/runtime-security.sock", nil)
+	if err != nil {
+		return nil, err
+	}
+
 	testMod = &testModule{
 		secconfig:     secconfig,
 		opts:          opts,
@@ -786,7 +835,7 @@ func newTestModule(t testing.TB, macroDefs []*rules.MacroDefinition, ruleDefs []
 		statsdClient:  statsdClient,
 		proFile:       proFile,
 		eventHandlers: eventHandlers{},
-		grpcServer:    grpcutils.NewServer("unix", "/tmp/runtime-security.sock"),
+		grpcServer:    grpcServer,
 	}
 
 	emopts := eventmonitor.Opts{
@@ -830,7 +879,7 @@ func newTestModule(t testing.TB, macroDefs []*rules.MacroDefinition, ruleDefs []
 	if !opts.staticOpts.disableRuntimeSecurity {
 		msgSender := newFakeMsgSender(testMod)
 
-		cmdServer, err := module.NewCommandServer(secconfig.RuntimeSecurity)
+		cmdServer, err := module.NewCommandServer(secconfig.RuntimeSecurity, ipcComp)
 		if err != nil {
 			return nil, err
 		}
@@ -1185,11 +1234,11 @@ type eventKeyValueFilter struct {
 //
 //nolint:unused
 func waitForProbeEvent(test *testModule, action func() error, eventType model.EventType, filters ...eventKeyValueFilter) error {
-	return test.GetProbeEvent(action, func(event *model.Event) bool {
-		// Events forwarded solely for activity dumps are skipped by the rule engine, so they must
-		// not satisfy probe-event assertions either. Security profile v2 force-enables open/connect
+	return test.GetProbeEvent(test.t.Context(), action, func(event *model.Event) bool {
+		// Events forwarded solely for security profiles are skipped by the rule engine, so they must
+		// not satisfy probe-event assertions either. Security profiles force-enable open/connect
 		// sampling, which would otherwise deliver approver-discarded events here and break negative checks.
-		if event.IsSavedByActivityDumps() {
+		if event.IsSavedBySecurityProfile() {
 			return false
 		}
 		for _, filter := range filters {
@@ -1323,11 +1372,16 @@ func DecodeSecurityProfile(path string) (*profile.Profile, error) {
 }
 
 func (tm *testModule) StartADocker() (*dockerCmdWrapper, error) {
+	return tm.startADocker(nil)
+}
+
+func (tm *testModule) startADocker(extraRunArgs []string) (*dockerCmdWrapper, error) {
 	// we use alpine to use nslookup on some tests, and validate all busybox specificities
-	docker, err := newDockerCmdWrapper(tm.st.Root(), tm.st.Root(), "alpine", "")
+	docker, err := newDockerCmdWrapper(tm.t, tm.st.Root(), tm.st.Root(), "alpine", "")
 	if err != nil {
 		return nil, err
 	}
+	docker.runArgs = extraRunArgs
 
 	_, err = docker.start()
 	if err != nil {

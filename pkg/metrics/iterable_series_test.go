@@ -85,7 +85,7 @@ func TestIterableSeriesSeveralValues(t *testing.T) {
 		NewIterableSeries(func(*Serie) {}, 10, 2),
 		NewIterableSketches(func(*SketchSeries) {}, 10, 2),
 		func(serieSink SerieSink, _ SketchesSink) {
-			for i := 0; i < 101; i++ {
+			for i := range 101 {
 				name := "serie" + strconv.Itoa(i)
 				expected = append(expected, name)
 				serieSink.Append(&Serie{Name: name})
@@ -106,6 +106,7 @@ func TestIterableSeriesSeveralValues(t *testing.T) {
 type testDistribution struct{ name string }
 
 func (d *testDistribution) GetName() string                    { return d.name }
+func (d *testDistribution) GetSource() MetricSource            { return MetricSourceUnknown }
 func (d *testDistribution) WriteTo(_ DistributionWriter) error { return nil }
 
 func TestIterableSketchesDistributions(t *testing.T) {

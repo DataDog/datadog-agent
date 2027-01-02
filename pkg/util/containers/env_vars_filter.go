@@ -6,11 +6,20 @@
 package containers
 
 import (
+	"os"
 	"strings"
 	"sync"
 
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 )
+
+// MaxEnvVarValueLen bounds env var values expanded from pod specs, so that
+// duplicated self-referencing entries such as DD_ENV=$(DD_ENV)$(DD_ENV) cannot
+// double the value without limit. It matches Linux's MAX_ARG_STRLEN
+// (32 * PAGE_SIZE), the largest single NAME=value string execve accepts, on the
+// node's own kernel (Windows is stricter), so only values of containers that
+// cannot start are dropped.
+var MaxEnvVarValueLen = 32 * os.Getpagesize()
 
 var (
 	defaultEnvVarsIncludeList = []string{
@@ -25,6 +34,7 @@ var (
 		"ECS_CONTAINER_METADATA_URI",
 		"ECS_CONTAINER_METADATA_URI_V4",
 		"MESOS_TASK_ID",
+		"NVIDIA_DRIVER_CAPABILITIES", // used to exclude non-compute GPU containers from GPU metrics attribution (see https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html#driver-capabilities)
 		"NOMAD_DC",
 		"NOMAD_GROUP_NAME",
 		"NOMAD_JOB_NAME",

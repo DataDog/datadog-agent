@@ -33,10 +33,8 @@ func TestMatchContainerDevices(t *testing.T) {
 
 	t.Run("ContainerWithNvidiaGPU", func(t *testing.T) {
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container",
-			},
+			Kind: workloadmeta.KindContainer,
+			ID:   "test-container",
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 				{
 					Name: string(gpuutil.GpuNvidiaGeneric),
@@ -51,12 +49,52 @@ func TestMatchContainerDevices(t *testing.T) {
 		assert.Equal(t, devices[1], filteredDevices[0])
 	})
 
+	t.Run("ContainerWithTimeSlicedGPU", func(t *testing.T) {
+		// A time-sliced replica allocation carries the replica suffix on its
+		// device ID; the container sees the whole base GPU.
+		container := &workloadmeta.Container{
+			Kind: workloadmeta.KindContainer,
+			ID:   "test-container-timesliced",
+			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
+				{
+					Name: string(gpuutil.GpuNvidiaGeneric),
+					ID:   testutil.GPUUUIDs[1] + "::2",
+				},
+			},
+		}
+
+		filteredDevices, err := MatchContainerDevices(container, devices)
+		require.NoError(t, err)
+		require.Len(t, filteredDevices, 1)
+		assert.Equal(t, devices[1], filteredDevices[0])
+	})
+
+	t.Run("ContainerWithRenamedSharedResource", func(t *testing.T) {
+		// A shared GPU may be exposed under a renamed resource
+		// (renameByDefault: nvidia.com/gpu.shared); the device ID keeps its
+		// NVIDIA shape, so the allocation is still recognized.
+		container := &workloadmeta.Container{
+			Kind: workloadmeta.KindContainer,
+			ID:   "test-container-renamed",
+			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
+				{
+					Name: "nvidia.com/gpu.shared",
+					ID:   testutil.GPUUUIDs[1] + "::0",
+				},
+			},
+		}
+
+		require.True(t, HasGPUs(container))
+		filteredDevices, err := MatchContainerDevices(container, devices)
+		require.NoError(t, err)
+		require.Len(t, filteredDevices, 1)
+		assert.Equal(t, devices[1], filteredDevices[0])
+	})
+
 	t.Run("ContainerWithNvidiaDRAGPU", func(t *testing.T) {
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-dra-container",
-			},
+			Kind: workloadmeta.KindContainer,
+			ID:   "test-dra-container",
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 				{
 					Name: string(gpuutil.GpuNvidiaDRA),
@@ -73,10 +111,8 @@ func TestMatchContainerDevices(t *testing.T) {
 
 	t.Run("ContainerWithMultipleNvidiaGPUs", func(t *testing.T) {
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container-multi",
-			},
+			Kind: workloadmeta.KindContainer,
+			ID:   "test-container-multi",
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 				{
 					Name: string(gpuutil.GpuNvidiaGeneric),
@@ -98,10 +134,8 @@ func TestMatchContainerDevices(t *testing.T) {
 
 	t.Run("ContainerWithNonNvidiaResource", func(t *testing.T) {
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container-non-nvidia",
-			},
+			Kind: workloadmeta.KindContainer,
+			ID:   "test-container-non-nvidia",
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 				{
 					Name: "cpu",
@@ -117,10 +151,8 @@ func TestMatchContainerDevices(t *testing.T) {
 
 	t.Run("ContainerWithNoResources", func(t *testing.T) {
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container-empty",
-			},
+			Kind:                       workloadmeta.KindContainer,
+			ID:                         "test-container-empty",
 			ResolvedAllocatedResources: nil,
 		}
 
@@ -131,10 +163,8 @@ func TestMatchContainerDevices(t *testing.T) {
 
 	t.Run("ContainerWithInvalidGPU", func(t *testing.T) {
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container-invalid",
-			},
+			Kind: workloadmeta.KindContainer,
+			ID:   "test-container-invalid",
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 				{
 					Name: string(gpuutil.GpuNvidiaGeneric),
@@ -153,10 +183,8 @@ func TestMatchContainerDevices(t *testing.T) {
 		useFakeProcfsWithNvidiaVisibleDevices(t, 1, "1")
 
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container-docker",
-			},
+			Kind:    workloadmeta.KindContainer,
+			ID:      "test-container-docker",
 			Runtime: workloadmeta.ContainerRuntimeDocker,
 			PID:     1,
 		}
@@ -171,10 +199,8 @@ func TestMatchContainerDevices(t *testing.T) {
 		useFakeProcfsWithNvidiaVisibleDevices(t, 1, "invalid")
 
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container-docker-invalid",
-			},
+			Kind:    workloadmeta.KindContainer,
+			ID:      "test-container-docker-invalid",
 			Runtime: workloadmeta.ContainerRuntimeDocker,
 			PID:     1,
 		}
@@ -188,10 +214,8 @@ func TestMatchContainerDevices(t *testing.T) {
 		useFakeProcfsWithNvidiaVisibleDevices(t, 1, "all")
 
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container-docker-all",
-			},
+			Kind:    workloadmeta.KindContainer,
+			ID:      "test-container-docker-all",
 			Runtime: workloadmeta.ContainerRuntimeDocker,
 			PID:     1,
 		}
@@ -210,10 +234,8 @@ func TestMatchContainerDevices(t *testing.T) {
 
 		// Test with resources in reverse order (highest index first)
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container-sorting",
-			},
+			Kind: workloadmeta.KindContainer,
+			ID:   "test-container-sorting",
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 				{
 					Name: string(gpuutil.GpuNvidiaGeneric),
@@ -256,10 +278,8 @@ func TestMatchContainerDevices(t *testing.T) {
 
 		// Test with mixed resource types (GKE and NVIDIA device plugin formats)
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container-mixed-sorting",
-			},
+			Kind: workloadmeta.KindContainer,
+			ID:   "test-container-mixed-sorting",
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 				{
 					Name: string(gpuutil.GpuNvidiaGeneric),
@@ -302,10 +322,8 @@ func TestMatchContainerDevices(t *testing.T) {
 
 		// Test with MIG devices
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container-mig",
-			},
+			Kind: workloadmeta.KindContainer,
+			ID:   "test-container-mig",
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 				{
 					Name: string(gpuutil.GpuNvidiaGeneric),
@@ -347,10 +365,8 @@ func TestMatchContainerDevices(t *testing.T) {
 	t.Run("KubernetesContainerWithDRAMIGDevice", func(t *testing.T) {
 		devices := nvmltestutil.PhysicalDevices(t, nvmlMock, testutil.DefaultDevicesWithMIGChildren()...)
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-dra-mig-container",
-			},
+			Kind: workloadmeta.KindContainer,
+			ID:   "test-dra-mig-container",
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 				{
 					Name: string(gpuutil.GpuNvidiaDRA),
@@ -642,10 +658,8 @@ func TestMatchContainerDevicesWithGPUDeviceIDs(t *testing.T) {
 	t.Run("ContainerWithGPUDeviceIDsUUID", func(t *testing.T) {
 		// Simulates ECS GPU container with UUID in GPUDeviceIDs
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-ecs-container",
-			},
+			Kind:         workloadmeta.KindContainer,
+			ID:           "test-ecs-container",
 			GPUDeviceIDs: []string{testutil.GPUUUIDs[1]},
 		}
 
@@ -662,10 +676,8 @@ func TestMatchContainerDevicesWithGPUDeviceIDs(t *testing.T) {
 		// resolved, and treating it as the whole allocation would silently drop
 		// the device-plugin GPU the same container also holds.
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-mixed-allocation-container",
-			},
+			Kind:         workloadmeta.KindContainer,
+			ID:           "test-mixed-allocation-container",
 			Runtime:      workloadmeta.ContainerRuntimeDocker,
 			GPUDeviceIDs: []string{testutil.GPUUUIDs[0]},
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
@@ -689,10 +701,8 @@ func TestMatchContainerDevicesWithGPUDeviceIDs(t *testing.T) {
 		// must keep short-circuiting rather than falling through to the env-var
 		// inspection, which is what the union above must not disturb.
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-ecs-precedence-container",
-			},
+			Kind:         workloadmeta.KindContainer,
+			ID:           "test-ecs-precedence-container",
 			Runtime:      workloadmeta.ContainerRuntimeDocker,
 			GPUDeviceIDs: []string{testutil.GPUUUIDs[0]},
 		}
@@ -709,10 +719,8 @@ func TestMatchContainerDevicesWithGPUDeviceIDs(t *testing.T) {
 		// collector resolves CDI device names), so treating the mapping as
 		// authoritative would drop the device-plugin card entirely.
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-mixed-container",
-			},
+			Kind:         workloadmeta.KindContainer,
+			ID:           "test-mixed-container",
 			Runtime:      workloadmeta.ContainerRuntimeContainerd,
 			GPUDeviceIDs: []string{testutil.GPUUUIDs[0]}, // resolved from a DRA claim
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
@@ -735,10 +743,8 @@ func TestMatchContainerDevicesWithGPUDeviceIDs(t *testing.T) {
 		// with no MIG devices, through the legacy index guess as well. It is
 		// one device and must be reported once.
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-dedup-container",
-			},
+			Kind:         workloadmeta.KindContainer,
+			ID:           "test-dedup-container",
 			Runtime:      workloadmeta.ContainerRuntimeContainerd,
 			GPUDeviceIDs: []string{testutil.GPUUUIDs[1]},
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
@@ -755,15 +761,34 @@ func TestMatchContainerDevicesWithGPUDeviceIDs(t *testing.T) {
 		assert.Equal(t, devices[1], filteredDevices[0])
 	})
 
+	t.Run("KubernetesReplicaAndUnresolvedDRAKeepBothGPUs", func(t *testing.T) {
+		// What the NVML collector publishes for a container holding a replica
+		// and a DRA GPU whose CDI resolution failed: no mapping, as replicas
+		// are not part of it. The replica resolves from its allocation, and
+		// the DRA allocation falls back to the index guess instead of being
+		// counted as mapped and dropped.
+		container := &workloadmeta.Container{
+			Kind:    workloadmeta.KindContainer,
+			ID:      "test-replica-and-dra-container",
+			Runtime: workloadmeta.ContainerRuntimeContainerd,
+			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
+				{Name: string(gpuutil.GpuNvidiaGeneric), ID: testutil.GPUUUIDs[0] + "::1"},
+				{Name: string(gpuutil.GpuNvidiaDRA), ID: "gpu-1"},
+			},
+		}
+
+		filteredDevices, err := MatchContainerDevices(container, devices)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []ddnvml.Device{devices[0], devices[1]}, filteredDevices)
+	})
+
 	t.Run("KubernetesReportsAnUnresolvableResourceEvenWhenTheMappingIsPresent", func(t *testing.T) {
 		// Error suppression must be scoped to the resources the mapping can
 		// account for. A DRA resource the mapping did not resolve has to keep
 		// surfacing, otherwise a half-attributed pod looks healthy.
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-partial-container",
-			},
+			Kind:         workloadmeta.KindContainer,
+			ID:           "test-partial-container",
 			Runtime:      workloadmeta.ContainerRuntimeContainerd,
 			GPUDeviceIDs: []string{testutil.GPUUUIDs[0]},
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
@@ -790,10 +815,8 @@ func TestMatchContainerDevicesWithErrors(t *testing.T) {
 
 	t.Run("ContainerWithValidAndInvalidGPUs", func(t *testing.T) {
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   "test-container-mixed-validity",
-			},
+			Kind: workloadmeta.KindContainer,
+			ID:   "test-container-mixed-validity",
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{
 				{
 					Name: string(gpuutil.GpuNvidiaGeneric),
@@ -826,10 +849,8 @@ func TestIsDatadogAgentContainer(t *testing.T) {
 	// Helper function to create a container
 	makeContainer := func(id string, podID string) *workloadmeta.Container {
 		container := &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindContainer,
-				ID:   id,
-			},
+			Kind: workloadmeta.KindContainer,
+			ID:   id,
 		}
 		if podID != "" {
 			container.Owner = &workloadmeta.EntityID{
@@ -850,10 +871,8 @@ func TestIsDatadogAgentContainer(t *testing.T) {
 			}
 		}
 		wmetaMock.Set(&workloadmeta.Process{
-			EntityID: workloadmeta.EntityID{
-				Kind: workloadmeta.KindProcess,
-				ID:   pidStr,
-			},
+			Kind:  workloadmeta.KindProcess,
+			ID:    pidStr,
 			Pid:   pid,
 			Owner: owner,
 		})
@@ -998,46 +1017,41 @@ func TestIsKAIReservationContainer(t *testing.T) {
 			// The annotation alone is enough: name and label are only the
 			// fallback for the window before it is written.
 			name: "pod with the reservation annotation only",
-			pod: &workloadmeta.KubernetesPod{EntityMeta: workloadmeta.EntityMeta{
+			pod: &workloadmeta.KubernetesPod{
 				Name:        "renamed-reservation",
 				Namespace:   "kai-resource-reservation",
-				Annotations: map[string]string{kaiReservationGPUAnnotation: reservedGPU},
-			}},
+				Annotations: map[string]string{kaiReservationGPUAnnotation: reservedGPU}},
 			expected: true,
 		},
 		{
 			name: "reservation pod that has not written its annotation yet",
-			pod: &workloadmeta.KubernetesPod{EntityMeta: workloadmeta.EntityMeta{
+			pod: &workloadmeta.KubernetesPod{
 				Name:      reservationPodName,
 				Namespace: "kai-resource-reservation",
-				Labels:    map[string]string{kaiGPUGroupLabel: gpuGroup},
-			}},
+				Labels:    map[string]string{kaiGPUGroupLabel: gpuGroup}},
 			expected: true,
 		},
 		{
 			name: "fractional pod sharing the reserved GPU",
-			pod: &workloadmeta.KubernetesPod{EntityMeta: workloadmeta.EntityMeta{
+			pod: &workloadmeta.KubernetesPod{
 				Name:        "frac-a",
 				Namespace:   "kai-test",
 				Labels:      map[string]string{kaiGPUGroupLabel: gpuGroup},
-				Annotations: map[string]string{"gpu-fraction": "0.5"},
-			}},
+				Annotations: map[string]string{"gpu-fraction": "0.5"}},
 			expected: false,
 		},
 		{
 			name: "pod named like a reservation pod but without a GPU group",
-			pod: &workloadmeta.KubernetesPod{EntityMeta: workloadmeta.EntityMeta{
+			pod: &workloadmeta.KubernetesPod{
 				Name:      "gpu-reservation-report",
-				Namespace: "default",
-			}},
+				Namespace: "default"},
 			expected: false,
 		},
 		{
 			name: "regular GPU pod",
-			pod: &workloadmeta.KubernetesPod{EntityMeta: workloadmeta.EntityMeta{
+			pod: &workloadmeta.KubernetesPod{
 				Name:      "training-job",
-				Namespace: "default",
-			}},
+				Namespace: "default"},
 			expected: false,
 		},
 	}
@@ -1048,12 +1062,116 @@ func TestIsKAIReservationContainer(t *testing.T) {
 			tt.pod.EntityID = workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid"}
 			wmetaMock.Set(tt.pod)
 			container := &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-id"},
-				Owner:    &tt.pod.EntityID,
+				Kind: workloadmeta.KindContainer, ID: "container-id",
+				Owner: &tt.pod.EntityID,
 			}
 			wmetaMock.Set(container)
 
 			assert.Equal(t, tt.expected, IsKAIReservationContainer(wmetaMock, container))
+		})
+	}
+}
+
+func TestIsUtilityOnlyContainer(t *testing.T) {
+	tests := []struct {
+		name        string
+		envVars     map[string]string
+		allocations []workloadmeta.ContainerAllocatedResource
+		expected    bool
+	}{
+		{
+			name:     "unset: the NVIDIA toolkit default (utility, compute) is not utility-only",
+			envVars:  nil,
+			expected: false,
+		},
+		{
+			name: "utility only",
+			envVars: map[string]string{
+				nvidiaDriverCapabilitiesEnvVar: "utility",
+			},
+			expected: true,
+		},
+		{
+			name: "utility only with whitespace and case",
+			envVars: map[string]string{
+				nvidiaDriverCapabilitiesEnvVar: " Utility ",
+			},
+			expected: true,
+		},
+		{
+			name: "compute and utility",
+			envVars: map[string]string{
+				nvidiaDriverCapabilitiesEnvVar: "compute,utility",
+			},
+			expected: false,
+		},
+		{
+			name: "all capabilities",
+			envVars: map[string]string{
+				nvidiaDriverCapabilitiesEnvVar: "all",
+			},
+			expected: false,
+		},
+		{
+			name: "utility together with all",
+			envVars: map[string]string{
+				nvidiaDriverCapabilitiesEnvVar: "utility,all",
+			},
+			expected: false,
+		},
+		{
+			name: "video and graphics containers can use the GPU for workloads",
+			envVars: map[string]string{
+				nvidiaDriverCapabilitiesEnvVar: "video,graphics,utility",
+			},
+			expected: false,
+		},
+		{
+			name: "graphics only",
+			envVars: map[string]string{
+				nvidiaDriverCapabilitiesEnvVar: "graphics",
+			},
+			expected: false,
+		},
+		{
+			name: "compute only",
+			envVars: map[string]string{
+				nvidiaDriverCapabilitiesEnvVar: "compute",
+			},
+			expected: false,
+		},
+		{
+			name: "empty value falls back to the toolkit default",
+			envVars: map[string]string{
+				nvidiaDriverCapabilitiesEnvVar: "",
+			},
+			expected: false,
+		},
+		{
+			// Known limitation, accepted on AXT-73: for CDI-provisioned containers
+			// the environment variable does not restrict what the CDI spec
+			// injects, so the container can still run compute. The declaration
+			// is trusted anyway.
+			name: "utility-only container with a NVIDIA DRA claim is still excluded",
+			envVars: map[string]string{
+				nvidiaDriverCapabilitiesEnvVar: "utility",
+			},
+			allocations: []workloadmeta.ContainerAllocatedResource{
+				{Name: string(gpuutil.GpuNvidiaDRA), ID: "gpu-0", CdiDevices: []string{"nvidia.com/gpu=0"}},
+			},
+			expected: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			container := &workloadmeta.Container{
+				Kind: workloadmeta.KindContainer, ID: "container-id",
+				EnvVars:                    tt.envVars,
+				ResolvedAllocatedResources: tt.allocations,
+			}
+
+			assert.Equal(t, tt.expected, IsUtilityOnlyContainer(container))
 		})
 	}
 }

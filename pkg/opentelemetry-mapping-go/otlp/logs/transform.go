@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DataDog/datadog-api-client-go/v2/api/datadog"
 	"github.com/DataDog/datadog-api-client-go/v2/api/datadogV2"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
@@ -80,10 +79,10 @@ func transform(lr plog.LogRecord, host, service string, res pcommon.Resource, sc
 		AdditionalProperties: make(map[string]interface{}),
 	}
 	if host != "" {
-		l.Hostname = datadog.PtrString(host)
+		l.Hostname = new(host)
 	}
 	if service != "" {
-		l.Service = datadog.PtrString(service)
+		l.Service = new(service)
 	}
 
 	// we need to set log attributes as AdditionalProperties
@@ -133,7 +132,7 @@ func transform(lr plog.LogRecord, host, service string, res pcommon.Resource, sc
 		case "ddtags":
 			var tags = append(attributes.TagsFromAttributes(res.Attributes()), v.AsString())
 			tagStr := strings.Join(tags, ",")
-			l.Ddtags = datadog.PtrString(tagStr)
+			l.Ddtags = new(tagStr)
 		default:
 			m := flattenAttribute(k, v, 1)
 			maps.Copy(l.AdditionalProperties, m)
@@ -220,7 +219,7 @@ func transform(lr plog.LogRecord, host, service string, res pcommon.Resource, sc
 	if !l.HasDdtags() {
 		var tags = attributes.TagsFromAttributes(res.Attributes())
 		tagStr := strings.Join(tags, ",")
-		l.Ddtags = datadog.PtrString(tagStr)
+		l.Ddtags = new(tagStr)
 	}
 
 	return l
@@ -271,13 +270,13 @@ func flattenAttribute(key string, val pcommon.Value, depth int) map[string]any {
 
 func extractHostNameAndServiceName(resourceAttrs pcommon.Map, logAttrs pcommon.Map) (host string, service string) {
 	if src, ok := attributes.SourceFromAttrs(resourceAttrs, nil); ok && src.Kind == source.HostnameKind {
-		host = src.Identifier //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
+		host = src.SourceIdentifier.Primary
 	}
 	// HACK: Check for host in log record attributes if not present in resource attributes.
 	// This is not aligned with the specification and will be removed in the future.
 	if host == "" {
 		if src, ok := attributes.SourceFromAttrs(logAttrs, nil); ok && src.Kind == source.HostnameKind {
-			host = src.Identifier //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
+			host = src.SourceIdentifier.Primary
 		}
 	}
 	if s, ok := resourceAttrs.Get(string(conventions.ServiceNameKey)); ok {

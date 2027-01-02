@@ -73,13 +73,6 @@ def make_partition(names: list[str], owners_file: str, get_channels: bool = Fals
     return mapping
 
 
-def channel_owners(channel: str) -> list[str]:
-    """
-    Returns the teams that own the slack channel
-    """
-    return [team for team, chan in GITHUB_SLACK_MAP.items() if chan == channel]
-
-
 def _team_slugs(owners) -> list[str]:
     """Change CODEOWNERS team names to lowercase team slugs."""
     slugs = set()

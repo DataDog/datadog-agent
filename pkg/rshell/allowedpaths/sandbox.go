@@ -173,8 +173,7 @@ func canonicalForOpenedRoot(abs string, r *os.Root) (string, error) {
 // isPathEscapeError reports whether err is the unexported "path escapes
 // from parent" error from os.Root. Stable per Hyrum's Law.
 func isPathEscapeError(err error) bool {
-	var pe *os.PathError
-	if errors.As(err, &pe) {
+	if pe, ok := errors.AsType[*os.PathError](err); ok {
 		return pe.Err != nil && pe.Err.Error() == "path escapes from parent"
 	}
 	return false
@@ -556,6 +555,18 @@ func IsDevNull(path string) bool {
 		return true
 	}
 	return false
+}
+
+// IsNativeDevNull reports whether path is the platform's own null-device
+// name, os.DevNull: "/dev/null" on Unix, "NUL" (case-insensitively) on
+// Windows. Unlike IsDevNull it does not accept "/dev/null" on Windows, where
+// Open resolves that spelling as an ordinary file relative to the working
+// directory rather than as the null device.
+func IsNativeDevNull(path string) bool {
+	if os.DevNull == "/dev/null" {
+		return path == os.DevNull
+	}
+	return strings.EqualFold(path, os.DevNull)
 }
 
 // allowedOpenFlags is the set of os.OpenFile flag bits the sandbox admits.
@@ -1376,10 +1387,7 @@ func writeChunkedCancellable(ctx context.Context, f io.Writer, data []byte) (wro
 		if err := ctx.Err(); err != nil {
 			return wroteAny, err
 		}
-		n := writeRegularFileChunkBytes
-		if n > len(data) {
-			n = len(data)
-		}
+		n := min(writeRegularFileChunkBytes, len(data))
 		written, werr := f.Write(data[:n])
 		// A partial write (written > 0) still mutated f's content even when
 		// werr is non-nil — os.File.Write (and io.Writer generally, per its

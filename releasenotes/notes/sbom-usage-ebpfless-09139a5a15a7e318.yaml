@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    With runtime usage enrichment (``sbom.enrichment.usage.enabled``) in the
+    eBPF-less mode of CWS, as in a Fargate sidecar, the first SBOM of an image
+    or of the host now goes out at once, where it waited two minutes for a
+    usage that the eBPF-less probe never records. system-probe leaves out its
+    usage service there, and logs a warning.

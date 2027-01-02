@@ -56,6 +56,11 @@ type Payload struct {
 	UUID string `json:"uuid"`
 }
 
+// PayloadType implements marshaler.TypedJSONMarshaler
+func (p *Payload) PayloadType() marshaler.MetadataPayloadType {
+	return marshaler.MetadataPayloadTypeClusterCheck
+}
+
 // MarshalJSON serialization a Payload to JSON
 func (p *Payload) MarshalJSON() ([]byte, error) {
 	type PayloadAlias Payload
@@ -198,7 +203,7 @@ func (cc *clusterChecksImpl) getPayload() *Payload {
 }
 
 // getPayloadAsMarshaler returns the payload as a marshaler for the inventory system
-func (cc *clusterChecksImpl) getPayloadAsMarshaler() marshaler.JSONMarshaler {
+func (cc *clusterChecksImpl) getPayloadAsMarshaler() marshaler.TypedJSONMarshaler {
 	payload := cc.getPayload()
 	if payload == nil {
 		return nil
@@ -316,7 +321,7 @@ func (cc *clusterChecksImpl) collectClusterCheckMetadata(payload *Payload) {
 			if !s.IsClusterCheck || s.TotalRuns == 0 {
 				continue
 			}
-			checkName := strings.SplitN(statsID, ":", 2)[0]
+			checkName, _, _ := strings.Cut(statsID, ":")
 			status := "OK"
 			if s.LastExecFailed {
 				status = "ERROR"

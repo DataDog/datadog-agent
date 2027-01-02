@@ -19,6 +19,7 @@ go_library(
         "//comp/core/config",
         "//pkg/discovery/tracermetadata/model",
         "//pkg/languagedetection/languagemodels",
+        "//pkg/sbom/usage",
         "//pkg/util/containers/image",
         "//pkg/util/kubernetes",
         "//pkg/util/scrubber",
@@ -36,6 +37,7 @@ go_library(
 dd_agent_go_test(
     name = "def_test",
     srcs = [
+        "deepcopy_test.go",
         "dump_test.go",
         "filter_test.go",
         "json_test.go",
@@ -44,10 +46,10 @@ dd_agent_go_test(
         "types_test.go",
     ],
     embed = [":def"],
+    embedsrcs = ["types.go"],
     deps = [
         "//pkg/discovery/tracermetadata/model",
         "//pkg/languagedetection/languagemodels",
-        "//pkg/util/pointer",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@io_k8s_apimachinery//pkg/runtime/schema",

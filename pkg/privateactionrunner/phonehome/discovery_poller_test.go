@@ -21,18 +21,20 @@ import (
 
 	phonehomedef "github.com/DataDog/datadog-agent/comp/privateactionrunner/phonehome/def"
 
+	"github.com/benbjohnson/clock"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	remote "github.com/DataDog/datadog-agent/pkg/config/remote/service"
 	pbgo "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
-	"github.com/benbjohnson/clock"
-	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 )
 
 const grantedScopeJSON = `{"data":{"attributes":{"valid":true,"api_key_scopes":["private_action_runner_enroll"]}}}`
 
 type scopeFixture struct {
+	ctx                 context.Context
 	clock               *clock.Mock
 	s                   *Discovery
 	rcService           *remote.CoreAgentService
@@ -46,11 +48,11 @@ type scopeFixture struct {
 
 func newScopeFixture(t *testing.T) *scopeFixture {
 	t.Helper()
-	t.Setenv("DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS", "true")
-	f := &scopeFixture{clock: clock.NewMock(), rcCode: 200, aaaCode: 200, body: grantedScopeJSON}
+	t.Setenv("DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS", "false")
+	f := &scopeFixture{ctx: t.Context(), clock: clock.NewMock(), rcCode: 200, aaaCode: 200, body: grantedScopeJSON}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// RC key updates also refresh org metadata, independently of scope discovery.
-		if r.URL.Path == "/api/v0.1/org" {
+		if r.URL.Path == "/rc/api/v0.1/org" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -61,13 +63,13 @@ func newScopeFixture(t *testing.T) *scopeFixture {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch r.URL.Path {
-		case "/api/v0.1/status":
+		case "/rc/api/v0.1/status":
 			f.rcGETs.Add(1)
 			w.WriteHeader(f.rcCode)
 			body, err := proto.Marshal(&pbgo.OrgStatusResponse{Enabled: f.enabled, Authorized: f.authorized})
 			require.NoError(t, err)
 			_, _ = w.Write(body)
-		case "/api/v2/validate":
+		case "/par/api/v2/validate":
 			f.aaaGETs.Add(1)
 			w.Header().Set("Retry-After", f.retryAfter)
 			w.WriteHeader(f.aaaCode)
@@ -81,10 +83,10 @@ func newScopeFixture(t *testing.T) *scopeFixture {
 	cfg := configmock.New(t)
 	cfg.SetInTest("remote_configuration.no_tls", true)
 	f.cfg = cfg
-	for k, v := range map[string]any{"api_key": "scope-test-key", "site": "datadoghq.com", "remote_configuration.enabled": true, "private_action_runner.enabled": true, "dd_url": server.URL, "remote_configuration.rc_dd_url": server.URL, "run_path": t.TempDir()} {
+	for k, v := range map[string]any{"api_key": "scope-test-key", "site": "datadoghq.com", "remote_configuration.enabled": true, "private_action_runner.enabled": true, "dd_url": server.URL, "remote_configuration.rc_dd_url": server.URL + "/rc", "private_action_runner.par_dd_url": server.URL + "/par", "run_path": t.TempDir()} {
 		cfg.SetInTest(k, v)
 	}
-	s, err := remote.NewService(cfg, "test", server.URL, "host", func() []string { return nil }, nil, "test", remote.WithAPIKey("scope-test-key"))
+	s, err := remote.NewService(cfg, "test", server.URL+"/rc", "host", func() []string { return nil }, nil, "test", remote.WithAPIKey("scope-test-key"))
 	require.NoError(t, err)
 	f.rcService = s
 	f.s = NewDiscovery(cfg, NewSource(cfg, s))
@@ -101,7 +103,7 @@ func (f *scopeFixture) rc(enabled, authorized bool) {
 	f.mu.Unlock()
 	remote.MockPollOrgStatus(f.rcService)
 }
-func (f *scopeFixture) step()                   { f.s.step(context.Background()) }
+func (f *scopeFixture) step()                   { f.s.step(f.ctx) }
 func (f *scopeFixture) advance(d time.Duration) { f.clock.Add(d); f.rc(true, true) }
 
 func TestPARDiscoveryRequiresBothRealRCBooleans(t *testing.T) {
@@ -187,7 +189,7 @@ func TestPARDiscoveryCadenceAndBackoffSurviveGatePause(t *testing.T) {
 }
 
 func TestPARDiscoveryRejectsConfigMismatchAndLocalDisable(t *testing.T) {
-	for _, scenario := range []string{"key", "endpoint", "local-off", "par-off"} {
+	for _, scenario := range []string{"key", "endpoint", "par-endpoint", "local-off", "par-off"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newScopeFixture(t)
 			f.s.SetPARDiscoveryDemand(true)
@@ -197,7 +199,9 @@ func TestPARDiscoveryRejectsConfigMismatchAndLocalDisable(t *testing.T) {
 			case "key":
 				f.cfg.SetInTest("api_key", "different")
 			case "endpoint":
-				f.cfg.SetInTest("dd_url", "http://127.0.0.1:1")
+				f.cfg.SetInTest("remote_configuration.rc_dd_url", "http://127.0.0.1:1")
+			case "par-endpoint":
+				f.cfg.SetInTest("private_action_runner.par_dd_url", "http://127.0.0.1:1")
 			case "local-off":
 				f.cfg.SetInTest("remote_configuration.enabled", false)
 			case "par-off":
@@ -229,7 +233,7 @@ func TestPARDiscoveryFencesLateResponseAndCancels(t *testing.T) {
 				<-release
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(grantedScopeJSON)), Request: r}, nil
 			})}
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			go func() { f.s.step(ctx); close(done) }()
 			<-entered
@@ -342,9 +346,36 @@ func TestPARDiscoveryHugeHintAndStrictPayload(t *testing.T) {
 	require.Greater(t, f.s.GetPARScope().NextCheck.Sub(f.clock.Now()), 200*365*24*time.Hour)
 	for _, body := range []string{grantedScopeJSON + "garbage", strings.Repeat(" ", 1<<20) + grantedScopeJSON} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }))
-		result := validate(context.Background(), server.Client(), server.URL, "key", time.Now())
+		result := validate(t.Context(), server.Client(), server.URL, "key", time.Now())
 		server.Close()
 		require.False(t, result.eligible)
 		require.Equal(t, phonehomedef.ReasonInvalidDiscoveryResponse, result.reason)
 	}
+}
+
+func TestPARDiscoveryUsesIndependentKey(t *testing.T) {
+	t.Setenv("DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS", "false")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/v2/validate", r.URL.Path)
+		require.Equal(t, "par-key", r.Header.Get("DD-API-KEY"))
+		_, _ = io.WriteString(w, grantedScopeJSON)
+	}))
+	defer server.Close()
+	cfg := configmock.New(t)
+	for key, value := range map[string]any{
+		"api_key": "agent-key", "site": "datadoghq.eu",
+		"private_action_runner.api_key": "par-key", "private_action_runner.site": "datadoghq.com",
+		"private_action_runner.par_dd_url": server.URL, "private_action_runner.enabled": true,
+		"remote_configuration.enabled": true,
+	} {
+		cfg.SetInTest(key, value)
+	}
+	rc := &statusService{rc: &pbgo.OrgStatusResponse{Enabled: true, Authorized: true}}
+	discovery := NewDiscovery(cfg, NewSource(cfg, rc))
+	require.NotNil(t, discovery)
+	discovery.clock = clock.NewMock()
+	discovery.next = discovery.clock.Now()
+	discovery.SetPARDiscoveryDemand(true)
+	discovery.step(t.Context())
+	require.True(t, discovery.GetPARScope().Granted(discovery.clock.Now()))
 }

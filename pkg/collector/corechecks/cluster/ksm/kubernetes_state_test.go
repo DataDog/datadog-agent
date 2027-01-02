@@ -284,6 +284,71 @@ func TestProcessMetrics(t *testing.T) {
 			},
 		},
 		{
+			name:   "ingressclass tag via default label join on kube_ingress_info",
+			config: &KSMConfig{LabelsMapper: defaultLabelsMapper(), LabelJoins: defaultLabelJoins()},
+			metricsToProcess: map[string][]ksmstore.DDMetricsFam{
+				"kube_ingress_path": {
+					{
+						Type: "*v1.Ingress",
+						Name: "kube_ingress_path",
+						ListMetrics: []ksmstore.DDMetric{
+							{
+								Labels: map[string]string{
+									"namespace": "default", "ingress": "my-ingress", "host": "example.com", "path": "/api",
+									"path_type": "Prefix", "service_name": "api-service", "service_port": "8080",
+								},
+								Val: 1,
+							},
+							{
+								Labels: map[string]string{
+									"namespace": "default", "ingress": "other-ingress", "host": "example.com", "path": "/other",
+									"path_type": "Prefix", "service_name": "other-service", "service_port": "80",
+								},
+								Val: 1,
+							},
+						},
+					},
+				},
+			},
+			metricsToGet: []ksmstore.DDMetricsFam{
+				{
+					Type: "*v1.Ingress",
+					Name: "kube_ingress_info",
+					ListMetrics: []ksmstore.DDMetric{
+						{
+							Labels: map[string]string{"namespace": "default", "ingress": "my-ingress", "ingressclass": "nginx"},
+							Val:    1,
+						},
+						{
+							Labels: map[string]string{"namespace": "default", "ingress": "other-ingress", "ingressclass": "_default"},
+							Val:    1,
+						},
+					},
+				},
+			},
+			metricTransformers: defaultMetricTransformers(nil),
+			expected: []metricsExpected{
+				{
+					name: "kubernetes_state.ingress.path",
+					val:  1,
+					tags: []string{
+						"kube_ingress:my-ingress", "kube_ingress_host:example.com", "kube_ingress_path:/api", "kube_namespace:default",
+						"kube_service:api-service", "kube_service_port:8080", "path_type:Prefix", "ingressclass:nginx",
+					},
+					hostname: "",
+				},
+				{
+					name: "kubernetes_state.ingress.path",
+					val:  1,
+					tags: []string{
+						"kube_ingress:other-ingress", "kube_ingress_host:example.com", "kube_ingress_path:/other", "kube_namespace:default",
+						"kube_service:other-service", "kube_service_port:80", "path_type:Prefix", "ingressclass:_default",
+					},
+					hostname: "",
+				},
+			},
+		},
+		{
 			name:   "only consider datadog standard tags in label join",
 			config: &KSMConfig{LabelsMapper: defaultLabelsMapper(), LabelJoins: defaultLabelJoins()},
 			metricsToProcess: map[string][]ksmstore.DDMetricsFam{
@@ -596,6 +661,85 @@ func TestProcessMetrics(t *testing.T) {
 			},
 		},
 		{
+			name:   "networkpolicy spec rule counts",
+			config: &KSMConfig{LabelsMapper: defaultLabelsMapper()},
+			metricsToProcess: map[string][]ksmstore.DDMetricsFam{
+				"kube_networkpolicy_spec_ingress_rules": {
+					{
+						Type: "*networking.k8s.io/v1.NetworkPolicy",
+						Name: "kube_networkpolicy_spec_ingress_rules",
+						ListMetrics: []ksmstore.DDMetric{
+							{
+								Labels: map[string]string{"namespace": "default", "networkpolicy": "deny-all"},
+								Val:    2,
+							},
+						},
+					},
+				},
+				"kube_networkpolicy_spec_egress_rules": {
+					{
+						Type: "*networking.k8s.io/v1.NetworkPolicy",
+						Name: "kube_networkpolicy_spec_egress_rules",
+						ListMetrics: []ksmstore.DDMetric{
+							{
+								Labels: map[string]string{"namespace": "kube-system", "networkpolicy": "allow-dns"},
+								Val:    1,
+							},
+						},
+					},
+				},
+			},
+			metricsToGet:       []ksmstore.DDMetricsFam{},
+			metricTransformers: defaultMetricTransformers(nil),
+			expected: []metricsExpected{
+				{
+					name:     "kubernetes_state.networkpolicy.spec_ingress_rules",
+					val:      2,
+					tags:     []string{"kube_namespace:default", "kube_networkpolicy:deny-all"},
+					hostname: "",
+				},
+				{
+					name:     "kubernetes_state.networkpolicy.spec_egress_rules",
+					val:      1,
+					tags:     []string{"kube_namespace:kube-system", "kube_networkpolicy:allow-dns"},
+					hostname: "",
+				},
+			},
+		},
+		{
+			name:   "networkpolicy metrics with label joins",
+			config: &KSMConfig{LabelsMapper: defaultLabelsMapper(), LabelJoins: defaultLabelJoins()},
+			metricsToProcess: map[string][]ksmstore.DDMetricsFam{
+				"kube_networkpolicy_spec_ingress_rules": {
+					{
+						Type: "*networking.k8s.io/v1.NetworkPolicy",
+						Name: "kube_networkpolicy_spec_ingress_rules",
+						ListMetrics: []ksmstore.DDMetric{
+							{
+								Labels: map[string]string{"namespace": "default", "networkpolicy": "web"},
+								Val:    1,
+							},
+						},
+					},
+				},
+			},
+			metricsToGet: []ksmstore.DDMetricsFam{
+				{
+					Name:        "kube_networkpolicy_labels",
+					ListMetrics: []ksmstore.DDMetric{{Labels: map[string]string{"namespace": "default", "networkpolicy": "web", "label_tags_datadoghq_com_env": "staging", "label_tags_datadoghq_com_service": "webapp", "label_tags_datadoghq_com_version": "v2"}}},
+				},
+			},
+			metricTransformers: defaultMetricTransformers(nil),
+			expected: []metricsExpected{
+				{
+					name:     "kubernetes_state.networkpolicy.spec_ingress_rules",
+					val:      1,
+					tags:     []string{"kube_namespace:default", "kube_networkpolicy:web", "env:staging", "service:webapp", "version:v2"},
+					hostname: "",
+				},
+			},
+		},
+		{
 			name:   "node nvidia gpu capacity",
 			config: &KSMConfig{LabelsMapper: defaultLabelsMapper(), LabelJoins: defaultLabelJoins()},
 			metricsToProcess: map[string][]ksmstore.DDMetricsFam{
@@ -744,6 +888,52 @@ func TestProcessMetrics(t *testing.T) {
 					name: "kubernetes_state.node.gpu_capacity.total",
 					val:  4,
 					tags: []string{},
+				},
+			},
+		},
+		{
+			// The transformer must be keyed on the exact KSM family name
+			// (kube_pod_init_container_status_*), or the family is dropped as unknown.
+			name:   "init container waiting and terminated reasons",
+			config: &KSMConfig{LabelsMapper: defaultLabelsMapper()},
+			metricsToProcess: map[string][]ksmstore.DDMetricsFam{
+				"kube_pod_init_container_status_waiting_reason": {
+					{
+						Type: "*v1.Pod",
+						Name: "kube_pod_init_container_status_waiting_reason",
+						ListMetrics: []ksmstore.DDMetric{
+							{
+								Labels: map[string]string{"container": "init-db", "namespace": "default", "pod": "web-0", "reason": "CrashLoopBackOff"},
+								Val:    1,
+							},
+						},
+					},
+				},
+				"kube_pod_init_container_status_terminated_reason": {
+					{
+						Type: "*v1.Pod",
+						Name: "kube_pod_init_container_status_terminated_reason",
+						ListMetrics: []ksmstore.DDMetric{
+							{
+								Labels: map[string]string{"container": "init-db", "namespace": "default", "pod": "web-0", "reason": "OOMKilled"},
+								Val:    1,
+							},
+						},
+					},
+				},
+			},
+			metricsToGet:       []ksmstore.DDMetricsFam{},
+			metricTransformers: defaultMetricTransformers(nil),
+			expected: []metricsExpected{
+				{
+					name: "kubernetes_state.initcontainer.status_report.count.waiting",
+					val:  1,
+					tags: []string{"kube_container_name:init-db", "kube_namespace:default", "pod_name:web-0", "reason:CrashLoopBackOff"},
+				},
+				{
+					name: "kubernetes_state.initcontainer.status_report.count.terminated",
+					val:  1,
+					tags: []string{"kube_container_name:init-db", "kube_namespace:default", "pod_name:web-0", "reason:OOMKilled"},
 				},
 			},
 		},
@@ -1397,11 +1587,13 @@ func TestKSMCheck_hostnameAndTags(t *testing.T) {
 
 func TestKSMCheck_hostnameAndTagsArgoRollout(t *testing.T) {
 	tests := []struct {
-		name             string
-		ownerKind        string
-		ownerName        string
-		argoRolloutLabel string
-		expectedTags     []string
+		name                      string
+		ownerKind                 string
+		ownerName                 string
+		argoRolloutLabel          string
+		namespaceArgoRolloutLabel string
+		labelsAsTags              map[string]map[string]string
+		expectedTags              []string
 	}{
 		{
 			name:             "Argo Rollout pod",
@@ -1417,6 +1609,36 @@ func TestKSMCheck_hostnameAndTagsArgoRollout(t *testing.T) {
 			},
 		},
 		{
+			name:             "Argo Rollout pod with rollouts-pod-template-hash in labels as tags",
+			ownerKind:        kubernetes.ReplicaSetKind,
+			ownerName:        "my-rollout-7f59c78c9b",
+			argoRolloutLabel: "7f59c78c9b",
+			labelsAsTags:     map[string]map[string]string{"pod": {"rollouts-pod-template-hash": "rollouts-pod-template-hash"}},
+			expectedTags: []string{
+				"kube_namespace:default",
+				"pod_name:my-rollout-7f59c78c9b-abcde",
+				"kube_replica_set:my-rollout-7f59c78c9b",
+				"kube_deployment:my-rollout",
+				"kube_argo_rollout:my-rollout",
+				"rollouts-pod-template-hash:7f59c78c9b",
+			},
+		},
+		{
+			name:             "Argo Rollout pod with renamed rollouts-pod-template-hash tag",
+			ownerKind:        kubernetes.ReplicaSetKind,
+			ownerName:        "my-rollout-7f59c78c9b",
+			argoRolloutLabel: "7f59c78c9b",
+			labelsAsTags:     map[string]map[string]string{"pod": {"rollouts-pod-template-hash": "rollout_hash"}},
+			expectedTags: []string{
+				"kube_namespace:default",
+				"pod_name:my-rollout-7f59c78c9b-abcde",
+				"kube_replica_set:my-rollout-7f59c78c9b",
+				"kube_deployment:my-rollout",
+				"kube_argo_rollout:my-rollout",
+				"rollout_hash:7f59c78c9b",
+			},
+		},
+		{
 			name:      "Deployment pod",
 			ownerKind: kubernetes.ReplicaSetKind,
 			ownerName: "my-deployment-7f59c78c9b",
@@ -1425,6 +1647,20 @@ func TestKSMCheck_hostnameAndTagsArgoRollout(t *testing.T) {
 				"pod_name:my-rollout-7f59c78c9b-abcde",
 				"kube_replica_set:my-deployment-7f59c78c9b",
 				"kube_deployment:my-deployment",
+			},
+		},
+		{
+			name:                      "Deployment pod in a namespace with rollouts-pod-template-hash in labels as tags",
+			ownerKind:                 kubernetes.ReplicaSetKind,
+			ownerName:                 "my-deployment-7f59c78c9b",
+			namespaceArgoRolloutLabel: "7f59c78c9b",
+			labelsAsTags:              map[string]map[string]string{"namespace": {"rollouts-pod-template-hash": "rollout_hash"}},
+			expectedTags: []string{
+				"kube_namespace:default",
+				"pod_name:my-rollout-7f59c78c9b-abcde",
+				"kube_replica_set:my-deployment-7f59c78c9b",
+				"kube_deployment:my-deployment",
+				"rollout_hash:7f59c78c9b",
 			},
 		},
 		{
@@ -1450,10 +1686,12 @@ func TestKSMCheck_hostnameAndTagsArgoRollout(t *testing.T) {
 			config := &KSMConfig{
 				LabelsMapper: defaultLabelsMapper(),
 				LabelJoins:   defaultLabelJoins(),
+				LabelsAsTags: tt.labelsAsTags,
 			}
 			fakeTagger := taggerfxmock.SetupFakeTagger(t)
 			check := newKSMCheck(core.NewCheckBase(CheckName), config, fakeTagger, nil)
 			check.processLabelJoins()
+			check.processLabelsAsTags()
 
 			labelJoiner := newLabelJoiner(config.labelJoins)
 			labelJoiner.insertFamily(ksmstore.DDMetricsFam{
@@ -1473,6 +1711,15 @@ func TestKSMCheck_hostnameAndTagsArgoRollout(t *testing.T) {
 					createdByNameKey: tt.ownerName,
 				}}},
 			})
+			if tt.namespaceArgoRolloutLabel != "" {
+				labelJoiner.insertFamily(ksmstore.DDMetricsFam{
+					Name: "kube_namespace_labels",
+					ListMetrics: []ksmstore.DDMetric{{Labels: map[string]string{
+						namespaceKey:         namespace,
+						argoRolloutLabelName: tt.namespaceArgoRolloutLabel,
+					}}},
+				})
+			}
 
 			_, actualTags := check.hostnameAndTags("kube_pod_status_ready", map[string]string{
 				namespaceKey: namespace,
@@ -1916,6 +2163,7 @@ var metadataMetrics = []string{
 	"kube_service_labels",
 	"kube_statefulset_labels",
 	"kube_verticalpodautoscaler_labels",
+	"kube_networkpolicy_labels",
 }
 
 func TestShouldDropForMetadata(t *testing.T) {
@@ -1930,16 +2178,17 @@ func TestShouldDropForMetadata(t *testing.T) {
 
 func TestResourceNameFromMetric(t *testing.T) {
 	testCases := map[string]string{
-		"kube_cronjob_info":               "cronjob",
-		"kube_job_info":                   "job",
-		"kube_pod_container_info":         "pod",
-		"kube_service_info":               "service",
-		"kube_persistentvolume_info":      "persistentvolume",
-		"kube_persistentvolumeclaim_info": "persistentvolumeclaim",
-		"kube_deployment_labels":          "deployment",
-		"foo_":                            "",
-		"foo":                             "",
-		"":                                "",
+		"kube_cronjob_info":                     "cronjob",
+		"kube_job_info":                         "job",
+		"kube_pod_container_info":               "pod",
+		"kube_service_info":                     "service",
+		"kube_persistentvolume_info":            "persistentvolume",
+		"kube_persistentvolumeclaim_info":       "persistentvolumeclaim",
+		"kube_deployment_labels":                "deployment",
+		"kube_networkpolicy_spec_ingress_rules": "networkpolicy",
+		"foo_":                                  "",
+		"foo":                                   "",
+		"":                                      "",
 	}
 	for k, v := range testCases {
 		assert.Equal(t, v, resourceNameFromMetric(k))
@@ -1994,27 +2243,34 @@ func TestDefaultCollectors(t *testing.T) {
 	}
 }
 
-func TestAllowDeny(t *testing.T) {
-	deniedMetrics := buildDeniedMetricsSet(defaultCollectors())
-	allowDenyList, err := allowdenylist.New(options.MetricSet{}, deniedMetrics)
+func newKSMCheckWithLabelJoins(t *testing.T) *KSMCheck {
+	config := &KSMConfig{
+		LabelsMapper: defaultLabelsMapper(),
+		LabelJoins:   defaultLabelJoins(),
+	}
+	fakeTagger := taggerfxmock.SetupFakeTagger(t)
+	check := newKSMCheck(core.NewCheckBase(CheckName), config, fakeTagger, nil)
+	check.processLabelJoins()
+	return check
+}
+
+func TestAllowList(t *testing.T) {
+	check := newKSMCheckWithLabelJoins(t)
+	allowedMetrics := check.buildAllowedMetricsSet()
+	allowDenyList, err := allowdenylist.New(allowedMetrics, options.MetricSet{})
 	assert.NoError(t, err)
 
 	err = allowDenyList.Parse()
 	assert.NoError(t, err)
 
-	// Make sure denied metrics have been parsed and excluded
+	// Make sure allowed metrics have been parsed and included
 	assert.NotEqual(t, "", allowDenyList.Status())
-	for metric := range deniedMetrics {
-		isIncluded, err := allowDenyList.IsIncluded(metric)
-		assert.NoError(t, err)
-		assert.False(t, isIncluded)
-		isExcluded, err := allowDenyList.IsExcluded(metric)
-		assert.NoError(t, err)
-		assert.True(t, isExcluded)
-	}
+
+	included := map[string]struct{}{}
 
 	// Make sure we don't exclude metrics by mistake
 	for metric := range defaultMetricNamesMapper() {
+		included[metric] = struct{}{}
 		isIncluded, err := allowDenyList.IsIncluded(metric)
 		assert.NoError(t, err)
 		assert.True(t, isIncluded)
@@ -2025,6 +2281,7 @@ func TestAllowDeny(t *testing.T) {
 
 	// Make sure we don't exclude metric transformers
 	for metric := range defaultMetricTransformers(nil) {
+		included[metric] = struct{}{}
 		isIncluded, err := allowDenyList.IsIncluded(metric)
 		assert.NoError(t, err)
 		assert.True(t, isIncluded)
@@ -2033,19 +2290,46 @@ func TestAllowDeny(t *testing.T) {
 		assert.False(t, isExcluded)
 	}
 
-	// Make sure we don't exclude metadata metrics
-	for _, metric := range metadataMetrics {
+	// Make sure we don't exclude metric aggregators
+	for metric := range defaultMetricAggregators() {
+		included[metric] = struct{}{}
 		isIncluded, err := allowDenyList.IsIncluded(metric)
 		assert.NoError(t, err)
 		assert.True(t, isIncluded)
 		isExcluded, err := allowDenyList.IsExcluded(metric)
 		assert.NoError(t, err)
 		assert.False(t, isExcluded)
+	}
+
+	// Make sure we don't exclude metadata metrics that are actually used as
+	// label-join sources by the default configuration.
+	for metric := range defaultLabelJoins() {
+		included[metric] = struct{}{}
+		isIncluded, err := allowDenyList.IsIncluded(metric)
+		assert.NoError(t, err)
+		assert.True(t, isIncluded)
+		isExcluded, err := allowDenyList.IsExcluded(metric)
+		assert.NoError(t, err)
+		assert.False(t, isExcluded)
+	}
+
+	// Make sure we exclude other metadata metrics
+	for _, metric := range metadataMetrics {
+		if _, found := included[metric]; found {
+			continue
+		}
+		isExcluded, err := allowDenyList.IsExcluded(metric)
+		assert.NoError(t, err)
+		assert.True(t, isExcluded)
+		isIncluded, err := allowDenyList.IsIncluded(metric)
+		assert.NoError(t, err)
+		assert.False(t, isIncluded)
 	}
 }
 
 func TestCreationMetricsFiltering(t *testing.T) {
-	allowDenyList, err := allowdenylist.New(options.MetricSet{}, buildDeniedMetricsSet(defaultCollectors()))
+	check := newKSMCheckWithLabelJoins(t)
+	allowDenyList, err := allowdenylist.New(check.buildAllowedMetricsSet(), options.MetricSet{})
 	assert.NoError(t, err)
 
 	err = allowDenyList.Parse()
@@ -2083,53 +2367,63 @@ func TestCreationMetricsFiltering(t *testing.T) {
 	}
 }
 
-func TestCronJobStartTimeMetricsNotDenied(t *testing.T) {
-	allowDenyList, err := allowdenylist.New(options.MetricSet{}, buildDeniedMetricsSet(defaultCollectors()))
-	assert.NoError(t, err)
-
-	err = allowDenyList.Parse()
-	assert.NoError(t, err)
-
+func TestCronJobStartTimeMetricsAllowed(t *testing.T) {
 	// The kubernetes_state.cronjob.complete service check needs these families
+	check := newKSMCheckWithLabelJoins(t)
+	allowDenyList, err := allowdenylist.New(check.buildAllowedMetricsSet(), options.MetricSet{})
+	require.NoError(t, err)
+	require.NoError(t, allowDenyList.Parse())
+
 	for _, metric := range []string{"kube_job_complete_start_time", "kube_job_failed_start_time"} {
-		isExcluded, err := allowDenyList.IsExcluded(metric)
-		assert.NoError(t, err)
-		assert.False(t, isExcluded, metric)
+		isIncluded, err := allowDenyList.IsIncluded(metric)
+		require.NoError(t, err)
+		assert.True(t, isIncluded, metric)
 	}
 }
 
-func TestResourceClaimCreatedMetricNotDenied(t *testing.T) {
-	// Regression test: buildDeniedMetricsSet runs on the raw collector names
-	// (before splitDRACollectors), so resourceclaims used to hit the
-	// generic kube_<resource>_created deny rule and drop the family that the
-	// resourceclaim.pending.age transformer consumes.
-	collectors := append(defaultCollectors(), draResourceClaims, draResourceSlices, draDeviceTaintRules)
-	allowDenyList, err := allowdenylist.New(options.MetricSet{}, buildDeniedMetricsSet(collectors))
+func TestResourceClaimCreatedMetricAllowed(t *testing.T) {
+	// Regression test: the resourceclaim.pending.age transformer consumes
+	// kube_resourceclaim_created, so the family must survive the allow-list,
+	// which derives from the transformer map.
+	check := newKSMCheckWithLabelJoins(t)
+	allowDenyList, err := allowdenylist.New(check.buildAllowedMetricsSet(), options.MetricSet{})
 	require.NoError(t, err)
+	require.NoError(t, allowDenyList.Parse())
 
-	err = allowDenyList.Parse()
-	require.NoError(t, err)
-
-	// The transformer input must survive when the DRA collector is enabled.
-	isExcluded, err := allowDenyList.IsExcluded("kube_resourceclaim_created")
-	require.NoError(t, err)
-	assert.False(t, isExcluded)
 	isIncluded, err := allowDenyList.IsIncluded("kube_resourceclaim_created")
 	require.NoError(t, err)
 	assert.True(t, isIncluded)
 
-	// Slices and taint rules keep their generic deny entries: they publish
-	// no *_created family at all, so the entries are inert but harmless.
-	for _, metric := range []string{"kube_resourceslice_created", "kube_devicetaintrule_created"} {
-		isExcluded, err := allowDenyList.IsExcluded(metric)
-		require.NoError(t, err)
-		assert.True(t, isExcluded, metric)
-	}
-
-	// The exemption must not leak into non-DRA resources.
-	isExcluded, err = allowDenyList.IsExcluded("kube_deployment_created")
+	// Non-DRA *_created families stay dropped.
+	isIncluded, err = allowDenyList.IsIncluded("kube_deployment_created")
 	require.NoError(t, err)
-	assert.True(t, isExcluded)
+	assert.False(t, isIncluded)
+}
+
+func TestRolloutTrackerFamiliesAllowed(t *testing.T) {
+	// Regression test: the rollout-tracker families emit no metrics, so they
+	// appear in none of the maps the allow-list is derived from. Their
+	// generators only populate the rollout tracker (StoreReplicaSet,
+	// StoreControllerRevision, StoreDaemonSetControllerRevision) that the
+	// rollout-duration transformers read; without an explicit entry the
+	// generator filter drops them and rollout durations start at
+	// observation time instead of revision-creation time.
+	check := newKSMCheckWithLabelJoins(t)
+	allowDenyList, err := allowdenylist.New(check.buildAllowedMetricsSet(), options.MetricSet{})
+	require.NoError(t, err)
+	require.NoError(t, allowDenyList.Parse())
+
+	for _, family := range []string{
+		customresources.ReplicaSetRolloutTrackerFamily,
+		customresources.ControllerRevisionRolloutTrackerFamily,
+	} {
+		isIncluded, err := allowDenyList.IsIncluded(family)
+		require.NoError(t, err)
+		assert.True(t, isIncluded, family)
+		isExcluded, err := allowDenyList.IsExcluded(family)
+		require.NoError(t, err)
+		assert.False(t, isExcluded, family)
+	}
 }
 
 func TestKSMCheckInitTags(t *testing.T) {
@@ -2445,7 +2739,7 @@ func TestDiscoverCustomResources_ClusterAggregatesOnly(t *testing.T) {
 
 	cr := k.discoverCustomResources(c, []string{"pods"}, nil)
 
-	assert.Equal(t, []string{extendedCollectors["pods"]}, cr.collectors,
+	assert.Equal(t, []string{extendedPodsCollector}, cr.collectors,
 		"cluster_aggregates_only must enable ONLY the extended pods store, not the standard 'pods' collector")
 	assert.NotContains(t, cr.collectors, "pods",
 		"the standard pods collector must not be enabled in cluster_aggregates_only mode")
@@ -2623,7 +2917,7 @@ func TestDiscoverCustomResources_DRAInKubeletMode(t *testing.T) {
 }
 
 // TestExtendedPodsCollectorKeyMatchesFactory guards the invariant the whole
-// cluster_aggregates_only fix hinges on: extendedCollectors["pods"] must be byte-for-byte
+// cluster_aggregates_only fix hinges on: extendedPodsCollector must be byte-for-byte
 // equal to the GVR key the extended pod factory registers under
 // (util.GVRFromType(factory.Name(), factory.ExpectedType())). If either side drifts,
 // enabledResources won't match availableStores, no pod store is built, and .total vanishes.
@@ -2632,8 +2926,8 @@ func TestExtendedPodsCollectorKeyMatchesFactory(t *testing.T) {
 	gvr, err := ksmutil.GVRFromType(f.Name(), f.ExpectedType())
 	require.NoError(t, err)
 	require.NotNil(t, gvr)
-	assert.Equal(t, extendedCollectors["pods"], gvr.String(),
-		"extendedCollectors[\"pods\"] must equal the extended pod factory's registered GVR key; "+
+	assert.Equal(t, extendedPodsCollector, gvr.String(),
+		"extendedPodsCollector must equal the extended pod factory's registered GVR key; "+
 			"if these drift, cluster_aggregates_only builds no pod store and .total disappears")
 }
 
@@ -3286,15 +3580,15 @@ func filterAutoscalerTags(tagList []string) []string {
 func testNodeKubeletPods() []*workloadmeta.KubernetesPod {
 	return []*workloadmeta.KubernetesPod{
 		{
-			EntityID:        workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "web-uid"},
-			EntityMeta:      workloadmeta.EntityMeta{Name: "web-7f59c78c9b-abcde", Namespace: "default"},
+			Kind: workloadmeta.KindKubernetesPod, ID: "web-uid",
+			Name: "web-7f59c78c9b-abcde", Namespace: "default",
 			Owners:          []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "web-7f59c78c9b"}},
 			AutoscalerKinds: []workloadmeta.AutoscalerKind{workloadmeta.AutoscalerKindHPA},
 		},
 		{
-			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "plain-uid"},
-			EntityMeta: workloadmeta.EntityMeta{Name: "plain-5c8d7b9f4-fghij", Namespace: "default"},
-			Owners:     []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "plain-5c8d7b9f4"}},
+			Kind: workloadmeta.KindKubernetesPod, ID: "plain-uid",
+			Name: "plain-5c8d7b9f4-fghij", Namespace: "default",
+			Owners: []workloadmeta.KubernetesPodOwner{{Kind: kubernetes.ReplicaSetKind, Name: "plain-5c8d7b9f4"}},
 		},
 	}
 }

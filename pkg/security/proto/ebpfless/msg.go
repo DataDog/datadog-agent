@@ -318,6 +318,8 @@ type UnloadModuleSyscallMsg struct {
 type SpanContext struct {
 	SpanID  uint64
 	TraceID utils.TraceID
+	// Named by the ptracer: system-probe has no key list on this path.
+	Attributes map[string]string `json:",omitempty"`
 }
 
 // MountSyscallMsg defines a mount message
@@ -450,6 +452,8 @@ func (s SyscallMsg) String() string {
 // HelloMsg defines a hello message
 type HelloMsg struct {
 	NSID             uint64
+	CGroupNSID       uint64 `json:",omitempty" msgpack:",omitempty"`
+	PID              uint32 `json:",omitempty" msgpack:",omitempty"`
 	ContainerContext *ContainerContext
 	CGroupID         containerutils.CGroupID
 	EntrypointArgs   []string

@@ -182,9 +182,7 @@ func (e *RuleEngine) Start(ctx context.Context, reloadChan <-chan struct{}) erro
 		return fmt.Errorf("failed to load policies: %w", err)
 	}
 
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
+	e.wg.Go(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				buf := make([]byte, 1<<20)
@@ -202,11 +200,9 @@ func (e *RuleEngine) Start(ctx context.Context, reloadChan <-chan struct{}) erro
 				seclog.Errorf("failed to reload policies: %s", err)
 			}
 		}
-	}()
+	})
 
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
+	e.wg.Go(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				buf := make([]byte, 1<<20)
@@ -227,12 +223,9 @@ func (e *RuleEngine) Start(ctx context.Context, reloadChan <-chan struct{}) erro
 				seclog.Errorf("failed to reload policies: %s", err)
 			}
 		}
-	}()
+	})
 
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
-
+	e.wg.Go(func() {
 		ruleSetCleanupTicker := time.NewTicker(5 * time.Minute)
 		defer ruleSetCleanupTicker.Stop()
 
@@ -246,7 +239,7 @@ func (e *RuleEngine) Start(ctx context.Context, reloadChan <-chan struct{}) erro
 				}
 			}
 		}
-	}()
+	})
 
 	for _, provider := range e.policyProviders {
 		provider.Start()
@@ -268,10 +261,7 @@ func (e *RuleEngine) Start(ctx context.Context, reloadChan <-chan struct{}) erro
 
 func (e *RuleEngine) startSendHeartbeatEvents(ctx context.Context) {
 	// Sending an heartbeat event every minute
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
-
+	e.wg.Go(func() {
 		// 5 heartbeats with a period of 1 min, after that we move the period to 10 min
 		// if the policies change we go back to 5 beats every 1 min
 
@@ -303,15 +293,12 @@ func (e *RuleEngine) startSendHeartbeatEvents(ctx context.Context) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // StartRunningMetrics starts sending the running metrics
 func (e *RuleEngine) StartRunningMetrics(ctx context.Context) {
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
-
+	e.wg.Go(func() {
 		heartbeatTicker := time.NewTicker(15 * time.Second)
 		defer heartbeatTicker.Stop()
 
@@ -362,7 +349,7 @@ func (e *RuleEngine) StartRunningMetrics(ctx context.Context) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // ReloadPolicies reloads the policies
@@ -424,10 +411,14 @@ func (e *RuleEngine) LoadPolicies(providers []rules.PolicyProvider, sendLoadedRe
 	}
 	seclog.Debugf("Filter Report: %s", filterReport)
 
-	policies := monitor.NewPoliciesState(rs, filteredRules, loadErrs, e.config.PolicyMonitorReportInternalPolicies)
+	policies := monitor.NewPoliciesState(rs, filteredRules, loadErrs, e.config.PolicyMonitorReportInternalPolicies, filterReport)
 	rulesetLoadedEvent := monitor.NewRuleSetLoadedEvent(e.probe.GetAgentContainerContext(), rs, policies, filterReport)
 
 	ruleIDs = append(ruleIDs, rs.ListRuleIDs()...)
+
+	// set the rate limiters on sending events to the backend before storing the ruleset: events matching its
+	// rules are sent as soon as it is stored, and are dropped if their rule has no rate limiter yet
+	e.rateLimiter.Apply(rs, events.AllCustomRuleIDs())
 
 	e.currentRuleSet.Store(rs)
 
@@ -437,9 +428,6 @@ func (e *RuleEngine) LoadPolicies(providers []rules.PolicyProvider, sendLoadedRe
 
 	// reset the probe process killer state once the new ruleset is loaded
 	e.probe.OnNewRuleSetLoaded(rs)
-
-	// set the rate limiters on sending events to the backend
-	e.rateLimiter.Apply(rs, events.AllCustomRuleIDs())
 
 	if replayEvents {
 		e.probe.ReplayEvents()
@@ -575,8 +563,8 @@ func (e *RuleEngine) EventDiscarderFound(rs *rules.RuleSet, event eval.Event, fi
 func (e *RuleEngine) RuleMatch(ctx *eval.Context, rule *rules.Rule, event eval.Event) bool {
 	ev := event.(*model.Event)
 
-	// add matched rules to ensure that this information is available in activity dumps
-	if ev.ProcessContext.Process.ContainerContext.ContainerID != "" && (e.config.ActivityDumpTagRulesEnabled || e.config.AnomalyDetectionTagRulesEnabled) {
+	// add matched rules to ensure that this information is available in security profiles
+	if ev.ProcessContext.Process.ContainerContext.ContainerID != "" && e.config.AnomalyDetectionTagRulesEnabled {
 		ev.Rules = append(ev.Rules, model.NewMatchedRule(rule.Def.ID, rule.Def.Version, rule.Def.Tags, rule.Policy.Name, rule.Policy.Version))
 	}
 
@@ -593,11 +581,6 @@ func (e *RuleEngine) RuleMatch(ctx *eval.Context, rule *rules.Rule, event eval.E
 
 	// ensure that all the fields are resolved before sending
 	ev.FieldHandlers.ResolveContainerTags(ev, &ev.ProcessContext.Process.ContainerContext)
-
-	// do not send event if a anomaly detection event will be sent
-	if !e.config.SecurityProfileV2Enabled && e.config.AnomalyDetectionSilentRuleEventsEnabled && ev.IsAnomalyDetectionEvent() {
-		return false
-	}
 
 	// needs to be resolved here, outside of the callback as using process tree
 	// which can be modified during queuing
@@ -718,7 +701,7 @@ func (e *RuleEngine) HandleEvent(event *model.Event) {
 	}
 
 	// if the event should have been discarded in kernel space, we don't need to evaluate it
-	if event.IsSavedByActivityDumps() {
+	if event.IsSavedBySecurityProfile() {
 		return
 	}
 

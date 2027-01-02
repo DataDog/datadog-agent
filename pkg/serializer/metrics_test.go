@@ -298,226 +298,6 @@ func TestBuildPipelinesSketches(t *testing.T) {
 	}
 }
 
-// fixedRand is a deterministic prng that returns a fixed value, used to make
-// shadow-sampling decisions reproducible in tests.
-type fixedRand struct{ v float64 }
-
-func (f fixedRand) Float64() float64 { return f.v }
-
-// TestBuildPipelinesSketchShadowFires is the sketches analogue of
-// TestBuildPipelinesShadowFires: the sketches shadow knob produces a v2
-// pipeline plus a correlated v3beta sketches shadow.
-func TestBuildPipelinesSketchShadowFires(t *testing.T) {
-	logger := logmock.New(t)
-	config := configmock.New(t)
-
-	config.SetInTest("dd_url", "https://app.datadoghq.com")
-	config.SetInTest("api_key", "test_key")
-	config.SetInTest(utils.MetricsEndpointRoutingKey+".metric_allowlist", map[string][]string{"https://app.datadoghq.com": {"kept"}})
-	config.SetInTest("serializer_experimental_use_v3_api.sketches.shadow_sample_rate", 0.5)
-	config.SetInTest("use_v3_api.distributions.enabled", "false")
-
-	f, err := defaultforwarderimpl.NewTestForwarder(defaultforwarder.Params{}, config, logger, &secretnooptypes.SecretNoop{})
-	require.NoError(t, err)
-	compressor := metricscompressionimpl.NewComponent(metricscompressionimpl.Requires{Cfg: config}).Comp
-	routing, err := utils.ReadMetricsEndpointRouting(config)
-	require.NoError(t, err)
-	s := NewSerializerWithEndpointRouting(f, nil, compressor, config, logger, "", routing)
-
-	pipelines := s.buildPipelinesRng(metricsKindSketches, fixedRand{v: 0.4})
-
-	batchID := ""
-outer:
-	for _, ctx := range pipelines {
-		for _, d := range ctx.Destinations {
-			if d.ValidationBatchID != "" {
-				batchID = d.ValidationBatchID
-				break outer
-			}
-		}
-	}
-	require.NotEmpty(t, batchID)
-
-	testutil.ElementsMatchFn(t, maps.All(pipelines),
-		// v2 (authoritative) pipeline carries the batchID for correlation.
-		func(t require.TestingT, conf metrics.PipelineConfig, ctx *metrics.PipelineContext) {
-			require.False(t, conf.V3, "V3")
-			require.Equal(t, s.endpointMetricFilters["https://app.datadoghq.com"], conf.Filter)
-			require.Len(t, ctx.Destinations, 1)
-			dest := ctx.Destinations[0]
-			require.Equal(t, "https://app.datadoghq.com", dest.Resolver.GetConfigName())
-			require.Equal(t, endpoints.SketchSeriesEndpoint, dest.Endpoint)
-			require.Equal(t, batchID, dest.ValidationBatchID)
-		},
-		// v3beta sketches shadow pipeline carries the same batchID.
-		func(t require.TestingT, conf metrics.PipelineConfig, ctx *metrics.PipelineContext) {
-			require.True(t, conf.V3, "V3")
-			require.Equal(t, s.endpointMetricFilters["https://app.datadoghq.com"], conf.Filter)
-			require.Len(t, ctx.Destinations, 1)
-			dest := ctx.Destinations[0]
-			require.Equal(t, "https://app.datadoghq.com", dest.Resolver.GetConfigName())
-			require.Equal(t, "/api/intake/metrics/v3beta/sketches", dest.Endpoint.Route)
-			require.Equal(t, endpoints.V3BetaSketchSeriesEndpoint.Name, dest.Endpoint.Name)
-			require.Equal(t, batchID, dest.ValidationBatchID)
-		},
-	)
-}
-
-// TestBuildPipelinesSketchShadowCustomRoute verifies the sketches shadow honours
-// its own beta_route.
-func TestBuildPipelinesSketchShadowCustomRoute(t *testing.T) {
-	logger := logmock.New(t)
-	config := configmock.New(t)
-
-	config.SetInTest("dd_url", "https://app.datadoghq.com")
-	config.SetInTest("api_key", "test_key")
-	config.SetInTest("serializer_experimental_use_v3_api.sketches.shadow_sample_rate", 0.5)
-	config.SetInTest("use_v3_api.distributions.enabled", "false")
-	config.SetInTest("serializer_experimental_use_v3_api.sketches.beta_route", "/api/intake/metrics/custom/sketches")
-
-	f, err := defaultforwarderimpl.NewTestForwarder(defaultforwarder.Params{}, config, logger, &secretnooptypes.SecretNoop{})
-	require.NoError(t, err)
-	compressor := metricscompressionimpl.NewComponent(metricscompressionimpl.Requires{Cfg: config}).Comp
-	s := NewSerializer(f, nil, compressor, config, logger, "")
-
-	pipelines := s.buildPipelinesRng(metricsKindSketches, fixedRand{v: 0.4})
-
-	testutil.ElementsMatchFn(t, maps.All(pipelines),
-		func(t require.TestingT, conf metrics.PipelineConfig, ctx *metrics.PipelineContext) {
-			require.False(t, conf.V3, "V3")
-			require.Len(t, ctx.Destinations, 1)
-			require.Equal(t, endpoints.SketchSeriesEndpoint, ctx.Destinations[0].Endpoint)
-		},
-		func(t require.TestingT, conf metrics.PipelineConfig, ctx *metrics.PipelineContext) {
-			require.True(t, conf.V3, "V3")
-			require.Len(t, ctx.Destinations, 1)
-			dest := ctx.Destinations[0]
-			require.Equal(t, "/api/intake/metrics/custom/sketches", dest.Endpoint.Route)
-			require.Equal(t, endpoints.V3BetaSketchSeriesEndpoint.Name, dest.Endpoint.Name)
-		},
-	)
-}
-
-// TestBuildPipelinesSketchShadowSkippedWhenV3Authoritative verifies the sketches
-// shadow does not fire when sketches already ship over v3.
-func TestBuildPipelinesSketchShadowSkippedWhenV3Authoritative(t *testing.T) {
-	logger := logmock.New(t)
-	config := configmock.New(t)
-
-	config.SetInTest("dd_url", "https://app.datadoghq.com")
-	config.SetInTest("api_key", "test_key")
-	config.SetInTest("serializer_experimental_use_v3_api.sketches.endpoints", []string{"https://app.datadoghq.com"})
-	config.SetInTest("serializer_experimental_use_v3_api.sketches.shadow_sample_rate", 1)
-
-	f, err := defaultforwarderimpl.NewTestForwarder(defaultforwarder.Params{}, config, logger, &secretnooptypes.SecretNoop{})
-	require.NoError(t, err)
-	compressor := metricscompressionimpl.NewComponent(metricscompressionimpl.Requires{Cfg: config}).Comp
-	s := NewSerializer(f, nil, compressor, config, logger, "")
-
-	pipelines := s.buildPipelinesRng(metricsKindSketches, fixedRand{v: 0})
-	require.Len(t, pipelines, 1)
-
-	for conf, ctx := range pipelines {
-		require.Len(t, ctx.Destinations, 1)
-		dest := ctx.Destinations[0]
-		assert.True(t, conf.V3)
-		assert.Equal(t, endpoints.V3SketchSeriesEndpoint, dest.Endpoint)
-		assert.Empty(t, dest.ValidationBatchID, "shadow must not fire when v3 is authoritative")
-	}
-}
-
-// TestBuildPipelinesSketchShadowSitesKnobOptsInNonUS1 verifies the sketches
-// shadow_sites knob is honoured independently of the series one, and that the
-// site gate resolves the sketches v2 endpoint.
-func TestBuildPipelinesSketchShadowSitesKnobOptsInNonUS1(t *testing.T) {
-	logger := logmock.New(t)
-	config := configmock.New(t)
-
-	config.SetInTest("dd_url", "https://app.us3.datadoghq.com")
-	config.SetInTest("api_key", "test_key")
-	config.SetInTest("serializer_experimental_use_v3_api.sketches.shadow_sample_rate", 1)
-	config.SetInTest("use_v3_api.distributions.enabled", "false")
-	config.SetInTest("serializer_experimental_use_v3_api.sketches.shadow_sites", []string{"us3.datadoghq.com"})
-
-	f, err := defaultforwarderimpl.NewTestForwarder(defaultforwarder.Params{}, config, logger, &secretnooptypes.SecretNoop{})
-	require.NoError(t, err)
-	compressor := metricscompressionimpl.NewComponent(metricscompressionimpl.Requires{Cfg: config}).Comp
-	s := NewSerializer(f, nil, compressor, config, logger, "")
-
-	pipelines := s.buildPipelinesRng(metricsKindSketches, fixedRand{v: 0})
-	require.Len(t, pipelines, 2, "us3 must shadow sketches when included in sketches shadow_sites")
-
-	for conf, ctx := range pipelines {
-		require.Len(t, ctx.Destinations, 1)
-		dest := ctx.Destinations[0]
-		require.NotEmpty(t, dest.ValidationBatchID)
-		if conf.V3 {
-			assert.Equal(t, "/api/intake/metrics/v3beta/sketches", dest.Endpoint.Route)
-			assert.Equal(t, endpoints.V3BetaSketchSeriesEndpoint.Name, dest.Endpoint.Name)
-		} else {
-			assert.Equal(t, endpoints.SketchSeriesEndpoint, dest.Endpoint)
-		}
-	}
-}
-
-// TestBuildPipelinesSketchShadowSkippedForNonShadowSite verifies the sketches
-// shadow respects the default US1-only allow list.
-func TestBuildPipelinesSketchShadowSkippedForNonShadowSite(t *testing.T) {
-	logger := logmock.New(t)
-	config := configmock.New(t)
-
-	config.SetInTest("dd_url", "https://app.us3.datadoghq.com")
-	config.SetInTest("api_key", "test_key")
-	config.SetInTest("serializer_experimental_use_v3_api.sketches.shadow_sample_rate", 1)
-	config.SetInTest("use_v3_api.distributions.enabled", "false")
-
-	f, err := defaultforwarderimpl.NewTestForwarder(defaultforwarder.Params{}, config, logger, &secretnooptypes.SecretNoop{})
-	require.NoError(t, err)
-	compressor := metricscompressionimpl.NewComponent(metricscompressionimpl.Requires{Cfg: config}).Comp
-	s := NewSerializer(f, nil, compressor, config, logger, "")
-
-	pipelines := s.buildPipelinesRng(metricsKindSketches, fixedRand{v: 0})
-	require.Len(t, pipelines, 1, "non-US1 site must not produce a v3beta sketches shadow pipeline")
-
-	for conf, ctx := range pipelines {
-		require.Len(t, ctx.Destinations, 1)
-		dest := ctx.Destinations[0]
-		assert.False(t, conf.V3)
-		assert.Equal(t, endpoints.SketchSeriesEndpoint, dest.Endpoint)
-		assert.Empty(t, dest.ValidationBatchID)
-	}
-}
-
-// TestBuildPipelinesSketchShadowSkippedWhenVectorConfigured verifies that
-// sketches diverted to a vector/OPW endpoint do not shadow, mirroring the
-// series behaviour.
-func TestBuildPipelinesSketchShadowSkippedWhenVectorConfigured(t *testing.T) {
-	logger := logmock.New(t)
-	config := configmock.New(t)
-
-	config.SetInTest("dd_url", "https://app.datadoghq.com")
-	config.SetInTest("api_key", "test_key")
-	config.SetInTest("vector.metrics.enabled", true)
-	config.SetInTest("vector.metrics.url", "https://vector.example.test:8080")
-	config.SetInTest("serializer_experimental_use_v3_api.sketches.shadow_sample_rate", 1)
-
-	f, err := defaultforwarderimpl.NewTestForwarder(defaultforwarder.Params{}, config, logger, &secretnooptypes.SecretNoop{})
-	require.NoError(t, err)
-	compressor := metricscompressionimpl.NewComponent(metricscompressionimpl.Requires{Cfg: config}).Comp
-	s := NewSerializer(f, nil, compressor, config, logger, "")
-
-	pipelines := s.buildPipelinesRng(metricsKindSketches, fixedRand{v: 0})
-	require.Len(t, pipelines, 1, "vector-diverted sketches must not produce a v3beta shadow pipeline")
-
-	for conf, ctx := range pipelines {
-		require.Len(t, ctx.Destinations, 1)
-		dest := ctx.Destinations[0]
-		assert.False(t, conf.V3)
-		assert.Equal(t, endpoints.SketchSeriesEndpoint, dest.Endpoint)
-		assert.Empty(t, dest.ValidationBatchID)
-	}
-}
-
 func TestEndpointMetricRoutingSitePrimaryWithMetricsOverride(t *testing.T) {
 	for _, prefix := range []string{"vector", "observability_pipelines_worker"} {
 		t.Run(prefix, func(t *testing.T) {
@@ -712,37 +492,7 @@ func TestSeriesV3ForcedToV2WhenCompressorImplIsZlib(t *testing.T) {
 	}
 }
 
-// TestSketchV3BetaShadowSuppressedWhenCompressorImplIsZlib covers the shadow analogue of
-// TestSeriesV3ForcedToV2WhenCompressorImplIsZlib: the v3beta shadow sends a v3-format
-// payload, so a zlib compressor must suppress it even when shadow sampling would otherwise
-// fire (rate=1, US1 site, fixedRand below the rate).
-func TestSketchV3BetaShadowSuppressedWhenCompressorImplIsZlib(t *testing.T) {
-	logger := logmock.New(t)
-	config := configmock.New(t)
-	config.SetInTest("dd_url", "https://app.datadoghq.com")
-	config.SetInTest("api_key", "test_key")
-	config.SetInTest("serializer_experimental_use_v3_api.sketches.shadow_sample_rate", 1)
-	// Config says zstd, but the injected compressor is zlib, as a zlib-only build would resolve.
-	config.SetInTest("serializer_compressor_kind", "zstd")
-
-	f, err := defaultforwarderimpl.NewTestForwarder(defaultforwarder.Params{}, config, logger, &secretnooptypes.SecretNoop{})
-	require.NoError(t, err)
-	s := NewSerializer(f, nil, implzlib.New(), config, logger, "")
-	require.Equal(t, compression.ZlibEncoding, s.Strategy.ContentEncoding(), "test precondition: compressor must be zlib")
-
-	pipelines := s.buildPipelinesRng(metricsKindSketches, fixedRand{v: 0})
-	require.Len(t, pipelines, 1, "a zlib compressor must suppress the v3beta shadow pipeline")
-	for conf, ctx := range pipelines {
-		require.Len(t, ctx.Destinations, 1)
-		dest := ctx.Destinations[0]
-		assert.False(t, conf.V3)
-		assert.Equal(t, endpoints.SketchSeriesEndpoint, dest.Endpoint)
-		assert.Empty(t, dest.ValidationBatchID)
-	}
-}
-
-// TestSketchesV3Mode covers use_v3_api.distributions.enabled / endpoints routing, and the
-// experimental endpoints list that is still honored as an opt-in.
+// TestSketchesV3Mode covers use_v3_api.distributions.enabled / endpoints routing.
 func TestSketchesV3Mode(t *testing.T) {
 	const ddURL = "https://app.datadoghq.com"
 	const proxyURL = "http://my-proxy.example.test"
@@ -795,14 +545,6 @@ func TestSketchesV3Mode(t *testing.T) {
 			},
 			wantV3: map[string]bool{ddURL: true, proxyURL: false},
 		},
-		{
-			name: "experimental endpoints still opt in",
-			config: map[string]any{
-				"use_v3_api.distributions.enabled":                      "false",
-				"serializer_experimental_use_v3_api.sketches.endpoints": []string{proxyURL},
-			},
-			wantV3: map[string]bool{ddURL: false, proxyURL: true},
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -810,7 +552,6 @@ func TestSketchesV3Mode(t *testing.T) {
 			config.SetInTest("dd_url", ddURL)
 			config.SetInTest("api_key", "test_key")
 			config.SetInTest("additional_endpoints", map[string][]string{proxyURL: {"alt_key"}})
-			config.SetInTest("serializer_experimental_use_v3_api.sketches.shadow_sample_rate", 0)
 			for k, v := range tt.config {
 				config.SetInTest(k, v)
 			}
@@ -841,7 +582,7 @@ func TestSketchesV3VectorDivertedStaysV2(t *testing.T) {
 	config.SetInTest("vector.metrics.enabled", true)
 	config.SetInTest("vector.metrics.url", "http://vector.example.test:8080")
 	config.SetInTest("use_v3_api.distributions.enabled", "true")
-	config.SetInTest("serializer_experimental_use_v3_api.sketches.endpoints", []string{"https://app.datadoghq.com"})
+	config.SetInTest("use_v3_api.distributions.endpoints", map[string]string{"https://app.datadoghq.com": "true"})
 
 	s := newV3Serializer(t, config)
 	pipelines := s.buildPipelines(metricsKindSketches)
@@ -868,7 +609,7 @@ func TestSketchesV3ForcedToV2WhenCompressorImplIsZlib(t *testing.T) {
 	s := NewSerializer(f, nil, implzlib.New(), config, logger, "")
 	require.Equal(t, compression.ZlibEncoding, s.Strategy.ContentEncoding(), "test precondition: compressor must be zlib")
 
-	pipelines := s.buildPipelinesRng(metricsKindSketches, fixedRand{v: 1})
+	pipelines := s.buildPipelines(metricsKindSketches)
 	require.Len(t, pipelines, 1)
 	for conf, ctx := range pipelines {
 		require.Len(t, ctx.Destinations, 1)
@@ -944,41 +685,41 @@ func TestSketchesV2Domains(t *testing.T) {
 		},
 		{
 			name:   "sketches on v3",
-			config: map[string]any{"serializer_experimental_use_v3_api.sketches.endpoints": []string{"https://app.datadoghq.com"}},
+			config: map[string]any{"use_v3_api.distributions.endpoints": map[string]string{"https://app.datadoghq.com": "true"}},
 		},
 		{
 			name: "additional endpoint on v2",
 			config: map[string]any{
-				"serializer_experimental_use_v3_api.sketches.endpoints": []string{"https://app.datadoghq.com"},
-				"additional_endpoints": map[string][]string{"http://my-proxy.example.test": {"alt_key"}},
+				"use_v3_api.distributions.endpoints": map[string]string{"https://app.datadoghq.com": "true"},
+				"additional_endpoints":               map[string][]string{"http://my-proxy.example.test": {"alt_key"}},
 			},
 			expected: []string{"http://my-proxy.example.test"},
 		},
 		{
 			name: "MRF on v2",
 			config: map[string]any{
-				"serializer_experimental_use_v3_api.sketches.endpoints": []string{"https://app.datadoghq.com"},
-				"multi_region_failover.enabled":                         true,
-				"multi_region_failover.failover_metrics":                true,
-				"multi_region_failover.dd_url":                          "http://mrf.example.test",
+				"use_v3_api.distributions.endpoints":     map[string]string{"https://app.datadoghq.com": "true"},
+				"multi_region_failover.enabled":          true,
+				"multi_region_failover.failover_metrics": true,
+				"multi_region_failover.dd_url":           "http://mrf.example.test",
 			},
 			expected: []string{"http://mrf.example.test"},
 		},
 		{
 			name: "MRF on v2 while failover is off",
 			config: map[string]any{
-				"serializer_experimental_use_v3_api.sketches.endpoints": []string{"https://app.datadoghq.com"},
-				"multi_region_failover.enabled":                         true,
-				"multi_region_failover.dd_url":                          "http://mrf.example.test",
+				"use_v3_api.distributions.endpoints": map[string]string{"https://app.datadoghq.com": "true"},
+				"multi_region_failover.enabled":      true,
+				"multi_region_failover.dd_url":       "http://mrf.example.test",
 			},
 			expected: []string{"http://mrf.example.test"},
 		},
 		{
 			name: "MRF on v3",
 			config: map[string]any{
-				"serializer_experimental_use_v3_api.sketches.endpoints": []string{"https://app.datadoghq.com", "http://mrf.example.test"},
-				"multi_region_failover.enabled":                         true,
-				"multi_region_failover.dd_url":                          "http://mrf.example.test",
+				"use_v3_api.distributions.endpoints": map[string]string{"https://app.datadoghq.com": "true", "http://mrf.example.test": "true"},
+				"multi_region_failover.enabled":      true,
+				"multi_region_failover.dd_url":       "http://mrf.example.test",
 			},
 		},
 		{
@@ -987,7 +728,7 @@ func TestSketchesV2Domains(t *testing.T) {
 		},
 		{
 			name:     "zlib forces v2",
-			config:   map[string]any{"serializer_experimental_use_v3_api.sketches.endpoints": []string{"https://app.datadoghq.com"}},
+			config:   map[string]any{"use_v3_api.distributions.endpoints": map[string]string{"https://app.datadoghq.com": "true"}},
 			zlib:     true,
 			expected: []string{"https://app.datadoghq.com"},
 		},

@@ -284,14 +284,19 @@ func WithPulumiResourceOptions(resources ...pulumi.ResourceOption) func(*Params)
 	}
 }
 
-func withIntakeHostname(scheme pulumi.StringInput, hostname pulumi.StringInput, port pulumi.IntInput) func(*Params) error {
-	return func(p *Params) error {
-		extraConfig := pulumi.Sprintf(`dd_url: %[3]s://%[1]s:%[2]d
+// IntakeHostnameConfig returns the agent endpoint configuration pointing every
+// intake at the given endpoint. It is the plain-string form of the
+// primary-endpoint block applied by WithFakeintake / WithIntakeHostname, for
+// callers that write datadog.yaml themselves instead of going through the
+// Pulumi installer (e.g. suites driving a pre-existing host directly).
+func IntakeHostnameConfig(scheme, hostname string, port int) string {
+	return fmt.Sprintf(`dd_url: %[3]s://%[1]s:%[2]d
 logs_config.logs_dd_url: %[1]s:%[2]d
 logs_config.logs_no_ssl: true
 logs_config.force_use_http: true
 process_config.process_dd_url: %[3]s://%[1]s:%[2]d
 apm_config.apm_dd_url: %[3]s://%[1]s:%[2]d
+health_platform.forwarder.dd_url: %[3]s://%[1]s:%[2]d
 database_monitoring.metrics.logs_dd_url: %[1]s:%[2]d
 database_monitoring.metrics.logs_no_ssl: true
 database_monitoring.activity.logs_dd_url: %[1]s:%[2]d
@@ -316,12 +321,11 @@ container_image.logs_dd_url: %[1]s:%[2]d
 container_image.logs_no_ssl: true
 sbom.logs_dd_url: %[1]s:%[2]d
 sbom.logs_no_ssl: true
+genresources.logs_dd_url: %[3]s://%[1]s:%[2]d
 sds_result.forwarder.logs_dd_url: %[1]s:%[2]d
 sds_result.forwarder.logs_no_ssl: true
 service_discovery.forwarder.logs_dd_url: %[1]s:%[2]d
 service_discovery.forwarder.logs_no_ssl: true
-config_files_discovery.forwarder.logs_dd_url: %[1]s:%[2]d
-config_files_discovery.forwarder.logs_no_ssl: true
 software_inventory.forwarder.logs_dd_url: %[1]s:%[2]d
 software_inventory.forwarder.logs_no_ssl: true
 data_streams.forwarder.logs_dd_url: %[1]s:%[2]d
@@ -337,6 +341,13 @@ compliance_config.endpoints.force_use_http: true
 runtime_security_config.endpoints.logs_dd_url: %[1]s:%[2]d
 runtime_security_config.endpoints.logs_no_ssl: true
 `, hostname, port, scheme)
+}
+
+func withIntakeHostname(scheme pulumi.StringInput, hostname pulumi.StringInput, port pulumi.IntInput) func(*Params) error {
+	return func(p *Params) error {
+		extraConfig := pulumi.All(scheme, hostname, port).ApplyT(func(args []interface{}) (string, error) {
+			return IntakeHostnameConfig(args[0].(string), args[1].(string), args[2].(int)), nil
+		}).(pulumi.StringOutput)
 		// Set (not append) the shared primary-endpoint slot so a later WithSite
 		// clears this dd_url override and vice-versa.
 		p.primaryEndpointConfig = extraConfig

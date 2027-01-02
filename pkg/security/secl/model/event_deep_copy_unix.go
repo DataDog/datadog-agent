@@ -64,7 +64,8 @@ func deepCopyIPBytes(fieldToCopy []byte, c deepCopyContext) []byte {
 	return copied
 }
 
-// DeepCopy creates a deep copy of the Event where the copy shares nothing with the original
+// DeepCopy creates a deep copy of the Event where the copy shares nothing with the original but its FieldHandlers and
+// its errors, so a change made to an error is seen by both events
 func (e *Event) DeepCopy() *Event {
 	if e == nil {
 		return nil
@@ -79,7 +80,6 @@ func (e *Event) DeepCopy() *Event {
 	copied.Bind = deepCopyBindEvent(e.Bind, c)
 	copied.CapabilitiesUsage = deepCopyCapabilitiesEvent(e.CapabilitiesUsage, c)
 	copied.Capset = deepCopyCapsetEvent(e.Capset, c)
-	copied.CgroupTracing = deepCopyCgroupTracingEvent(e.CgroupTracing, c)
 	copied.CgroupWrite = deepCopyCgroupWriteEvent(e.CgroupWrite, c)
 	copied.Chdir = deepCopyChdirEvent(e.Chdir, c)
 	copied.Chmod = deepCopyChmodEvent(e.Chmod, c)
@@ -228,6 +228,7 @@ func deepCopyuint32Arr(fieldToCopy []uint32, c deepCopyContext) []uint32 {
 }
 func deepCopyBaseEvent(fieldToCopy BaseEvent, c deepCopyContext) BaseEvent {
 	copied := BaseEvent{}
+	copied.Error = fieldToCopy.Error
 	copied.Flags = fieldToCopy.Flags
 	copied.Hostname = fieldToCopy.Hostname
 	copied.ID = fieldToCopy.ID
@@ -312,6 +313,7 @@ func deepCopyProcessPtr(fieldToCopy *Process, c deepCopyContext) *Process {
 	copied.Cookie = fieldToCopy.Cookie
 	copied.CreatedAt = fieldToCopy.CreatedAt
 	copied.Credentials = deepCopyCredentials(fieldToCopy.Credentials, c)
+	copied.Env = deepCopystringMap(fieldToCopy.Env, c)
 	copied.Envp = deepCopystringArr(fieldToCopy.Envp, c)
 	copied.Envs = deepCopystringArr(fieldToCopy.Envs, c)
 	copied.EnvsEntry = deepCopyEnvsEntryPtr(fieldToCopy.EnvsEntry, c)
@@ -319,6 +321,7 @@ func deepCopyProcessPtr(fieldToCopy *Process, c deepCopyContext) *Process {
 	copied.EnvsTruncated = fieldToCopy.EnvsTruncated
 	copied.ExecTime = fieldToCopy.ExecTime
 	copied.ExitTime = fieldToCopy.ExitTime
+	copied.FileCapabilities = deepCopyFileCapabilities(fieldToCopy.FileCapabilities, c)
 	copied.FileEvent = deepCopyFileEvent(fieldToCopy.FileEvent, c)
 	copied.ForkFlags = fieldToCopy.ForkFlags
 	copied.ForkTime = fieldToCopy.ForkTime
@@ -326,10 +329,12 @@ func deepCopyProcessPtr(fieldToCopy *Process, c deepCopyContext) *Process {
 	copied.IsExec = fieldToCopy.IsExec
 	copied.IsExecExec = fieldToCopy.IsExecExec
 	copied.IsParentMissing = fieldToCopy.IsParentMissing
+	copied.IsProcfsInodeMismatched = fieldToCopy.IsProcfsInodeMismatched
 	copied.IsThread = fieldToCopy.IsThread
 	copied.IsThroughSymLink = fieldToCopy.IsThroughSymLink
 	copied.LinuxBinprm = deepCopyLinuxBinprm(fieldToCopy.LinuxBinprm, c)
 	copied.PIDContext = deepCopyPIDContext(fieldToCopy.PIDContext, c)
+	copied.ProcfsReadTime = fieldToCopy.ProcfsReadTime
 	copied.Source = fieldToCopy.Source
 	copied.StopExecutionTime = fieldToCopy.StopExecutionTime
 	copied.SymlinkBasenameStr = fieldToCopy.SymlinkBasenameStr
@@ -438,6 +443,21 @@ func deepCopyCredentials(fieldToCopy Credentials, c deepCopyContext) Credentials
 	copied.User = fieldToCopy.User
 	return copied
 }
+func deepCopystringMap(fieldToCopy map[string]string, c deepCopyContext) map[string]string {
+	if fieldToCopy == nil {
+		return nil
+	}
+	key := mapKey(fieldToCopy, deepCopystringMapType)
+	if copied, ok := c[key]; ok {
+		return mapFromPointer[string](copied)
+	}
+	copied := make(map[string]string, len(fieldToCopy))
+	c[key] = mapPointer(copied)
+	for k, v := range fieldToCopy {
+		copied[k] = v
+	}
+	return copied
+}
 func deepCopyEnvsEntryPtr(fieldToCopy *EnvsEntry, c deepCopyContext) *EnvsEntry {
 	if fieldToCopy == nil {
 		return nil
@@ -450,6 +470,14 @@ func deepCopyEnvsEntryPtr(fieldToCopy *EnvsEntry, c deepCopyContext) *EnvsEntry 
 	c[key] = unsafe.Pointer(copied)
 	copied.Truncated = fieldToCopy.Truncated
 	copied.Values = deepCopystringArr(fieldToCopy.Values, c)
+	return copied
+}
+func deepCopyFileCapabilities(fieldToCopy FileCapabilities, c deepCopyContext) FileCapabilities {
+	copied := FileCapabilities{}
+	copied.Available = fieldToCopy.Available
+	copied.Effective = fieldToCopy.Effective
+	copied.Inheritable = fieldToCopy.Inheritable
+	copied.Permitted = fieldToCopy.Permitted
 	return copied
 }
 func deepCopyFileEvent(fieldToCopy FileEvent, c deepCopyContext) FileEvent {
@@ -468,6 +496,7 @@ func deepCopyFileEvent(fieldToCopy FileEvent, c deepCopyContext) FileEvent {
 	copied.MountSource = fieldToCopy.MountSource
 	copied.MountVisibilityResolved = fieldToCopy.MountVisibilityResolved
 	copied.MountVisible = fieldToCopy.MountVisible
+	copied.PathResolutionError = fieldToCopy.PathResolutionError
 	copied.PathnameStr = fieldToCopy.PathnameStr
 	copied.PkgEpoch = fieldToCopy.PkgEpoch
 	copied.PkgName = fieldToCopy.PkgName
@@ -529,21 +558,6 @@ func deepCopySpanContext(fieldToCopy SpanContext, c deepCopyContext) SpanContext
 	copied.HasExtraAttrs = fieldToCopy.HasExtraAttrs
 	copied.SpanID = fieldToCopy.SpanID
 	copied.TraceID = deepCopyTraceID(fieldToCopy.TraceID, c)
-	return copied
-}
-func deepCopystringMap(fieldToCopy map[string]string, c deepCopyContext) map[string]string {
-	if fieldToCopy == nil {
-		return nil
-	}
-	key := mapKey(fieldToCopy, deepCopystringMapType)
-	if copied, ok := c[key]; ok {
-		return mapFromPointer[string](copied)
-	}
-	copied := make(map[string]string, len(fieldToCopy))
-	c[key] = mapPointer(copied)
-	for k, v := range fieldToCopy {
-		copied[k] = v
-	}
 	return copied
 }
 func deepCopyTraceID(fieldToCopy utils.TraceID, c deepCopyContext) utils.TraceID {
@@ -617,6 +631,7 @@ func deepCopyProcess(fieldToCopy Process, c deepCopyContext) Process {
 	copied.Cookie = fieldToCopy.Cookie
 	copied.CreatedAt = fieldToCopy.CreatedAt
 	copied.Credentials = deepCopyCredentials(fieldToCopy.Credentials, c)
+	copied.Env = deepCopystringMap(fieldToCopy.Env, c)
 	copied.Envp = deepCopystringArr(fieldToCopy.Envp, c)
 	copied.Envs = deepCopystringArr(fieldToCopy.Envs, c)
 	copied.EnvsEntry = deepCopyEnvsEntryPtr(fieldToCopy.EnvsEntry, c)
@@ -624,6 +639,7 @@ func deepCopyProcess(fieldToCopy Process, c deepCopyContext) Process {
 	copied.EnvsTruncated = fieldToCopy.EnvsTruncated
 	copied.ExecTime = fieldToCopy.ExecTime
 	copied.ExitTime = fieldToCopy.ExitTime
+	copied.FileCapabilities = deepCopyFileCapabilities(fieldToCopy.FileCapabilities, c)
 	copied.FileEvent = deepCopyFileEvent(fieldToCopy.FileEvent, c)
 	copied.ForkFlags = fieldToCopy.ForkFlags
 	copied.ForkTime = fieldToCopy.ForkTime
@@ -631,10 +647,12 @@ func deepCopyProcess(fieldToCopy Process, c deepCopyContext) Process {
 	copied.IsExec = fieldToCopy.IsExec
 	copied.IsExecExec = fieldToCopy.IsExecExec
 	copied.IsParentMissing = fieldToCopy.IsParentMissing
+	copied.IsProcfsInodeMismatched = fieldToCopy.IsProcfsInodeMismatched
 	copied.IsThread = fieldToCopy.IsThread
 	copied.IsThroughSymLink = fieldToCopy.IsThroughSymLink
 	copied.LinuxBinprm = deepCopyLinuxBinprm(fieldToCopy.LinuxBinprm, c)
 	copied.PIDContext = deepCopyPIDContext(fieldToCopy.PIDContext, c)
+	copied.ProcfsReadTime = fieldToCopy.ProcfsReadTime
 	copied.Source = fieldToCopy.Source
 	copied.StopExecutionTime = fieldToCopy.StopExecutionTime
 	copied.SymlinkBasenameStr = fieldToCopy.SymlinkBasenameStr
@@ -773,26 +791,6 @@ func deepCopyCapsetEvent(fieldToCopy CapsetEvent, c deepCopyContext) CapsetEvent
 	copied := CapsetEvent{}
 	copied.CapEffective = fieldToCopy.CapEffective
 	copied.CapPermitted = fieldToCopy.CapPermitted
-	return copied
-}
-func deepCopyCgroupTracingEvent(fieldToCopy CgroupTracingEvent, c deepCopyContext) CgroupTracingEvent {
-	copied := CgroupTracingEvent{}
-	copied.CGroupContext = deepCopyCGroupContext(fieldToCopy.CGroupContext, c)
-	copied.Config = deepCopyActivityDumpLoadConfig(fieldToCopy.Config, c)
-	copied.ConfigCookie = fieldToCopy.ConfigCookie
-	copied.ContainerContext = deepCopyContainerContext(fieldToCopy.ContainerContext, c)
-	copied.Pid = fieldToCopy.Pid
-	return copied
-}
-func deepCopyActivityDumpLoadConfig(fieldToCopy ActivityDumpLoadConfig, c deepCopyContext) ActivityDumpLoadConfig {
-	copied := ActivityDumpLoadConfig{}
-	copied.EndTimestampRaw = fieldToCopy.EndTimestampRaw
-	copied.Paused = fieldToCopy.Paused
-	copied.Rate = fieldToCopy.Rate
-	copied.StartTimestampRaw = fieldToCopy.StartTimestampRaw
-	copied.Timeout = fieldToCopy.Timeout
-	copied.TracedEventTypes = deepCopyEventTypeArr(fieldToCopy.TracedEventTypes, c)
-	copied.WaitListTimestampRaw = fieldToCopy.WaitListTimestampRaw
 	return copied
 }
 func deepCopyCgroupWriteEvent(fieldToCopy CgroupWriteEvent, c deepCopyContext) CgroupWriteEvent {
@@ -1041,8 +1039,11 @@ func deepCopyMountEvent(fieldToCopy MountEvent, c deepCopyContext) MountEvent {
 	copied := MountEvent{}
 	copied.Mount = deepCopyMount(fieldToCopy.Mount, c)
 	copied.MountPointPath = fieldToCopy.MountPointPath
+	copied.MountPointPathResolutionError = fieldToCopy.MountPointPathResolutionError
 	copied.MountRootPath = fieldToCopy.MountRootPath
+	copied.MountRootPathResolutionError = fieldToCopy.MountRootPathResolutionError
 	copied.MountSourcePath = fieldToCopy.MountSourcePath
+	copied.MountSourcePathResolutionError = fieldToCopy.MountSourcePathResolutionError
 	copied.SyscallContext = deepCopySyscallContext(fieldToCopy.SyscallContext, c)
 	copied.SyscallEvent = deepCopySyscallEvent(fieldToCopy.SyscallEvent, c)
 	copied.SyscallFSType = fieldToCopy.SyscallFSType

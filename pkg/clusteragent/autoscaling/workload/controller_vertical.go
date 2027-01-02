@@ -118,9 +118,10 @@ func (u *verticalController) sync(ctx context.Context, podAutoscaler *datadoghq.
 	}
 	autoscalerInternal.SetConstrainedVerticalScaling(constrainedVertical, limitErr)
 
-	// recommendationID is the constrained hash; in burstable mode applyVerticalConstraints
-	// already stamped a CPU-limit zero sentinel on each container, so the hash naturally
-	// differs from non-burstable — no extra suffix required.
+	// recommendationID is the constrained hash. It only depends on the recommendation, never on the
+	// pods, so the controller, the admission webhook of every replica and the DPA status share it.
+	// In burstable mode applyVerticalConstraints already stamped removeLimitSentinel on each
+	// container's CPU limit, so the hash naturally differs from non-burstable — no extra suffix required.
 	recommendationID := constrainedVertical.ResourcesHash
 
 	// Get the pods for the pod owner
@@ -129,6 +130,14 @@ func (u *verticalController) sync(ctx context.Context, podAutoscaler *datadoghq.
 		// If we found nothing, we'll wait just until the next sync
 		log.Debugf("No pods found for autoscaler: %s, gvk: %s, name: %s", autoscalerInternal.ID(), targetGVK.String(), autoscalerInternal.Spec().TargetRef.Name)
 		return autoscaling.ProcessResult{Requeue: true, RequeueAfter: rolloutCheckRequeueDelay}, nil
+	}
+
+	// Requests above the limits of the containers are capped when pods are patched; report it in the status.
+	if aboveLimitsErr := requestsAboveLimitsReason(constrainedVertical, pods); aboveLimitsErr != nil {
+		if limitErr != nil {
+			aboveLimitsErr = autoscaling.NewConditionErrorf(autoscaling.ConditionReasonLimitedByContainerLimit, "%v; %v", aboveLimitsErr, limitErr)
+		}
+		autoscalerInternal.SetConstrainedVerticalScaling(constrainedVertical, aboveLimitsErr)
 	}
 
 	// Compute pods per resourceHash and per owner (needed by the rollout path).
@@ -413,9 +422,16 @@ func (u *verticalController) syncInternal(
 func (u *verticalController) patchInPlace(ctx context.Context, autoscalerInternal *model.PodAutoscalerInternal, pod *workloadmeta.KubernetesPod, recommendationID string) error {
 	patchTarget := workloadpatcher.PodTarget(pod.Namespace, pod.Name)
 
-	// Patch spec.containers[*].resources via the pods/resize subresource.
-	containersResourcePatches := fromAutoscalerToContainerResourcePatches(autoscalerInternal, pod)
-	intent := workloadpatcher.NewPatchIntent(patchTarget).With(workloadpatcher.SetContainerResources(containersResourcePatches))
+	// Patch regular and sidecar init container resources via the pods/resize subresource.
+	// Apply skips the call when the intent has no operation.
+	containersPatches, initContainersPatches := fromAutoscalerToContainerResourcePatches(autoscalerInternal, pod)
+	intent := workloadpatcher.NewPatchIntent(patchTarget)
+	if len(containersPatches) > 0 {
+		intent.With(workloadpatcher.SetContainerResources(containersPatches))
+	}
+	if len(initContainersPatches) > 0 {
+		intent.With(workloadpatcher.SetInitContainerResources(initContainersPatches))
+	}
 	_, err := u.patchClient.Apply(ctx, intent, workloadpatcher.PatchOptions{Caller: "vpa", Subresource: "resize", PatchType: types.StrategicMergePatchType})
 	if err != nil {
 		return fmt.Errorf("failed to patch pod %s/%s resources in place, will evict: %w", pod.Namespace, pod.Name, err)

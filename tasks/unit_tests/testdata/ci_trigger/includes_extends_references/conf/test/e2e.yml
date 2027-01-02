@@ -1,0 +1,15 @@
+# Template: e2e-job extends it, overrides Y and replaces `needs` (arrays are replaced, hashes merged).
+.tmpl:
+  stage: e2e
+  variables:
+    X: a
+    Y: b
+  needs: [nope]
+
+e2e-job:
+  extends: .tmpl
+  variables:
+    Y: c
+  needs:
+    - !reference [.needs_base]
+    - build

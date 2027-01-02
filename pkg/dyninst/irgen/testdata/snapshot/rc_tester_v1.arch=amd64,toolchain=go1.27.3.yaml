@@ -20,14 +20,14 @@ Probes:
           events:
             - Kind: Entry
               Type: 1033 EventRootType Probe[main.HandleHTTP]
-              InjectionPoints: [{PC: "0xd38193", Frameless: false}]
+              InjectionPoints: [{PC: "0xd37ef3", Frameless: false}]
               Condition: null
             - Kind: Return
               Type: 1034 EventRootType Probe[main.HandleHTTP]Return
               InjectionPoints:
-                - PC: "0xd383d0"
+                - PC: "0xd38130"
                   Frameless: false
-                - PC: "0xd383e5"
+                - PC: "0xd38145"
                   Frameless: false
               Condition: null
     - id: look_at_the_request
@@ -43,34 +43,34 @@ Probes:
           events:
             - Kind: Entry
               Type: 1035 EventRootType Probe[main.LookAtTheRequest]
-              InjectionPoints: [{PC: "0xd3842e", Frameless: false}]
+              InjectionPoints: [{PC: "0xd3818e", Frameless: false}]
               Condition: null
             - Kind: Return
               Type: 1036 EventRootType Probe[main.LookAtTheRequest]Return
-              InjectionPoints: [{PC: "0xd384ab", Frameless: false}]
+              InjectionPoints: [{PC: "0xd3820b", Frameless: false}]
               Condition: null
 Subprograms:
     - ID: 1
       Name: main.HandleHTTP
-      OutOfLinePCRanges: [0xd38180..0xd38419]
+      OutOfLinePCRanges: [0xd37ee0..0xd38179]
       InlinePCRanges: []
       Variables:
         - Name: w
           Type: 118 GoInterfaceType net/http.ResponseWriter
           Locations:
-            - Range: 0xd38180..0xd381ec
+            - Range: 0xd37ee0..0xd37f4c
               Pieces:
                 - Size: 8
                   Op: {RegNo: 0, Shift: 0}
                 - Size: 8
                   Op: {RegNo: 3, Shift: 0}
-            - Range: 0xd381ec..0xd381ef
+            - Range: 0xd37f4c..0xd37f4f
               Pieces:
                 - Size: 8
                   Op: {CfaOffset: 0}
                 - Size: 8
                   Op: {CfaOffset: 8}
-            - Range: 0xd381ef..0xd38419
+            - Range: 0xd37f4f..0xd38179
               Pieces:
                 - Size: 8
                   Op: {CfaOffset: 0}
@@ -82,9 +82,9 @@ Subprograms:
         - Name: r
           Type: 119 PointerType *net/http.Request
           Locations:
-            - Range: 0xd38180..0xd381f6
+            - Range: 0xd37ee0..0xd37f56
               Pieces: [{Size: 8, Op: {RegNo: 2, Shift: 0}}]
-            - Range: 0xd381f6..0xd38419
+            - Range: 0xd37f56..0xd38179
               Pieces: [{Size: 8, Op: {CfaOffset: 16}}]
           Role: Parameter
           DictIndex: -1
@@ -92,19 +92,19 @@ Subprograms:
         - Name: span
           Type: 121 GoInterfaceType gopkg.in/DataDog/dd-trace-go.v1/ddtrace.Span
           Locations:
-            - Range: 0xd38208..0xd38208
+            - Range: 0xd37f68..0xd37f68
               Pieces:
                 - Size: 8
                   Op: {RegNo: 0, Shift: 0}
                 - Size: 8
                   Op: null
-            - Range: 0xd38208..0xd38248
+            - Range: 0xd37f68..0xd37fa8
               Pieces:
                 - Size: 8
                   Op: {RegNo: 0, Shift: 0}
                 - Size: 8
                   Op: {RegNo: 3, Shift: 0}
-            - Range: 0xd38248..0xd3824c
+            - Range: 0xd37fa8..0xd37fac
               Pieces:
                 - Size: 8
                   Op: null
@@ -116,13 +116,13 @@ Subprograms:
       DictRegister: null
     - ID: 2
       Name: main.LookAtTheRequest
-      OutOfLinePCRanges: [0xd38420..0xd384d4]
+      OutOfLinePCRanges: [0xd38180..0xd38234]
       InlinePCRanges: []
       Variables:
         - Name: path
           Type: 11 GoStringHeaderType string
           Locations:
-            - Range: 0xd38420..0xd38445
+            - Range: 0xd38180..0xd381a5
               Pieces:
                 - Size: 8
                   Op: {RegNo: 0, Shift: 0}
@@ -400,7 +400,7 @@ Types:
       ID: 578
       Name: '*archive/tar.headerError'
       ByteSize: 8
-      GoRuntimeType: 413240
+      GoRuntimeType: 413064
       GoKind: 22
       Pointee: 579 GoSliceHeaderType archive/tar.headerError
     - __kind: PointerType
@@ -412,28 +412,28 @@ Types:
       ID: 973
       Name: '*archive/zip.checksumReader'
       ByteSize: 8
-      GoRuntimeType: 543408
+      GoRuntimeType: 543232
       GoKind: 22
       Pointee: 974 UnresolvedPointeeType archive/zip.checksumReader
     - __kind: PointerType
       ID: 975
       Name: '*archive/zip.dirReader'
       ByteSize: 8
-      GoRuntimeType: 543616
+      GoRuntimeType: 543440
       GoKind: 22
       Pointee: 976 UnresolvedPointeeType archive/zip.dirReader
     - __kind: PointerType
       ID: 977
       Name: '*archive/zip.openDir'
       ByteSize: 8
-      GoRuntimeType: 544856
+      GoRuntimeType: 544680
       GoKind: 22
       Pointee: 978 UnresolvedPointeeType archive/zip.openDir
     - __kind: PointerType
       ID: 979
       Name: '*archive/zip.pooledFlateReader'
       ByteSize: 8
-      GoRuntimeType: 544992
+      GoRuntimeType: 544816
       GoKind: 22
       Pointee: 980 UnresolvedPointeeType archive/zip.pooledFlateReader
     - __kind: PointerType
@@ -461,14 +461,14 @@ Types:
       ID: 340
       Name: '*compress/flate.CorruptInputError'
       ByteSize: 8
-      GoRuntimeType: 109376
+      GoRuntimeType: 109392
       GoKind: 22
       Pointee: 341 BaseType compress/flate.CorruptInputError
     - __kind: PointerType
       ID: 342
       Name: '*compress/flate.InternalError'
       ByteSize: 8
-      GoRuntimeType: 109464
+      GoRuntimeType: 109480
       GoKind: 22
       Pointee: 343 GoStringHeaderType compress/flate.InternalError
     - __kind: PointerType
@@ -480,16 +480,16 @@ Types:
       ID: 891
       Name: '*compress/flate.decompressor'
       ByteSize: 8
-      GoRuntimeType: 110288
+      GoRuntimeType: 110304
       GoKind: 22
       Pointee: 892 UnresolvedPointeeType compress/flate.decompressor
     - __kind: PointerType
-      ID: 895
+      ID: 893
       Name: '*compress/gzip.Reader'
       ByteSize: 8
-      GoRuntimeType: 140736
+      GoRuntimeType: 140568
       GoKind: 22
-      Pointee: 896 UnresolvedPointeeType compress/gzip.Reader
+      Pointee: 894 UnresolvedPointeeType compress/gzip.Reader
     - __kind: PointerType
       ID: 157
       Name: '*context.afterFuncCtx'
@@ -592,133 +592,133 @@ Types:
       ID: 354
       Name: '*crypto/internal/fips140/hmac.errCloneUnsupported'
       ByteSize: 8
-      GoRuntimeType: 141712
+      GoRuntimeType: 141728
       GoKind: 22
       Pointee: 355 StructureType crypto/internal/fips140/hmac.errCloneUnsupported
     - __kind: PointerType
       ID: 526
       Name: '*crypto/rc4.KeySizeError'
       ByteSize: 8
-      GoRuntimeType: 320288
+      GoRuntimeType: 320112
       GoKind: 22
       Pointee: 527 BaseType crypto/rc4.KeySizeError
     - __kind: PointerType
       ID: 594
       Name: '*crypto/tls.AlertError'
       ByteSize: 8
-      GoRuntimeType: 432656
+      GoRuntimeType: 432480
       GoKind: 22
       Pointee: 595 BaseType crypto/tls.AlertError
     - __kind: PointerType
       ID: 596
       Name: '*crypto/tls.CertificateVerificationError'
       ByteSize: 8
-      GoRuntimeType: 432936
+      GoRuntimeType: 432760
       GoKind: 22
       Pointee: 597 UnresolvedPointeeType crypto/tls.CertificateVerificationError
     - __kind: PointerType
       ID: 965
       Name: '*crypto/tls.Conn'
       ByteSize: 8
-      GoRuntimeType: 433840
+      GoRuntimeType: 433664
       GoKind: 22
       Pointee: 966 UnresolvedPointeeType crypto/tls.Conn
     - __kind: PointerType
       ID: 880
       Name: '*crypto/tls.ConnectionState'
       ByteSize: 8
-      GoRuntimeType: 434952
+      GoRuntimeType: 434776
       GoKind: 22
       Pointee: 881 StructureType crypto/tls.ConnectionState
     - __kind: PointerType
       ID: 598
       Name: '*crypto/tls.ECHRejectionError'
       ByteSize: 8
-      GoRuntimeType: 435128
+      GoRuntimeType: 434952
       GoKind: 22
       Pointee: 599 UnresolvedPointeeType crypto/tls.ECHRejectionError
     - __kind: PointerType
       ID: 600
       Name: '*crypto/tls.RecordHeaderError'
       ByteSize: 8
-      GoRuntimeType: 435472
+      GoRuntimeType: 435296
       GoKind: 22
       Pointee: 601 StructureType crypto/tls.RecordHeaderError
     - __kind: PointerType
       ID: 602
       Name: '*crypto/tls.alert'
       ByteSize: 8
-      GoRuntimeType: 435848
+      GoRuntimeType: 435672
       GoKind: 22
       Pointee: 603 BaseType crypto/tls.alert
     - __kind: PointerType
       ID: 604
       Name: '*crypto/tls.echConfigErr'
       ByteSize: 8
-      GoRuntimeType: 437896
+      GoRuntimeType: 437720
       GoKind: 22
       Pointee: 605 UnresolvedPointeeType crypto/tls.echConfigErr
     - __kind: PointerType
       ID: 606
       Name: '*crypto/tls.permanentError'
       ByteSize: 8
-      GoRuntimeType: 439936
+      GoRuntimeType: 439760
       GoKind: 22
       Pointee: 607 UnresolvedPointeeType crypto/tls.permanentError
     - __kind: PointerType
       ID: 719
       Name: '*crypto/x509.Certificate'
       ByteSize: 8
-      GoRuntimeType: 524200
+      GoRuntimeType: 524024
       GoKind: 22
       Pointee: 720 UnresolvedPointeeType crypto/x509.Certificate
     - __kind: PointerType
       ID: 648
       Name: '*crypto/x509.CertificateInvalidError'
       ByteSize: 8
-      GoRuntimeType: 524480
+      GoRuntimeType: 524304
       GoKind: 22
       Pointee: 649 StructureType crypto/x509.CertificateInvalidError
     - __kind: PointerType
       ID: 650
       Name: '*crypto/x509.ConstraintViolationError'
       ByteSize: 8
-      GoRuntimeType: 524568
+      GoRuntimeType: 524392
       GoKind: 22
       Pointee: 651 StructureType crypto/x509.ConstraintViolationError
     - __kind: PointerType
       ID: 652
       Name: '*crypto/x509.HostnameError'
       ByteSize: 8
-      GoRuntimeType: 524760
+      GoRuntimeType: 524584
       GoKind: 22
       Pointee: 653 StructureType crypto/x509.HostnameError
     - __kind: PointerType
       ID: 654
       Name: '*crypto/x509.InsecureAlgorithmError'
       ByteSize: 8
-      GoRuntimeType: 524848
+      GoRuntimeType: 524672
       GoKind: 22
       Pointee: 655 BaseType crypto/x509.InsecureAlgorithmError
     - __kind: PointerType
       ID: 656
       Name: '*crypto/x509.SystemRootsError'
       ByteSize: 8
-      GoRuntimeType: 525592
+      GoRuntimeType: 525416
       GoKind: 22
       Pointee: 657 StructureType crypto/x509.SystemRootsError
     - __kind: PointerType
       ID: 658
       Name: '*crypto/x509.UnhandledCriticalExtension'
       ByteSize: 8
-      GoRuntimeType: 525696
+      GoRuntimeType: 525520
       GoKind: 22
       Pointee: 659 StructureType crypto/x509.UnhandledCriticalExtension
     - __kind: PointerType
       ID: 660
       Name: '*crypto/x509.UnknownAuthorityError'
       ByteSize: 8
-      GoRuntimeType: 525784
+      GoRuntimeType: 525608
       GoKind: 22
       Pointee: 661 StructureType crypto/x509.UnknownAuthorityError
     - __kind: PointerType
@@ -760,210 +760,210 @@ Types:
       ID: 352
       Name: '*encoding/hex.InvalidByteError'
       ByteSize: 8
-      GoRuntimeType: 141456
+      GoRuntimeType: 141472
       GoKind: 22
       Pointee: 353 BaseType encoding/hex.InvalidByteError
     - __kind: PointerType
       ID: 432
       Name: '*encoding/json.InvalidUnmarshalError'
       ByteSize: 8
-      GoRuntimeType: 211120
+      GoRuntimeType: 211136
       GoKind: 22
       Pointee: 433 UnresolvedPointeeType encoding/json.InvalidUnmarshalError
     - __kind: PointerType
       ID: 434
       Name: '*encoding/json.MarshalerError'
       ByteSize: 8
-      GoRuntimeType: 211264
+      GoRuntimeType: 211280
       GoKind: 22
       Pointee: 435 UnresolvedPointeeType encoding/json.MarshalerError
     - __kind: PointerType
       ID: 438
       Name: '*encoding/json.SyntaxError'
       ByteSize: 8
-      GoRuntimeType: 211680
+      GoRuntimeType: 211696
       GoKind: 22
       Pointee: 439 UnresolvedPointeeType encoding/json.SyntaxError
     - __kind: PointerType
       ID: 440
       Name: '*encoding/json.UnmarshalTypeError'
       ByteSize: 8
-      GoRuntimeType: 211768
+      GoRuntimeType: 211784
       GoKind: 22
       Pointee: 441 UnresolvedPointeeType encoding/json.UnmarshalTypeError
     - __kind: PointerType
       ID: 442
       Name: '*encoding/json.UnsupportedTypeError'
       ByteSize: 8
-      GoRuntimeType: 211984
+      GoRuntimeType: 212000
       GoKind: 22
       Pointee: 443 UnresolvedPointeeType encoding/json.UnsupportedTypeError
     - __kind: PointerType
       ID: 444
       Name: '*encoding/json.UnsupportedValueError'
       ByteSize: 8
-      GoRuntimeType: 212072
+      GoRuntimeType: 212088
       GoKind: 22
       Pointee: 445 UnresolvedPointeeType encoding/json.UnsupportedValueError
     - __kind: PointerType
       ID: 428
       Name: '*encoding/json/internal.ValueError'
       ByteSize: 8
-      GoRuntimeType: 205648
+      GoRuntimeType: 205664
       GoKind: 22
       Pointee: 429 UnresolvedPointeeType encoding/json/internal.ValueError
     - __kind: PointerType
       ID: 454
       Name: '*encoding/json/internal/jsonwire.InvalidTextError'
       ByteSize: 8
-      GoRuntimeType: 240280
+      GoRuntimeType: 240296
       GoKind: 22
       Pointee: 455 UnresolvedPointeeType encoding/json/internal/jsonwire.InvalidTextError
     - __kind: PointerType
       ID: 446
       Name: '*encoding/json/jsontext.SyntacticError'
       ByteSize: 8
-      GoRuntimeType: 236360
+      GoRuntimeType: 236376
       GoKind: 22
       Pointee: 447 UnresolvedPointeeType encoding/json/jsontext.SyntacticError
     - __kind: PointerType
       ID: 448
       Name: '*encoding/json/jsontext.ioError'
       ByteSize: 8
-      GoRuntimeType: 238488
+      GoRuntimeType: 238504
       GoKind: 22
       Pointee: 449 UnresolvedPointeeType encoding/json/jsontext.ioError
     - __kind: PointerType
       ID: 450
       Name: '*encoding/json/jsontext.numError'
       ByteSize: 8
-      GoRuntimeType: 238648
+      GoRuntimeType: 238664
       GoKind: 22
       Pointee: 451 UnresolvedPointeeType encoding/json/jsontext.numError
     - __kind: PointerType
       ID: 452
       Name: '*encoding/json/jsontext.pointerSuffixError'
       ByteSize: 8
-      GoRuntimeType: 239408
+      GoRuntimeType: 239424
       GoKind: 22
       Pointee: 453 StructureType encoding/json/jsontext.pointerSuffixError
     - __kind: PointerType
       ID: 436
       Name: '*encoding/json/v2.SemanticError'
       ByteSize: 8
-      GoRuntimeType: 211576
+      GoRuntimeType: 211592
       GoKind: 22
       Pointee: 437 UnresolvedPointeeType encoding/json/v2.SemanticError
     - __kind: PointerType
       ID: 662
       Name: '*encoding/xml.SyntaxError'
       ByteSize: 8
-      GoRuntimeType: 528912
+      GoRuntimeType: 528736
       GoKind: 22
       Pointee: 663 UnresolvedPointeeType encoding/xml.SyntaxError
     - __kind: PointerType
       ID: 114
       Name: '*error'
       ByteSize: 8
-      GoRuntimeType: 92840
+      GoRuntimeType: 92856
       GoKind: 22
       Pointee: 14 GoInterfaceType error
     - __kind: PointerType
       ID: 326
       Name: '*errors.errorString'
       ByteSize: 8
-      GoRuntimeType: 93248
+      GoRuntimeType: 93264
       GoKind: 22
       Pointee: 327 UnresolvedPointeeType errors.errorString
     - __kind: PointerType
       ID: 328
       Name: '*errors.joinError'
       ByteSize: 8
-      GoRuntimeType: 93336
+      GoRuntimeType: 93352
       GoKind: 22
       Pointee: 329 UnresolvedPointeeType errors.joinError
     - __kind: PointerType
       ID: 116
       Name: '*float32'
       ByteSize: 8
-      GoRuntimeType: 113368
+      GoRuntimeType: 113384
       GoKind: 22
       Pointee: 18 BaseType float32
     - __kind: PointerType
       ID: 103
       Name: '*float64'
       ByteSize: 8
-      GoRuntimeType: 113424
+      GoRuntimeType: 113440
       GoKind: 22
       Pointee: 16 BaseType float64
     - __kind: PointerType
       ID: 344
       Name: '*fmt.wrapError'
       ByteSize: 8
-      GoRuntimeType: 115856
+      GoRuntimeType: 115872
       GoKind: 22
       Pointee: 345 UnresolvedPointeeType fmt.wrapError
     - __kind: PointerType
       ID: 346
       Name: '*fmt.wrapErrors'
       ByteSize: 8
-      GoRuntimeType: 115960
+      GoRuntimeType: 115976
       GoKind: 22
       Pointee: 347 UnresolvedPointeeType fmt.wrapErrors
     - __kind: PointerType
       ID: 510
       Name: '*github.com/DataDog/datadog-agent/pkg/obfuscate.SyntaxError'
       ByteSize: 8
-      GoRuntimeType: 283520
+      GoRuntimeType: 283344
       GoKind: 22
       Pointee: 511 UnresolvedPointeeType github.com/DataDog/datadog-agent/pkg/obfuscate.SyntaxError
     - __kind: PointerType
       ID: 833
       Name: '*github.com/DataDog/datadog-agent/pkg/trace/log.noopLogger'
       ByteSize: 8
-      GoRuntimeType: 245592
+      GoRuntimeType: 245416
       GoKind: 22
       Pointee: 834 StructureType github.com/DataDog/datadog-agent/pkg/trace/log.noopLogger
     - __kind: PointerType
       ID: 556
       Name: '*github.com/DataDog/datadog-go/v5/statsd.ErrorInputChannelFull'
       ByteSize: 8
-      GoRuntimeType: 387496
+      GoRuntimeType: 387320
       GoKind: 22
       Pointee: 557 StructureType github.com/DataDog/datadog-go/v5/statsd.ErrorInputChannelFull
     - __kind: PointerType
       ID: 558
       Name: '*github.com/DataDog/datadog-go/v5/statsd.ErrorSenderChannelFull'
       ByteSize: 8
-      GoRuntimeType: 387584
+      GoRuntimeType: 387408
       GoKind: 22
       Pointee: 559 UnresolvedPointeeType github.com/DataDog/datadog-go/v5/statsd.ErrorSenderChannelFull
     - __kind: PointerType
       ID: 733
       Name: '*github.com/DataDog/datadog-go/v5/statsd.Event'
       ByteSize: 8
-      GoRuntimeType: 387672
+      GoRuntimeType: 387496
       GoKind: 22
       Pointee: 734 UnresolvedPointeeType github.com/DataDog/datadog-go/v5/statsd.Event
     - __kind: PointerType
       ID: 560
       Name: '*github.com/DataDog/datadog-go/v5/statsd.MessageTooLongError'
       ByteSize: 8
-      GoRuntimeType: 387872
+      GoRuntimeType: 387696
       GoKind: 22
       Pointee: 561 StructureType github.com/DataDog/datadog-go/v5/statsd.MessageTooLongError
     - __kind: PointerType
       ID: 735
       Name: '*github.com/DataDog/datadog-go/v5/statsd.ServiceCheck'
       ByteSize: 8
-      GoRuntimeType: 388840
+      GoRuntimeType: 388664
       GoKind: 22
       Pointee: 736 UnresolvedPointeeType github.com/DataDog/datadog-go/v5/statsd.ServiceCheck
     - __kind: PointerType
       ID: 562
       Name: '*github.com/DataDog/datadog-go/v5/statsd.invalidTimestampErr'
       ByteSize: 8
-      GoRuntimeType: 390208
+      GoRuntimeType: 390032
       GoKind: 22
       Pointee: 563 GoStringHeaderType github.com/DataDog/datadog-go/v5/statsd.invalidTimestampErr
     - __kind: PointerType
@@ -975,7 +975,7 @@ Types:
       ID: 564
       Name: '*github.com/DataDog/datadog-go/v5/statsd.noClientErr'
       ByteSize: 8
-      GoRuntimeType: 390408
+      GoRuntimeType: 390232
       GoKind: 22
       Pointee: 565 GoStringHeaderType github.com/DataDog/datadog-go/v5/statsd.noClientErr
     - __kind: PointerType
@@ -987,7 +987,7 @@ Types:
       ID: 566
       Name: '*github.com/DataDog/datadog-go/v5/statsd.partialWriteError'
       ByteSize: 8
-      GoRuntimeType: 390496
+      GoRuntimeType: 390320
       GoKind: 22
       Pointee: 567 GoStringHeaderType github.com/DataDog/datadog-go/v5/statsd.partialWriteError
     - __kind: PointerType
@@ -999,21 +999,21 @@ Types:
       ID: 318
       Name: '*github.com/DataDog/go-libddwaf/v3/errors.CgoDisabledError'
       ByteSize: 8
-      GoRuntimeType: 92896
+      GoRuntimeType: 92912
       GoKind: 22
       Pointee: 319 StructureType github.com/DataDog/go-libddwaf/v3/errors.CgoDisabledError
     - __kind: PointerType
       ID: 320
       Name: '*github.com/DataDog/go-libddwaf/v3/errors.RunError'
       ByteSize: 8
-      GoRuntimeType: 92984
+      GoRuntimeType: 93000
       GoKind: 22
       Pointee: 321 BaseType github.com/DataDog/go-libddwaf/v3/errors.RunError
     - __kind: PointerType
       ID: 324
       Name: '*github.com/DataDog/go-libddwaf/v3/errors.UnsupportedGoVersionError'
       ByteSize: 8
-      GoRuntimeType: 93160
+      GoRuntimeType: 93176
       GoKind: 22
       Pointee: 325 StructureType github.com/DataDog/go-libddwaf/v3/errors.UnsupportedGoVersionError
     - __kind: PointerType
@@ -1053,175 +1053,175 @@ Types:
       ID: 626
       Name: '*github.com/DataDog/go-tuf/util.ErrNoCommonHash'
       ByteSize: 8
-      GoRuntimeType: 493552
+      GoRuntimeType: 493376
       GoKind: 22
       Pointee: 627 StructureType github.com/DataDog/go-tuf/util.ErrNoCommonHash
     - __kind: PointerType
       ID: 628
       Name: '*github.com/DataDog/go-tuf/util.ErrUnknownHashAlgorithm'
       ByteSize: 8
-      GoRuntimeType: 493640
+      GoRuntimeType: 493464
       GoKind: 22
       Pointee: 629 StructureType github.com/DataDog/go-tuf/util.ErrUnknownHashAlgorithm
     - __kind: PointerType
       ID: 630
       Name: '*github.com/DataDog/go-tuf/util.ErrWrongHash'
       ByteSize: 8
-      GoRuntimeType: 493728
+      GoRuntimeType: 493552
       GoKind: 22
       Pointee: 631 StructureType github.com/DataDog/go-tuf/util.ErrWrongHash
     - __kind: PointerType
       ID: 632
       Name: '*github.com/DataDog/go-tuf/util.ErrWrongLength'
       ByteSize: 8
-      GoRuntimeType: 493816
+      GoRuntimeType: 493640
       GoKind: 22
       Pointee: 633 StructureType github.com/DataDog/go-tuf/util.ErrWrongLength
     - __kind: PointerType
       ID: 636
       Name: '*github.com/DataDog/go-tuf/verify.ErrExpired'
       ByteSize: 8
-      GoRuntimeType: 519648
+      GoRuntimeType: 519472
       GoKind: 22
       Pointee: 637 StructureType github.com/DataDog/go-tuf/verify.ErrExpired
     - __kind: PointerType
       ID: 638
       Name: '*github.com/DataDog/go-tuf/verify.ErrLowVersion'
       ByteSize: 8
-      GoRuntimeType: 519736
+      GoRuntimeType: 519560
       GoKind: 22
       Pointee: 639 StructureType github.com/DataDog/go-tuf/verify.ErrLowVersion
     - __kind: PointerType
       ID: 640
       Name: '*github.com/DataDog/go-tuf/verify.ErrRepeatID'
       ByteSize: 8
-      GoRuntimeType: 519824
+      GoRuntimeType: 519648
       GoKind: 22
       Pointee: 641 StructureType github.com/DataDog/go-tuf/verify.ErrRepeatID
     - __kind: PointerType
       ID: 642
       Name: '*github.com/DataDog/go-tuf/verify.ErrRoleThreshold'
       ByteSize: 8
-      GoRuntimeType: 519912
+      GoRuntimeType: 519736
       GoKind: 22
       Pointee: 643 StructureType github.com/DataDog/go-tuf/verify.ErrRoleThreshold
     - __kind: PointerType
       ID: 644
       Name: '*github.com/DataDog/go-tuf/verify.ErrUnknownRole'
       ByteSize: 8
-      GoRuntimeType: 520000
+      GoRuntimeType: 519824
       GoKind: 22
       Pointee: 645 StructureType github.com/DataDog/go-tuf/verify.ErrUnknownRole
     - __kind: PointerType
       ID: 646
       Name: '*github.com/DataDog/go-tuf/verify.ErrWrongVersion'
       ByteSize: 8
-      GoRuntimeType: 520088
+      GoRuntimeType: 519912
       GoKind: 22
       Pointee: 647 StructureType github.com/DataDog/go-tuf/verify.ErrWrongVersion
     - __kind: PointerType
       ID: 835
       Name: '*github.com/cihub/seelog.asyncAdaptiveLogger'
       ByteSize: 8
-      GoRuntimeType: 361576
+      GoRuntimeType: 361400
       GoKind: 22
       Pointee: 836 UnresolvedPointeeType github.com/cihub/seelog.asyncAdaptiveLogger
     - __kind: PointerType
       ID: 837
       Name: '*github.com/cihub/seelog.asyncLogger'
       ByteSize: 8
-      GoRuntimeType: 362208
+      GoRuntimeType: 362032
       GoKind: 22
       Pointee: 838 UnresolvedPointeeType github.com/cihub/seelog.asyncLogger
     - __kind: PointerType
       ID: 839
       Name: '*github.com/cihub/seelog.asyncLoopLogger'
       ByteSize: 8
-      GoRuntimeType: 362792
+      GoRuntimeType: 362616
       GoKind: 22
       Pointee: 840 UnresolvedPointeeType github.com/cihub/seelog.asyncLoopLogger
     - __kind: PointerType
       ID: 841
       Name: '*github.com/cihub/seelog.asyncTimerLogger'
       ByteSize: 8
-      GoRuntimeType: 363408
+      GoRuntimeType: 363232
       GoKind: 22
       Pointee: 842 UnresolvedPointeeType github.com/cihub/seelog.asyncTimerLogger
     - __kind: PointerType
       ID: 544
       Name: '*github.com/cihub/seelog.baseError'
       ByteSize: 8
-      GoRuntimeType: 364080
+      GoRuntimeType: 363904
       GoKind: 22
       Pointee: 545 StructureType github.com/cihub/seelog.baseError
     - __kind: PointerType
       ID: 843
       Name: '*github.com/cihub/seelog.bufferedWriter'
       ByteSize: 8
-      GoRuntimeType: 364168
+      GoRuntimeType: 363992
       GoKind: 22
       Pointee: 844 UnresolvedPointeeType github.com/cihub/seelog.bufferedWriter
     - __kind: PointerType
       ID: 546
       Name: '*github.com/cihub/seelog.cannotOpenFileError'
       ByteSize: 8
-      GoRuntimeType: 364368
+      GoRuntimeType: 364192
       GoKind: 22
       Pointee: 547 StructureType github.com/cihub/seelog.cannotOpenFileError
     - __kind: PointerType
       ID: 845
       Name: '*github.com/cihub/seelog.customReceiverDispatcher'
       ByteSize: 8
-      GoRuntimeType: 365376
+      GoRuntimeType: 365200
       GoKind: 22
       Pointee: 846 UnresolvedPointeeType github.com/cihub/seelog.customReceiverDispatcher
     - __kind: PointerType
       ID: 847
       Name: '*github.com/cihub/seelog.dispatcher'
       ByteSize: 8
-      GoRuntimeType: 365512
+      GoRuntimeType: 365336
       GoKind: 22
       Pointee: 848 UnresolvedPointeeType github.com/cihub/seelog.dispatcher
     - __kind: PointerType
       ID: 849
       Name: '*github.com/cihub/seelog.filterDispatcher'
       ByteSize: 8
-      GoRuntimeType: 366144
+      GoRuntimeType: 365968
       GoKind: 22
       Pointee: 850 StructureType github.com/cihub/seelog.filterDispatcher
     - __kind: PointerType
       ID: 548
       Name: '*github.com/cihub/seelog.missingArgumentError'
       ByteSize: 8
-      GoRuntimeType: 367544
+      GoRuntimeType: 367368
       GoKind: 22
       Pointee: 549 StructureType github.com/cihub/seelog.missingArgumentError
     - __kind: PointerType
       ID: 851
       Name: '*github.com/cihub/seelog.splitDispatcher'
       ByteSize: 8
-      GoRuntimeType: 369344
+      GoRuntimeType: 369168
       GoKind: 22
       Pointee: 852 StructureType github.com/cihub/seelog.splitDispatcher
     - __kind: PointerType
       ID: 853
       Name: '*github.com/cihub/seelog.syncLogger'
       ByteSize: 8
-      GoRuntimeType: 369512
+      GoRuntimeType: 369336
       GoKind: 22
       Pointee: 854 UnresolvedPointeeType github.com/cihub/seelog.syncLogger
     - __kind: PointerType
       ID: 550
       Name: '*github.com/cihub/seelog.unexpectedAttributeError'
       ByteSize: 8
-      GoRuntimeType: 370104
+      GoRuntimeType: 369928
       GoKind: 22
       Pointee: 551 StructureType github.com/cihub/seelog.unexpectedAttributeError
     - __kind: PointerType
       ID: 552
       Name: '*github.com/cihub/seelog.unexpectedChildElementError'
       ByteSize: 8
-      GoRuntimeType: 370192
+      GoRuntimeType: 370016
       GoKind: 22
       Pointee: 553 StructureType github.com/cihub/seelog.unexpectedChildElementError
     - __kind: PointerType
@@ -1232,143 +1232,143 @@ Types:
       GoKind: 22
       Pointee: 890 StructureType github.com/cihub/seelog/archive.nopCloser
     - __kind: PointerType
-      ID: 893
+      ID: 895
       Name: '*github.com/cihub/seelog/archive/gzip.Reader'
       ByteSize: 8
-      GoRuntimeType: 140552
+      GoRuntimeType: 140736
       GoKind: 22
-      Pointee: 894 UnresolvedPointeeType github.com/cihub/seelog/archive/gzip.Reader
+      Pointee: 896 UnresolvedPointeeType github.com/cihub/seelog/archive/gzip.Reader
     - __kind: PointerType
-      ID: 520
+      ID: 522
       Name: '*github.com/gogo/protobuf/proto.RequiredNotSetError'
       ByteSize: 8
-      GoRuntimeType: 303856
+      GoRuntimeType: 303784
       GoKind: 22
-      Pointee: 521 UnresolvedPointeeType github.com/gogo/protobuf/proto.RequiredNotSetError
+      Pointee: 523 UnresolvedPointeeType github.com/gogo/protobuf/proto.RequiredNotSetError
     - __kind: PointerType
       ID: 524
       Name: '*github.com/gogo/protobuf/proto.invalidUTF8Error'
       ByteSize: 8
-      GoRuntimeType: 306728
+      GoRuntimeType: 306552
       GoKind: 22
       Pointee: 525 UnresolvedPointeeType github.com/gogo/protobuf/proto.invalidUTF8Error
     - __kind: PointerType
-      ID: 522
+      ID: 520
       Name: '*github.com/golang/protobuf/proto.RequiredNotSetError'
       ByteSize: 8
-      GoRuntimeType: 303960
+      GoRuntimeType: 303680
       GoKind: 22
-      Pointee: 523 UnresolvedPointeeType github.com/golang/protobuf/proto.RequiredNotSetError
+      Pointee: 521 UnresolvedPointeeType github.com/golang/protobuf/proto.RequiredNotSetError
     - __kind: PointerType
       ID: 634
       Name: '*github.com/google/uuid.invalidLengthError'
       ByteSize: 8
-      GoRuntimeType: 494272
+      GoRuntimeType: 494096
       GoKind: 22
       Pointee: 635 StructureType github.com/google/uuid.invalidLengthError
     - __kind: PointerType
       ID: 458
       Name: '*github.com/mitchellh/mapstructure.Error'
       ByteSize: 8
-      GoRuntimeType: 250024
+      GoRuntimeType: 249848
       GoKind: 22
       Pointee: 459 UnresolvedPointeeType github.com/mitchellh/mapstructure.Error
     - __kind: PointerType
       ID: 460
       Name: '*github.com/tinylib/msgp/msgp.ArrayError'
       ByteSize: 8
-      GoRuntimeType: 259392
+      GoRuntimeType: 259216
       GoKind: 22
       Pointee: 461 StructureType github.com/tinylib/msgp/msgp.ArrayError
     - __kind: PointerType
       ID: 462
       Name: '*github.com/tinylib/msgp/msgp.ErrUnsupportedType'
       ByteSize: 8
-      GoRuntimeType: 259568
+      GoRuntimeType: 259392
       GoKind: 22
       Pointee: 463 UnresolvedPointeeType github.com/tinylib/msgp/msgp.ErrUnsupportedType
     - __kind: PointerType
       ID: 464
       Name: '*github.com/tinylib/msgp/msgp.ExtensionTypeError'
       ByteSize: 8
-      GoRuntimeType: 259800
+      GoRuntimeType: 259624
       GoKind: 22
       Pointee: 465 StructureType github.com/tinylib/msgp/msgp.ExtensionTypeError
     - __kind: PointerType
       ID: 466
       Name: '*github.com/tinylib/msgp/msgp.IntOverflow'
       ByteSize: 8
-      GoRuntimeType: 259904
+      GoRuntimeType: 259728
       GoKind: 22
       Pointee: 467 StructureType github.com/tinylib/msgp/msgp.IntOverflow
     - __kind: PointerType
       ID: 468
       Name: '*github.com/tinylib/msgp/msgp.InvalidPrefixError'
       ByteSize: 8
-      GoRuntimeType: 260024
+      GoRuntimeType: 259848
       GoKind: 22
       Pointee: 469 BaseType github.com/tinylib/msgp/msgp.InvalidPrefixError
     - __kind: PointerType
       ID: 470
       Name: '*github.com/tinylib/msgp/msgp.InvalidTimestamp'
       ByteSize: 8
-      GoRuntimeType: 260128
+      GoRuntimeType: 259952
       GoKind: 22
       Pointee: 471 StructureType github.com/tinylib/msgp/msgp.InvalidTimestamp
     - __kind: PointerType
       ID: 472
       Name: '*github.com/tinylib/msgp/msgp.TypeError'
       ByteSize: 8
-      GoRuntimeType: 261576
+      GoRuntimeType: 261400
       GoKind: 22
       Pointee: 473 StructureType github.com/tinylib/msgp/msgp.TypeError
     - __kind: PointerType
       ID: 474
       Name: '*github.com/tinylib/msgp/msgp.UintBelowZero'
       ByteSize: 8
-      GoRuntimeType: 261696
+      GoRuntimeType: 261520
       GoKind: 22
       Pointee: 475 StructureType github.com/tinylib/msgp/msgp.UintBelowZero
     - __kind: PointerType
       ID: 476
       Name: '*github.com/tinylib/msgp/msgp.UintOverflow'
       ByteSize: 8
-      GoRuntimeType: 261816
+      GoRuntimeType: 261640
       GoKind: 22
       Pointee: 477 StructureType github.com/tinylib/msgp/msgp.UintOverflow
     - __kind: PointerType
       ID: 478
       Name: '*github.com/tinylib/msgp/msgp.errFatal'
       ByteSize: 8
-      GoRuntimeType: 262896
+      GoRuntimeType: 262720
       GoKind: 22
       Pointee: 479 StructureType github.com/tinylib/msgp/msgp.errFatal
     - __kind: PointerType
       ID: 480
       Name: '*github.com/tinylib/msgp/msgp.errRecursion'
       ByteSize: 8
-      GoRuntimeType: 263016
+      GoRuntimeType: 262840
       GoKind: 22
       Pointee: 481 StructureType github.com/tinylib/msgp/msgp.errRecursion
     - __kind: PointerType
       ID: 482
       Name: '*github.com/tinylib/msgp/msgp.errShort'
       ByteSize: 8
-      GoRuntimeType: 263120
+      GoRuntimeType: 262944
       GoKind: 22
       Pointee: 483 StructureType github.com/tinylib/msgp/msgp.errShort
     - __kind: PointerType
       ID: 484
       Name: '*github.com/tinylib/msgp/msgp.errWrapped'
       ByteSize: 8
-      GoRuntimeType: 263224
+      GoRuntimeType: 263048
       GoKind: 22
       Pointee: 485 StructureType github.com/tinylib/msgp/msgp.errWrapped
     - __kind: PointerType
       ID: 608
       Name: '*go.opentelemetry.io/otel/trace.errorConst'
       ByteSize: 8
-      GoRuntimeType: 452864
+      GoRuntimeType: 452688
       GoKind: 22
       Pointee: 609 GoStringHeaderType go.opentelemetry.io/otel/trace.errorConst
     - __kind: PointerType
@@ -1380,44 +1380,44 @@ Types:
       ID: 486
       Name: '*go.uber.org/multierr.multiError'
       ByteSize: 8
-      GoRuntimeType: 263400
+      GoRuntimeType: 263224
       GoKind: 22
       Pointee: 487 UnresolvedPointeeType go.uber.org/multierr.multiError
     - __kind: PointerType
       ID: 666
       Name: '*go.uber.org/zap.errArrayElem'
       ByteSize: 8
-      GoRuntimeType: 535832
+      GoRuntimeType: 535656
       GoKind: 22
       Pointee: 667 StructureType go.uber.org/zap.errArrayElem
     - __kind: PointerType
-      ID: 384
+      ID: 382
       Name: '*golang.org/x/net/http2.ConnectionError'
       ByteSize: 8
-      GoRuntimeType: 163672
+      GoRuntimeType: 163600
       GoKind: 22
-      Pointee: 385 BaseType golang.org/x/net/http2.ConnectionError
+      Pointee: 383 BaseType golang.org/x/net/http2.ConnectionError
     - __kind: PointerType
-      ID: 388
+      ID: 390
       Name: '*golang.org/x/net/http2.StreamError'
       ByteSize: 8
-      GoRuntimeType: 171800
+      GoRuntimeType: 171952
       GoKind: 22
-      Pointee: 389 StructureType golang.org/x/net/http2.StreamError
+      Pointee: 391 StructureType golang.org/x/net/http2.StreamError
     - __kind: PointerType
       ID: 394
       Name: '*golang.org/x/net/http2.connError'
       ByteSize: 8
-      GoRuntimeType: 174280
+      GoRuntimeType: 174296
       GoKind: 22
       Pointee: 395 StructureType golang.org/x/net/http2.connError
     - __kind: PointerType
-      ID: 398
+      ID: 396
       Name: '*golang.org/x/net/http2.duplicatePseudoHeaderError'
       ByteSize: 8
-      GoRuntimeType: 174872
+      GoRuntimeType: 174800
       GoKind: 22
-      Pointee: 399 GoStringHeaderType golang.org/x/net/http2.duplicatePseudoHeaderError
+      Pointee: 397 GoStringHeaderType golang.org/x/net/http2.duplicatePseudoHeaderError
     - __kind: PointerType
       ID: 701
       Name: '*golang.org/x/net/http2.duplicatePseudoHeaderError.str'
@@ -1427,7 +1427,7 @@ Types:
       ID: 404
       Name: '*golang.org/x/net/http2.headerFieldNameError'
       ByteSize: 8
-      GoRuntimeType: 175992
+      GoRuntimeType: 176008
       GoKind: 22
       Pointee: 405 GoStringHeaderType golang.org/x/net/http2.headerFieldNameError
     - __kind: PointerType
@@ -1439,7 +1439,7 @@ Types:
       ID: 408
       Name: '*golang.org/x/net/http2.headerFieldValueError'
       ByteSize: 8
-      GoRuntimeType: 176168
+      GoRuntimeType: 176184
       GoKind: 22
       Pointee: 409 GoStringHeaderType golang.org/x/net/http2.headerFieldValueError
     - __kind: PointerType
@@ -1451,7 +1451,7 @@ Types:
       ID: 414
       Name: '*golang.org/x/net/http2.pseudoHeaderError'
       ByteSize: 8
-      GoRuntimeType: 177632
+      GoRuntimeType: 177648
       GoKind: 22
       Pointee: 415 GoStringHeaderType golang.org/x/net/http2.pseudoHeaderError
     - __kind: PointerType
@@ -1460,101 +1460,101 @@ Types:
       ByteSize: 8
       Pointee: 698 GoStringDataType golang.org/x/net/http2.pseudoHeaderError.str
     - __kind: PointerType
-      ID: 356
+      ID: 358
       Name: '*golang.org/x/net/http2/hpack.DecodingError'
       ByteSize: 8
-      GoRuntimeType: 142592
+      GoRuntimeType: 142696
       GoKind: 22
-      Pointee: 357 StructureType golang.org/x/net/http2/hpack.DecodingError
+      Pointee: 359 StructureType golang.org/x/net/http2/hpack.DecodingError
     - __kind: PointerType
       ID: 360
       Name: '*golang.org/x/net/http2/hpack.InvalidIndexError'
       ByteSize: 8
-      GoRuntimeType: 143344
+      GoRuntimeType: 143360
       GoKind: 22
       Pointee: 361 BaseType golang.org/x/net/http2/hpack.InvalidIndexError
     - __kind: PointerType
       ID: 350
       Name: '*google.golang.org/grpc.dropError'
       ByteSize: 8
-      GoRuntimeType: 133136
+      GoRuntimeType: 133152
       GoKind: 22
       Pointee: 351 StructureType google.golang.org/grpc.dropError
     - __kind: PointerType
       ID: 568
       Name: '*google.golang.org/grpc/internal/status.Error'
       ByteSize: 8
-      GoRuntimeType: 392432
+      GoRuntimeType: 392256
       GoKind: 22
       Pointee: 569 UnresolvedPointeeType google.golang.org/grpc/internal/status.Error
     - __kind: PointerType
       ID: 610
       Name: '*google.golang.org/grpc/internal/transport.ConnectionError'
       ByteSize: 8
-      GoRuntimeType: 468656
+      GoRuntimeType: 468480
       GoKind: 22
       Pointee: 611 StructureType google.golang.org/grpc/internal/transport.ConnectionError
     - __kind: PointerType
       ID: 612
       Name: '*google.golang.org/grpc/internal/transport.NewStreamError'
       ByteSize: 8
-      GoRuntimeType: 469872
+      GoRuntimeType: 469696
       GoKind: 22
       Pointee: 613 StructureType google.golang.org/grpc/internal/transport.NewStreamError
     - __kind: PointerType
       ID: 971
       Name: '*google.golang.org/grpc/internal/transport.bufConn'
       ByteSize: 8
-      GoRuntimeType: 471192
+      GoRuntimeType: 471016
       GoKind: 22
       Pointee: 972 UnresolvedPointeeType google.golang.org/grpc/internal/transport.bufConn
     - __kind: PointerType
       ID: 614
       Name: '*google.golang.org/grpc/internal/transport.ioError'
       ByteSize: 8
-      GoRuntimeType: 474032
+      GoRuntimeType: 473856
       GoKind: 22
       Pointee: 615 StructureType google.golang.org/grpc/internal/transport.ioError
     - __kind: PointerType
       ID: 931
       Name: '*google.golang.org/grpc/mem.sliceReader'
       ByteSize: 8
-      GoRuntimeType: 251552
+      GoRuntimeType: 251376
       GoKind: 22
       Pointee: 932 UnresolvedPointeeType google.golang.org/grpc/mem.sliceReader
     - __kind: PointerType
       ID: 322
       Name: '*google.golang.org/protobuf/internal/errors.SizeMismatchError'
       ByteSize: 8
-      GoRuntimeType: 93072
+      GoRuntimeType: 93088
       GoKind: 22
       Pointee: 323 UnresolvedPointeeType google.golang.org/protobuf/internal/errors.SizeMismatchError
     - __kind: PointerType
       ID: 330
       Name: '*google.golang.org/protobuf/internal/errors.prefixError'
       ByteSize: 8
-      GoRuntimeType: 93440
+      GoRuntimeType: 93456
       GoKind: 22
       Pointee: 331 UnresolvedPointeeType google.golang.org/protobuf/internal/errors.prefixError
     - __kind: PointerType
       ID: 422
       Name: '*google.golang.org/protobuf/internal/impl.errInvalidUTF8'
       ByteSize: 8
-      GoRuntimeType: 188256
+      GoRuntimeType: 188272
       GoKind: 22
       Pointee: 423 StructureType google.golang.org/protobuf/internal/impl.errInvalidUTF8
     - __kind: PointerType
       ID: 332
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/appsec/events.BlockingSecurityEvent'
       ByteSize: 8
-      GoRuntimeType: 93768
+      GoRuntimeType: 93784
       GoKind: 22
       Pointee: 333 UnresolvedPointeeType gopkg.in/DataDog/dd-trace-go.v1/appsec/events.BlockingSecurityEvent
     - __kind: PointerType
       ID: 765
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.responseWriter'
       ByteSize: 8
-      GoRuntimeType: 184664
+      GoRuntimeType: 184680
       GoKind: 22
       Pointee: 766 StructureType gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.responseWriter
     - __kind: PointerType
@@ -1568,56 +1568,56 @@ Types:
       ID: 967
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.ciVisibilityPayload'
       ByteSize: 8
-      GoRuntimeType: 458216
+      GoRuntimeType: 458040
       GoKind: 22
       Pointee: 968 StructureType gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.ciVisibilityPayload
     - __kind: PointerType
       ID: 969
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.payload'
       ByteSize: 8
-      GoRuntimeType: 461648
+      GoRuntimeType: 461472
       GoKind: 22
       Pointee: 970 UnresolvedPointeeType gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.payload
     - __kind: PointerType
       ID: 153
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.span'
       ByteSize: 8
-      GoRuntimeType: 463712
+      GoRuntimeType: 463536
       GoKind: 22
       Pointee: 123 DDTraceSpanType gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.span
     - __kind: PointerType
       ID: 151
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanContext'
       ByteSize: 8
-      GoRuntimeType: 464328
+      GoRuntimeType: 464152
       GoKind: 22
       Pointee: 152 StructureType gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanContext
     - __kind: PointerType
       ID: 149
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEvent'
       ByteSize: 8
-      GoRuntimeType: 464592
+      GoRuntimeType: 464416
       GoKind: 22
       Pointee: 150 StructureType gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEvent
     - __kind: PointerType
       ID: 759
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEventArrayAttribute'
       ByteSize: 8
-      GoRuntimeType: 464712
+      GoRuntimeType: 464536
       GoKind: 22
       Pointee: 760 UnresolvedPointeeType gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEventArrayAttribute
     - __kind: PointerType
       ID: 267
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEventAttribute'
       ByteSize: 8
-      GoRuntimeType: 465072
+      GoRuntimeType: 464896
       GoKind: 22
       Pointee: 268 StructureType gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEventAttribute
     - __kind: PointerType
       ID: 154
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.trace'
       ByteSize: 8
-      GoRuntimeType: 465632
+      GoRuntimeType: 465456
       GoKind: 22
       Pointee: 155 StructureType gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.trace
     - __kind: PointerType
@@ -1631,91 +1631,91 @@ Types:
       ID: 191
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/internal/orchestrion.glsContext'
       ByteSize: 8
-      GoRuntimeType: 284760
+      GoRuntimeType: 284584
       GoKind: 22
       Pointee: 192 GoContextImplementationType gopkg.in/DataDog/dd-trace-go.v1/internal/orchestrion.glsContext
     - __kind: PointerType
       ID: 855
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/internal/telemetry.client'
       ByteSize: 8
-      GoRuntimeType: 418296
+      GoRuntimeType: 418120
       GoKind: 22
       Pointee: 856 UnresolvedPointeeType gopkg.in/DataDog/dd-trace-go.v1/internal/telemetry.client
     - __kind: PointerType
       ID: 923
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/internal/telemetry/internal.SumReaderCloser'
       ByteSize: 8
-      GoRuntimeType: 203376
+      GoRuntimeType: 203392
       GoKind: 22
       Pointee: 924 UnresolvedPointeeType gopkg.in/DataDog/dd-trace-go.v1/internal/telemetry/internal.SumReaderCloser
     - __kind: PointerType
       ID: 430
       Name: '*gopkg.in/DataDog/dd-trace-go.v1/internal/telemetry/internal.WriterStatusCodeError'
       ByteSize: 8
-      GoRuntimeType: 205808
+      GoRuntimeType: 205824
       GoKind: 22
       Pointee: 431 UnresolvedPointeeType gopkg.in/DataDog/dd-trace-go.v1/internal/telemetry/internal.WriterStatusCodeError
     - __kind: PointerType
       ID: 424
       Name: '*gopkg.in/ini%2ev1.ErrDelimiterNotFound'
       ByteSize: 8
-      GoRuntimeType: 196728
+      GoRuntimeType: 196744
       GoKind: 22
       Pointee: 425 StructureType gopkg.in/ini%2ev1.ErrDelimiterNotFound
     - __kind: PointerType
       ID: 426
       Name: '*gopkg.in/ini%2ev1.ErrEmptyKeyName'
       ByteSize: 8
-      GoRuntimeType: 196816
+      GoRuntimeType: 196832
       GoKind: 22
       Pointee: 427 StructureType gopkg.in/ini%2ev1.ErrEmptyKeyName
     - __kind: PointerType
       ID: 664
       Name: '*gopkg.in/yaml%2ev3.TypeError'
       ByteSize: 8
-      GoRuntimeType: 530912
+      GoRuntimeType: 530736
       GoKind: 22
       Pointee: 665 UnresolvedPointeeType gopkg.in/yaml%2ev3.TypeError
     - __kind: PointerType
       ID: 580
       Name: '*html/template.Error'
       ByteSize: 8
-      GoRuntimeType: 421144
+      GoRuntimeType: 420968
       GoKind: 22
       Pointee: 581 UnresolvedPointeeType html/template.Error
     - __kind: PointerType
       ID: 109
       Name: '*int'
       ByteSize: 8
-      GoRuntimeType: 199640
+      GoRuntimeType: 199656
       GoKind: 22
       Pointee: 9 BaseType int
     - __kind: PointerType
       ID: 111
       Name: '*int16'
       ByteSize: 8
-      GoRuntimeType: 199696
+      GoRuntimeType: 199712
       GoKind: 22
       Pointee: 112 BaseType int16
     - __kind: PointerType
       ID: 106
       Name: '*int32'
       ByteSize: 8
-      GoRuntimeType: 199752
+      GoRuntimeType: 199768
       GoKind: 22
       Pointee: 13 BaseType int32
     - __kind: PointerType
       ID: 110
       Name: '*int64'
       ByteSize: 8
-      GoRuntimeType: 199808
+      GoRuntimeType: 199824
       GoKind: 22
       Pointee: 12 BaseType int64
     - __kind: PointerType
       ID: 113
       Name: '*int8'
       ByteSize: 8
-      GoRuntimeType: 199864
+      GoRuntimeType: 199880
       GoKind: 22
       Pointee: 21 BaseType int8
     - __kind: PointerType
@@ -1743,28 +1743,28 @@ Types:
       ID: 516
       Name: '*internal/poll.DeadlineExceededError'
       ByteSize: 8
-      GoRuntimeType: 298736
+      GoRuntimeType: 298560
       GoKind: 22
       Pointee: 517 UnresolvedPointeeType internal/poll.DeadlineExceededError
     - __kind: PointerType
       ID: 961
       Name: '*internal/poll.FD'
       ByteSize: 8
-      GoRuntimeType: 298856
+      GoRuntimeType: 298680
       GoKind: 22
       Pointee: 962 UnresolvedPointeeType internal/poll.FD
     - __kind: PointerType
       ID: 518
       Name: '*internal/poll.errNetClosing'
       ByteSize: 8
-      GoRuntimeType: 300064
+      GoRuntimeType: 299888
       GoKind: 22
       Pointee: 519 StructureType internal/poll.errNetClosing
     - __kind: PointerType
       ID: 530
       Name: '*internal/reflectlite.ValueError'
       ByteSize: 8
-      GoRuntimeType: 333928
+      GoRuntimeType: 333752
       GoKind: 22
       Pointee: 531 UnresolvedPointeeType internal/reflectlite.ValueError
     - __kind: PointerType
@@ -1790,49 +1790,49 @@ Types:
       ID: 456
       Name: '*internal/runtime/maps.unhashableTypeError'
       ByteSize: 8
-      GoRuntimeType: 249280
+      GoRuntimeType: 249104
       GoKind: 22
       Pointee: 457 StructureType internal/runtime/maps.unhashableTypeError
     - __kind: PointerType
       ID: 570
       Name: '*internal/strconv.Error'
       ByteSize: 8
-      GoRuntimeType: 395312
+      GoRuntimeType: 395136
       GoKind: 22
       Pointee: 571 BaseType internal/strconv.Error
     - __kind: PointerType
       ID: 925
       Name: '*io.PipeReader'
       ByteSize: 8
-      GoRuntimeType: 207608
+      GoRuntimeType: 207624
       GoKind: 22
       Pointee: 926 UnresolvedPointeeType io.PipeReader
     - __kind: PointerType
       ID: 986
       Name: '*io.SectionReader'
       ByteSize: 8
-      GoRuntimeType: 208392
+      GoRuntimeType: 208408
       GoKind: 22
       Pointee: 987 UnresolvedPointeeType io.SectionReader
     - __kind: PointerType
       ID: 927
       Name: '*io.nopCloser'
       ByteSize: 8
-      GoRuntimeType: 209312
+      GoRuntimeType: 209328
       GoKind: 22
       Pointee: 928 StructureType io.nopCloser
     - __kind: PointerType
       ID: 929
       Name: '*io.nopCloserWriterTo'
       ByteSize: 8
-      GoRuntimeType: 209416
+      GoRuntimeType: 209432
       GoKind: 22
       Pointee: 930 StructureType io.nopCloserWriterTo
     - __kind: PointerType
       ID: 348
       Name: '*io/fs.PathError'
       ByteSize: 8
-      GoRuntimeType: 116552
+      GoRuntimeType: 116568
       GoKind: 22
       Pointee: 349 UnresolvedPointeeType io/fs.PathError
     - __kind: PointerType
@@ -1891,91 +1891,91 @@ Types:
       ID: 1007
       Name: '*mime/multipart.FileHeader'
       ByteSize: 8
-      GoRuntimeType: 263624
+      GoRuntimeType: 263448
       GoKind: 22
       Pointee: 1010 UnresolvedPointeeType mime/multipart.FileHeader
     - __kind: PointerType
       ID: 878
       Name: '*mime/multipart.Form'
       ByteSize: 8
-      GoRuntimeType: 263712
+      GoRuntimeType: 263536
       GoKind: 22
       Pointee: 879 StructureType mime/multipart.Form
     - __kind: PointerType
       ID: 933
       Name: '*mime/multipart.Part'
       ByteSize: 8
-      GoRuntimeType: 263800
+      GoRuntimeType: 263624
       GoKind: 22
       Pointee: 934 UnresolvedPointeeType mime/multipart.Part
     - __kind: PointerType
       ID: 935
       Name: '*mime/multipart.sectionReadCloser'
       ByteSize: 8
-      GoRuntimeType: 264240
+      GoRuntimeType: 264064
       GoKind: 22
       Pointee: 936 StructureType mime/multipart.sectionReadCloser
     - __kind: PointerType
       ID: 488
       Name: '*net.AddrError'
       ByteSize: 8
-      GoRuntimeType: 264696
+      GoRuntimeType: 264520
       GoKind: 22
       Pointee: 489 UnresolvedPointeeType net.AddrError
     - __kind: PointerType
       ID: 490
       Name: '*net.DNSError'
       ByteSize: 8
-      GoRuntimeType: 264872
+      GoRuntimeType: 264696
       GoKind: 22
       Pointee: 491 UnresolvedPointeeType net.DNSError
     - __kind: PointerType
       ID: 937
       Name: '*net.IPConn'
       ByteSize: 8
-      GoRuntimeType: 266080
+      GoRuntimeType: 265904
       GoKind: 22
       Pointee: 938 UnresolvedPointeeType net.IPConn
     - __kind: PointerType
       ID: 492
       Name: '*net.OpError'
       ByteSize: 8
-      GoRuntimeType: 267224
+      GoRuntimeType: 267048
       GoKind: 22
       Pointee: 493 UnresolvedPointeeType net.OpError
     - __kind: PointerType
       ID: 494
       Name: '*net.ParseError'
       ByteSize: 8
-      GoRuntimeType: 267416
+      GoRuntimeType: 267240
       GoKind: 22
       Pointee: 495 UnresolvedPointeeType net.ParseError
     - __kind: PointerType
       ID: 939
       Name: '*net.TCPConn'
       ByteSize: 8
-      GoRuntimeType: 268488
+      GoRuntimeType: 268312
       GoKind: 22
       Pointee: 940 UnresolvedPointeeType net.TCPConn
     - __kind: PointerType
       ID: 941
       Name: '*net.UDPConn'
       ByteSize: 8
-      GoRuntimeType: 269424
+      GoRuntimeType: 269248
       GoKind: 22
       Pointee: 942 UnresolvedPointeeType net.UDPConn
     - __kind: PointerType
       ID: 943
       Name: '*net.UnixConn'
       ByteSize: 8
-      GoRuntimeType: 270192
+      GoRuntimeType: 270016
       GoKind: 22
       Pointee: 944 UnresolvedPointeeType net.UnixConn
     - __kind: PointerType
       ID: 496
       Name: '*net.UnknownNetworkError'
       ByteSize: 8
-      GoRuntimeType: 270944
+      GoRuntimeType: 270768
       GoKind: 22
       Pointee: 497 GoStringHeaderType net.UnknownNetworkError
     - __kind: PointerType
@@ -1987,303 +1987,303 @@ Types:
       ID: 498
       Name: '*net.canceledError'
       ByteSize: 8
-      GoRuntimeType: 271576
+      GoRuntimeType: 271400
       GoKind: 22
       Pointee: 499 StructureType net.canceledError
     - __kind: PointerType
       ID: 945
       Name: '*net.conn'
       ByteSize: 8
-      GoRuntimeType: 271680
+      GoRuntimeType: 271504
       GoKind: 22
       Pointee: 946 UnresolvedPointeeType net.conn
     - __kind: PointerType
       ID: 947
       Name: '*net.dialResult·1'
       ByteSize: 8
-      GoRuntimeType: 271960
+      GoRuntimeType: 271784
       GoKind: 22
       Pointee: 948 StructureType net.dialResult·1
     - __kind: PointerType
       ID: 949
       Name: '*net.netFD'
       ByteSize: 8
-      GoRuntimeType: 272768
+      GoRuntimeType: 272592
       GoKind: 22
       Pointee: 950 UnresolvedPointeeType net.netFD
     - __kind: PointerType
       ID: 500
       Name: '*net.notFoundError'
       ByteSize: 8
-      GoRuntimeType: 273544
+      GoRuntimeType: 273368
       GoKind: 22
       Pointee: 501 UnresolvedPointeeType net.notFoundError
     - __kind: PointerType
       ID: 189
       Name: '*net.onlyValuesCtx'
       ByteSize: 8
-      GoRuntimeType: 273864
+      GoRuntimeType: 273688
       GoKind: 22
       Pointee: 190 GoContextImplementationType net.onlyValuesCtx
     - __kind: PointerType
       ID: 951
       Name: '*net.tcpConnWithoutReadFrom'
       ByteSize: 8
-      GoRuntimeType: 274944
+      GoRuntimeType: 274768
       GoKind: 22
       Pointee: 952 StructureType net.tcpConnWithoutReadFrom
     - __kind: PointerType
       ID: 953
       Name: '*net.tcpConnWithoutWriteTo'
       ByteSize: 8
-      GoRuntimeType: 275416
+      GoRuntimeType: 275240
       GoKind: 22
       Pointee: 954 StructureType net.tcpConnWithoutWriteTo
     - __kind: PointerType
       ID: 502
       Name: '*net.temporaryError'
       ByteSize: 8
-      GoRuntimeType: 275944
+      GoRuntimeType: 275768
       GoKind: 22
       Pointee: 503 UnresolvedPointeeType net.temporaryError
     - __kind: PointerType
       ID: 504
       Name: '*net.timeoutError'
       ByteSize: 8
-      GoRuntimeType: 276120
+      GoRuntimeType: 275944
       GoKind: 22
       Pointee: 505 UnresolvedPointeeType net.timeoutError
     - __kind: PointerType
       ID: 364
       Name: '*net/http.MaxBytesError'
       ByteSize: 8
-      GoRuntimeType: 148512
+      GoRuntimeType: 148528
       GoKind: 22
       Pointee: 365 UnresolvedPointeeType net/http.MaxBytesError
     - __kind: PointerType
       ID: 366
       Name: '*net/http.ProtocolError'
       ByteSize: 8
-      GoRuntimeType: 148600
+      GoRuntimeType: 148616
       GoKind: 22
       Pointee: 367 UnresolvedPointeeType net/http.ProtocolError
     - __kind: PointerType
       ID: 119
       Name: '*net/http.Request'
       ByteSize: 8
-      GoRuntimeType: 149064
+      GoRuntimeType: 149080
       GoKind: 22
       Pointee: 120 StructureType net/http.Request
     - __kind: PointerType
       ID: 883
       Name: '*net/http.Response'
       ByteSize: 8
-      GoRuntimeType: 149664
+      GoRuntimeType: 149680
       GoKind: 22
       Pointee: 884 StructureType net/http.Response
     - __kind: PointerType
       ID: 806
       Name: '*net/http.body'
       ByteSize: 8
-      GoRuntimeType: 151480
+      GoRuntimeType: 151496
       GoKind: 22
       Pointee: 807 UnresolvedPointeeType net/http.body
     - __kind: PointerType
       ID: 897
       Name: '*net/http.bodyEOFSignal'
       ByteSize: 8
-      GoRuntimeType: 151696
+      GoRuntimeType: 151712
       GoKind: 22
       Pointee: 898 UnresolvedPointeeType net/http.bodyEOFSignal
     - __kind: PointerType
       ID: 899
       Name: '*net/http.cancelTimerBody'
       ByteSize: 8
-      GoRuntimeType: 152080
+      GoRuntimeType: 152096
       GoKind: 22
       Pointee: 900 UnresolvedPointeeType net/http.cancelTimerBody
     - __kind: PointerType
       ID: 804
       Name: '*net/http.conn'
       ByteSize: 8
-      GoRuntimeType: 152632
+      GoRuntimeType: 152648
       GoKind: 22
       Pointee: 805 UnresolvedPointeeType net/http.conn
     - __kind: PointerType
       ID: 809
       Name: '*net/http.expectContinueReader'
       ByteSize: 8
-      GoRuntimeType: 154104
+      GoRuntimeType: 154120
       GoKind: 22
       Pointee: 810 UnresolvedPointeeType net/http.expectContinueReader
     - __kind: PointerType
       ID: 901
       Name: '*net/http.gzipReader'
       ByteSize: 8
-      GoRuntimeType: 154544
+      GoRuntimeType: 154560
       GoKind: 22
       Pointee: 902 UnresolvedPointeeType net/http.gzipReader
     - __kind: PointerType
       ID: 761
       Name: '*net/http.http2ResponseWriter'
       ByteSize: 8
-      GoRuntimeType: 155608
+      GoRuntimeType: 155624
       GoKind: 22
       Pointee: 762 StructureType net/http.http2ResponseWriter
     - __kind: PointerType
       ID: 903
       Name: '*net/http.maxBytesReader'
       ByteSize: 8
-      GoRuntimeType: 156728
+      GoRuntimeType: 156744
       GoKind: 22
       Pointee: 904 UnresolvedPointeeType net/http.maxBytesReader
     - __kind: PointerType
       ID: 905
       Name: '*net/http.noBody'
       ByteSize: 8
-      GoRuntimeType: 156944
+      GoRuntimeType: 156960
       GoKind: 22
       Pointee: 906 StructureType net/http.noBody
     - __kind: PointerType
       ID: 368
       Name: '*net/http.nothingWrittenError'
       ByteSize: 8
-      GoRuntimeType: 157064
+      GoRuntimeType: 157080
       GoKind: 22
       Pointee: 369 StructureType net/http.nothingWrittenError
     - __kind: PointerType
       ID: 885
       Name: '*net/http.pattern'
       ByteSize: 8
-      GoRuntimeType: 157304
+      GoRuntimeType: 157320
       GoKind: 22
       Pointee: 886 StructureType net/http.pattern
     - __kind: PointerType
       ID: 907
       Name: '*net/http.readTrackingBody'
       ByteSize: 8
-      GoRuntimeType: 158040
+      GoRuntimeType: 158056
       GoKind: 22
       Pointee: 908 UnresolvedPointeeType net/http.readTrackingBody
     - __kind: PointerType
       ID: 909
       Name: '*net/http.readWriteCloserBody'
       ByteSize: 8
-      GoRuntimeType: 158144
+      GoRuntimeType: 158160
       GoKind: 22
       Pointee: 910 UnresolvedPointeeType net/http.readWriteCloserBody
     - __kind: PointerType
       ID: 370
       Name: '*net/http.requestBodyReadError'
       ByteSize: 8
-      GoRuntimeType: 158480
+      GoRuntimeType: 158496
       GoKind: 22
       Pointee: 371 StructureType net/http.requestBodyReadError
     - __kind: PointerType
       ID: 763
       Name: '*net/http.response'
       ByteSize: 8
-      GoRuntimeType: 158624
+      GoRuntimeType: 158640
       GoKind: 22
       Pointee: 764 StructureType net/http.response
     - __kind: PointerType
       ID: 1029
       Name: '*net/http.segment'
       ByteSize: 8
-      GoRuntimeType: 159512
+      GoRuntimeType: 159528
       GoKind: 22
       Pointee: 1030 StructureType net/http.segment
     - __kind: PointerType
       ID: 372
       Name: '*net/http.statusError'
       ByteSize: 8
-      GoRuntimeType: 160088
+      GoRuntimeType: 160104
       GoKind: 22
       Pointee: 373 StructureType net/http.statusError
     - __kind: PointerType
       ID: 374
       Name: '*net/http.timeoutError'
       ByteSize: 8
-      GoRuntimeType: 160264
+      GoRuntimeType: 160280
       GoKind: 22
       Pointee: 375 UnresolvedPointeeType net/http.timeoutError
     - __kind: PointerType
       ID: 376
       Name: '*net/http.tlsHandshakeTimeoutError'
       ByteSize: 8
-      GoRuntimeType: 160400
+      GoRuntimeType: 160416
       GoKind: 22
       Pointee: 377 StructureType net/http.tlsHandshakeTimeoutError
     - __kind: PointerType
       ID: 378
       Name: '*net/http.transportReadFromServerError'
       ByteSize: 8
-      GoRuntimeType: 160904
+      GoRuntimeType: 160920
       GoKind: 22
       Pointee: 379 StructureType net/http.transportReadFromServerError
     - __kind: PointerType
       ID: 911
       Name: '*net/http.unencryptedNetConnInTLSConn'
       ByteSize: 8
-      GoRuntimeType: 161760
+      GoRuntimeType: 161776
       GoKind: 22
       Pointee: 912 StructureType net/http.unencryptedNetConnInTLSConn
     - __kind: PointerType
       ID: 380
       Name: '*net/http.unsupportedTEError'
       ByteSize: 8
-      GoRuntimeType: 161976
+      GoRuntimeType: 161992
       GoKind: 22
       Pointee: 381 UnresolvedPointeeType net/http.unsupportedTEError
     - __kind: PointerType
       ID: 921
       Name: '*net/http/httputil.failureToReadBody'
       ByteSize: 8
-      GoRuntimeType: 184816
+      GoRuntimeType: 184832
       GoKind: 22
       Pointee: 922 StructureType net/http/httputil.failureToReadBody
     - __kind: PointerType
-      ID: 382
+      ID: 384
       Name: '*net/http/internal/http2.ConnectionError'
       ByteSize: 8
-      GoRuntimeType: 163584
+      GoRuntimeType: 163688
       GoKind: 22
-      Pointee: 383 BaseType net/http/internal/http2.ConnectionError
+      Pointee: 385 BaseType net/http/internal/http2.ConnectionError
     - __kind: PointerType
       ID: 386
       Name: '*net/http/internal/http2.GoAwayError'
       ByteSize: 8
-      GoRuntimeType: 166808
+      GoRuntimeType: 166824
       GoKind: 22
       Pointee: 387 StructureType net/http/internal/http2.GoAwayError
     - __kind: PointerType
-      ID: 390
+      ID: 388
       Name: '*net/http/internal/http2.StreamError'
       ByteSize: 8
-      GoRuntimeType: 171920
+      GoRuntimeType: 171816
       GoKind: 22
-      Pointee: 391 StructureType net/http/internal/http2.StreamError
+      Pointee: 389 StructureType net/http/internal/http2.StreamError
     - __kind: PointerType
       ID: 983
       Name: '*net/http/internal/http2.clientStream'
       ByteSize: 8
-      GoRuntimeType: 173792
+      GoRuntimeType: 173808
       GoKind: 22
       Pointee: 984 UnresolvedPointeeType net/http/internal/http2.clientStream
     - __kind: PointerType
       ID: 392
       Name: '*net/http/internal/http2.connError'
       ByteSize: 8
-      GoRuntimeType: 174192
+      GoRuntimeType: 174208
       GoKind: 22
       Pointee: 393 StructureType net/http/internal/http2.connError
     - __kind: PointerType
-      ID: 396
+      ID: 398
       Name: '*net/http/internal/http2.duplicatePseudoHeaderError'
       ByteSize: 8
-      GoRuntimeType: 174784
+      GoRuntimeType: 174888
       GoKind: 22
-      Pointee: 397 GoStringHeaderType net/http/internal/http2.duplicatePseudoHeaderError
+      Pointee: 399 GoStringHeaderType net/http/internal/http2.duplicatePseudoHeaderError
     - __kind: PointerType
       ID: 679
       Name: '*net/http/internal/http2.duplicatePseudoHeaderError.str'
@@ -2293,21 +2293,21 @@ Types:
       ID: 400
       Name: '*net/http/internal/http2.goAwayFlowError'
       ByteSize: 8
-      GoRuntimeType: 175400
+      GoRuntimeType: 175416
       GoKind: 22
       Pointee: 401 StructureType net/http/internal/http2.goAwayFlowError
     - __kind: PointerType
       ID: 913
       Name: '*net/http/internal/http2.gzipReader'
       ByteSize: 8
-      GoRuntimeType: 175592
+      GoRuntimeType: 175608
       GoKind: 22
       Pointee: 914 UnresolvedPointeeType net/http/internal/http2.gzipReader
     - __kind: PointerType
       ID: 402
       Name: '*net/http/internal/http2.headerFieldNameError'
       ByteSize: 8
-      GoRuntimeType: 175904
+      GoRuntimeType: 175920
       GoKind: 22
       Pointee: 403 GoStringHeaderType net/http/internal/http2.headerFieldNameError
     - __kind: PointerType
@@ -2319,7 +2319,7 @@ Types:
       ID: 406
       Name: '*net/http/internal/http2.headerFieldValueError'
       ByteSize: 8
-      GoRuntimeType: 176080
+      GoRuntimeType: 176096
       GoKind: 22
       Pointee: 407 GoStringHeaderType net/http/internal/http2.headerFieldValueError
     - __kind: PointerType
@@ -2331,28 +2331,28 @@ Types:
       ID: 410
       Name: '*net/http/internal/http2.httpError'
       ByteSize: 8
-      GoRuntimeType: 176368
+      GoRuntimeType: 176384
       GoKind: 22
       Pointee: 411 UnresolvedPointeeType net/http/internal/http2.httpError
     - __kind: PointerType
       ID: 915
       Name: '*net/http/internal/http2.missingBody'
       ByteSize: 8
-      GoRuntimeType: 176664
+      GoRuntimeType: 176680
       GoKind: 22
       Pointee: 916 StructureType net/http/internal/http2.missingBody
     - __kind: PointerType
       ID: 412
       Name: '*net/http/internal/http2.noCachedConnError'
       ByteSize: 8
-      GoRuntimeType: 176768
+      GoRuntimeType: 176784
       GoKind: 22
       Pointee: 413 StructureType net/http/internal/http2.noCachedConnError
     - __kind: PointerType
       ID: 416
       Name: '*net/http/internal/http2.pseudoHeaderError'
       ByteSize: 8
-      GoRuntimeType: 177720
+      GoRuntimeType: 177736
       GoKind: 22
       Pointee: 417 GoStringHeaderType net/http/internal/http2.pseudoHeaderError
     - __kind: PointerType
@@ -2364,56 +2364,56 @@ Types:
       ID: 917
       Name: '*net/http/internal/http2.requestBody'
       ByteSize: 8
-      GoRuntimeType: 177864
+      GoRuntimeType: 177880
       GoKind: 22
       Pointee: 918 UnresolvedPointeeType net/http/internal/http2.requestBody
     - __kind: PointerType
       ID: 802
       Name: '*net/http/internal/http2.responseWriter'
       ByteSize: 8
-      GoRuntimeType: 177968
+      GoRuntimeType: 177984
       GoKind: 22
       Pointee: 803 StructureType net/http/internal/http2.responseWriter
     - __kind: PointerType
       ID: 871
       Name: '*net/http/internal/http2.responseWriterState'
       ByteSize: 8
-      GoRuntimeType: 178248
+      GoRuntimeType: 178264
       GoKind: 22
       Pointee: 872 UnresolvedPointeeType net/http/internal/http2.responseWriterState
     - __kind: PointerType
       ID: 919
       Name: '*net/http/internal/http2.transportResponseBody'
       ByteSize: 8
-      GoRuntimeType: 180488
+      GoRuntimeType: 180504
       GoKind: 22
       Pointee: 920 StructureType net/http/internal/http2.transportResponseBody
     - __kind: PointerType
       ID: 506
       Name: '*net/netip.parseAddrError'
       ByteSize: 8
-      GoRuntimeType: 277680
+      GoRuntimeType: 277504
       GoKind: 22
       Pointee: 507 StructureType net/netip.parseAddrError
     - __kind: PointerType
       ID: 508
       Name: '*net/netip.parsePrefixError'
       ByteSize: 8
-      GoRuntimeType: 277768
+      GoRuntimeType: 277592
       GoKind: 22
       Pointee: 509 StructureType net/netip.parsePrefixError
     - __kind: PointerType
       ID: 584
       Name: '*net/textproto.Error'
       ByteSize: 8
-      GoRuntimeType: 426584
+      GoRuntimeType: 426408
       GoKind: 22
       Pointee: 585 UnresolvedPointeeType net/textproto.Error
     - __kind: PointerType
       ID: 586
       Name: '*net/textproto.ProtocolError'
       ByteSize: 8
-      GoRuntimeType: 426976
+      GoRuntimeType: 426800
       GoKind: 22
       Pointee: 587 GoStringHeaderType net/textproto.ProtocolError
     - __kind: PointerType
@@ -2425,14 +2425,14 @@ Types:
       ID: 616
       Name: '*net/url.Error'
       ByteSize: 8
-      GoRuntimeType: 491856
+      GoRuntimeType: 491680
       GoKind: 22
       Pointee: 617 UnresolvedPointeeType net/url.Error
     - __kind: PointerType
       ID: 618
       Name: '*net/url.EscapeError'
       ByteSize: 8
-      GoRuntimeType: 491992
+      GoRuntimeType: 491816
       GoKind: 22
       Pointee: 619 GoStringHeaderType net/url.EscapeError
     - __kind: PointerType
@@ -2444,7 +2444,7 @@ Types:
       ID: 620
       Name: '*net/url.InvalidHostError'
       ByteSize: 8
-      GoRuntimeType: 492080
+      GoRuntimeType: 491904
       GoKind: 22
       Pointee: 621 GoStringHeaderType net/url.InvalidHostError
     - __kind: PointerType
@@ -2456,14 +2456,14 @@ Types:
       ID: 873
       Name: '*net/url.URL'
       ByteSize: 8
-      GoRuntimeType: 492168
+      GoRuntimeType: 491992
       GoKind: 22
       Pointee: 874 StructureType net/url.URL
     - __kind: PointerType
       ID: 887
       Name: '*net/url.Userinfo'
       ByteSize: 8
-      GoRuntimeType: 492544
+      GoRuntimeType: 492368
       GoKind: 22
       Pointee: 888 UnresolvedPointeeType net/url.Userinfo
     - __kind: PointerType
@@ -2515,77 +2515,77 @@ Types:
       ID: 955
       Name: '*os.File'
       ByteSize: 8
-      GoRuntimeType: 285120
+      GoRuntimeType: 284944
       GoKind: 22
       Pointee: 956 UnresolvedPointeeType os.File
     - __kind: PointerType
       ID: 512
       Name: '*os.LinkError'
       ByteSize: 8
-      GoRuntimeType: 285896
+      GoRuntimeType: 285720
       GoKind: 22
       Pointee: 513 UnresolvedPointeeType os.LinkError
     - __kind: PointerType
       ID: 197
       Name: '*os.Signal'
       ByteSize: 8
-      GoRuntimeType: 286672
+      GoRuntimeType: 286496
       GoKind: 22
       Pointee: 198 GoInterfaceType os.Signal
     - __kind: PointerType
       ID: 514
       Name: '*os.SyscallError'
       ByteSize: 8
-      GoRuntimeType: 286728
+      GoRuntimeType: 286552
       GoKind: 22
       Pointee: 515 UnresolvedPointeeType os.SyscallError
     - __kind: PointerType
       ID: 957
       Name: '*os.fileWithoutReadFrom'
       ByteSize: 8
-      GoRuntimeType: 287192
+      GoRuntimeType: 287016
       GoKind: 22
       Pointee: 958 StructureType os.fileWithoutReadFrom
     - __kind: PointerType
       ID: 959
       Name: '*os.fileWithoutWriteTo'
       ByteSize: 8
-      GoRuntimeType: 287952
+      GoRuntimeType: 287776
       GoKind: 22
       Pointee: 960 StructureType os.fileWithoutWriteTo
     - __kind: PointerType
       ID: 334
       Name: '*os/exec.Error'
       ByteSize: 8
-      GoRuntimeType: 94216
+      GoRuntimeType: 94232
       GoKind: 22
       Pointee: 335 UnresolvedPointeeType os/exec.Error
     - __kind: PointerType
       ID: 336
       Name: '*os/exec.ExitError'
       ByteSize: 8
-      GoRuntimeType: 94320
+      GoRuntimeType: 94336
       GoKind: 22
       Pointee: 337 UnresolvedPointeeType os/exec.ExitError
     - __kind: PointerType
       ID: 338
       Name: '*os/exec.wrappedError'
       ByteSize: 8
-      GoRuntimeType: 94880
+      GoRuntimeType: 94896
       GoKind: 22
       Pointee: 339 StructureType os/exec.wrappedError
     - __kind: PointerType
       ID: 193
       Name: '*os/signal.signalCtx'
       ByteSize: 8
-      GoRuntimeType: 372728
+      GoRuntimeType: 372552
       GoKind: 22
       Pointee: 194 GoContextImplementationType os/signal.signalCtx
     - __kind: PointerType
       ID: 554
       Name: '*os/signal.signalError'
       ByteSize: 8
-      GoRuntimeType: 372896
+      GoRuntimeType: 372720
       GoKind: 22
       Pointee: 555 GoStringHeaderType os/signal.signalError
     - __kind: PointerType
@@ -2597,7 +2597,7 @@ Types:
       ID: 622
       Name: '*os/user.UnknownGroupIdError'
       ByteSize: 8
-      GoRuntimeType: 492904
+      GoRuntimeType: 492728
       GoKind: 22
       Pointee: 623 GoStringHeaderType os/user.UnknownGroupIdError
     - __kind: PointerType
@@ -2609,84 +2609,84 @@ Types:
       ID: 624
       Name: '*os/user.UnknownUserIdError'
       ByteSize: 8
-      GoRuntimeType: 492992
+      GoRuntimeType: 492816
       GoKind: 22
       Pointee: 625 BaseType os/user.UnknownUserIdError
     - __kind: PointerType
       ID: 528
       Name: '*reflect.ValueError'
       ByteSize: 8
-      GoRuntimeType: 322776
+      GoRuntimeType: 322600
       GoKind: 22
       Pointee: 529 UnresolvedPointeeType reflect.ValueError
     - __kind: PointerType
       ID: 574
       Name: '*regexp/syntax.Error'
       ByteSize: 8
-      GoRuntimeType: 406720
+      GoRuntimeType: 406544
       GoKind: 22
       Pointee: 575 UnresolvedPointeeType regexp/syntax.Error
     - __kind: PointerType
       ID: 532
       Name: '*runtime.PanicNilError'
       ByteSize: 8
-      GoRuntimeType: 345608
+      GoRuntimeType: 345432
       GoKind: 22
       Pointee: 533 UnresolvedPointeeType runtime.PanicNilError
     - __kind: PointerType
       ID: 534
       Name: '*runtime.TypeAssertionError'
       ByteSize: 8
-      GoRuntimeType: 345832
+      GoRuntimeType: 345656
       GoKind: 22
       Pointee: 535 UnresolvedPointeeType runtime.TypeAssertionError
     - __kind: PointerType
       ID: 26
       Name: '*runtime._defer'
       ByteSize: 8
-      GoRuntimeType: 345936
+      GoRuntimeType: 345760
       GoKind: 22
       Pointee: 27 UnresolvedPointeeType runtime._defer
     - __kind: PointerType
       ID: 24
       Name: '*runtime._panic'
       ByteSize: 8
-      GoRuntimeType: 346096
+      GoRuntimeType: 345920
       GoKind: 22
       Pointee: 25 StructureType runtime._panic
     - __kind: PointerType
       ID: 536
       Name: '*runtime.boundsError'
       ByteSize: 8
-      GoRuntimeType: 346600
+      GoRuntimeType: 346424
       GoKind: 22
       Pointee: 537 StructureType runtime.boundsError
     - __kind: PointerType
       ID: 69
       Name: '*runtime.cgoCallers'
       ByteSize: 8
-      GoRuntimeType: 346704
+      GoRuntimeType: 346528
       GoKind: 22
       Pointee: 70 UnresolvedPointeeType runtime.cgoCallers
     - __kind: PointerType
       ID: 47
       Name: '*runtime.coro'
       ByteSize: 8
-      GoRuntimeType: 347008
+      GoRuntimeType: 346832
       GoKind: 22
       Pointee: 48 UnresolvedPointeeType runtime.coro
     - __kind: PointerType
       ID: 538
       Name: '*runtime.errorAddressString'
       ByteSize: 8
-      GoRuntimeType: 347400
+      GoRuntimeType: 347224
       GoKind: 22
       Pointee: 539 StructureType runtime.errorAddressString
     - __kind: PointerType
       ID: 540
       Name: '*runtime.errorString'
       ByteSize: 8
-      GoRuntimeType: 347520
+      GoRuntimeType: 347344
       GoKind: 22
       Pointee: 541 GoStringHeaderType runtime.errorString
     - __kind: PointerType
@@ -2698,28 +2698,28 @@ Types:
       ID: 59
       Name: '*runtime.g'
       ByteSize: 8
-      GoRuntimeType: 348048
+      GoRuntimeType: 347872
       GoKind: 22
       Pointee: 22 StructureType runtime.g
     - __kind: PointerType
       ID: 28
       Name: '*runtime.m'
       ByteSize: 8
-      GoRuntimeType: 350392
+      GoRuntimeType: 350216
       GoKind: 22
       Pointee: 29 StructureType runtime.m
     - __kind: PointerType
       ID: 68
       Name: '*runtime.p'
       ByteSize: 8
-      GoRuntimeType: 353688
+      GoRuntimeType: 353512
       GoKind: 22
       Pointee: 206 UnresolvedPointeeType runtime.p
     - __kind: PointerType
       ID: 542
       Name: '*runtime.plainError'
       ByteSize: 8
-      GoRuntimeType: 354496
+      GoRuntimeType: 354320
       GoKind: 22
       Pointee: 543 GoStringHeaderType runtime.plainError
     - __kind: PointerType
@@ -2731,49 +2731,49 @@ Types:
       ID: 41
       Name: '*runtime.sudog'
       ByteSize: 8
-      GoRuntimeType: 356368
+      GoRuntimeType: 356192
       GoKind: 22
       Pointee: 42 UnresolvedPointeeType runtime.sudog
     - __kind: PointerType
       ID: 49
       Name: '*runtime.synctestBubble'
       ByteSize: 8
-      GoRuntimeType: 356424
+      GoRuntimeType: 356248
       GoKind: 22
       Pointee: 50 UnresolvedPointeeType runtime.synctestBubble
     - __kind: PointerType
       ID: 44
       Name: '*runtime.timer'
       ByteSize: 8
-      GoRuntimeType: 357200
+      GoRuntimeType: 357024
       GoKind: 22
       Pointee: 45 UnresolvedPointeeType runtime.timer
     - __kind: PointerType
       ID: 83
       Name: '*runtime.traceBuf'
       ByteSize: 8
-      GoRuntimeType: 357984
+      GoRuntimeType: 357808
       GoKind: 22
       Pointee: 84 UnresolvedPointeeType runtime.traceBuf
     - __kind: PointerType
       ID: 52
       Name: '*runtime.xRegState'
       ByteSize: 8
-      GoRuntimeType: 359552
+      GoRuntimeType: 359376
       GoKind: 22
       Pointee: 53 UnresolvedPointeeType runtime.xRegState
     - __kind: PointerType
       ID: 572
       Name: '*strconv.NumError'
       ByteSize: 8
-      GoRuntimeType: 395400
+      GoRuntimeType: 395224
       GoKind: 22
       Pointee: 573 UnresolvedPointeeType strconv.NumError
     - __kind: PointerType
       ID: 102
       Name: '*string'
       ByteSize: 8
-      GoRuntimeType: 395504
+      GoRuntimeType: 395328
       GoKind: 22
       Pointee: 11 GoStringHeaderType string
     - __kind: PointerType
@@ -2785,126 +2785,126 @@ Types:
       ID: 767
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.CloseNotifier }'
       ByteSize: 8
-      GoRuntimeType: 398592
+      GoRuntimeType: 398416
       GoKind: 22
       Pointee: 768 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.CloseNotifier }
     - __kind: PointerType
       ID: 769
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.CloseNotifier; net/http.Hijacker }'
       ByteSize: 8
-      GoRuntimeType: 398760
+      GoRuntimeType: 398584
       GoKind: 22
       Pointee: 770 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.CloseNotifier; net/http.Hijacker }
     - __kind: PointerType
       ID: 771
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher }'
       ByteSize: 8
-      GoRuntimeType: 398944
+      GoRuntimeType: 398768
       GoKind: 22
       Pointee: 772 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher }
     - __kind: PointerType
       ID: 773
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.CloseNotifier }'
       ByteSize: 8
-      GoRuntimeType: 399112
+      GoRuntimeType: 398936
       GoKind: 22
       Pointee: 774 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.CloseNotifier }
     - __kind: PointerType
       ID: 775
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.CloseNotifier; net/http.Hijacker }'
       ByteSize: 8
-      GoRuntimeType: 399296
+      GoRuntimeType: 399120
       GoKind: 22
       Pointee: 776 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.CloseNotifier; net/http.Hijacker }
     - __kind: PointerType
       ID: 777
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Hijacker }'
       ByteSize: 8
-      GoRuntimeType: 399496
+      GoRuntimeType: 399320
       GoKind: 22
       Pointee: 778 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Hijacker }
     - __kind: PointerType
       ID: 779
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Pusher }'
       ByteSize: 8
-      GoRuntimeType: 399680
+      GoRuntimeType: 399504
       GoKind: 22
       Pointee: 780 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Pusher }
     - __kind: PointerType
       ID: 781
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Pusher; net/http.CloseNotifier }'
       ByteSize: 8
-      GoRuntimeType: 399864
+      GoRuntimeType: 399688
       GoKind: 22
       Pointee: 782 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Pusher; net/http.CloseNotifier }
     - __kind: PointerType
       ID: 783
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Pusher; net/http.CloseNotifier; net/http.Hijacker }'
       ByteSize: 8
-      GoRuntimeType: 400064
+      GoRuntimeType: 399888
       GoKind: 22
       Pointee: 784 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Pusher; net/http.CloseNotifier; net/http.Hijacker }
     - __kind: PointerType
       ID: 785
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Pusher; net/http.Hijacker }'
       ByteSize: 8
-      GoRuntimeType: 400280
+      GoRuntimeType: 400104
       GoKind: 22
       Pointee: 786 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Pusher; net/http.Hijacker }
     - __kind: PointerType
       ID: 787
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Hijacker }'
       ByteSize: 8
-      GoRuntimeType: 400480
+      GoRuntimeType: 400304
       GoKind: 22
       Pointee: 788 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Hijacker }
     - __kind: PointerType
       ID: 789
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Pusher }'
       ByteSize: 8
-      GoRuntimeType: 400648
+      GoRuntimeType: 400472
       GoKind: 22
       Pointee: 790 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Pusher }
     - __kind: PointerType
       ID: 791
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Pusher; net/http.CloseNotifier }'
       ByteSize: 8
-      GoRuntimeType: 400816
+      GoRuntimeType: 400640
       GoKind: 22
       Pointee: 792 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Pusher; net/http.CloseNotifier }
     - __kind: PointerType
       ID: 793
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Pusher; net/http.CloseNotifier; net/http.Hijacker }'
       ByteSize: 8
-      GoRuntimeType: 401000
+      GoRuntimeType: 400824
       GoKind: 22
       Pointee: 794 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Pusher; net/http.CloseNotifier; net/http.Hijacker }
     - __kind: PointerType
       ID: 795
       Name: '*struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Pusher; net/http.Hijacker }'
       ByteSize: 8
-      GoRuntimeType: 401200
+      GoRuntimeType: 401024
       GoKind: 22
       Pointee: 796 StructureType struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Pusher; net/http.Hijacker }
     - __kind: PointerType
       ID: 963
       Name: '*struct { io.Reader; io.Closer }'
       ByteSize: 8
-      GoRuntimeType: 401472
+      GoRuntimeType: 401296
       GoKind: 22
       Pointee: 964 StructureType struct { io.Reader; io.Closer }
     - __kind: PointerType
       ID: 576
       Name: '*syscall.Errno'
       ByteSize: 8
-      GoRuntimeType: 408584
+      GoRuntimeType: 408408
       GoKind: 22
       Pointee: 577 BaseType syscall.Errno
     - __kind: PointerType
       ID: 756
       Name: '*syscall.Signal'
       ByteSize: 8
-      GoRuntimeType: 409704
+      GoRuntimeType: 409528
       GoKind: 22
       Pointee: 757 BaseType syscall.Signal
     - __kind: PointerType
@@ -2956,35 +2956,35 @@ Types:
       ID: 582
       Name: '*text/template.ExecError'
       ByteSize: 8
-      GoRuntimeType: 421288
+      GoRuntimeType: 421112
       GoKind: 22
       Pointee: 583 StructureType text/template.ExecError
     - __kind: PointerType
       ID: 181
       Name: '*time.Location'
       ByteSize: 8
-      GoRuntimeType: 428056
+      GoRuntimeType: 427880
       GoKind: 22
       Pointee: 182 StructureType time.Location
     - __kind: PointerType
       ID: 588
       Name: '*time.ParseError'
       ByteSize: 8
-      GoRuntimeType: 428312
+      GoRuntimeType: 428136
       GoKind: 22
       Pointee: 589 UnresolvedPointeeType time.ParseError
     - __kind: PointerType
       ID: 178
       Name: '*time.Timer'
       ByteSize: 8
-      GoRuntimeType: 429552
+      GoRuntimeType: 429376
       GoKind: 22
       Pointee: 179 StructureType time.Timer
     - __kind: PointerType
       ID: 590
       Name: '*time.fileSizeError'
       ByteSize: 8
-      GoRuntimeType: 429744
+      GoRuntimeType: 429568
       GoKind: 22
       Pointee: 591 GoStringHeaderType time.fileSizeError
     - __kind: PointerType
@@ -2996,109 +2996,109 @@ Types:
       ID: 592
       Name: '*time.parseDurationError'
       ByteSize: 8
-      GoRuntimeType: 429832
+      GoRuntimeType: 429656
       GoKind: 22
       Pointee: 593 UnresolvedPointeeType time.parseDurationError
     - __kind: PointerType
       ID: 254
       Name: '*time.zone'
       ByteSize: 8
-      GoRuntimeType: 429920
+      GoRuntimeType: 429744
       GoKind: 22
       Pointee: 255 StructureType time.zone
     - __kind: PointerType
       ID: 257
       Name: '*time.zoneTrans'
       ByteSize: 8
-      GoRuntimeType: 429976
+      GoRuntimeType: 429800
       GoKind: 22
       Pointee: 258 StructureType time.zoneTrans
     - __kind: PointerType
       ID: 115
       Name: '*uint'
       ByteSize: 8
-      GoRuntimeType: 489616
+      GoRuntimeType: 489440
       GoKind: 22
       Pointee: 17 BaseType uint
     - __kind: PointerType
       ID: 107
       Name: '*uint16'
       ByteSize: 8
-      GoRuntimeType: 489672
+      GoRuntimeType: 489496
       GoKind: 22
       Pointee: 8 BaseType uint16
     - __kind: PointerType
       ID: 104
       Name: '*uint32'
       ByteSize: 8
-      GoRuntimeType: 489728
+      GoRuntimeType: 489552
       GoKind: 22
       Pointee: 4 BaseType uint32
     - __kind: PointerType
       ID: 105
       Name: '*uint64'
       ByteSize: 8
-      GoRuntimeType: 489784
+      GoRuntimeType: 489608
       GoKind: 22
       Pointee: 10 BaseType uint64
     - __kind: PointerType
       ID: 7
       Name: '*uint8'
       ByteSize: 8
-      GoRuntimeType: 489840
+      GoRuntimeType: 489664
       GoKind: 22
       Pointee: 5 BaseType uint8
     - __kind: PointerType
       ID: 20
       Name: '*uintptr'
       ByteSize: 8
-      GoRuntimeType: 489896
+      GoRuntimeType: 489720
       GoKind: 22
       Pointee: 3 BaseType uintptr
     - __kind: PointerType
       ID: 316
       Name: '*vendor/golang.org/x/net/dns/dnsmessage.nestedError'
       ByteSize: 8
-      GoRuntimeType: 81256
+      GoRuntimeType: 81272
       GoKind: 22
       Pointee: 317 UnresolvedPointeeType vendor/golang.org/x/net/dns/dnsmessage.nestedError
     - __kind: PointerType
-      ID: 358
+      ID: 356
       Name: '*vendor/golang.org/x/net/http2/hpack.DecodingError'
       ByteSize: 8
-      GoRuntimeType: 142680
+      GoRuntimeType: 142608
       GoKind: 22
-      Pointee: 359 StructureType vendor/golang.org/x/net/http2/hpack.DecodingError
+      Pointee: 357 StructureType vendor/golang.org/x/net/http2/hpack.DecodingError
     - __kind: PointerType
       ID: 362
       Name: '*vendor/golang.org/x/net/http2/hpack.InvalidIndexError'
       ByteSize: 8
-      GoRuntimeType: 143432
+      GoRuntimeType: 143448
       GoKind: 22
       Pointee: 363 BaseType vendor/golang.org/x/net/http2/hpack.InvalidIndexError
     - __kind: PointerType
       ID: 418
       Name: '*vendor/golang.org/x/net/idna.labelError'
       ByteSize: 8
-      GoRuntimeType: 185208
+      GoRuntimeType: 185224
       GoKind: 22
       Pointee: 419 StructureType vendor/golang.org/x/net/idna.labelError
     - __kind: PointerType
       ID: 420
       Name: '*vendor/golang.org/x/net/idna.runeError'
       ByteSize: 8
-      GoRuntimeType: 185312
+      GoRuntimeType: 185328
       GoKind: 22
       Pointee: 421 StructureType vendor/golang.org/x/net/idna.runeError
     - __kind: GoChannelType
       ID: 882
       Name: <-chan struct {}
-      GoRuntimeType: 545584
+      GoRuntimeType: 545408
       GoKind: 18
     - __kind: GoChannelType
       ID: 755
       Name: <-chan time.Time
-      GoRuntimeType: 545648
+      GoRuntimeType: 545472
       GoKind: 18
     - __kind: DurationType
       ID: 1
@@ -3203,7 +3203,7 @@ Types:
       ID: 95
       Name: '[10]runtime.heldLockInfo'
       ByteSize: 160
-      GoRuntimeType: 549456
+      GoRuntimeType: 549280
       GoKind: 17
       Count: 10
       HasCount: true
@@ -3212,7 +3212,7 @@ Types:
       ID: 820
       Name: '[10]uint8'
       ByteSize: 10
-      GoRuntimeType: 549600
+      GoRuntimeType: 549424
       GoKind: 17
       Count: 10
       HasCount: true
@@ -3221,7 +3221,7 @@ Types:
       ID: 819
       Name: '[29]uint8'
       ByteSize: 29
-      GoRuntimeType: 558816
+      GoRuntimeType: 558640
       GoKind: 17
       Count: 29
       HasCount: true
@@ -3230,7 +3230,7 @@ Types:
       ID: 82
       Name: '[2]*runtime.traceBuf'
       ByteSize: 16
-      GoRuntimeType: 558960
+      GoRuntimeType: 558784
       GoKind: 17
       Count: 2
       HasCount: true
@@ -3239,7 +3239,7 @@ Types:
       ID: 81
       Name: '[2][2]*runtime.traceBuf'
       ByteSize: 32
-      GoRuntimeType: 559032
+      GoRuntimeType: 558856
       GoKind: 17
       Count: 2
       HasCount: true
@@ -3248,7 +3248,7 @@ Types:
       ID: 87
       Name: '[2][8]runtime.pcvalueCacheEnt'
       ByteSize: 384
-      GoRuntimeType: 559104
+      GoRuntimeType: 558928
       GoKind: 17
       Count: 2
       HasCount: true
@@ -3257,7 +3257,7 @@ Types:
       ID: 57
       Name: '[2]uint64'
       ByteSize: 16
-      GoRuntimeType: 560400
+      GoRuntimeType: 560224
       GoKind: 17
       Count: 2
       HasCount: true
@@ -3266,7 +3266,7 @@ Types:
       ID: 93
       Name: '[32]uint64'
       ByteSize: 256
-      GoRuntimeType: 561480
+      GoRuntimeType: 561304
       GoKind: 17
       Count: 32
       HasCount: true
@@ -3275,7 +3275,7 @@ Types:
       ID: 73
       Name: '[32]uintptr'
       ByteSize: 256
-      GoRuntimeType: 561624
+      GoRuntimeType: 561448
       GoKind: 17
       Count: 32
       HasCount: true
@@ -3284,7 +3284,7 @@ Types:
       ID: 56
       Name: '[3]internal/runtime/atomic.Uint32'
       ByteSize: 12
-      GoRuntimeType: 561984
+      GoRuntimeType: 561808
       GoKind: 17
       Count: 3
       HasCount: true
@@ -3293,7 +3293,7 @@ Types:
       ID: 821
       Name: '[3]uint8'
       ByteSize: 3
-      GoRuntimeType: 562992
+      GoRuntimeType: 562816
       GoKind: 17
       Count: 3
       HasCount: true
@@ -3302,7 +3302,7 @@ Types:
       ID: 94
       Name: '[4]uint64'
       ByteSize: 32
-      GoRuntimeType: 564504
+      GoRuntimeType: 564328
       GoKind: 17
       Count: 4
       HasCount: true
@@ -3311,7 +3311,7 @@ Types:
       ID: 727
       Name: '[5]uint8'
       ByteSize: 5
-      GoRuntimeType: 565944
+      GoRuntimeType: 565768
       GoKind: 17
       Count: 5
       HasCount: true
@@ -3320,7 +3320,7 @@ Types:
       ID: 62
       Name: '[6]uintptr'
       ByteSize: 48
-      GoRuntimeType: 567312
+      GoRuntimeType: 567136
       GoKind: 17
       Count: 6
       HasCount: true
@@ -3329,7 +3329,7 @@ Types:
       ID: 88
       Name: '[8]runtime.pcvalueCacheEnt'
       ByteSize: 192
-      GoRuntimeType: 568392
+      GoRuntimeType: 568216
       GoKind: 17
       Count: 8
       HasCount: true
@@ -3338,7 +3338,7 @@ Types:
       ID: 1014
       Name: '[]*crypto/x509.Certificate'
       ByteSize: 24
-      GoRuntimeType: 580744
+      GoRuntimeType: 580568
       GoKind: 23
       RawFields:
         - Name: array
@@ -3361,7 +3361,7 @@ Types:
       ID: 275
       Name: '[]*gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.span'
       ByteSize: 24
-      GoRuntimeType: 578336
+      GoRuntimeType: 578160
       GoKind: 23
       RawFields:
         - Name: array
@@ -3384,7 +3384,7 @@ Types:
       ID: 1005
       Name: '[]*mime/multipart.FileHeader'
       ByteSize: 24
-      GoRuntimeType: 573800
+      GoRuntimeType: 573624
       GoKind: 23
       RawFields:
         - Name: array
@@ -3407,7 +3407,7 @@ Types:
       ID: 66
       Name: '[]*runtime.p'
       ByteSize: 24
-      GoRuntimeType: 575536
+      GoRuntimeType: 575360
       GoKind: 23
       RawFields:
         - Name: array
@@ -3484,7 +3484,7 @@ Types:
       ID: 1016
       Name: '[][]*crypto/x509.Certificate'
       ByteSize: 24
-      GoRuntimeType: 581528
+      GoRuntimeType: 581352
       GoKind: 23
       RawFields:
         - Name: array
@@ -3507,7 +3507,7 @@ Types:
       ID: 1018
       Name: '[][]uint8'
       ByteSize: 24
-      GoRuntimeType: 581976
+      GoRuntimeType: 581800
       GoKind: 23
       RawFields:
         - Name: array
@@ -3530,7 +3530,7 @@ Types:
       ID: 732
       Name: '[]float64'
       ByteSize: 24
-      GoRuntimeType: 585280
+      GoRuntimeType: 585104
       GoKind: 23
       RawFields:
         - Name: array
@@ -3553,7 +3553,7 @@ Types:
       ID: 145
       Name: '[]gopkg.in/DataDog/dd-trace-go.v1/ddtrace.SpanLink'
       ByteSize: 24
-      GoRuntimeType: 584048
+      GoRuntimeType: 583872
       GoKind: 23
       RawFields:
         - Name: array
@@ -3576,7 +3576,7 @@ Types:
       ID: 148
       Name: '[]gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEvent'
       ByteSize: 24
-      GoRuntimeType: 617368
+      GoRuntimeType: 617192
       GoKind: 23
       RawFields:
         - Name: array
@@ -3599,7 +3599,7 @@ Types:
       ID: 1028
       Name: '[]net/http.segment'
       ByteSize: 24
-      GoRuntimeType: 587576
+      GoRuntimeType: 587400
       GoKind: 23
       RawFields:
         - Name: array
@@ -3676,7 +3676,7 @@ Types:
       ID: 196
       Name: '[]os.Signal'
       ByteSize: 24
-      GoRuntimeType: 591944
+      GoRuntimeType: 591768
       GoKind: 23
       RawFields:
         - Name: array
@@ -3703,7 +3703,7 @@ Types:
       ID: 731
       Name: '[]string'
       ByteSize: 24
-      GoRuntimeType: 595024
+      GoRuntimeType: 594848
       GoKind: 23
       RawFields:
         - Name: array
@@ -3726,7 +3726,7 @@ Types:
       ID: 253
       Name: '[]time.zone'
       ByteSize: 24
-      GoRuntimeType: 615520
+      GoRuntimeType: 615344
       GoKind: 23
       RawFields:
         - Name: array
@@ -3749,7 +3749,7 @@ Types:
       ID: 256
       Name: '[]time.zoneTrans'
       ByteSize: 24
-      GoRuntimeType: 615576
+      GoRuntimeType: 615400
       GoKind: 23
       RawFields:
         - Name: array
@@ -3772,7 +3772,7 @@ Types:
       ID: 38
       Name: '[]uint8'
       ByteSize: 24
-      GoRuntimeType: 618152
+      GoRuntimeType: 617976
       GoKind: 23
       RawFields:
         - Name: array
@@ -3795,7 +3795,7 @@ Types:
       ID: 43
       Name: '[]uintptr'
       ByteSize: 24
-      GoRuntimeType: 618208
+      GoRuntimeType: 618032
       GoKind: 23
       RawFields:
         - Name: array
@@ -3818,7 +3818,7 @@ Types:
       ID: 579
       Name: archive/tar.headerError
       ByteSize: 24
-      GoRuntimeType: 1396920
+      GoRuntimeType: 1396632
       GoKind: 23
       RawFields:
         - Name: array
@@ -3857,7 +3857,7 @@ Types:
       ID: 6
       Name: bool
       ByteSize: 1
-      GoRuntimeType: 1293360
+      GoRuntimeType: 1293152
       GoKind: 1
     - __kind: UnresolvedPointeeType
       ID: 812
@@ -3866,36 +3866,36 @@ Types:
     - __kind: GoChannelType
       ID: 822
       Name: chan bool
-      GoRuntimeType: 620576
+      GoRuntimeType: 620400
       GoKind: 18
     - __kind: GoChannelType
       ID: 199
       Name: chan os.Signal
-      GoRuntimeType: 621856
+      GoRuntimeType: 621680
       GoKind: 18
     - __kind: BaseType
       ID: 19
       Name: complex128
       ByteSize: 16
-      GoRuntimeType: 1293168
+      GoRuntimeType: 1292960
       GoKind: 16
     - __kind: BaseType
       ID: 101
       Name: complex64
       ByteSize: 8
-      GoRuntimeType: 1293104
+      GoRuntimeType: 1292896
       GoKind: 15
     - __kind: BaseType
       ID: 341
       Name: compress/flate.CorruptInputError
       ByteSize: 8
-      GoRuntimeType: 1371048
+      GoRuntimeType: 1370840
       GoKind: 6
     - __kind: GoStringHeaderType
       ID: 343
       Name: compress/flate.InternalError
       ByteSize: 16
-      GoRuntimeType: 1371128
+      GoRuntimeType: 1370920
       GoKind: 24
       RawFields:
         - Name: str
@@ -3915,26 +3915,26 @@ Types:
       Name: compress/flate.decompressor
       ByteSize: 8
     - __kind: UnresolvedPointeeType
-      ID: 896
+      ID: 894
       Name: compress/gzip.Reader
       ByteSize: 8
     - __kind: GoSubroutineType
       ID: 195
       Name: context.CancelCauseFunc
       ByteSize: 8
-      GoRuntimeType: 1368248
+      GoRuntimeType: 1368040
       GoKind: 19
     - __kind: GoSubroutineType
       ID: 808
       Name: context.CancelFunc
       ByteSize: 8
-      GoRuntimeType: 1324368
+      GoRuntimeType: 1324160
       GoKind: 19
     - __kind: GoInterfaceType
       ID: 122
       Name: context.Context
       ByteSize: 16
-      GoRuntimeType: 1559352
+      GoRuntimeType: 1559168
       GoKind: 20
       RawFields:
         - Name: tab
@@ -3947,7 +3947,7 @@ Types:
       ID: 158
       Name: context.afterFuncCtx
       ByteSize: 104
-      GoRuntimeType: 1914568
+      GoRuntimeType: 1914384
       GoKind: 25
       RawFields:
         - Name: cancelCtx
@@ -3964,7 +3964,7 @@ Types:
     - __kind: GoContextImplementationType
       ID: 169
       Name: context.backgroundCtx
-      GoRuntimeType: 1975136
+      GoRuntimeType: 1974760
       GoKind: 25
       RawFields:
         - Name: emptyCtx
@@ -3977,7 +3977,7 @@ Types:
       ID: 159
       Name: context.cancelCtx
       ByteSize: 80
-      GoRuntimeType: 2098960
+      GoRuntimeType: 2098584
       GoKind: 25
       RawFields:
         - Name: Context
@@ -4004,7 +4004,7 @@ Types:
       ID: 249
       Name: context.canceler
       ByteSize: 16
-      GoRuntimeType: 1473448
+      GoRuntimeType: 1473264
       GoKind: 20
       RawFields:
         - Name: tab
@@ -4016,13 +4016,13 @@ Types:
     - __kind: StructureType
       ID: 311
       Name: context.deadlineExceededError
-      GoRuntimeType: 1702232
+      GoRuntimeType: 1702048
       GoKind: 25
       RawFields: []
     - __kind: GoContextImplementationType
       ID: 170
       Name: context.emptyCtx
-      GoRuntimeType: 1814368
+      GoRuntimeType: 1814184
       GoKind: 25
       RawFields: []
       ContextOffset: -1
@@ -4032,7 +4032,7 @@ Types:
       ID: 174
       Name: context.stopCtx
       ByteSize: 24
-      GoRuntimeType: 1985752
+      GoRuntimeType: 1985376
       GoKind: 25
       RawFields:
         - Name: Context
@@ -4047,7 +4047,7 @@ Types:
       ID: 177
       Name: context.timerCtx
       ByteSize: 112
-      GoRuntimeType: 1831728
+      GoRuntimeType: 1831544
       GoKind: 25
       RawFields:
         - Name: cancelCtx
@@ -4064,7 +4064,7 @@ Types:
     - __kind: GoContextImplementationType
       ID: 184
       Name: context.todoCtx
-      GoRuntimeType: 1975336
+      GoRuntimeType: 1974960
       GoKind: 25
       RawFields:
         - Name: emptyCtx
@@ -4077,7 +4077,7 @@ Types:
       ID: 186
       Name: context.valueCtx
       ByteSize: 48
-      GoRuntimeType: 1994296
+      GoRuntimeType: 1993920
       GoKind: 25
       RawFields:
         - Name: Context
@@ -4095,7 +4095,7 @@ Types:
       ID: 188
       Name: context.withoutCancelCtx
       ByteSize: 16
-      GoRuntimeType: 1974936
+      GoRuntimeType: 1974560
       GoKind: 25
       RawFields:
         - Name: c
@@ -4107,43 +4107,43 @@ Types:
       ID: 313
       Name: crypto.hashUnavailableError
       ByteSize: 8
-      GoRuntimeType: 1372488
+      GoRuntimeType: 1372280
       GoKind: 7
     - __kind: BaseType
       ID: 283
       Name: crypto/aes.KeySizeError
       ByteSize: 8
-      GoRuntimeType: 1372808
+      GoRuntimeType: 1372600
       GoKind: 2
     - __kind: BaseType
       ID: 315
       Name: crypto/des.KeySizeError
       ByteSize: 8
-      GoRuntimeType: 1372888
+      GoRuntimeType: 1372680
       GoKind: 2
     - __kind: BaseType
       ID: 281
       Name: crypto/internal/fips140/aes.KeySizeError
       ByteSize: 8
-      GoRuntimeType: 1372968
+      GoRuntimeType: 1372760
       GoKind: 2
     - __kind: StructureType
       ID: 355
       Name: crypto/internal/fips140/hmac.errCloneUnsupported
-      GoRuntimeType: 1564600
+      GoRuntimeType: 1564416
       GoKind: 25
       RawFields: []
     - __kind: BaseType
       ID: 527
       Name: crypto/rc4.KeySizeError
       ByteSize: 8
-      GoRuntimeType: 1373048
+      GoRuntimeType: 1372840
       GoKind: 2
     - __kind: BaseType
       ID: 595
       Name: crypto/tls.AlertError
       ByteSize: 1
-      GoRuntimeType: 1369928
+      GoRuntimeType: 1369720
       GoKind: 8
     - __kind: UnresolvedPointeeType
       ID: 597
@@ -4157,7 +4157,7 @@ Types:
       ID: 881
       Name: crypto/tls.ConnectionState
       ByteSize: 216
-      GoRuntimeType: 2262312
+      GoRuntimeType: 2261960
       GoKind: 25
       RawFields:
         - Name: Version
@@ -4218,7 +4218,7 @@ Types:
       ID: 1013
       Name: crypto/tls.CurveID
       ByteSize: 2
-      GoRuntimeType: 1369688
+      GoRuntimeType: 1369480
       GoKind: 9
     - __kind: UnresolvedPointeeType
       ID: 599
@@ -4228,7 +4228,7 @@ Types:
       ID: 601
       Name: crypto/tls.RecordHeaderError
       ByteSize: 40
-      GoRuntimeType: 1915488
+      GoRuntimeType: 1915304
       GoKind: 25
       RawFields:
         - Name: Msg
@@ -4244,13 +4244,13 @@ Types:
       ID: 1021
       Name: crypto/tls.SignatureScheme
       ByteSize: 2
-      GoRuntimeType: 1369768
+      GoRuntimeType: 1369560
       GoKind: 9
     - __kind: BaseType
       ID: 603
       Name: crypto/tls.alert
       ByteSize: 1
-      GoRuntimeType: 1414760
+      GoRuntimeType: 1414472
       GoKind: 8
     - __kind: UnresolvedPointeeType
       ID: 605
@@ -4268,7 +4268,7 @@ Types:
       ID: 649
       Name: crypto/x509.CertificateInvalidError
       ByteSize: 32
-      GoRuntimeType: 1916776
+      GoRuntimeType: 1916592
       GoKind: 25
       RawFields:
         - Name: Cert
@@ -4283,14 +4283,14 @@ Types:
     - __kind: StructureType
       ID: 651
       Name: crypto/x509.ConstraintViolationError
-      GoRuntimeType: 1479048
+      GoRuntimeType: 1478864
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 653
       Name: crypto/x509.HostnameError
       ByteSize: 24
-      GoRuntimeType: 1817248
+      GoRuntimeType: 1817064
       GoKind: 25
       RawFields:
         - Name: Certificate
@@ -4303,19 +4303,19 @@ Types:
       ID: 655
       Name: crypto/x509.InsecureAlgorithmError
       ByteSize: 8
-      GoRuntimeType: 1372568
+      GoRuntimeType: 1372360
       GoKind: 2
     - __kind: BaseType
       ID: 737
       Name: crypto/x509.InvalidReason
       ByteSize: 8
-      GoRuntimeType: 1296176
+      GoRuntimeType: 1295968
       GoKind: 2
     - __kind: StructureType
       ID: 657
       Name: crypto/x509.SystemRootsError
       ByteSize: 16
-      GoRuntimeType: 1784320
+      GoRuntimeType: 1784136
       GoKind: 25
       RawFields:
         - Name: Err
@@ -4324,14 +4324,14 @@ Types:
     - __kind: StructureType
       ID: 659
       Name: crypto/x509.UnhandledCriticalExtension
-      GoRuntimeType: 1479272
+      GoRuntimeType: 1479088
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 661
       Name: crypto/x509.UnknownAuthorityError
       ByteSize: 32
-      GoRuntimeType: 1916592
+      GoRuntimeType: 1916408
       GoKind: 25
       RawFields:
         - Name: Cert
@@ -4347,7 +4347,7 @@ Types:
       ID: 285
       Name: encoding/asn1.StructuralError
       ByteSize: 16
-      GoRuntimeType: 1690800
+      GoRuntimeType: 1690616
       GoKind: 25
       RawFields:
         - Name: Msg
@@ -4357,7 +4357,7 @@ Types:
       ID: 287
       Name: encoding/asn1.SyntaxError
       ByteSize: 16
-      GoRuntimeType: 1690936
+      GoRuntimeType: 1690752
       GoKind: 25
       RawFields:
         - Name: Msg
@@ -4371,19 +4371,19 @@ Types:
       ID: 291
       Name: encoding/base32.CorruptInputError
       ByteSize: 8
-      GoRuntimeType: 1374888
+      GoRuntimeType: 1374680
       GoKind: 6
     - __kind: BaseType
       ID: 293
       Name: encoding/base64.CorruptInputError
       ByteSize: 8
-      GoRuntimeType: 1370008
+      GoRuntimeType: 1369800
       GoKind: 6
     - __kind: BaseType
       ID: 353
       Name: encoding/hex.InvalidByteError
       ByteSize: 1
-      GoRuntimeType: 1372248
+      GoRuntimeType: 1372040
       GoKind: 8
     - __kind: UnresolvedPointeeType
       ID: 433
@@ -4433,7 +4433,7 @@ Types:
       ID: 453
       Name: encoding/json/jsontext.pointerSuffixError
       ByteSize: 40
-      GoRuntimeType: 1818208
+      GoRuntimeType: 1818024
       GoKind: 25
       RawFields:
         - Name: error
@@ -4454,7 +4454,7 @@ Types:
       ID: 14
       Name: error
       ByteSize: 16
-      GoRuntimeType: 1445464
+      GoRuntimeType: 1445176
       GoKind: 20
       RawFields:
         - Name: tab
@@ -4475,13 +4475,13 @@ Types:
       ID: 18
       Name: float32
       ByteSize: 4
-      GoRuntimeType: 1293232
+      GoRuntimeType: 1293024
       GoKind: 13
     - __kind: BaseType
       ID: 16
       Name: float64
       ByteSize: 8
-      GoRuntimeType: 1293296
+      GoRuntimeType: 1293088
       GoKind: 14
     - __kind: UnresolvedPointeeType
       ID: 345
@@ -4495,31 +4495,31 @@ Types:
       ID: 63
       Name: func()
       ByteSize: 8
-      GoRuntimeType: 622688
+      GoRuntimeType: 622512
       GoKind: 19
     - __kind: GoSubroutineType
       ID: 876
       Name: func() (io.ReadCloser, error)
       ByteSize: 8
-      GoRuntimeType: 627936
+      GoRuntimeType: 627760
       GoKind: 19
     - __kind: GoSubroutineType
       ID: 175
       Name: func() bool
       ByteSize: 8
-      GoRuntimeType: 655440
+      GoRuntimeType: 655264
       GoKind: 19
     - __kind: GoSubroutineType
       ID: 78
       Name: func(*runtime.g, unsafe.Pointer) bool
       ByteSize: 8
-      GoRuntimeType: 693048
+      GoRuntimeType: 692872
       GoKind: 19
     - __kind: GoSubroutineType
       ID: 1020
       Name: func(string, []uint8, int) ([]uint8, error)
       ByteSize: 8
-      GoRuntimeType: 777512
+      GoRuntimeType: 777336
       GoKind: 19
     - __kind: UnresolvedPointeeType
       ID: 511
@@ -4528,14 +4528,14 @@ Types:
     - __kind: StructureType
       ID: 834
       Name: github.com/DataDog/datadog-agent/pkg/trace/log.noopLogger
-      GoRuntimeType: 2156736
+      GoRuntimeType: 2156384
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 557
       Name: github.com/DataDog/datadog-go/v5/statsd.ErrorInputChannelFull
       ByteSize: 216
-      GoRuntimeType: 1916408
+      GoRuntimeType: 1916224
       GoKind: 25
       RawFields:
         - Name: Metric
@@ -4558,7 +4558,7 @@ Types:
     - __kind: StructureType
       ID: 561
       Name: github.com/DataDog/datadog-go/v5/statsd.MessageTooLongError
-      GoRuntimeType: 1478264
+      GoRuntimeType: 1478080
       GoKind: 25
       RawFields: []
     - __kind: UnresolvedPointeeType
@@ -4569,7 +4569,7 @@ Types:
       ID: 563
       Name: github.com/DataDog/datadog-go/v5/statsd.invalidTimestampErr
       ByteSize: 16
-      GoRuntimeType: 1371768
+      GoRuntimeType: 1371560
       GoKind: 24
       RawFields:
         - Name: str
@@ -4588,7 +4588,7 @@ Types:
       ID: 729
       Name: github.com/DataDog/datadog-go/v5/statsd.metric
       ByteSize: 192
-      GoRuntimeType: 2231272
+      GoRuntimeType: 2230920
       GoKind: 25
       RawFields:
         - Name: metricType
@@ -4637,13 +4637,13 @@ Types:
       ID: 730
       Name: github.com/DataDog/datadog-go/v5/statsd.metricType
       ByteSize: 8
-      GoRuntimeType: 1294960
+      GoRuntimeType: 1294752
       GoKind: 2
     - __kind: GoStringHeaderType
       ID: 565
       Name: github.com/DataDog/datadog-go/v5/statsd.noClientErr
       ByteSize: 16
-      GoRuntimeType: 1371688
+      GoRuntimeType: 1371480
       GoKind: 24
       RawFields:
         - Name: str
@@ -4662,7 +4662,7 @@ Types:
       ID: 567
       Name: github.com/DataDog/datadog-go/v5/statsd.partialWriteError
       ByteSize: 16
-      GoRuntimeType: 1371848
+      GoRuntimeType: 1371640
       GoKind: 24
       RawFields:
         - Name: str
@@ -4680,26 +4680,26 @@ Types:
     - __kind: StructureType
       ID: 319
       Name: github.com/DataDog/go-libddwaf/v3/errors.CgoDisabledError
-      GoRuntimeType: 1481736
+      GoRuntimeType: 1481552
       GoKind: 25
       RawFields: []
     - __kind: BaseType
       ID: 321
       Name: github.com/DataDog/go-libddwaf/v3/errors.RunError
       ByteSize: 8
-      GoRuntimeType: 1374568
+      GoRuntimeType: 1374360
       GoKind: 2
     - __kind: StructureType
       ID: 325
       Name: github.com/DataDog/go-libddwaf/v3/errors.UnsupportedGoVersionError
-      GoRuntimeType: 1481624
+      GoRuntimeType: 1481440
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 303
       Name: github.com/DataDog/go-tuf/client.ErrDownloadFailed
       ByteSize: 32
-      GoRuntimeType: 1818848
+      GoRuntimeType: 1818664
       GoKind: 25
       RawFields:
         - Name: File
@@ -4712,7 +4712,7 @@ Types:
       ID: 305
       Name: github.com/DataDog/go-tuf/client.ErrMetaTooLarge
       ByteSize: 32
-      GoRuntimeType: 1918248
+      GoRuntimeType: 1918064
       GoKind: 25
       RawFields:
         - Name: Name
@@ -4728,7 +4728,7 @@ Types:
       ID: 307
       Name: github.com/DataDog/go-tuf/client.ErrMissingRemoteMetadata
       ByteSize: 16
-      GoRuntimeType: 1690120
+      GoRuntimeType: 1689936
       GoKind: 25
       RawFields:
         - Name: Name
@@ -4738,7 +4738,7 @@ Types:
       ID: 309
       Name: github.com/DataDog/go-tuf/client.ErrNotFound
       ByteSize: 16
-      GoRuntimeType: 1689984
+      GoRuntimeType: 1689800
       GoKind: 25
       RawFields:
         - Name: File
@@ -4748,14 +4748,14 @@ Types:
       ID: 721
       Name: github.com/DataDog/go-tuf/data.Hashes
       ByteSize: 8
-      GoRuntimeType: 1860792
+      GoRuntimeType: 1860608
       GoKind: 21
       HeaderType: 723 GoSwissMapHeaderType map<string,github.com/DataDog/go-tuf/data.HexBytes>
     - __kind: GoSliceHeaderType
       ID: 738
       Name: github.com/DataDog/go-tuf/data.HexBytes
       ByteSize: 24
-      GoRuntimeType: 1450248
+      GoRuntimeType: 1449960
       GoKind: 23
       RawFields:
         - Name: array
@@ -4778,7 +4778,7 @@ Types:
       ID: 627
       Name: github.com/DataDog/go-tuf/util.ErrNoCommonHash
       ByteSize: 16
-      GoRuntimeType: 1819168
+      GoRuntimeType: 1818984
       GoKind: 25
       RawFields:
         - Name: Expected
@@ -4791,7 +4791,7 @@ Types:
       ID: 629
       Name: github.com/DataDog/go-tuf/util.ErrUnknownHashAlgorithm
       ByteSize: 16
-      GoRuntimeType: 1690256
+      GoRuntimeType: 1690072
       GoKind: 25
       RawFields:
         - Name: Name
@@ -4801,7 +4801,7 @@ Types:
       ID: 631
       Name: github.com/DataDog/go-tuf/util.ErrWrongHash
       ByteSize: 64
-      GoRuntimeType: 1918432
+      GoRuntimeType: 1918248
       GoKind: 25
       RawFields:
         - Name: Type
@@ -4817,7 +4817,7 @@ Types:
       ID: 633
       Name: github.com/DataDog/go-tuf/util.ErrWrongLength
       ByteSize: 16
-      GoRuntimeType: 1819008
+      GoRuntimeType: 1818824
       GoKind: 25
       RawFields:
         - Name: Expected
@@ -4830,7 +4830,7 @@ Types:
       ID: 637
       Name: github.com/DataDog/go-tuf/verify.ErrExpired
       ByteSize: 24
-      GoRuntimeType: 1690392
+      GoRuntimeType: 1690208
       GoKind: 25
       RawFields:
         - Name: Expired
@@ -4840,7 +4840,7 @@ Types:
       ID: 639
       Name: github.com/DataDog/go-tuf/verify.ErrLowVersion
       ByteSize: 16
-      GoRuntimeType: 1819488
+      GoRuntimeType: 1819304
       GoKind: 25
       RawFields:
         - Name: Actual
@@ -4853,7 +4853,7 @@ Types:
       ID: 641
       Name: github.com/DataDog/go-tuf/verify.ErrRepeatID
       ByteSize: 16
-      GoRuntimeType: 1690664
+      GoRuntimeType: 1690480
       GoKind: 25
       RawFields:
         - Name: KeyID
@@ -4863,7 +4863,7 @@ Types:
       ID: 643
       Name: github.com/DataDog/go-tuf/verify.ErrRoleThreshold
       ByteSize: 16
-      GoRuntimeType: 1819328
+      GoRuntimeType: 1819144
       GoKind: 25
       RawFields:
         - Name: Expected
@@ -4876,7 +4876,7 @@ Types:
       ID: 645
       Name: github.com/DataDog/go-tuf/verify.ErrUnknownRole
       ByteSize: 16
-      GoRuntimeType: 1690528
+      GoRuntimeType: 1690344
       GoKind: 25
       RawFields:
         - Name: Role
@@ -4886,7 +4886,7 @@ Types:
       ID: 647
       Name: github.com/DataDog/go-tuf/verify.ErrWrongVersion
       ByteSize: 16
-      GoRuntimeType: 1819648
+      GoRuntimeType: 1819464
       GoKind: 25
       RawFields:
         - Name: Given
@@ -4899,7 +4899,7 @@ Types:
       ID: 868
       Name: github.com/cihub/seelog.LogLevel
       ByteSize: 1
-      GoRuntimeType: 1375368
+      GoRuntimeType: 1375080
       GoKind: 8
     - __kind: UnresolvedPointeeType
       ID: 836
@@ -4921,7 +4921,7 @@ Types:
       ID: 545
       Name: github.com/cihub/seelog.baseError
       ByteSize: 16
-      GoRuntimeType: 1692704
+      GoRuntimeType: 1692520
       GoKind: 25
       RawFields:
         - Name: message
@@ -4935,7 +4935,7 @@ Types:
       ID: 547
       Name: github.com/cihub/seelog.cannotOpenFileError
       ByteSize: 16
-      GoRuntimeType: 1692840
+      GoRuntimeType: 1692656
       GoKind: 25
       RawFields:
         - Name: baseError
@@ -4953,7 +4953,7 @@ Types:
       ID: 850
       Name: github.com/cihub/seelog.filterDispatcher
       ByteSize: 16
-      GoRuntimeType: 1988872
+      GoRuntimeType: 1988496
       GoKind: 25
       RawFields:
         - Name: dispatcher
@@ -4966,7 +4966,7 @@ Types:
       ID: 549
       Name: github.com/cihub/seelog.missingArgumentError
       ByteSize: 16
-      GoRuntimeType: 1693112
+      GoRuntimeType: 1692928
       GoKind: 25
       RawFields:
         - Name: baseError
@@ -4976,7 +4976,7 @@ Types:
       ID: 852
       Name: github.com/cihub/seelog.splitDispatcher
       ByteSize: 8
-      GoRuntimeType: 1977536
+      GoRuntimeType: 1977160
       GoKind: 25
       RawFields:
         - Name: dispatcher
@@ -4990,7 +4990,7 @@ Types:
       ID: 551
       Name: github.com/cihub/seelog.unexpectedAttributeError
       ByteSize: 16
-      GoRuntimeType: 1692976
+      GoRuntimeType: 1692792
       GoKind: 25
       RawFields:
         - Name: baseError
@@ -5000,7 +5000,7 @@ Types:
       ID: 553
       Name: github.com/cihub/seelog.unexpectedChildElementError
       ByteSize: 16
-      GoRuntimeType: 1693248
+      GoRuntimeType: 1693064
       GoKind: 25
       RawFields:
         - Name: baseError
@@ -5010,7 +5010,7 @@ Types:
       ID: 985
       Name: github.com/cihub/seelog/archive.Reader
       ByteSize: 16
-      GoRuntimeType: 1485992
+      GoRuntimeType: 1485808
       GoKind: 20
       RawFields:
         - Name: tab
@@ -5023,18 +5023,18 @@ Types:
       ID: 890
       Name: github.com/cihub/seelog/archive.nopCloser
       ByteSize: 16
-      GoRuntimeType: 1876416
+      GoRuntimeType: 1876232
       GoKind: 25
       RawFields:
         - Name: Reader
           Offset: 0
           Type: 985 GoInterfaceType github.com/cihub/seelog/archive.Reader
     - __kind: UnresolvedPointeeType
-      ID: 894
+      ID: 896
       Name: github.com/cihub/seelog/archive/gzip.Reader
       ByteSize: 8
     - __kind: UnresolvedPointeeType
-      ID: 521
+      ID: 523
       Name: github.com/gogo/protobuf/proto.RequiredNotSetError
       ByteSize: 8
     - __kind: UnresolvedPointeeType
@@ -5042,14 +5042,14 @@ Types:
       Name: github.com/gogo/protobuf/proto.invalidUTF8Error
       ByteSize: 8
     - __kind: UnresolvedPointeeType
-      ID: 523
+      ID: 521
       Name: github.com/golang/protobuf/proto.RequiredNotSetError
       ByteSize: 8
     - __kind: StructureType
       ID: 635
       Name: github.com/google/uuid.invalidLengthError
       ByteSize: 8
-      GoRuntimeType: 1687808
+      GoRuntimeType: 1687624
       GoKind: 25
       RawFields: [{Name: len, Offset: 0, Type: 9 BaseType int}]
     - __kind: UnresolvedPointeeType
@@ -5060,7 +5060,7 @@ Types:
       ID: 461
       Name: github.com/tinylib/msgp/msgp.ArrayError
       ByteSize: 24
-      GoRuntimeType: 2007040
+      GoRuntimeType: 2006664
       GoKind: 25
       RawFields:
         - Name: Wanted
@@ -5080,7 +5080,7 @@ Types:
       ID: 465
       Name: github.com/tinylib/msgp/msgp.ExtensionTypeError
       ByteSize: 2
-      GoRuntimeType: 1894992
+      GoRuntimeType: 1894808
       GoKind: 25
       RawFields:
         - Name: Got
@@ -5093,7 +5093,7 @@ Types:
       ID: 467
       Name: github.com/tinylib/msgp/msgp.IntOverflow
       ByteSize: 32
-      GoRuntimeType: 2007472
+      GoRuntimeType: 2007096
       GoKind: 25
       RawFields:
         - Name: Value
@@ -5109,13 +5109,13 @@ Types:
       ID: 469
       Name: github.com/tinylib/msgp/msgp.InvalidPrefixError
       ByteSize: 1
-      GoRuntimeType: 1416104
+      GoRuntimeType: 1415816
       GoKind: 8
     - __kind: StructureType
       ID: 471
       Name: github.com/tinylib/msgp/msgp.InvalidTimestamp
       ByteSize: 32
-      GoRuntimeType: 2006824
+      GoRuntimeType: 2006448
       GoKind: 25
       RawFields:
         - Name: Nanos
@@ -5131,13 +5131,13 @@ Types:
       ID: 739
       Name: github.com/tinylib/msgp/msgp.Type
       ByteSize: 1
-      GoRuntimeType: 1371448
+      GoRuntimeType: 1371240
       GoKind: 8
     - __kind: StructureType
       ID: 473
       Name: github.com/tinylib/msgp/msgp.TypeError
       ByteSize: 24
-      GoRuntimeType: 2006608
+      GoRuntimeType: 2006232
       GoKind: 25
       RawFields:
         - Name: Method
@@ -5153,7 +5153,7 @@ Types:
       ID: 475
       Name: github.com/tinylib/msgp/msgp.UintBelowZero
       ByteSize: 24
-      GoRuntimeType: 1937456
+      GoRuntimeType: 1937272
       GoKind: 25
       RawFields:
         - Name: Value
@@ -5166,7 +5166,7 @@ Types:
       ID: 477
       Name: github.com/tinylib/msgp/msgp.UintOverflow
       ByteSize: 32
-      GoRuntimeType: 2007256
+      GoRuntimeType: 2006880
       GoKind: 25
       RawFields:
         - Name: Value
@@ -5182,7 +5182,7 @@ Types:
       ID: 479
       Name: github.com/tinylib/msgp/msgp.errFatal
       ByteSize: 16
-      GoRuntimeType: 1848360
+      GoRuntimeType: 1848176
       GoKind: 25
       RawFields:
         - Name: ctx
@@ -5191,20 +5191,20 @@ Types:
     - __kind: StructureType
       ID: 481
       Name: github.com/tinylib/msgp/msgp.errRecursion
-      GoRuntimeType: 1562168
+      GoRuntimeType: 1561984
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 483
       Name: github.com/tinylib/msgp/msgp.errShort
-      GoRuntimeType: 1562040
+      GoRuntimeType: 1561856
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 485
       Name: github.com/tinylib/msgp/msgp.errWrapped
       ByteSize: 32
-      GoRuntimeType: 1937648
+      GoRuntimeType: 1937464
       GoKind: 25
       RawFields:
         - Name: cause
@@ -5217,7 +5217,7 @@ Types:
       ID: 609
       Name: go.opentelemetry.io/otel/trace.errorConst
       ByteSize: 16
-      GoRuntimeType: 1376328
+      GoRuntimeType: 1376040
       GoKind: 24
       RawFields:
         - Name: str
@@ -5240,29 +5240,29 @@ Types:
       ID: 667
       Name: go.uber.org/zap.errArrayElem
       ByteSize: 16
-      GoRuntimeType: 1695288
+      GoRuntimeType: 1695104
       GoKind: 25
       RawFields:
         - Name: error
           Offset: 0
           Type: 14 GoInterfaceType error
     - __kind: BaseType
-      ID: 385
+      ID: 383
       Name: golang.org/x/net/http2.ConnectionError
       ByteSize: 4
-      GoRuntimeType: 1376808
+      GoRuntimeType: 1376520
       GoKind: 10
     - __kind: BaseType
       ID: 726
       Name: golang.org/x/net/http2.ErrCode
       ByteSize: 4
-      GoRuntimeType: 1428104
+      GoRuntimeType: 1427816
       GoKind: 10
     - __kind: StructureType
-      ID: 389
+      ID: 391
       Name: golang.org/x/net/http2.StreamError
       ByteSize: 24
-      GoRuntimeType: 2032528
+      GoRuntimeType: 2032152
       GoKind: 25
       RawFields:
         - Name: StreamID
@@ -5278,7 +5278,7 @@ Types:
       ID: 395
       Name: golang.org/x/net/http2.connError
       ByteSize: 24
-      GoRuntimeType: 1826688
+      GoRuntimeType: 1826504
       GoKind: 25
       RawFields:
         - Name: Code
@@ -5288,10 +5288,10 @@ Types:
           Offset: 8
           Type: 11 GoStringHeaderType string
     - __kind: GoStringHeaderType
-      ID: 399
+      ID: 397
       Name: golang.org/x/net/http2.duplicatePseudoHeaderError
       ByteSize: 16
-      GoRuntimeType: 1376968
+      GoRuntimeType: 1376680
       GoKind: 24
       RawFields:
         - Name: str
@@ -5310,7 +5310,7 @@ Types:
       ID: 405
       Name: golang.org/x/net/http2.headerFieldNameError
       ByteSize: 16
-      GoRuntimeType: 1377128
+      GoRuntimeType: 1376840
       GoKind: 24
       RawFields:
         - Name: str
@@ -5329,7 +5329,7 @@ Types:
       ID: 409
       Name: golang.org/x/net/http2.headerFieldValueError
       ByteSize: 16
-      GoRuntimeType: 1377048
+      GoRuntimeType: 1376760
       GoKind: 24
       RawFields:
         - Name: str
@@ -5348,7 +5348,7 @@ Types:
       ID: 415
       Name: golang.org/x/net/http2.pseudoHeaderError
       ByteSize: 16
-      GoRuntimeType: 1376888
+      GoRuntimeType: 1376600
       GoKind: 24
       RawFields:
         - Name: str
@@ -5364,10 +5364,10 @@ Types:
       DynamicSizeClass: string
       ByteSize: 1
     - __kind: StructureType
-      ID: 357
+      ID: 359
       Name: golang.org/x/net/http2/hpack.DecodingError
       ByteSize: 16
-      GoRuntimeType: 1695424
+      GoRuntimeType: 1695240
       GoKind: 25
       RawFields:
         - Name: Err
@@ -5377,13 +5377,13 @@ Types:
       ID: 361
       Name: golang.org/x/net/http2/hpack.InvalidIndexError
       ByteSize: 8
-      GoRuntimeType: 1377208
+      GoRuntimeType: 1376920
       GoKind: 2
     - __kind: StructureType
       ID: 351
       Name: google.golang.org/grpc.dropError
       ByteSize: 16
-      GoRuntimeType: 1694064
+      GoRuntimeType: 1693880
       GoKind: 25
       RawFields:
         - Name: error
@@ -5397,7 +5397,7 @@ Types:
       ID: 611
       Name: google.golang.org/grpc/internal/transport.ConnectionError
       ByteSize: 40
-      GoRuntimeType: 2051488
+      GoRuntimeType: 2051112
       GoKind: 25
       RawFields:
         - Name: Desc
@@ -5413,7 +5413,7 @@ Types:
       ID: 613
       Name: google.golang.org/grpc/internal/transport.NewStreamError
       ByteSize: 24
-      GoRuntimeType: 1825728
+      GoRuntimeType: 1825544
       GoKind: 25
       RawFields:
         - Name: Err
@@ -5430,7 +5430,7 @@ Types:
       ID: 615
       Name: google.golang.org/grpc/internal/transport.ioError
       ByteSize: 16
-      GoRuntimeType: 1788576
+      GoRuntimeType: 1788392
       GoKind: 25
       RawFields:
         - Name: error
@@ -5451,7 +5451,7 @@ Types:
     - __kind: StructureType
       ID: 423
       Name: google.golang.org/protobuf/internal/impl.errInvalidUTF8
-      GoRuntimeType: 1749608
+      GoRuntimeType: 1749424
       GoKind: 25
       RawFields: []
     - __kind: UnresolvedPointeeType
@@ -5462,7 +5462,7 @@ Types:
       ID: 797
       Name: gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1
       ByteSize: 16
-      GoRuntimeType: 1687264
+      GoRuntimeType: 1687080
       GoKind: 20
       RawFields:
         - Name: tab
@@ -5475,7 +5475,7 @@ Types:
       ID: 766
       Name: gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.responseWriter
       ByteSize: 24
-      GoRuntimeType: 1816768
+      GoRuntimeType: 1816584
       GoKind: 25
       RawFields:
         - Name: ResponseWriter
@@ -5488,7 +5488,7 @@ Types:
       ID: 121
       Name: gopkg.in/DataDog/dd-trace-go.v1/ddtrace.Span
       ByteSize: 16
-      GoRuntimeType: 1723688
+      GoRuntimeType: 1723504
       GoKind: 20
       RawFields:
         - Name: tab
@@ -5501,7 +5501,7 @@ Types:
       ID: 147
       Name: gopkg.in/DataDog/dd-trace-go.v1/ddtrace.SpanLink
       ByteSize: 56
-      GoRuntimeType: 2061720
+      GoRuntimeType: 2061344
       GoKind: 25
       RawFields:
         - Name: TraceID
@@ -5526,7 +5526,7 @@ Types:
       ID: 968
       Name: gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.ciVisibilityPayload
       ByteSize: 16
-      GoRuntimeType: 2099472
+      GoRuntimeType: 2099096
       GoKind: 25
       RawFields:
         - Name: payload
@@ -5539,7 +5539,7 @@ Types:
       ID: 135
       Name: gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.metaStructMap
       ByteSize: 8
-      GoRuntimeType: 1781584
+      GoRuntimeType: 1781400
       GoKind: 21
       HeaderType: 137 GoSwissMapHeaderType map<string,interface {}>
     - __kind: UnresolvedPointeeType
@@ -5550,13 +5550,13 @@ Types:
       ID: 277
       Name: gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.samplingDecision
       ByteSize: 4
-      GoRuntimeType: 1292144
+      GoRuntimeType: 1291936
       GoKind: 10
     - __kind: DDTraceSpanType
       ID: 123
       Name: gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.span
       ByteSize: 288
-      GoRuntimeType: 2284664
+      GoRuntimeType: 2284312
       GoKind: 25
       RawFields:
         - Name: RWMutex
@@ -5644,7 +5644,7 @@ Types:
       ID: 152
       Name: gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanContext
       ByteSize: 160
-      GoRuntimeType: 2219600
+      GoRuntimeType: 2219248
       GoKind: 25
       RawFields:
         - Name: updated
@@ -5690,7 +5690,7 @@ Types:
       ID: 150
       Name: gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEvent
       ByteSize: 40
-      GoRuntimeType: 1927280
+      GoRuntimeType: 1927096
       GoKind: 25
       RawFields:
         - Name: Name
@@ -5713,7 +5713,7 @@ Types:
       ID: 268
       Name: gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEventAttribute
       ByteSize: 56
-      GoRuntimeType: 2055480
+      GoRuntimeType: 2055104
       GoKind: 25
       RawFields:
         - Name: Type
@@ -5738,13 +5738,13 @@ Types:
       ID: 758
       Name: gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEventAttributeType
       ByteSize: 4
-      GoRuntimeType: 1412168
+      GoRuntimeType: 1411880
       GoKind: 5
     - __kind: StructureType
       ID: 155
       Name: gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.trace
       ByteSize: 104
-      GoRuntimeType: 2180944
+      GoRuntimeType: 2180592
       GoKind: 25
       RawFields:
         - Name: mu
@@ -5781,7 +5781,7 @@ Types:
       ID: 156
       Name: gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.traceID
       ByteSize: 16
-      GoRuntimeType: 1392080
+      GoRuntimeType: 1391792
       GoKind: 17
       Count: 16
       HasCount: true
@@ -5794,7 +5794,7 @@ Types:
       ID: 192
       Name: gopkg.in/DataDog/dd-trace-go.v1/internal/orchestrion.glsContext
       ByteSize: 16
-      GoRuntimeType: 1848696
+      GoRuntimeType: 1848512
       GoKind: 25
       RawFields:
         - Name: Context
@@ -5818,7 +5818,7 @@ Types:
       ID: 425
       Name: gopkg.in/ini%2ev1.ErrDelimiterNotFound
       ByteSize: 16
-      GoRuntimeType: 1691752
+      GoRuntimeType: 1691568
       GoKind: 25
       RawFields:
         - Name: Line
@@ -5828,7 +5828,7 @@ Types:
       ID: 427
       Name: gopkg.in/ini%2ev1.ErrEmptyKeyName
       ByteSize: 16
-      GoRuntimeType: 1691888
+      GoRuntimeType: 1691704
       GoKind: 25
       RawFields:
         - Name: Line
@@ -5972,37 +5972,37 @@ Types:
       ID: 9
       Name: int
       ByteSize: 8
-      GoRuntimeType: 1292912
+      GoRuntimeType: 1292704
       GoKind: 2
     - __kind: BaseType
       ID: 112
       Name: int16
       ByteSize: 2
-      GoRuntimeType: 1292528
+      GoRuntimeType: 1292320
       GoKind: 4
     - __kind: BaseType
       ID: 13
       Name: int32
       ByteSize: 4
-      GoRuntimeType: 1292656
+      GoRuntimeType: 1292448
       GoKind: 5
     - __kind: BaseType
       ID: 12
       Name: int64
       ByteSize: 8
-      GoRuntimeType: 1292784
+      GoRuntimeType: 1292576
       GoKind: 6
     - __kind: BaseType
       ID: 21
       Name: int8
       ByteSize: 1
-      GoRuntimeType: 1292400
+      GoRuntimeType: 1292192
       GoKind: 3
     - __kind: GoEmptyInterfaceType
       ID: 58
       Name: interface {}
       ByteSize: 16
-      GoRuntimeType: 1379528
+      GoRuntimeType: 1379240
       GoKind: 20
       RawFields:
         - Name: _type
@@ -6015,7 +6015,7 @@ Types:
       ID: 740
       Name: internal/abi.BoundsErrorCode
       ByteSize: 1
-      GoRuntimeType: 1295600
+      GoRuntimeType: 1295392
       GoKind: 8
     - __kind: UnresolvedPointeeType
       ID: 717
@@ -6029,7 +6029,7 @@ Types:
       ID: 92
       Name: internal/chacha8rand.State
       ByteSize: 304
-      GoRuntimeType: 2009848
+      GoRuntimeType: 2009472
       GoKind: 25
       RawFields:
         - Name: buf
@@ -6062,7 +6062,7 @@ Types:
     - __kind: StructureType
       ID: 519
       Name: internal/poll.errNetClosing
-      GoRuntimeType: 1717928
+      GoRuntimeType: 1717744
       GoKind: 25
       RawFields: []
     - __kind: UnresolvedPointeeType
@@ -6073,7 +6073,7 @@ Types:
       ID: 35
       Name: internal/runtime/atomic.Bool
       ByteSize: 1
-      GoRuntimeType: 1514664
+      GoRuntimeType: 1514480
       GoKind: 25
       RawFields:
         - Name: u
@@ -6083,7 +6083,7 @@ Types:
       ID: 76
       Name: internal/runtime/atomic.Int64
       ByteSize: 8
-      GoRuntimeType: 1853904
+      GoRuntimeType: 1853720
       GoKind: 25
       RawFields:
         - Name: noCopy
@@ -6103,7 +6103,7 @@ Types:
       ID: 32
       Name: internal/runtime/atomic.Uint32
       ByteSize: 4
-      GoRuntimeType: 1731896
+      GoRuntimeType: 1731712
       GoKind: 25
       RawFields:
         - Name: noCopy
@@ -6116,7 +6116,7 @@ Types:
       ID: 36
       Name: internal/runtime/atomic.Uint8
       ByteSize: 1
-      GoRuntimeType: 1731752
+      GoRuntimeType: 1731568
       GoKind: 25
       RawFields:
         - Name: noCopy
@@ -6128,20 +6128,20 @@ Types:
     - __kind: StructureType
       ID: 77
       Name: internal/runtime/atomic.align64
-      GoRuntimeType: 1417448
+      GoRuntimeType: 1417160
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 33
       Name: internal/runtime/atomic.noCopy
-      GoRuntimeType: 1417352
+      GoRuntimeType: 1417064
       GoKind: 25
       RawFields: []
     - __kind: GoStringHeaderType
       ID: 299
       Name: internal/runtime/cgroup.stringError
       ByteSize: 16
-      GoRuntimeType: 1372408
+      GoRuntimeType: 1372200
       GoKind: 24
       RawFields:
         - Name: str
@@ -6160,7 +6160,7 @@ Types:
       ID: 457
       Name: internal/runtime/maps.unhashableTypeError
       ByteSize: 8
-      GoRuntimeType: 1784168
+      GoRuntimeType: 1783984
       GoKind: 25
       RawFields:
         - Name: typ
@@ -6170,13 +6170,13 @@ Types:
       ID: 571
       Name: internal/strconv.Error
       ByteSize: 8
-      GoRuntimeType: 1369528
+      GoRuntimeType: 1369320
       GoKind: 2
     - __kind: StructureType
       ID: 127
       Name: internal/sync.Mutex
       ByteSize: 8
-      GoRuntimeType: 1731464
+      GoRuntimeType: 1731280
       GoKind: 25
       RawFields:
         - Name: state
@@ -6189,7 +6189,7 @@ Types:
       ID: 982
       Name: io.Closer
       ByteSize: 16
-      GoRuntimeType: 1444840
+      GoRuntimeType: 1444552
       GoKind: 20
       RawFields:
         - Name: tab
@@ -6206,7 +6206,7 @@ Types:
       ID: 875
       Name: io.ReadCloser
       ByteSize: 16
-      GoRuntimeType: 1474680
+      GoRuntimeType: 1474496
       GoKind: 20
       RawFields:
         - Name: tab
@@ -6219,7 +6219,7 @@ Types:
       ID: 981
       Name: io.Reader
       ByteSize: 16
-      GoRuntimeType: 1444424
+      GoRuntimeType: 1444136
       GoKind: 20
       RawFields:
         - Name: tab
@@ -6236,7 +6236,7 @@ Types:
       ID: 928
       Name: io.nopCloser
       ByteSize: 16
-      GoRuntimeType: 1781736
+      GoRuntimeType: 1781552
       GoKind: 25
       RawFields:
         - Name: Reader
@@ -6246,7 +6246,7 @@ Types:
       ID: 930
       Name: io.nopCloserWriterTo
       ByteSize: 16
-      GoRuntimeType: 1835928
+      GoRuntimeType: 1835744
       GoKind: 25
       RawFields:
         - Name: Reader
@@ -6575,63 +6575,63 @@ Types:
       ID: 161
       Name: map[context.canceler]struct {}
       ByteSize: 8
-      GoRuntimeType: 804128
+      GoRuntimeType: 803952
       GoKind: 21
       HeaderType: 163 GoSwissMapHeaderType map<context.canceler,struct {}>
     - __kind: GoMapType
       ID: 857
       Name: map[github.com/cihub/seelog.LogLevel]bool
       ByteSize: 8
-      GoRuntimeType: 820720
+      GoRuntimeType: 820544
       GoKind: 21
       HeaderType: 859 GoSwissMapHeaderType map<github.com/cihub/seelog.LogLevel,bool>
     - __kind: GoMapType
       ID: 235
       Name: map[string]*gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEventAttribute
       ByteSize: 8
-      GoRuntimeType: 828200
+      GoRuntimeType: 828024
       GoKind: 21
       HeaderType: 237 GoSwissMapHeaderType map<string,*gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEventAttribute>
     - __kind: GoMapType
       ID: 994
       Name: map[string][]*mime/multipart.FileHeader
       ByteSize: 8
-      GoRuntimeType: 829832
+      GoRuntimeType: 829656
       GoKind: 21
       HeaderType: 996 GoSwissMapHeaderType map<string,[]*mime/multipart.FileHeader>
     - __kind: GoMapType
       ID: 993
       Name: map[string][]string
       ByteSize: 8
-      GoRuntimeType: 830784
+      GoRuntimeType: 830608
       GoKind: 21
       HeaderType: 816 GoSwissMapHeaderType map<string,[]string>
     - __kind: GoMapType
       ID: 140
       Name: map[string]float64
       ByteSize: 8
-      GoRuntimeType: 832688
+      GoRuntimeType: 832512
       GoKind: 21
       HeaderType: 142 GoSwissMapHeaderType map<string,float64>
     - __kind: GoMapType
       ID: 240
       Name: map[string]interface {}
       ByteSize: 8
-      GoRuntimeType: 834592
+      GoRuntimeType: 834416
       GoKind: 21
       HeaderType: 137 GoSwissMapHeaderType map<string,interface {}>
     - __kind: GoMapType
       ID: 130
       Name: map[string]string
       ByteSize: 8
-      GoRuntimeType: 839216
+      GoRuntimeType: 839040
       GoKind: 21
       HeaderType: 132 GoSwissMapHeaderType map<string,string>
     - __kind: StructureType
       ID: 295
       Name: math/big.ErrNaN
       ByteSize: 16
-      GoRuntimeType: 1689848
+      GoRuntimeType: 1689664
       GoKind: 25
       RawFields:
         - Name: msg
@@ -6645,7 +6645,7 @@ Types:
       ID: 879
       Name: mime/multipart.Form
       ByteSize: 16
-      GoRuntimeType: 1720520
+      GoRuntimeType: 1720336
       GoKind: 25
       RawFields:
         - Name: Value
@@ -6662,7 +6662,7 @@ Types:
       ID: 936
       Name: mime/multipart.sectionReadCloser
       ByteSize: 24
-      GoRuntimeType: 2059080
+      GoRuntimeType: 2058704
       GoKind: 25
       RawFields:
         - Name: SectionReader
@@ -6679,7 +6679,7 @@ Types:
       ID: 728
       Name: net.Conn
       ByteSize: 16
-      GoRuntimeType: 1814528
+      GoRuntimeType: 1814344
       GoKind: 20
       RawFields:
         - Name: tab
@@ -6720,7 +6720,7 @@ Types:
       ID: 497
       Name: net.UnknownNetworkError
       ByteSize: 16
-      GoRuntimeType: 1473672
+      GoRuntimeType: 1473488
       GoKind: 24
       RawFields:
         - Name: str
@@ -6738,7 +6738,7 @@ Types:
     - __kind: StructureType
       ID: 499
       Name: net.canceledError
-      GoRuntimeType: 1559608
+      GoRuntimeType: 1559424
       GoKind: 25
       RawFields: []
     - __kind: UnresolvedPointeeType
@@ -6749,7 +6749,7 @@ Types:
       ID: 948
       Name: net.dialResult·1
       ByteSize: 40
-      GoRuntimeType: 2175416
+      GoRuntimeType: 2175064
       GoKind: 25
       RawFields:
         - Name: Conn
@@ -6771,13 +6771,13 @@ Types:
     - __kind: StructureType
       ID: 990
       Name: net.noReadFrom
-      GoRuntimeType: 1473896
+      GoRuntimeType: 1473712
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 989
       Name: net.noWriteTo
-      GoRuntimeType: 1473784
+      GoRuntimeType: 1473600
       GoKind: 25
       RawFields: []
     - __kind: UnresolvedPointeeType
@@ -6788,7 +6788,7 @@ Types:
       ID: 190
       Name: net.onlyValuesCtx
       ByteSize: 32
-      GoRuntimeType: 1924208
+      GoRuntimeType: 1924024
       GoKind: 25
       RawFields:
         - Name: Context
@@ -6803,7 +6803,7 @@ Types:
       ID: 952
       Name: net.tcpConnWithoutReadFrom
       ByteSize: 8
-      GoRuntimeType: 2266568
+      GoRuntimeType: 2266216
       GoKind: 25
       RawFields:
         - Name: noReadFrom
@@ -6816,7 +6816,7 @@ Types:
       ID: 954
       Name: net.tcpConnWithoutWriteTo
       ByteSize: 8
-      GoRuntimeType: 2266024
+      GoRuntimeType: 2265672
       GoKind: 25
       RawFields:
         - Name: noWriteTo
@@ -6837,7 +6837,7 @@ Types:
       ID: 798
       Name: net/http.CloseNotifier
       ByteSize: 16
-      GoRuntimeType: 1443592
+      GoRuntimeType: 1443304
       GoKind: 20
       RawFields:
         - Name: tab
@@ -6850,7 +6850,7 @@ Types:
       ID: 800
       Name: net/http.Flusher
       ByteSize: 16
-      GoRuntimeType: 1442136
+      GoRuntimeType: 1441848
       GoKind: 20
       RawFields:
         - Name: tab
@@ -6863,14 +6863,14 @@ Types:
       ID: 814
       Name: net/http.Header
       ByteSize: 8
-      GoRuntimeType: 2194888
+      GoRuntimeType: 2194536
       GoKind: 21
       HeaderType: 816 GoSwissMapHeaderType map<string,[]string>
     - __kind: GoInterfaceType
       ID: 799
       Name: net/http.Hijacker
       ByteSize: 16
-      GoRuntimeType: 1442240
+      GoRuntimeType: 1441952
       GoKind: 20
       RawFields:
         - Name: tab
@@ -6891,7 +6891,7 @@ Types:
       ID: 801
       Name: net/http.Pusher
       ByteSize: 16
-      GoRuntimeType: 1442344
+      GoRuntimeType: 1442056
       GoKind: 20
       RawFields:
         - Name: tab
@@ -6904,7 +6904,7 @@ Types:
       ID: 120
       Name: net/http.Request
       ByteSize: 304
-      GoRuntimeType: 2288144
+      GoRuntimeType: 2287792
       GoKind: 25
       RawFields:
         - Name: Method
@@ -6989,7 +6989,7 @@ Types:
       ID: 884
       Name: net/http.Response
       ByteSize: 144
-      GoRuntimeType: 2227816
+      GoRuntimeType: 2227464
       GoKind: 25
       RawFields:
         - Name: Status
@@ -7038,7 +7038,7 @@ Types:
       ID: 118
       Name: net/http.ResponseWriter
       ByteSize: 16
-      GoRuntimeType: 1502904
+      GoRuntimeType: 1502720
       GoKind: 20
       RawFields:
         - Name: tab
@@ -7063,7 +7063,7 @@ Types:
       ID: 813
       Name: net/http.chunkWriter
       ByteSize: 24
-      GoRuntimeType: 1925744
+      GoRuntimeType: 1925560
       GoKind: 25
       RawFields:
         - Name: res
@@ -7094,7 +7094,7 @@ Types:
       ID: 762
       Name: net/http.http2ResponseWriter
       ByteSize: 8
-      GoRuntimeType: 2177984
+      GoRuntimeType: 2177632
       GoKind: 25
       RawFields:
         - Name: ResponseWriter
@@ -7107,14 +7107,14 @@ Types:
     - __kind: StructureType
       ID: 906
       Name: net/http.noBody
-      GoRuntimeType: 1704104
+      GoRuntimeType: 1703920
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 369
       Name: net/http.nothingWrittenError
       ByteSize: 16
-      GoRuntimeType: 1781128
+      GoRuntimeType: 1780944
       GoKind: 25
       RawFields:
         - Name: error
@@ -7124,7 +7124,7 @@ Types:
       ID: 886
       Name: net/http.pattern
       ByteSize: 88
-      GoRuntimeType: 1995808
+      GoRuntimeType: 1995432
       GoKind: 25
       RawFields:
         - Name: str
@@ -7154,7 +7154,7 @@ Types:
       ID: 371
       Name: net/http.requestBodyReadError
       ByteSize: 16
-      GoRuntimeType: 1685632
+      GoRuntimeType: 1685448
       GoKind: 25
       RawFields:
         - Name: error
@@ -7164,7 +7164,7 @@ Types:
       ID: 764
       Name: net/http.response
       ByteSize: 240
-      GoRuntimeType: 2291048
+      GoRuntimeType: 2290696
       GoKind: 25
       RawFields:
         - Name: conn
@@ -7255,7 +7255,7 @@ Types:
       ID: 1030
       Name: net/http.segment
       ByteSize: 24
-      GoRuntimeType: 1833240
+      GoRuntimeType: 1833056
       GoKind: 25
       RawFields:
         - Name: s
@@ -7271,7 +7271,7 @@ Types:
       ID: 373
       Name: net/http.statusError
       ByteSize: 24
-      GoRuntimeType: 1814848
+      GoRuntimeType: 1814664
       GoKind: 25
       RawFields:
         - Name: code
@@ -7287,14 +7287,14 @@ Types:
     - __kind: StructureType
       ID: 377
       Name: net/http.tlsHandshakeTimeoutError
-      GoRuntimeType: 1705400
+      GoRuntimeType: 1705216
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 379
       Name: net/http.transportReadFromServerError
       ByteSize: 16
-      GoRuntimeType: 1781280
+      GoRuntimeType: 1781096
       GoKind: 25
       RawFields:
         - Name: err
@@ -7304,7 +7304,7 @@ Types:
       ID: 912
       Name: net/http.unencryptedNetConnInTLSConn
       ByteSize: 32
-      GoRuntimeType: 2134984
+      GoRuntimeType: 2134344
       GoKind: 25
       RawFields:
         - Name: Conn
@@ -7320,26 +7320,26 @@ Types:
     - __kind: StructureType
       ID: 922
       Name: net/http/httputil.failureToReadBody
-      GoRuntimeType: 1567288
+      GoRuntimeType: 1567104
       GoKind: 25
       RawFields: []
     - __kind: BaseType
-      ID: 383
+      ID: 385
       Name: net/http/internal/http2.ConnectionError
       ByteSize: 4
-      GoRuntimeType: 1370648
+      GoRuntimeType: 1370440
       GoKind: 10
     - __kind: BaseType
       ID: 718
       Name: net/http/internal/http2.ErrCode
       ByteSize: 4
-      GoRuntimeType: 1415336
+      GoRuntimeType: 1415048
       GoKind: 10
     - __kind: StructureType
       ID: 387
       Name: net/http/internal/http2.GoAwayError
       ByteSize: 24
-      GoRuntimeType: 1915856
+      GoRuntimeType: 1915672
       GoKind: 25
       RawFields:
         - Name: LastStreamID
@@ -7352,10 +7352,10 @@ Types:
           Offset: 8
           Type: 11 GoStringHeaderType string
     - __kind: StructureType
-      ID: 391
+      ID: 389
       Name: net/http/internal/http2.StreamError
       ByteSize: 24
-      GoRuntimeType: 2049400
+      GoRuntimeType: 2049024
       GoKind: 25
       RawFields:
         - Name: StreamID
@@ -7375,7 +7375,7 @@ Types:
       ID: 393
       Name: net/http/internal/http2.connError
       ByteSize: 24
-      GoRuntimeType: 1816448
+      GoRuntimeType: 1816264
       GoKind: 25
       RawFields:
         - Name: Code
@@ -7385,10 +7385,10 @@ Types:
           Offset: 8
           Type: 11 GoStringHeaderType string
     - __kind: GoStringHeaderType
-      ID: 397
+      ID: 399
       Name: net/http/internal/http2.duplicatePseudoHeaderError
       ByteSize: 16
-      GoRuntimeType: 1370808
+      GoRuntimeType: 1370600
       GoKind: 24
       RawFields:
         - Name: str
@@ -7406,7 +7406,7 @@ Types:
     - __kind: StructureType
       ID: 401
       Name: net/http/internal/http2.goAwayFlowError
-      GoRuntimeType: 1477256
+      GoRuntimeType: 1477072
       GoKind: 25
       RawFields: []
     - __kind: UnresolvedPointeeType
@@ -7417,7 +7417,7 @@ Types:
       ID: 403
       Name: net/http/internal/http2.headerFieldNameError
       ByteSize: 16
-      GoRuntimeType: 1370968
+      GoRuntimeType: 1370760
       GoKind: 24
       RawFields:
         - Name: str
@@ -7436,7 +7436,7 @@ Types:
       ID: 407
       Name: net/http/internal/http2.headerFieldValueError
       ByteSize: 16
-      GoRuntimeType: 1370888
+      GoRuntimeType: 1370680
       GoKind: 24
       RawFields:
         - Name: str
@@ -7458,20 +7458,20 @@ Types:
     - __kind: StructureType
       ID: 916
       Name: net/http/internal/http2.missingBody
-      GoRuntimeType: 1560888
+      GoRuntimeType: 1560704
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 413
       Name: net/http/internal/http2.noCachedConnError
-      GoRuntimeType: 1561272
+      GoRuntimeType: 1561088
       GoKind: 25
       RawFields: []
     - __kind: GoStringHeaderType
       ID: 417
       Name: net/http/internal/http2.pseudoHeaderError
       ByteSize: 16
-      GoRuntimeType: 1370728
+      GoRuntimeType: 1370520
       GoKind: 24
       RawFields:
         - Name: str
@@ -7494,7 +7494,7 @@ Types:
       ID: 803
       Name: net/http/internal/http2.responseWriter
       ByteSize: 8
-      GoRuntimeType: 1510704
+      GoRuntimeType: 1510520
       GoKind: 25
       RawFields:
         - Name: rws
@@ -7508,7 +7508,7 @@ Types:
       ID: 920
       Name: net/http/internal/http2.transportResponseBody
       ByteSize: 8
-      GoRuntimeType: 1782192
+      GoRuntimeType: 1782008
       GoKind: 25
       RawFields:
         - Name: cs
@@ -7518,7 +7518,7 @@ Types:
       ID: 507
       Name: net/netip.parseAddrError
       ByteSize: 48
-      GoRuntimeType: 1915304
+      GoRuntimeType: 1915120
       GoKind: 25
       RawFields:
         - Name: in
@@ -7534,7 +7534,7 @@ Types:
       ID: 509
       Name: net/netip.parsePrefixError
       ByteSize: 32
-      GoRuntimeType: 1815968
+      GoRuntimeType: 1815784
       GoKind: 25
       RawFields:
         - Name: in
@@ -7551,7 +7551,7 @@ Types:
       ID: 587
       Name: net/textproto.ProtocolError
       ByteSize: 16
-      GoRuntimeType: 1370248
+      GoRuntimeType: 1370040
       GoKind: 24
       RawFields:
         - Name: str
@@ -7574,7 +7574,7 @@ Types:
       ID: 619
       Name: net/url.EscapeError
       ByteSize: 16
-      GoRuntimeType: 1370088
+      GoRuntimeType: 1369880
       GoKind: 24
       RawFields:
         - Name: str
@@ -7593,7 +7593,7 @@ Types:
       ID: 621
       Name: net/url.InvalidHostError
       ByteSize: 16
-      GoRuntimeType: 1370168
+      GoRuntimeType: 1369960
       GoKind: 24
       RawFields:
         - Name: str
@@ -7612,7 +7612,7 @@ Types:
       ID: 874
       Name: net/url.URL
       ByteSize: 144
-      GoRuntimeType: 2196688
+      GoRuntimeType: 2196336
       GoKind: 25
       RawFields:
         - Name: Scheme
@@ -7656,14 +7656,14 @@ Types:
       ID: 877
       Name: net/url.Values
       ByteSize: 8
-      GoRuntimeType: 2108096
+      GoRuntimeType: 2107720
       GoKind: 21
       HeaderType: 816 GoSwissMapHeaderType map<string,[]string>
     - __kind: ArrayType
       ID: 247
       Name: noalg.[8]struct { key context.canceler; elem struct {} }
       ByteSize: 192
-      GoRuntimeType: 1327320
+      GoRuntimeType: 1327112
       GoKind: 17
       Count: 8
       HasCount: true
@@ -7672,7 +7672,7 @@ Types:
       ID: 866
       Name: noalg.[8]struct { key github.com/cihub/seelog.LogLevel; elem bool }
       ByteSize: 16
-      GoRuntimeType: 1344600
+      GoRuntimeType: 1344392
       GoKind: 17
       Count: 8
       HasCount: true
@@ -7681,7 +7681,7 @@ Types:
       ID: 265
       Name: noalg.[8]struct { key string; elem *gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEventAttribute }
       ByteSize: 192
-      GoRuntimeType: 1329696
+      GoRuntimeType: 1329488
       GoKind: 17
       Count: 8
       HasCount: true
@@ -7690,7 +7690,7 @@ Types:
       ID: 1003
       Name: noalg.[8]struct { key string; elem []*mime/multipart.FileHeader }
       ByteSize: 320
-      GoRuntimeType: 1329120
+      GoRuntimeType: 1328912
       GoKind: 17
       Count: 8
       HasCount: true
@@ -7699,7 +7699,7 @@ Types:
       ID: 827
       Name: noalg.[8]struct { key string; elem []string }
       ByteSize: 320
-      GoRuntimeType: 1327608
+      GoRuntimeType: 1327400
       GoKind: 17
       Count: 8
       HasCount: true
@@ -7708,7 +7708,7 @@ Types:
       ID: 229
       Name: noalg.[8]struct { key string; elem float64 }
       ByteSize: 192
-      GoRuntimeType: 1329624
+      GoRuntimeType: 1329416
       GoKind: 17
       Count: 8
       HasCount: true
@@ -7717,7 +7717,7 @@ Types:
       ID: 745
       Name: noalg.[8]struct { key string; elem github.com/DataDog/go-tuf/data.HexBytes }
       ByteSize: 320
-      GoRuntimeType: 1339344
+      GoRuntimeType: 1339136
       GoKind: 17
       Count: 8
       HasCount: true
@@ -7726,7 +7726,7 @@ Types:
       ID: 221
       Name: noalg.[8]struct { key string; elem interface {} }
       ByteSize: 256
-      GoRuntimeType: 1327032
+      GoRuntimeType: 1326824
       GoKind: 17
       Count: 8
       HasCount: true
@@ -7735,7 +7735,7 @@ Types:
       ID: 213
       Name: noalg.[8]struct { key string; elem string }
       ByteSize: 256
-      GoRuntimeType: 1328184
+      GoRuntimeType: 1327976
       GoKind: 17
       Count: 8
       HasCount: true
@@ -7744,7 +7744,7 @@ Types:
       ID: 246
       Name: noalg.map.group[context.canceler]struct {}
       ByteSize: 200
-      GoRuntimeType: 1569336
+      GoRuntimeType: 1569152
       GoKind: 25
       RawFields:
         - Name: ctrl
@@ -7757,7 +7757,7 @@ Types:
       ID: 865
       Name: noalg.map.group[github.com/cihub/seelog.LogLevel]bool
       ByteSize: 24
-      GoRuntimeType: 1643704
+      GoRuntimeType: 1643520
       GoKind: 25
       RawFields:
         - Name: ctrl
@@ -7770,7 +7770,7 @@ Types:
       ID: 264
       Name: noalg.map.group[string]*gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEventAttribute
       ByteSize: 200
-      GoRuntimeType: 1580856
+      GoRuntimeType: 1580672
       GoKind: 25
       RawFields:
         - Name: ctrl
@@ -7783,7 +7783,7 @@ Types:
       ID: 1002
       Name: noalg.map.group[string][]*mime/multipart.FileHeader
       ByteSize: 328
-      GoRuntimeType: 1575864
+      GoRuntimeType: 1575680
       GoKind: 25
       RawFields:
         - Name: ctrl
@@ -7796,7 +7796,7 @@ Types:
       ID: 826
       Name: noalg.map.group[string][]string
       ByteSize: 328
-      GoRuntimeType: 1570744
+      GoRuntimeType: 1570560
       GoKind: 25
       RawFields:
         - Name: ctrl
@@ -7809,7 +7809,7 @@ Types:
       ID: 228
       Name: noalg.map.group[string]float64
       ByteSize: 200
-      GoRuntimeType: 1580600
+      GoRuntimeType: 1580416
       GoKind: 25
       RawFields:
         - Name: ctrl
@@ -7822,7 +7822,7 @@ Types:
       ID: 744
       Name: noalg.map.group[string]github.com/DataDog/go-tuf/data.HexBytes
       ByteSize: 328
-      GoRuntimeType: 1625144
+      GoRuntimeType: 1624960
       GoKind: 25
       RawFields:
         - Name: ctrl
@@ -7835,7 +7835,7 @@ Types:
       ID: 220
       Name: noalg.map.group[string]interface {}
       ByteSize: 264
-      GoRuntimeType: 1568312
+      GoRuntimeType: 1568128
       GoKind: 25
       RawFields:
         - Name: ctrl
@@ -7848,7 +7848,7 @@ Types:
       ID: 212
       Name: noalg.map.group[string]string
       ByteSize: 264
-      GoRuntimeType: 1572536
+      GoRuntimeType: 1572352
       GoKind: 25
       RawFields:
         - Name: ctrl
@@ -7861,7 +7861,7 @@ Types:
       ID: 248
       Name: noalg.struct { key context.canceler; elem struct {} }
       ByteSize: 24
-      GoRuntimeType: 1569208
+      GoRuntimeType: 1569024
       GoKind: 25
       RawFields:
         - Name: key
@@ -7874,7 +7874,7 @@ Types:
       ID: 867
       Name: noalg.struct { key github.com/cihub/seelog.LogLevel; elem bool }
       ByteSize: 2
-      GoRuntimeType: 1643576
+      GoRuntimeType: 1643392
       GoKind: 25
       RawFields:
         - Name: key
@@ -7887,7 +7887,7 @@ Types:
       ID: 266
       Name: noalg.struct { key string; elem *gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer.spanEventAttribute }
       ByteSize: 24
-      GoRuntimeType: 1580728
+      GoRuntimeType: 1580544
       GoKind: 25
       RawFields:
         - Name: key
@@ -7900,7 +7900,7 @@ Types:
       ID: 1004
       Name: noalg.struct { key string; elem []*mime/multipart.FileHeader }
       ByteSize: 40
-      GoRuntimeType: 1575736
+      GoRuntimeType: 1575552
       GoKind: 25
       RawFields:
         - Name: key
@@ -7913,7 +7913,7 @@ Types:
       ID: 828
       Name: noalg.struct { key string; elem []string }
       ByteSize: 40
-      GoRuntimeType: 1570616
+      GoRuntimeType: 1570432
       GoKind: 25
       RawFields:
         - Name: key
@@ -7926,7 +7926,7 @@ Types:
       ID: 230
       Name: noalg.struct { key string; elem float64 }
       ByteSize: 24
-      GoRuntimeType: 1580472
+      GoRuntimeType: 1580288
       GoKind: 25
       RawFields:
         - Name: key
@@ -7939,7 +7939,7 @@ Types:
       ID: 746
       Name: noalg.struct { key string; elem github.com/DataDog/go-tuf/data.HexBytes }
       ByteSize: 40
-      GoRuntimeType: 1625016
+      GoRuntimeType: 1624832
       GoKind: 25
       RawFields:
         - Name: key
@@ -7952,7 +7952,7 @@ Types:
       ID: 222
       Name: noalg.struct { key string; elem interface {} }
       ByteSize: 32
-      GoRuntimeType: 1568184
+      GoRuntimeType: 1568000
       GoKind: 25
       RawFields:
         - Name: key
@@ -7965,7 +7965,7 @@ Types:
       ID: 214
       Name: noalg.struct { key string; elem string }
       ByteSize: 32
-      GoRuntimeType: 1572408
+      GoRuntimeType: 1572224
       GoKind: 25
       RawFields:
         - Name: key
@@ -7986,7 +7986,7 @@ Types:
       ID: 198
       Name: os.Signal
       ByteSize: 16
-      GoRuntimeType: 1474456
+      GoRuntimeType: 1474272
       GoKind: 20
       RawFields:
         - Name: tab
@@ -8003,7 +8003,7 @@ Types:
       ID: 958
       Name: os.fileWithoutReadFrom
       ByteSize: 8
-      GoRuntimeType: 2298944
+      GoRuntimeType: 2298592
       GoKind: 25
       RawFields:
         - Name: noReadFrom
@@ -8016,7 +8016,7 @@ Types:
       ID: 960
       Name: os.fileWithoutWriteTo
       ByteSize: 8
-      GoRuntimeType: 2298112
+      GoRuntimeType: 2297760
       GoKind: 25
       RawFields:
         - Name: noWriteTo
@@ -8028,13 +8028,13 @@ Types:
     - __kind: StructureType
       ID: 992
       Name: os.noReadFrom
-      GoRuntimeType: 1474344
+      GoRuntimeType: 1474160
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 991
       Name: os.noWriteTo
-      GoRuntimeType: 1474232
+      GoRuntimeType: 1474048
       GoKind: 25
       RawFields: []
     - __kind: UnresolvedPointeeType
@@ -8049,7 +8049,7 @@ Types:
       ID: 339
       Name: os/exec.wrappedError
       ByteSize: 32
-      GoRuntimeType: 1895168
+      GoRuntimeType: 1894984
       GoKind: 25
       RawFields:
         - Name: prefix
@@ -8062,7 +8062,7 @@ Types:
       ID: 194
       Name: os/signal.signalCtx
       ByteSize: 56
-      GoRuntimeType: 2099216
+      GoRuntimeType: 2098840
       GoKind: 25
       RawFields:
         - Name: Context
@@ -8083,7 +8083,7 @@ Types:
       ID: 555
       Name: os/signal.signalError
       ByteSize: 16
-      GoRuntimeType: 1412072
+      GoRuntimeType: 1411784
       GoKind: 24
       RawFields:
         - Name: str
@@ -8102,7 +8102,7 @@ Types:
       ID: 623
       Name: os/user.UnknownGroupIdError
       ByteSize: 16
-      GoRuntimeType: 1375288
+      GoRuntimeType: 1375000
       GoKind: 24
       RawFields:
         - Name: str
@@ -8121,7 +8121,7 @@ Types:
       ID: 625
       Name: os/user.UnknownUserIdError
       ByteSize: 8
-      GoRuntimeType: 1375208
+      GoRuntimeType: 1374920
       GoKind: 2
     - __kind: UnresolvedPointeeType
       ID: 529
@@ -8147,7 +8147,7 @@ Types:
       ID: 25
       Name: runtime._panic
       ByteSize: 96
-      GoRuntimeType: 2229112
+      GoRuntimeType: 2228760
       GoKind: 25
       RawFields:
         - Name: arg
@@ -8196,7 +8196,7 @@ Types:
       ID: 537
       Name: runtime.boundsError
       ByteSize: 24
-      GoRuntimeType: 2038592
+      GoRuntimeType: 2038216
       GoKind: 25
       RawFields:
         - Name: x
@@ -8222,14 +8222,14 @@ Types:
     - __kind: StructureType
       ID: 90
       Name: runtime.dlogPerM
-      GoRuntimeType: 1413800
+      GoRuntimeType: 1413512
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 539
       Name: runtime.errorAddressString
       ByteSize: 24
-      GoRuntimeType: 1930352
+      GoRuntimeType: 1930168
       GoKind: 25
       RawFields:
         - Name: msg
@@ -8242,7 +8242,7 @@ Types:
       ID: 541
       Name: runtime.errorString
       ByteSize: 16
-      GoRuntimeType: 1413224
+      GoRuntimeType: 1412936
       GoKind: 24
       RawFields:
         - Name: str
@@ -8261,7 +8261,7 @@ Types:
       ID: 22
       Name: runtime.g
       ByteSize: 456
-      GoRuntimeType: 2328576
+      GoRuntimeType: 2328224
       GoKind: 25
       RawFields:
         - Name: stack
@@ -8463,7 +8463,7 @@ Types:
       ID: 54
       Name: runtime.gTraceState
       ByteSize: 32
-      GoRuntimeType: 1506384
+      GoRuntimeType: 1506200
       GoKind: 25
       RawFields:
         - Name: traceSchedResourceState
@@ -8473,7 +8473,7 @@ Types:
       ID: 30
       Name: runtime.gobuf
       ByteSize: 48
-      GoRuntimeType: 2056920
+      GoRuntimeType: 2056544
       GoKind: 25
       RawFields:
         - Name: sp
@@ -8498,7 +8498,7 @@ Types:
       ID: 46
       Name: runtime.goroutineProfileStateHolder
       ByteSize: 4
-      GoRuntimeType: 1712168
+      GoRuntimeType: 1711984
       GoKind: 25
       RawFields:
         - Name: noCopy
@@ -8511,7 +8511,7 @@ Types:
       ID: 60
       Name: runtime.gsignalStack
       ByteSize: 40
-      GoRuntimeType: 1929200
+      GoRuntimeType: 1929016
       GoKind: 25
       RawFields:
         - Name: stack
@@ -8530,13 +8530,13 @@ Types:
       ID: 31
       Name: runtime.guintptr
       ByteSize: 8
-      GoRuntimeType: 1369128
+      GoRuntimeType: 1368920
       GoKind: 12
     - __kind: StructureType
       ID: 96
       Name: runtime.heldLockInfo
       ByteSize: 16
-      GoRuntimeType: 1714328
+      GoRuntimeType: 1714144
       GoKind: 25
       RawFields:
         - Name: lockAddr
@@ -8549,7 +8549,7 @@ Types:
       ID: 72
       Name: runtime.listNodeManual
       ByteSize: 16
-      GoRuntimeType: 1713608
+      GoRuntimeType: 1713424
       GoKind: 25
       RawFields:
         - Name: prev
@@ -8562,13 +8562,13 @@ Types:
       ID: 97
       Name: runtime.lockRank
       ByteSize: 8
-      GoRuntimeType: 1369448
+      GoRuntimeType: 1369240
       GoKind: 6
     - __kind: StructureType
       ID: 29
       Name: runtime.m
       ByteSize: 1832
-      GoRuntimeType: 2333952
+      GoRuntimeType: 2333600
       GoKind: 25
       RawFields:
         - Name: g0
@@ -8800,7 +8800,7 @@ Types:
       ID: 75
       Name: runtime.mLockProfile
       ByteSize: 56
-      GoRuntimeType: 2057400
+      GoRuntimeType: 2057024
       GoKind: 25
       RawFields:
         - Name: waitTime
@@ -8825,7 +8825,7 @@ Types:
       ID: 91
       Name: runtime.mOS
       ByteSize: 24
-      GoRuntimeType: 2000776
+      GoRuntimeType: 2000400
       GoKind: 25
       RawFields:
         - Name: profileTimer
@@ -8847,7 +8847,7 @@ Types:
       ID: 80
       Name: runtime.mTraceState
       ByteSize: 72
-      GoRuntimeType: 2057640
+      GoRuntimeType: 2057264
       GoKind: 25
       RawFields:
         - Name: writing
@@ -8872,7 +8872,7 @@ Types:
       ID: 74
       Name: runtime.mWaitList
       ByteSize: 16
-      GoRuntimeType: 1714040
+      GoRuntimeType: 1713856
       GoKind: 25
       RawFields:
         - Name: next
@@ -8885,7 +8885,7 @@ Types:
       ID: 98
       Name: runtime.mWeakPointer
       ByteSize: 8
-      GoRuntimeType: 1781888
+      GoRuntimeType: 1781704
       GoKind: 25
       RawFields:
         - Name: m
@@ -8895,13 +8895,13 @@ Types:
       ID: 37
       Name: runtime.muintptr
       ByteSize: 8
-      GoRuntimeType: 1369208
+      GoRuntimeType: 1369000
       GoKind: 12
     - __kind: StructureType
       ID: 71
       Name: runtime.note
       ByteSize: 8
-      GoRuntimeType: 1506984
+      GoRuntimeType: 1506800
       GoKind: 25
       RawFields: [{Name: key, Offset: 0, Type: 3 BaseType uintptr}]
     - __kind: UnresolvedPointeeType
@@ -8912,7 +8912,7 @@ Types:
       ID: 86
       Name: runtime.pcvalueCache
       ByteSize: 392
-      GoRuntimeType: 1714184
+      GoRuntimeType: 1714000
       GoKind: 25
       RawFields:
         - Name: entries
@@ -8925,7 +8925,7 @@ Types:
       ID: 89
       Name: runtime.pcvalueCacheEnt
       ByteSize: 24
-      GoRuntimeType: 1930160
+      GoRuntimeType: 1929976
       GoKind: 25
       RawFields:
         - Name: targetpc
@@ -8944,7 +8944,7 @@ Types:
       ID: 543
       Name: runtime.plainError
       ByteSize: 16
-      GoRuntimeType: 1413320
+      GoRuntimeType: 1413032
       GoKind: 24
       RawFields:
         - Name: str
@@ -8963,13 +8963,13 @@ Types:
       ID: 64
       Name: runtime.puintptr
       ByteSize: 8
-      GoRuntimeType: 1369368
+      GoRuntimeType: 1369160
       GoKind: 12
     - __kind: ArrayType
       ID: 61
       Name: runtime.sigset
       ByteSize: 8
-      GoRuntimeType: 1392168
+      GoRuntimeType: 1391880
       GoKind: 17
       Count: 2
       HasCount: true
@@ -8978,7 +8978,7 @@ Types:
       ID: 23
       Name: runtime.stack
       ByteSize: 16
-      GoRuntimeType: 1711016
+      GoRuntimeType: 1710832
       GoKind: 25
       RawFields:
         - Name: lo
@@ -8999,7 +8999,7 @@ Types:
       ID: 65
       Name: runtime.throwType
       ByteSize: 4
-      GoRuntimeType: 1293616
+      GoRuntimeType: 1293408
       GoKind: 10
     - __kind: UnresolvedPointeeType
       ID: 45
@@ -9009,7 +9009,7 @@ Types:
       ID: 79
       Name: runtime.traceBlockReason
       ByteSize: 1
-      GoRuntimeType: 1293680
+      GoRuntimeType: 1293472
       GoKind: 8
     - __kind: UnresolvedPointeeType
       ID: 84
@@ -9019,7 +9019,7 @@ Types:
       ID: 55
       Name: runtime.traceSchedResourceState
       ByteSize: 32
-      GoRuntimeType: 1712456
+      GoRuntimeType: 1712272
       GoKind: 25
       RawFields:
         - Name: statusTraced
@@ -9032,19 +9032,19 @@ Types:
       ID: 34
       Name: runtime.waitReason
       ByteSize: 1
-      GoRuntimeType: 1815328
+      GoRuntimeType: 1815144
       GoKind: 8
     - __kind: StructureType
       ID: 85
       Name: runtime.winlibcall
-      GoRuntimeType: 1413704
+      GoRuntimeType: 1413416
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 51
       Name: runtime.xRegPerG
       ByteSize: 8
-      GoRuntimeType: 1506264
+      GoRuntimeType: 1506080
       GoKind: 25
       RawFields:
         - Name: state
@@ -9062,7 +9062,7 @@ Types:
       ID: 11
       Name: string
       ByteSize: 16
-      GoRuntimeType: 1292336
+      GoRuntimeType: 1292128
       GoKind: 24
       RawFields:
         - Name: str
@@ -9081,7 +9081,7 @@ Types:
       ID: 768
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.CloseNotifier }
       ByteSize: 32
-      GoRuntimeType: 855384
+      GoRuntimeType: 855208
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9094,7 +9094,7 @@ Types:
       ID: 770
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.CloseNotifier; net/http.Hijacker }
       ByteSize: 48
-      GoRuntimeType: 855624
+      GoRuntimeType: 855448
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9110,7 +9110,7 @@ Types:
       ID: 772
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher }
       ByteSize: 32
-      GoRuntimeType: 855904
+      GoRuntimeType: 855728
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9123,7 +9123,7 @@ Types:
       ID: 774
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.CloseNotifier }
       ByteSize: 48
-      GoRuntimeType: 856144
+      GoRuntimeType: 855968
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9139,7 +9139,7 @@ Types:
       ID: 776
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.CloseNotifier; net/http.Hijacker }
       ByteSize: 64
-      GoRuntimeType: 856424
+      GoRuntimeType: 856248
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9158,7 +9158,7 @@ Types:
       ID: 778
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Hijacker }
       ByteSize: 48
-      GoRuntimeType: 856744
+      GoRuntimeType: 856568
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9174,7 +9174,7 @@ Types:
       ID: 780
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Pusher }
       ByteSize: 48
-      GoRuntimeType: 857024
+      GoRuntimeType: 856848
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9190,7 +9190,7 @@ Types:
       ID: 782
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Pusher; net/http.CloseNotifier }
       ByteSize: 64
-      GoRuntimeType: 857304
+      GoRuntimeType: 857128
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9209,7 +9209,7 @@ Types:
       ID: 784
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Pusher; net/http.CloseNotifier; net/http.Hijacker }
       ByteSize: 80
-      GoRuntimeType: 857624
+      GoRuntimeType: 857448
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9231,7 +9231,7 @@ Types:
       ID: 786
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Flusher; net/http.Pusher; net/http.Hijacker }
       ByteSize: 64
-      GoRuntimeType: 857984
+      GoRuntimeType: 857808
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9250,7 +9250,7 @@ Types:
       ID: 788
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Hijacker }
       ByteSize: 32
-      GoRuntimeType: 858304
+      GoRuntimeType: 858128
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9263,7 +9263,7 @@ Types:
       ID: 790
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Pusher }
       ByteSize: 32
-      GoRuntimeType: 858544
+      GoRuntimeType: 858368
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9276,7 +9276,7 @@ Types:
       ID: 792
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Pusher; net/http.CloseNotifier }
       ByteSize: 48
-      GoRuntimeType: 858784
+      GoRuntimeType: 858608
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9292,7 +9292,7 @@ Types:
       ID: 794
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Pusher; net/http.CloseNotifier; net/http.Hijacker }
       ByteSize: 64
-      GoRuntimeType: 859064
+      GoRuntimeType: 858888
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9311,7 +9311,7 @@ Types:
       ID: 796
       Name: struct { gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter = gopkg.in/DataDog/dd-trace-go.v1/contrib/internal/httptrace.monitoredResponseWriter·1; net/http.Pusher; net/http.Hijacker }
       ByteSize: 48
-      GoRuntimeType: 859384
+      GoRuntimeType: 859208
       GoKind: 25
       RawFields:
         - Name: monitoredResponseWriter
@@ -9327,7 +9327,7 @@ Types:
       ID: 964
       Name: struct { io.Reader; io.Closer }
       ByteSize: 32
-      GoRuntimeType: 859928
+      GoRuntimeType: 859752
       GoKind: 25
       RawFields:
         - Name: Reader
@@ -9339,14 +9339,14 @@ Types:
     - __kind: StructureType
       ID: 250
       Name: struct {}
-      GoRuntimeType: 864944
+      GoRuntimeType: 864768
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 125
       Name: sync.Mutex
       ByteSize: 8
-      GoRuntimeType: 1708568
+      GoRuntimeType: 1708384
       GoKind: 25
       RawFields:
         - Name: _
@@ -9359,7 +9359,7 @@ Types:
       ID: 166
       Name: sync.Once
       ByteSize: 12
-      GoRuntimeType: 1836936
+      GoRuntimeType: 1836752
       GoKind: 25
       RawFields:
         - Name: _
@@ -9375,7 +9375,7 @@ Types:
       ID: 124
       Name: sync.RWMutex
       ByteSize: 24
-      GoRuntimeType: 1999480
+      GoRuntimeType: 1999104
       GoKind: 25
       RawFields:
         - Name: w
@@ -9396,14 +9396,14 @@ Types:
     - __kind: StructureType
       ID: 126
       Name: sync.noCopy
-      GoRuntimeType: 1412840
+      GoRuntimeType: 1412552
       GoKind: 25
       RawFields: []
     - __kind: StructureType
       ID: 167
       Name: sync/atomic.Bool
       ByteSize: 4
-      GoRuntimeType: 1709576
+      GoRuntimeType: 1709392
       GoKind: 25
       RawFields:
         - Name: _
@@ -9416,7 +9416,7 @@ Types:
       ID: 128
       Name: sync/atomic.Int32
       ByteSize: 4
-      GoRuntimeType: 1709720
+      GoRuntimeType: 1709536
       GoKind: 25
       RawFields:
         - Name: _
@@ -9429,7 +9429,7 @@ Types:
       ID: 160
       Name: sync/atomic.Value
       ByteSize: 16
-      GoRuntimeType: 1505424
+      GoRuntimeType: 1505240
       GoKind: 25
       RawFields:
         - Name: v
@@ -9438,20 +9438,20 @@ Types:
     - __kind: StructureType
       ID: 129
       Name: sync/atomic.noCopy
-      GoRuntimeType: 1412936
+      GoRuntimeType: 1412648
       GoKind: 25
       RawFields: []
     - __kind: BaseType
       ID: 577
       Name: syscall.Errno
       ByteSize: 8
-      GoRuntimeType: 1560248
+      GoRuntimeType: 1560064
       GoKind: 12
     - __kind: BaseType
       ID: 757
       Name: syscall.Signal
       ByteSize: 8
-      GoRuntimeType: 1414280
+      GoRuntimeType: 1413992
       GoKind: 2
     - __kind: StructureType
       ID: 243
@@ -9673,7 +9673,7 @@ Types:
       ID: 583
       Name: text/template.ExecError
       ByteSize: 32
-      GoRuntimeType: 1899216
+      GoRuntimeType: 1899032
       GoKind: 25
       RawFields:
         - Name: Name
@@ -9686,13 +9686,13 @@ Types:
       ID: 988
       Name: time.Duration
       ByteSize: 8
-      GoRuntimeType: 2055240
+      GoRuntimeType: 2054864
       GoKind: 6
     - __kind: StructureType
       ID: 182
       Name: time.Location
       ByteSize: 104
-      GoRuntimeType: 2103872
+      GoRuntimeType: 2103496
       GoKind: 25
       RawFields:
         - Name: name
@@ -9724,7 +9724,7 @@ Types:
       ID: 180
       Name: time.Time
       ByteSize: 24
-      GoRuntimeType: 2305168
+      GoRuntimeType: 2304816
       GoKind: 25
       RawFields:
         - Name: wall
@@ -9748,7 +9748,7 @@ Types:
       ID: 179
       Name: time.Timer
       ByteSize: 16
-      GoRuntimeType: 1706408
+      GoRuntimeType: 1706224
       GoKind: 25
       RawFields:
         - Name: C
@@ -9761,7 +9761,7 @@ Types:
       ID: 591
       Name: time.fileSizeError
       ByteSize: 16
-      GoRuntimeType: 1368568
+      GoRuntimeType: 1368360
       GoKind: 24
       RawFields:
         - Name: str
@@ -9784,7 +9784,7 @@ Types:
       ID: 255
       Name: time.zone
       ByteSize: 32
-      GoRuntimeType: 1834752
+      GoRuntimeType: 1834568
       GoKind: 25
       RawFields:
         - Name: name
@@ -9800,7 +9800,7 @@ Types:
       ID: 258
       Name: time.zoneTrans
       ByteSize: 16
-      GoRuntimeType: 1927088
+      GoRuntimeType: 1926904
       GoKind: 25
       RawFields:
         - Name: when
@@ -9819,53 +9819,53 @@ Types:
       ID: 17
       Name: uint
       ByteSize: 8
-      GoRuntimeType: 1292976
+      GoRuntimeType: 1292768
       GoKind: 7
     - __kind: BaseType
       ID: 8
       Name: uint16
       ByteSize: 2
-      GoRuntimeType: 1292592
+      GoRuntimeType: 1292384
       GoKind: 9
     - __kind: BaseType
       ID: 4
       Name: uint32
       ByteSize: 4
-      GoRuntimeType: 1292720
+      GoRuntimeType: 1292512
       GoKind: 10
     - __kind: BaseType
       ID: 10
       Name: uint64
       ByteSize: 8
-      GoRuntimeType: 1292848
+      GoRuntimeType: 1292640
       GoKind: 11
     - __kind: BaseType
       ID: 5
       Name: uint8
       ByteSize: 1
-      GoRuntimeType: 1292464
+      GoRuntimeType: 1292256
       GoKind: 8
     - __kind: BaseType
       ID: 3
       Name: uintptr
       ByteSize: 8
-      GoRuntimeType: 1293040
+      GoRuntimeType: 1292832
       GoKind: 12
     - __kind: VoidPointerType
       ID: 15
       Name: unsafe.Pointer
       ByteSize: 8
-      GoRuntimeType: 1293424
+      GoRuntimeType: 1293216
       GoKind: 26
     - __kind: UnresolvedPointeeType
       ID: 317
       Name: vendor/golang.org/x/net/dns/dnsmessage.nestedError
       ByteSize: 8
     - __kind: StructureType
-      ID: 359
+      ID: 357
       Name: vendor/golang.org/x/net/http2/hpack.DecodingError
       ByteSize: 16
-      GoRuntimeType: 1688624
+      GoRuntimeType: 1688440
       GoKind: 25
       RawFields:
         - Name: Err
@@ -9875,13 +9875,13 @@ Types:
       ID: 363
       Name: vendor/golang.org/x/net/http2/hpack.InvalidIndexError
       ByteSize: 8
-      GoRuntimeType: 1373128
+      GoRuntimeType: 1372920
       GoKind: 2
     - __kind: StructureType
       ID: 419
       Name: vendor/golang.org/x/net/idna.labelError
       ByteSize: 32
-      GoRuntimeType: 1894464
+      GoRuntimeType: 1894280
       GoKind: 25
       RawFields:
         - Name: label
@@ -9894,7 +9894,7 @@ Types:
       ID: 421
       Name: vendor/golang.org/x/net/idna.runeError
       ByteSize: 24
-      GoRuntimeType: 1894640
+      GoRuntimeType: 1894456
       GoKind: 25
       RawFields:
         - Name: r
@@ -9906,12 +9906,12 @@ Types:
 MaxTypeID: 1037
 Issues: []
 GoModuledataInfo:
-    FirstModuledataAddr: "0x18d5ec0"
+    FirstModuledataAddr: "0x18ddd20"
     TypesOffset: 296
     ETypesOffset: 312
 GoMapHashInfo:
-    UseAeshashAddr: "0x19d3667"
-    AeskeyschedAddr: "0x19d46c0"
+    UseAeshashAddr: "0x19db4a7"
+    AeskeyschedAddr: "0x19dc500"
 CommonTypes:
     G: 22 StructureType runtime.g
     M: 29 StructureType runtime.m

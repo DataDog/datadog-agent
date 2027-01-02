@@ -3,8 +3,6 @@ import subprocess
 from dataclasses import dataclass
 from enum import Enum
 
-from gitlab.v4.objects import ProjectJob
-
 
 class Test:
     PACKAGE_PREFIX = "github.com/DataDog/datadog-agent/"
@@ -74,30 +72,10 @@ class FailedJobReason(Enum):
 class FailedJobs:
     def __init__(self):
         self.mandatory_job_failures = []
-        self.optional_job_failures = []
         self.mandatory_infra_job_failures = []
-        self.optional_infra_job_failures = []
-
-    def add_failed_job(self, job: ProjectJob):
-        if job.failure_type == FailedJobType.INFRA_FAILURE and job.allow_failure:
-            self.optional_infra_job_failures.append(job)
-        elif job.failure_type == FailedJobType.INFRA_FAILURE and not job.allow_failure:
-            self.mandatory_infra_job_failures.append(job)
-        elif job.allow_failure:
-            self.optional_job_failures.append(job)
-        else:
-            self.mandatory_job_failures.append(job)
 
     def all_mandatory_failures(self):
         return self.mandatory_job_failures + self.mandatory_infra_job_failures
-
-    def all_failures(self):
-        return (
-            self.mandatory_job_failures
-            + self.optional_job_failures
-            + self.mandatory_infra_job_failures
-            + self.optional_infra_job_failures
-        )
 
 
 class PermissionCheck(Enum):

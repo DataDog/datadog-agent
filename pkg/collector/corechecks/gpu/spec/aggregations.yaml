@@ -24,3 +24,8 @@ aggregations:
     time_aggregator: "avg"
     group_aggregator: "avg"
     granularity_aggregator: "avg"
+  largest_value:
+    description: "Largest value of one item (e.g. the most free GPUs in one topology domain); never summed"
+    time_aggregator: "avg"
+    group_aggregator: "max"
+    granularity_aggregator: "max"

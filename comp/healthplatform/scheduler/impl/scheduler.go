@@ -182,6 +182,6 @@ func (s *scheduler) tick(check *registeredHealthCheck) {
 	check.lastIssueIDs = newSet
 	s.checkMux.Unlock()
 	for _, id := range toResolve {
-		s.store.ResolveIssue(id)
+		_ = s.store.ResolveIssue(id)
 	}
 }

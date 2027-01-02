@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -97,7 +98,6 @@ type testProvider string
 func (t testProvider) Source(context.Context) (source.Source, error) {
 	return source.Source{
 		Kind:             source.HostnameKind,
-		Identifier:       string(t), //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
 		SourceIdentifier: source.SourceIdentifier{Primary: string(t)},
 	}, nil
 }
@@ -233,7 +233,7 @@ func TestMapIntMetrics(t *testing.T) {
 	point := slice.AppendEmpty()
 	point.SetIntValue(17)
 	point.SetTimestamp(ts)
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 
 	consumer := &mockTimeSeriesConsumer{}
@@ -268,7 +268,7 @@ func TestMapDoubleMetrics(t *testing.T) {
 	point := slice.AppendEmpty()
 	point.SetDoubleValue(math.Pi)
 	point.SetTimestamp(ts)
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 
 	consumer := &mockTimeSeriesConsumer{}
@@ -333,7 +333,7 @@ func TestMapIntMonotonicMetrics(t *testing.T) {
 			expected[i] = newCount(exampleDims, uint64(seconds((i+1)*10)), float64(val))
 		}
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockTimeSeriesConsumer{}
 		tr := newTranslator(t, zap.NewNop())
 		tr.mapNumberMonotonicMetrics(ctx, consumer, exampleDims, slice)
@@ -350,7 +350,7 @@ func TestMapIntMonotonicMetrics(t *testing.T) {
 			expected[i] = newGauge(rateAsGaugeDims, uint64(seconds((i+1)*10)), float64(val)/10.0)
 		}
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockTimeSeriesConsumer{}
 		tr := newTranslator(t, zap.NewNop())
 		tr.mapNumberMonotonicMetrics(ctx, consumer, rateAsGaugeDims, slice)
@@ -390,7 +390,7 @@ func TestMapIntMonotonicDifferentDimensions(t *testing.T) {
 	point.SetTimestamp(seconds(1))
 	point.Attributes().PutStr("key1", "valB")
 
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 
 	consumer := &mockTimeSeriesConsumer{}
@@ -424,7 +424,7 @@ func buildMonotonicIntRebootPoints() (slice pmetric.NumberDataPointSlice) {
 func TestMapIntMonotonicWithRebootWithinSlice(t *testing.T) {
 	t.Run("diff", func(t *testing.T) {
 		slice := buildMonotonicIntRebootPoints()
-		ctx := context.Background()
+		ctx := t.Context()
 		tr := newTranslator(t, zap.NewNop())
 		consumer := &mockTimeSeriesConsumer{}
 		tr.mapNumberMonotonicMetrics(ctx, consumer, exampleDims, slice)
@@ -439,7 +439,7 @@ func TestMapIntMonotonicWithRebootWithinSlice(t *testing.T) {
 
 	t.Run("rate", func(t *testing.T) {
 		slice := buildMonotonicIntRebootPoints()
-		ctx := context.Background()
+		ctx := t.Context()
 		tr := newTranslator(t, zap.NewNop())
 		consumer := &mockTimeSeriesConsumer{}
 		tr.mapNumberMonotonicMetrics(ctx, consumer, rateAsGaugeDims, slice)
@@ -474,7 +474,7 @@ func TestMapIntMonotonicWithNoRecordedValueWithinSlice(t *testing.T) {
 	}
 
 	slice := buildMonotonicWithNoRecorded()
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockTimeSeriesConsumer{}
 	tr.mapNumberMonotonicMetrics(ctx, consumer, exampleDims, slice)
@@ -518,7 +518,7 @@ func TestMapIntMonotonicWithRebootBeginningOfSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 4))
 		dpInt3.SetIntValue(30)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockFullConsumer{}
 
 		rmt, _ := tr.MapMetrics(ctx, md, consumer, nil)
@@ -559,7 +559,7 @@ func TestMapIntMonotonicWithRebootBeginningOfSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 4))
 		dpInt3.SetIntValue(30)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockFullConsumer{}
 
 		rmt, _ := tr.MapMetrics(ctx, md, consumer, nil)
@@ -603,7 +603,7 @@ func TestMapIntMonotonicDropPointPointWithinSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 4))
 		dpInt3.SetIntValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		tr := newTranslator(t, zap.NewNop())
 		consumer := &mockFullConsumer{}
 
@@ -646,7 +646,7 @@ func TestMapIntMonotonicDropPointPointWithinSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 4))
 		dpInt3.SetIntValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		tr := newTranslator(t, zap.NewNop())
 		consumer := &mockFullConsumer{}
 
@@ -687,7 +687,7 @@ func TestMapIntMonotonicDropPointPointWithinSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 5))
 		dpInt3.SetIntValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		tr := newTranslator(t, zap.NewNop())
 		consumer := &mockFullConsumer{}
 
@@ -730,7 +730,7 @@ func TestMapIntMonotonicDropPointPointWithinSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 5))
 		dpInt3.SetIntValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		tr := newTranslator(t, zap.NewNop())
 		consumer := &mockFullConsumer{}
 
@@ -775,7 +775,7 @@ func TestMapIntMonotonicDropPointPointBeginningOfSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 4))
 		dpInt3.SetIntValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockFullConsumer{}
 
 		rmt, _ := tr.MapMetrics(ctx, md, consumer, nil)
@@ -815,7 +815,7 @@ func TestMapIntMonotonicDropPointPointBeginningOfSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 4))
 		dpInt3.SetIntValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockFullConsumer{}
 
 		rmt, _ := tr.MapMetrics(ctx, md, consumer, nil)
@@ -855,7 +855,7 @@ func TestMapIntMonotonicDropPointPointBeginningOfSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 5))
 		dpInt3.SetIntValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockFullConsumer{}
 
 		rmt, _ := tr.MapMetrics(ctx, md, consumer, nil)
@@ -895,7 +895,7 @@ func TestMapIntMonotonicDropPointPointBeginningOfSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 5))
 		dpInt3.SetIntValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockFullConsumer{}
 
 		rmt, _ := tr.MapMetrics(ctx, md, consumer, nil)
@@ -911,7 +911,7 @@ func TestMapIntMonotonicDropPointPointBeginningOfSlice(t *testing.T) {
 }
 
 func TestMapIntMonotonicReportFirstValue(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	rmt, _ := tr.MapMetrics(ctx, createTestIntCumulativeMonotonicMetrics(false, exampleDims), consumer, nil)
@@ -928,7 +928,7 @@ func TestMapIntMonotonicReportFirstValue(t *testing.T) {
 }
 
 func TestMapIntMonotonicRateDontReportFirstValue(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	rmt, _ := tr.MapMetrics(ctx, createTestIntCumulativeMonotonicMetrics(false, rateAsGaugeDims), consumer, nil)
@@ -944,7 +944,7 @@ func TestMapIntMonotonicRateDontReportFirstValue(t *testing.T) {
 }
 
 func TestMapIntMonotonicNotReportFirstValueIfStartTSMatchTS(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	rmt, _ := tr.MapMetrics(ctx, createTestIntCumulativeMonotonicMetrics(true, exampleDims), consumer, nil)
@@ -953,7 +953,7 @@ func TestMapIntMonotonicNotReportFirstValueIfStartTSMatchTS(t *testing.T) {
 }
 
 func TestMapIntMonotonicRateNotReportFirstValueIfStartTSMatchTS(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	rmt, _ := tr.MapMetrics(ctx, createTestIntCumulativeMonotonicMetrics(true, rateAsGaugeDims), consumer, nil)
@@ -962,7 +962,7 @@ func TestMapIntMonotonicRateNotReportFirstValueIfStartTSMatchTS(t *testing.T) {
 }
 
 func TestMapIntMonotonicReportDiffForFirstValue(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	dims := &Dimensions{name: exampleDims.name, host: fallbackHostname}
@@ -982,7 +982,7 @@ func TestMapIntMonotonicReportDiffForFirstValue(t *testing.T) {
 }
 
 func TestMapIntMonotonicReportRateForFirstValue(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	dims := &Dimensions{name: rateAsGaugeDims.name, host: fallbackHostname}
@@ -1023,7 +1023,7 @@ func buildIntPoints(startTs int, deltas []int64) pmetric.NumberDataPointSlice {
 // Notably, we want to make sure that the "auto" value drops the initial point iff the series
 // started before the metrics translator.
 func TestInitialCumulMonoValueMode(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	deltas := []int64{1, 2, 3}
 
@@ -1062,7 +1062,7 @@ func TestInitialCumulMonoValueMode(t *testing.T) {
 }
 
 func TestMapRuntimeMetricsHasMapping(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	exampleDims = newDims("process.runtime.go.goroutines")
@@ -1087,7 +1087,7 @@ func TestMapRuntimeMetricsHasMapping(t *testing.T) {
 }
 
 func TestMapRuntimeMetricsHasMappingCollector(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := NewTestTranslator(t, WithRemapping())
 	consumer := &mockFullConsumer{}
 	exampleDims = newDims("process.runtime.go.goroutines")
@@ -1113,7 +1113,7 @@ func TestMapRuntimeMetricsHasMappingCollector(t *testing.T) {
 }
 
 func TestMapSystemMetricsRenamedWithOTelPrefix(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	// WithOTelPrefix() is used to rename the system metrics, this overrides WithRemapping.
 	tr := NewTestTranslator(t, WithOTelPrefix())
 	consumer := &mockFullConsumer{}
@@ -1153,7 +1153,7 @@ func TestMapSystemMetricsRenamedWithOTelPrefix(t *testing.T) {
 }
 
 func TestMapSumRuntimeMetricWithAttributesHasMapping(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	attributes := []runtimeMetricAttribute{{
@@ -1176,7 +1176,7 @@ func TestMapSumRuntimeMetricWithAttributesHasMapping(t *testing.T) {
 }
 
 func TestMapSumRuntimeMetricWithAttributesHasMappingCollector(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := NewTestTranslator(t, WithRemapping())
 	consumer := &mockFullConsumer{}
 	attributes := []runtimeMetricAttribute{{
@@ -1199,7 +1199,7 @@ func TestMapSumRuntimeMetricWithAttributesHasMappingCollector(t *testing.T) {
 }
 
 func TestMapGaugeRuntimeMetricWithAttributesHasMapping(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	attributes := []runtimeMetricAttribute{{
@@ -1222,7 +1222,7 @@ func TestMapGaugeRuntimeMetricWithAttributesHasMapping(t *testing.T) {
 }
 
 func TestMapHistogramRuntimeMetricHasMapping(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 
@@ -1248,7 +1248,7 @@ func TestMapHistogramRuntimeMetricHasMapping(t *testing.T) {
 }
 
 func TestMapHistogramRuntimeMetricWithAttributesHasMapping(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	attributes := []runtimeMetricAttribute{{
@@ -1277,7 +1277,7 @@ func TestMapHistogramRuntimeMetricWithAttributesHasMapping(t *testing.T) {
 }
 
 func TestMapRuntimeMetricWithTwoAttributesHasMapping(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	attributes := []runtimeMetricAttribute{{
@@ -1304,7 +1304,7 @@ func TestMapRuntimeMetricWithTwoAttributesHasMapping(t *testing.T) {
 }
 
 func TestMapRuntimeMetricWithTwoAttributesMultipleDataPointsHasMapping(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	attributes := []runtimeMetricAttribute{{
@@ -1337,7 +1337,7 @@ func TestMapRuntimeMetricWithTwoAttributesMultipleDataPointsHasMapping(t *testin
 }
 
 func TestMapRuntimeMetricsMultipleLanguageTags(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	exampleDims = newDims("process.runtime.go.goroutines")
@@ -1377,7 +1377,7 @@ func TestMapRuntimeMetricsMultipleLanguageTags(t *testing.T) {
 }
 
 func TestMapGaugeRuntimeMetricWithInvalidAttributes(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	attributes := []runtimeMetricAttribute{{
@@ -1399,7 +1399,7 @@ func TestMapGaugeRuntimeMetricWithInvalidAttributes(t *testing.T) {
 }
 
 func TestMapRuntimeMetricsNoMapping(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	exampleDims = newDims("runtime.go.mem.live_objects")
@@ -1492,7 +1492,7 @@ func TestWithRuntimeMetricMappings(t *testing.T) {
 }
 
 func TestMapSystemMetrics(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := NewTestTranslator(t, WithRemapping())
 	consumer := &mockFullConsumer{}
 	rmt, err := tr.MapMetrics(ctx, createTestMetricWithAttributes("system.filesystem.utilization", pmetric.MetricTypeGauge, nil, 1), consumer, nil)
@@ -1523,7 +1523,7 @@ func TestMapIntMonotonicOutOfOrder(t *testing.T) {
 		point.SetIntValue(val)
 	}
 
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockTimeSeriesConsumer{}
 	tr.mapNumberMonotonicMetrics(ctx, consumer, exampleDims, slice)
@@ -1564,7 +1564,7 @@ func TestMapDoubleMonotonicMetrics(t *testing.T) {
 			expected[i] = newCount(exampleDims, uint64(seconds(i+1)*10), val)
 		}
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockTimeSeriesConsumer{}
 		tr := newTranslator(t, zap.NewNop())
 		tr.mapNumberMonotonicMetrics(ctx, consumer, exampleDims, slice)
@@ -1581,7 +1581,7 @@ func TestMapDoubleMonotonicMetrics(t *testing.T) {
 			expected[i] = newGauge(rateAsGaugeDims, uint64(seconds((i+1)*10)), val/10.0)
 		}
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockTimeSeriesConsumer{}
 		tr := newTranslator(t, zap.NewNop())
 		tr.mapNumberMonotonicMetrics(ctx, consumer, rateAsGaugeDims, slice)
@@ -1622,7 +1622,7 @@ func TestMapDoubleMonotonicDifferentDimensions(t *testing.T) {
 	point.SetTimestamp(seconds(1))
 	point.Attributes().PutStr("key1", "valB")
 
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 
 	consumer := &mockTimeSeriesConsumer{}
@@ -1657,7 +1657,7 @@ func TestMapDoubleMonotonicWithRebootWithinSlice(t *testing.T) {
 	t.Run("diff", func(t *testing.T) {
 		slice := buildMonotonicDoubleRebootPoints()
 
-		ctx := context.Background()
+		ctx := t.Context()
 		tr := newTranslator(t, zap.NewNop())
 		consumer := &mockTimeSeriesConsumer{}
 		tr.mapNumberMonotonicMetrics(ctx, consumer, exampleDims, slice)
@@ -1673,7 +1673,7 @@ func TestMapDoubleMonotonicWithRebootWithinSlice(t *testing.T) {
 	t.Run("rate", func(t *testing.T) {
 		slice := buildMonotonicDoubleRebootPoints()
 
-		ctx := context.Background()
+		ctx := t.Context()
 		tr := newTranslator(t, zap.NewNop())
 		consumer := &mockTimeSeriesConsumer{}
 		tr.mapNumberMonotonicMetrics(ctx, consumer, rateAsGaugeDims, slice)
@@ -1718,7 +1718,7 @@ func TestMapDoubleMonotonicWithRebootBeginningOfSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 4))
 		dpInt3.SetDoubleValue(30)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockFullConsumer{}
 
 		rmt, _ := tr.MapMetrics(ctx, md, consumer, nil)
@@ -1759,7 +1759,7 @@ func TestMapDoubleMonotonicWithRebootBeginningOfSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 4))
 		dpInt3.SetDoubleValue(30)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockFullConsumer{}
 
 		rmt, _ := tr.MapMetrics(ctx, md, consumer, nil)
@@ -1804,7 +1804,7 @@ func TestMapDoubleMonotonicDropPointPointWithinSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 4))
 		dpInt3.SetDoubleValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		tr := newTranslator(t, zap.NewNop())
 		consumer := &mockFullConsumer{}
 
@@ -1847,7 +1847,7 @@ func TestMapDoubleMonotonicDropPointPointWithinSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 4))
 		dpInt3.SetDoubleValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		tr := newTranslator(t, zap.NewNop())
 		consumer := &mockFullConsumer{}
 
@@ -1888,7 +1888,7 @@ func TestMapDoubleMonotonicDropPointPointWithinSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 5))
 		dpInt3.SetDoubleValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		tr := newTranslator(t, zap.NewNop())
 		consumer := &mockFullConsumer{}
 
@@ -1931,7 +1931,7 @@ func TestMapDoubleMonotonicDropPointPointWithinSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 5))
 		dpInt3.SetIntValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		tr := newTranslator(t, zap.NewNop())
 		consumer := &mockFullConsumer{}
 
@@ -1976,7 +1976,7 @@ func TestMapDoubleMonotonicDropPointPointBeginningOfSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 4))
 		dpInt3.SetDoubleValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockFullConsumer{}
 
 		rmt, _ := tr.MapMetrics(ctx, md, consumer, nil)
@@ -2016,7 +2016,7 @@ func TestMapDoubleMonotonicDropPointPointBeginningOfSlice(t *testing.T) {
 		dpInt3.SetTimestamp(seconds(startTs + 5))
 		dpInt3.SetDoubleValue(40)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		consumer := &mockFullConsumer{}
 
 		rmt, _ := tr.MapMetrics(ctx, md, consumer, nil)
@@ -2031,7 +2031,7 @@ func TestMapDoubleMonotonicDropPointPointBeginningOfSlice(t *testing.T) {
 }
 
 func TestMapDoubleMonotonicReportFirstValue(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	tr.MapMetrics(ctx, createTestDoubleCumulativeMonotonicMetrics(false, exampleDims), consumer, nil)
@@ -2047,7 +2047,7 @@ func TestMapDoubleMonotonicReportFirstValue(t *testing.T) {
 }
 
 func TestMapDoubleMonotonicRateDontReportFirstValue(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	rmt, _ := tr.MapMetrics(ctx, createTestDoubleCumulativeMonotonicMetrics(false, rateAsGaugeDims), consumer, nil)
@@ -2063,7 +2063,7 @@ func TestMapDoubleMonotonicRateDontReportFirstValue(t *testing.T) {
 }
 
 func TestMapDoubleMonotonicNotReportFirstValueIfStartTSMatchTS(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	tr.MapMetrics(ctx, createTestDoubleCumulativeMonotonicMetrics(true, exampleDims), consumer, nil)
@@ -2098,7 +2098,7 @@ func TestMapAPMStatsWithBytes(t *testing.T) {
 	md, err := tr.StatsToMetrics(want)
 	assert.NoError(t, err)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	tr.MapMetrics(ctx, md, consumer, nil)
 	got := &pb.StatsPayload{}
 
@@ -2109,7 +2109,7 @@ func TestMapAPMStatsWithBytes(t *testing.T) {
 }
 
 func TestMapDoubleMonotonicReportDiffForFirstValue(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	dims := &Dimensions{name: exampleDims.name, host: fallbackHostname}
@@ -2128,7 +2128,7 @@ func TestMapDoubleMonotonicReportDiffForFirstValue(t *testing.T) {
 }
 
 func TestMapDoubleMonotonicReportRateForFirstValue(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockFullConsumer{}
 	dims := &Dimensions{name: rateAsGaugeDims.name, host: fallbackHostname}
@@ -2160,7 +2160,7 @@ func TestMapDoubleMonotonicOutOfOrder(t *testing.T) {
 		point.SetDoubleValue(val)
 	}
 
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	consumer := &mockTimeSeriesConsumer{}
 	tr.mapNumberMonotonicMetrics(ctx, consumer, exampleDims, slice)
@@ -2195,7 +2195,7 @@ func (c *mockFullConsumer) ConsumeSketch(_ context.Context, dimensions *Dimensio
 
 func TestLegacyBucketsTags(t *testing.T) {
 	// Test that passing the same tags slice doesn't reuse the slice.
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 
 	tags := make([]string, 0, 10)
@@ -2264,7 +2264,7 @@ func TestScopeTagsDoNotAliasAcrossScopes(t *testing.T) {
 		rm := md.ResourceMetrics().AppendEmpty()
 		attrs := rm.Resource().Attributes()
 		attrs.PutStr("service.name", "svc")
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			attrs.PutStr(fmt.Sprintf("unmapped.attribute.%d", i), "value")
 		}
 		for _, scopeName := range []string{scopeOne, scopeTwo} {
@@ -2298,7 +2298,7 @@ func TestScopeTagsDoNotAliasAcrossScopes(t *testing.T) {
 	// The consumer retains dimensions.Tags(), so anything the second scope wrote over the
 	// first scope's tags is visible after MapMetrics returns.
 	consumer := &aliasWatchingConsumer{}
-	_, err = tr.MapMetrics(context.Background(), buildMetrics(), consumer, nil)
+	_, err = tr.MapMetrics(t.Context(), buildMetrics(), consumer, nil)
 	require.NoError(t, err)
 	require.Len(t, consumer.histTags, 2)
 
@@ -2315,7 +2315,7 @@ func TestScopeTagsDoNotAliasAcrossScopes(t *testing.T) {
 // the counts > bounds+1 case (which would panic in getBounds) and the
 // counts < bounds+1 case.
 func TestMalformedHistogramNoPanic(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	mapper := tr.getMapper().(*defaultMapper)
 	dims := &Dimensions{name: "test.malformed"}
@@ -2395,7 +2395,7 @@ func keyCount(sk *quantile.Sketch, key int32) uint32 {
 // 1 or 2 made the leak dominate, collapsing all percentiles to 0 once the
 // backend merged the sketches.
 func TestSketchBucketsZeroLowerBoundDoesNotLeakIntoZeroBin(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	mapper := tr.getMapper().(*defaultMapper)
 	dims := &Dimensions{name: "test.histogram"}
@@ -2459,7 +2459,7 @@ func TestSketchBucketsZeroLowerBoundDoesNotLeakIntoZeroBin(t *testing.T) {
 // equal 0, and InsertInterpolate's first-deposit-at-lower-bound seeds at A
 // (not at the zero bin). Counts should spread across (A, 0] as usual.
 func TestSketchBucketsNegativeBucketAtZeroSpreads(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	mapper := tr.getMapper().(*defaultMapper)
 	dims := &Dimensions{name: "test.histogram.neg"}
@@ -2486,7 +2486,7 @@ func TestSketchBucketsNegativeBucketAtZeroSpreads(t *testing.T) {
 // from regressing alongside the zero-bound fix: a histogram with implicit
 // (-Inf, 10] and (100, +Inf) buckets must still produce a sketch.
 func TestSketchBucketsInfiniteBoundsStillWork(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tr := newTranslator(t, zap.NewNop())
 	mapper := tr.getMapper().(*defaultMapper)
 	dims := &Dimensions{name: "test.histogram.inf"}
@@ -2628,7 +2628,7 @@ func createTestMetricWithAttributes(metricName string, metricType pmetric.Metric
 
 	if metricType != pmetric.MetricTypeHistogram {
 		dpsInt.EnsureCapacity(dataPoints)
-		for i := 0; i < dataPoints; i++ {
+		for i := range dataPoints {
 			startTs := int(getProcessStartTime()) + 1
 			dpInt := dpsInt.AppendEmpty()
 			for _, attr := range attributes {
@@ -2642,7 +2642,7 @@ func createTestMetricWithAttributes(metricName string, metricType pmetric.Metric
 	}
 
 	hpsCount.EnsureCapacity(dataPoints)
-	for i := 0; i < dataPoints; i++ {
+	for i := range dataPoints {
 		startTs := int(getProcessStartTime()) + 1
 		hpCount := hpsCount.AppendEmpty()
 		for _, attr := range attributes {
@@ -2853,7 +2853,7 @@ func TestMapExponentialHistogramOutOfRangeBounds(t *testing.T) {
 			md := expoHistMetrics(expoHistDataPoint(tc.scale, false, tc.offset, []uint64{1, 1, 1}, 0))
 
 			require.NotPanics(t, func() {
-				_, err := tr.MapMetrics(context.Background(), md, consumer, nil)
+				_, err := tr.MapMetrics(t.Context(), md, consumer, nil)
 				require.NoError(t, err)
 			})
 
@@ -2875,9 +2875,221 @@ func TestMapExponentialHistogramZeroCountOnlyAtMinimumScale(t *testing.T) {
 	consumer := &mockFullConsumer{}
 	md := expoHistMetrics(expoHistDataPoint(-10, false, 0, nil, 5))
 
-	_, err := tr.MapMetrics(context.Background(), md, consumer, nil)
+	_, err := tr.MapMetrics(t.Context(), md, consumer, nil)
 	require.NoError(t, err)
 
 	require.Len(t, consumer.sketches, 1)
 	assert.Equal(t, int64(5), consumer.sketches[0].basic.Cnt)
+}
+
+func appendCumulativeSum(ms pmetric.MetricSlice, name string, startTs, ts int, val float64, attrs map[string]string) {
+	m := ms.AppendEmpty()
+	m.SetName(name)
+	s := m.SetEmptySum()
+	s.SetIsMonotonic(true)
+	s.SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+	p := s.DataPoints().AppendEmpty()
+	for k, v := range attrs {
+		p.Attributes().PutStr(k, v)
+	}
+	p.SetStartTimestamp(seconds(startTs))
+	p.SetTimestamp(seconds(ts))
+	p.SetDoubleValue(val)
+}
+
+// appendCumulativeHistogram appends a histogram point whose count is the sum of buckets.
+func appendCumulativeHistogram(ms pmetric.MetricSlice, name string, startTs, ts int, attrs map[string]string, bounds []float64, buckets []uint64) pmetric.HistogramDataPoint {
+	m := ms.AppendEmpty()
+	m.SetName(name)
+	m.SetEmptyHistogram().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+	p := m.Histogram().DataPoints().AppendEmpty()
+	for k, v := range attrs {
+		p.Attributes().PutStr(k, v)
+	}
+	p.SetStartTimestamp(seconds(startTs))
+	p.SetTimestamp(seconds(ts))
+	p.ExplicitBounds().FromRaw(bounds)
+	p.BucketCounts().FromRaw(buckets)
+	var count uint64
+	for _, b := range buckets {
+		count += b
+	}
+	p.SetCount(count)
+	return p
+}
+
+// mapTwoBatches maps the batches add builds for i = 0 and 1 and returns what the second one produced.
+func mapTwoBatches(t *testing.T, tr *defaultTranslator, add func(ms pmetric.MetricSlice, i int)) *mockFullConsumer {
+	var c *mockFullConsumer
+	for i := range 2 {
+		md := pmetric.NewMetrics()
+		add(md.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics(), i)
+		c = &mockFullConsumer{}
+		require.NotPanics(t, func() {
+			_, err := tr.MapMetrics(t.Context(), md, c, nil)
+			require.NoError(t, err)
+		})
+	}
+	return c
+}
+
+func sketchNamed(t *testing.T, c *mockFullConsumer, name string) sketch {
+	for _, sk := range c.sketches {
+		if sk.name == name {
+			return sk
+		}
+	}
+	require.Failf(t, "missing sketch", "no sketch named %q", name)
+	return sketch{}
+}
+
+// A cumulative histogram "h" tracks its extrema under "h.min" and "h.max", which other metrics may also be named.
+func TestMapCumulativeHistogramExtremaNameShared(t *testing.T) {
+	startTs := int(getProcessStartTime()) + 1
+	tests := []struct {
+		name   string
+		hAttrs map[string]string
+		add    func(ms pmetric.MetricSlice, i int)
+		check  func(t *testing.T, c *mockFullConsumer)
+	}{
+		{
+			name: "cumulative sum",
+			add: func(ms pmetric.MetricSlice, i int) {
+				appendCumulativeSum(ms, "h.min", startTs, startTs+1+i, float64(100+50*i), nil)
+				appendCumulativeSum(ms, "h.max", startTs, startTs+1+i, float64(200+70*i), nil)
+			},
+			check: func(t *testing.T, c *mockFullConsumer) {
+				var minVals, maxVals []float64
+				for _, m := range c.metrics {
+					switch m.name {
+					case "h.min":
+						minVals = append(minVals, m.value)
+					case "h.max":
+						maxVals = append(maxVals, m.value)
+					}
+				}
+				assert.Equal(t, []float64{50}, minVals)
+				assert.Equal(t, []float64{70}, maxVals)
+			},
+		},
+		{
+			name: "cumulative histogram",
+			// A bucketless histogram "h.min" keys its only bucket on these bound tags, so "h" needs them as
+			// attributes for its extrema to share that bucket's dimensions.
+			hAttrs: map[string]string{"lower_bound": "-inf", "upper_bound": "inf"},
+			add: func(ms pmetric.MetricSlice, i int) {
+				appendCumulativeHistogram(ms, "h.min", startTs, startTs+1+i, nil, nil, []uint64{uint64(10 + 5*i)}).SetSum(float64(10 + 5*i))
+				appendCumulativeHistogram(ms, "h.max", startTs, startTs+1+i, nil, nil, []uint64{uint64(20 + 7*i)}).SetSum(float64(20 + 7*i))
+			},
+			check: func(t *testing.T, c *mockFullConsumer) {
+				assert.Equal(t, int64(5), sketchNamed(t, c, "h.min").basic.Cnt)
+				assert.Equal(t, int64(7), sketchNamed(t, c, "h.max").basic.Cnt)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		for _, histFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/histogram first %t", tt.name, histFirst), func(t *testing.T) {
+				c := mapTwoBatches(t, newTranslator(t, zap.NewNop()), func(ms pmetric.MetricSlice, i int) {
+					if !histFirst {
+						tt.add(ms, i)
+					}
+					// Bounds [3, 7] with new observations outside (3, 7] distinguish cached extrema from bucket fallback.
+					if i == 0 {
+						p := appendCumulativeHistogram(ms, "h", startTs, startTs+1, tt.hAttrs, []float64{3, 7}, []uint64{0, 1, 0})
+						p.SetSum(5)
+						p.SetMin(5)
+						p.SetMax(5)
+					} else {
+						p := appendCumulativeHistogram(ms, "h", startTs, startTs+2, tt.hAttrs, []float64{3, 7}, []uint64{1, 1, 1})
+						p.SetSum(15)
+						p.SetMin(2)
+						p.SetMax(8)
+					}
+					if histFirst {
+						tt.add(ms, i)
+					}
+				})
+
+				tt.check(t, c)
+				sk := sketchNamed(t, c, "h")
+				assert.Equal(t, int64(2), sk.basic.Cnt)
+				assert.Equal(t, 2.0, sk.basic.Min)
+				assert.Equal(t, 8.0, sk.basic.Max)
+			})
+		}
+	}
+}
+
+func TestMapCumulativeCrossTypeCounterIsolation(t *testing.T) {
+	startTs := int(getProcessStartTime()) + 1
+	lb, ub := formatFloat(3), formatFloat(7)
+	bounds := map[string]string{"lower_bound": lb, "upper_bound": ub}
+	vals := func(c *mockFullConsumer, name string, wantBound bool) (out []float64) {
+		for _, m := range c.metrics {
+			if m.name != name {
+				continue
+			}
+			if wantBound && (!slices.Contains(m.tags, "lower_bound:"+lb) || !slices.Contains(m.tags, "upper_bound:"+ub)) {
+				continue
+			}
+			out = append(out, m.value)
+		}
+		return out
+	}
+
+	t.Run("sum, histogram, and summary", func(t *testing.T) {
+		c := mapTwoBatches(t, newTranslator(t, zap.NewNop()), func(ms pmetric.MetricSlice, i int) {
+			ts := startTs + 1 + i
+			appendCumulativeSum(ms, "foo.count", startTs, ts, float64(100+50*i), nil)
+			appendCumulativeSum(ms, "foo.sum", startTs, ts, float64(1000+700*i), nil)
+			appendCumulativeHistogram(ms, "foo", startTs, ts, nil, nil, []uint64{uint64(1 + 2*i)}).SetSum(float64(10 + 30*i))
+			sm := ms.AppendEmpty()
+			sm.SetName("foo")
+			sp := sm.SetEmptySummary().DataPoints().AppendEmpty()
+			sp.SetStartTimestamp(seconds(startTs))
+			sp.SetTimestamp(seconds(ts))
+			sp.SetCount(uint64(10 + 5*i))
+			sp.SetSum(float64(100 + 60*i))
+		})
+		assert.ElementsMatch(t, []float64{50, 2, 5}, vals(c, "foo.count", false))
+		assert.ElementsMatch(t, []float64{700, 30, 60}, vals(c, "foo.sum", false))
+	})
+
+	t.Run("sum and histogram sketch buckets", func(t *testing.T) {
+		c := mapTwoBatches(t, newTranslator(t, zap.NewNop()), func(ms pmetric.MetricSlice, i int) {
+			ts := startTs + 1 + i
+			appendCumulativeSum(ms, "foo", startTs, ts, float64(100+50*i), bounds)
+			appendCumulativeHistogram(ms, "foo", startTs, ts, nil, []float64{3, 7}, []uint64{0, uint64(1 + 3*i), 0}).SetSum(float64(5 + 15*i))
+		})
+		assert.Equal(t, []float64{50}, vals(c, "foo", true))
+		assert.Equal(t, int64(3), sketchNamed(t, c, "foo").basic.Cnt)
+	})
+
+	t.Run("sum and histogram legacy buckets", func(t *testing.T) {
+		tr := newTranslatorWithOptions(t, WithHistogramMode(HistogramModeCounters), WithNumberMode(NumberModeCumulativeToDelta))
+		c := mapTwoBatches(t, tr, func(ms pmetric.MetricSlice, i int) {
+			ts := startTs + 1 + i
+			appendCumulativeSum(ms, "foo.bucket", startTs, ts, float64(100+50*i), bounds)
+			appendCumulativeHistogram(ms, "foo", startTs, ts, nil, []float64{3, 7}, []uint64{0, uint64(1 + 3*i), 0}).SetSum(float64(5 + 15*i))
+		})
+		assert.ElementsMatch(t, []float64{50, 3}, vals(c, "foo.bucket", true))
+	})
+
+	t.Run("histogram count and histogram buckets", func(t *testing.T) {
+		// A bucketless histogram "foo.count" keys its only bucket on these bound tags, as does the count of a
+		// histogram "foo" carrying them as attributes.
+		infBounds := map[string]string{"lower_bound": "-inf", "upper_bound": "inf"}
+		c := mapTwoBatches(t, newTranslator(t, zap.NewNop()), func(ms pmetric.MetricSlice, i int) {
+			ts := startTs + 1 + i
+			appendCumulativeHistogram(ms, "foo", startTs, ts, infBounds, []float64{3, 7}, []uint64{0, uint64(1 + 3*i), 0}).SetSum(float64(5 + 15*i))
+			appendCumulativeHistogram(ms, "foo.count", startTs, ts, nil, nil, []uint64{uint64(100 + 50*i)}).SetSum(float64(100 + 50*i))
+		})
+		foo := sketchNamed(t, c, "foo")
+		assert.Equal(t, int64(3), foo.basic.Cnt)
+		assert.Equal(t, 15.0, foo.basic.Sum)
+		assert.Equal(t, int64(50), sketchNamed(t, c, "foo.count").basic.Cnt)
+		assert.Equal(t, []float64{3}, vals(c, "foo.count", false))
+	})
 }

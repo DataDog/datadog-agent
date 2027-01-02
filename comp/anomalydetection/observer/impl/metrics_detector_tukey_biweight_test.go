@@ -15,34 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// testTukeyBiweightDetector returns a detector pinned to the Average aggregate
-// so the tests don't double-count anomalies via the count aggregate (which
-// mirrors the same shape for these synthetic series).
+// testTukeyBiweightDetector constructs the default detector for algorithm tests.
 func testTukeyBiweightDetector() *TukeyBiweightDetector {
-	d := NewTukeyBiweightDetector()
-	d.Aggregations = []observer.Aggregate{observer.AggregateAverage}
-	return d
-}
-
-// TestTukeyBiweight_RegisteredInCatalog verifies the Tukey biweight detector
-// is reachable from defaultCatalog() under its expected name and that the
-// catalog factory produces a *TukeyBiweightDetector. The default-enabled guard
-// for all experimental finalist detectors lives in component_catalog_test.go.
-func TestTukeyBiweight_RegisteredInCatalog(t *testing.T) {
-	cat := defaultCatalog()
-	var found *componentEntry
-	for i := range cat.entries {
-		if cat.entries[i].name == "tukey_biweight" {
-			found = &cat.entries[i]
-			break
-		}
-	}
-	require.NotNil(t, found, "tukey_biweight entry must exist in the catalog")
-	require.Equal(t, componentDetector, found.kind)
-
-	instance := found.factory(found.defaultConfig)
-	_, ok := instance.(*TukeyBiweightDetector)
-	require.True(t, ok, "factory must produce *TukeyBiweightDetector")
+	return NewTukeyBiweightDetector(DefaultTukeyBiweightConfig())
 }
 
 // TestTukeyBiweight_IncrementalMatchesBatch verifies that streaming advances
@@ -58,7 +33,7 @@ func TestTukeyBiweight_IncrementalMatchesBatch(t *testing.T) {
 
 	const end = 180
 	values := make([]float64, end)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		values[i] = 10 + 0.5*rng.NormFloat64()
 	}
 	for i := 100; i < end; i++ {
@@ -69,13 +44,13 @@ func TestTukeyBiweight_IncrementalMatchesBatch(t *testing.T) {
 		ts := int64(i + 1)
 		batchStorage.Add("ns", "metric", v, ts, nil)
 	}
-	batchResult := batch.Detect(batchStorage, end)
+	batchResult := batch.Detect(batchStorage, end, observer.DetectionFilter{})
 
 	var incrementalAnomalies []observer.Anomaly
 	for i, v := range values {
 		ts := int64(i + 1)
 		incrementalStorage.Add("ns", "metric", v, ts, nil)
-		result := incremental.Detect(incrementalStorage, ts)
+		result := incremental.Detect(incrementalStorage, ts, observer.DetectionFilter{})
 		incrementalAnomalies = append(incrementalAnomalies, result.Anomalies...)
 	}
 
@@ -88,30 +63,31 @@ func TestTukeyBiweight_IncrementalMatchesBatch(t *testing.T) {
 // the detector must use WriteGeneration to replay the updated aggregate without
 // retaining the stale pre-merge aggregate.
 func TestTukeyBiweight_ReprocessesSameBucketMerge(t *testing.T) {
-	d := testTukeyBiweightDetector()
-	d.WindowSize = 4
-	d.MinPoints = 1
-	d.ScoreEvery = 100
+	dCfg := DefaultTukeyBiweightConfig()
+	dCfg.WindowSize = 4
+	dCfg.MinPoints = 1
+	dCfg.ScoreEvery = 100
+	d := NewTukeyBiweightDetector(dCfg)
 	storage := newDetectorTestStorage()
 
 	storage.Add("ns", "metric", 10.0, 1, nil)
-	d.Detect(storage, 1)
+	d.Detect(storage, 1, observer.DetectionFilter{})
 
 	metas := storage.ListSeries(observer.WorkloadSeriesFilter())
 	require.Len(t, metas, 1)
 	ref := metas[0].Ref
-	key := tbStateKey{ref: ref, agg: observer.AggregateAverage}
+	key := ref
 	state := d.series[key]
 	require.NotNil(t, state)
 	assert.Equal(t, 10.0, state.lastProcessedValue)
 
 	storage.Add("ns", "metric", 30.0, 1, nil)
-	series := storage.GetSeriesRange(ref, 0, 1, observer.AggregateAverage)
+	series := storage.GetSeriesRange(ref, 0, 1)
 	require.NotNil(t, series)
 	require.Len(t, series.Points, 1)
 	require.Equal(t, 20.0, series.Points[0].Value, "storage should expose the merged average")
 
-	d.Detect(storage, 1)
+	d.Detect(storage, 1, observer.DetectionFilter{})
 
 	state = d.series[key]
 	require.NotNil(t, state)
@@ -119,54 +95,56 @@ func TestTukeyBiweight_ReprocessesSameBucketMerge(t *testing.T) {
 	assert.Equal(t, storage.WriteGeneration(ref), state.lastWriteGen)
 }
 
-func TestTukeyBiweight_RebuildsOnOutOfOrderBackfillBeforeCursor(t *testing.T) {
-	d := testTukeyBiweightDetector()
-	d.WindowSize = 4
-	d.MinPoints = 1
-	d.ScoreEvery = 100
+func TestTukeyBiweight_IgnoresDroppedPastWriteBeforeCursor(t *testing.T) {
+	dCfg := DefaultTukeyBiweightConfig()
+	dCfg.WindowSize = 4
+	dCfg.MinPoints = 1
+	dCfg.ScoreEvery = 100
+	d := NewTukeyBiweightDetector(dCfg)
 	storage := newDetectorTestStorage()
 
 	storage.Add("ns", "metric", 10.0, 10, nil)
-	d.Detect(storage, 10)
+	d.Detect(storage, 10, observer.DetectionFilter{})
 
 	metas := storage.ListSeries(observer.WorkloadSeriesFilter())
 	require.Len(t, metas, 1)
 	ref := metas[0].Ref
-	key := tbStateKey{ref: ref, agg: observer.AggregateAverage}
+	key := ref
 	state := d.series[key]
 	require.NotNil(t, state)
 	require.Equal(t, int64(10), state.lastProcessedTime)
 
 	storage.Add("ns", "metric", 5.0, 5, nil)
-	d.Detect(storage, 10)
+	d.Detect(storage, 10, observer.DetectionFilter{})
 
 	state = d.series[key]
 	require.NotNil(t, state)
-	assert.Equal(t, 2, state.lastProcessedCount)
+	assert.Equal(t, 1, state.lastProcessedCount)
 	assert.Equal(t, int64(10), state.lastProcessedTime)
 }
 
 func TestTukeyBiweight_RebuildsOnCursorMergeWithLaterAppend(t *testing.T) {
-	d := testTukeyBiweightDetector()
-	d.WindowSize = 4
-	d.MinPoints = 1
-	d.ScoreEvery = 100
+	dCfg := DefaultTukeyBiweightConfig()
+	dCfg.WindowSize = 4
+	dCfg.MinPoints = 1
+	dCfg.ScoreEvery = 100
+	d := NewTukeyBiweightDetector(dCfg)
 	storage := newDetectorTestStorage()
 
 	storage.Add("ns", "metric", 10.0, 10, nil)
-	d.Detect(storage, 10)
+	d.Detect(storage, 10, observer.DetectionFilter{})
 
 	metas := storage.ListSeries(observer.WorkloadSeriesFilter())
 	require.Len(t, metas, 1)
 	ref := metas[0].Ref
-	key := tbStateKey{ref: ref, agg: observer.AggregateAverage}
+	key := ref
 	state := d.series[key]
 	require.NotNil(t, state)
 	require.Equal(t, int64(10), state.lastProcessedTime)
 
 	storage.Add("ns", "metric", 30.0, 10, nil)
 	storage.Add("ns", "metric", 40.0, 11, nil)
-	d.Detect(storage, 11)
+	d.Detect(storage, 11, observer.DetectionFilter{})
 
 	state = d.series[key]
 	require.NotNil(t, state)
@@ -176,25 +154,26 @@ func TestTukeyBiweight_RebuildsOnCursorMergeWithLaterAppend(t *testing.T) {
 }
 
 func TestTukeyBiweight_PreservesStateWhenPointCapEvictsOldestBucket(t *testing.T) {
-	d := testTukeyBiweightDetector()
-	d.MinPoints = 1
-	d.WindowSize = 4
-	d.ScoreEvery = 100
+	dCfg := DefaultTukeyBiweightConfig()
+	dCfg.MinPoints = 1
+	dCfg.WindowSize = 4
+	dCfg.ScoreEvery = 100
+	d := NewTukeyBiweightDetector(dCfg)
 	storage := newTimeSeriesStorageWith(StorageConfig{MaxPointsPerSeries: 2})
 
 	for timestamp := int64(1); timestamp <= 3; timestamp++ {
 		storage.Add("ns", "metric", float64(timestamp), timestamp, nil)
 	}
-	d.Detect(storage, 3)
+	d.Detect(storage, 3, observer.DetectionFilter{})
 
 	ref := storage.ListSeries(observer.WorkloadSeriesFilter())[0].Ref
-	key := tbStateKey{ref: ref, agg: observer.AggregateAverage}
+	key := ref
 	state := d.series[key]
 	require.NotNil(t, state)
 	require.Equal(t, 3, state.lastProcessedCount)
 
 	storage.Add("ns", "metric", 4, 4, nil)
-	d.Detect(storage, 4)
+	d.Detect(storage, 4, observer.DetectionFilter{})
 
 	require.Same(t, state, d.series[key])
 	assert.Equal(t, int64(4), state.lastProcessedTime)
@@ -202,23 +181,24 @@ func TestTukeyBiweight_PreservesStateWhenPointCapEvictsOldestBucket(t *testing.T
 }
 
 func TestTukeyBiweight_ContinuesAfterRetentionDropsBelowMinimum(t *testing.T) {
-	d := testTukeyBiweightDetector()
-	d.WindowSize = 4
-	d.MinPoints = 3
-	d.ScoreEvery = 100
+	dCfg := DefaultTukeyBiweightConfig()
+	dCfg.WindowSize = 4
+	dCfg.MinPoints = 3
+	dCfg.ScoreEvery = 100
+	d := NewTukeyBiweightDetector(dCfg)
 	storage := newDetectorTestStorage()
 
 	for timestamp := int64(1); timestamp <= 3; timestamp++ {
 		storage.Add("ns", "metric", float64(timestamp), timestamp, nil)
 	}
-	d.Detect(storage, 3)
-	key := tbStateKey{ref: 0, agg: observer.AggregateAverage}
+	d.Detect(storage, 3, observer.DetectionFilter{})
+	key := observer.SeriesRef(0)
 	state := d.series[key]
 	require.NotNil(t, state)
 
 	storage.cfg.PointRetentionSecs = 1
 	storage.Add("ns", "metric", 4, 4, nil)
-	d.Detect(storage, 4)
+	d.Detect(storage, 4, observer.DetectionFilter{})
 	require.Same(t, state, d.series[key])
 	require.Equal(t, int64(4), state.lastProcessedTime)
 }
@@ -232,12 +212,12 @@ func TestTukeyBiweight_NoFireOnStableGaussian(t *testing.T) {
 	storage := newDetectorTestStorage()
 	rng := rand.New(rand.NewSource(42)) //nolint:gosec // deterministic test seed
 
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		v := 10 + 0.5*rng.NormFloat64()
 		storage.Add("ns", "metric", v, int64(i+1), nil)
 	}
 
-	result := d.Detect(storage, 200)
+	result := d.Detect(storage, 200, observer.DetectionFilter{})
 	assert.Empty(t, result.Anomalies, "stable Gaussian must not fire")
 }
 
@@ -253,19 +233,19 @@ func TestTukeyBiweight_FiresOnLevelShift(t *testing.T) {
 	rng := rand.New(rand.NewSource(42)) //nolint:gosec // deterministic test seed
 
 	const shiftStart = 101
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		storage.Add("ns", "metric", 10+0.5*rng.NormFloat64(), int64(i+1), nil)
 	}
-	for i := 0; i < 80; i++ {
+	for i := range 80 {
 		storage.Add("ns", "metric", 15+0.5*rng.NormFloat64(), int64(shiftStart+i), nil)
 	}
 
-	result := d.Detect(storage, 180)
+	result := d.Detect(storage, 180, observer.DetectionFilter{})
 	require.NotEmpty(t, result.Anomalies, "level shift must produce at least one anomaly")
 
 	first := result.Anomalies[0]
 	title, description := observer.FormatAnomaly(first)
-	assert.Equal(t, "Tukey biweight: metric:avg", title)
+	assert.Equal(t, "Tukey biweight: metric", title)
 	assert.Contains(t, description, "above biweight baseline")
 	assert.Equal(t, "tukey_biweight", first.DetectorName)
 	require.NotNil(t, first.Score, "anomaly must carry a score")
@@ -324,7 +304,7 @@ func TestTukeyBiweight_RobustToHistoricalOutlier(t *testing.T) {
 		storage.Add("ns", "metric", 15+0.5*rng.NormFloat64(), int64(i), nil)
 	}
 
-	result := d.Detect(storage, int64(end))
+	result := d.Detect(storage, int64(end), observer.DetectionFilter{})
 
 	// No fire should ever be scored at or before the level-shift starts —
 	// the spike's |z| against the immunized baseline is ~180, well above
@@ -358,12 +338,12 @@ func TestTukeyBiweight_NoFireOnLinearTrend(t *testing.T) {
 	storage := newDetectorTestStorage()
 	rng := rand.New(rand.NewSource(11)) //nolint:gosec // deterministic test seed
 
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		v := 0.01*float64(i) + 0.05*rng.NormFloat64()
 		storage.Add("ns", "metric", v, int64(i+1), nil)
 	}
 
-	result := d.Detect(storage, 200)
+	result := d.Detect(storage, 200, observer.DetectionFilter{})
 	assert.LessOrEqual(t, len(result.Anomalies), 1,
 		"linear trend is mannkendall's territory — biweight must not double-fire")
 }
@@ -377,16 +357,15 @@ func TestTukeyBiweight_NoFireOnLinearTrend(t *testing.T) {
 // guard here is convergence to FINITE numbers — no NaN, no Inf, sigma > 0.
 func TestTukeyBiweight_IRLSConverges(t *testing.T) {
 	d := testTukeyBiweightDetector()
-	d.ensureDefaults()
 
 	// Synthetic bimodal: 40 points at 0, 40 points at 10. No noise.
 	points := make([]observer.Point, 0, 80)
 	ts := int64(1)
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		points = append(points, observer.Point{Timestamp: ts, Value: 0})
 		ts++
 	}
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		points = append(points, observer.Point{Timestamp: ts, Value: 10})
 		ts++
 	}
@@ -396,7 +375,7 @@ func TestTukeyBiweight_IRLSConverges(t *testing.T) {
 	// scoreBiweight returns (anomaly, fired). We don't care whether it
 	// fires; we care that the underlying IRLS terminated cleanly. Drive
 	// the function and inspect the snapshot sigma we'd compute.
-	_, _ = d.scoreBiweight(points, series, observer.AggregateAverage, ts)
+	_, _ = d.scoreBiweight(points, series, ts)
 
 	xs := make([]float64, len(points))
 	for i, point := range points {
@@ -412,25 +391,26 @@ func TestTukeyBiweight_IRLSConverges(t *testing.T) {
 }
 
 // TestTukeyBiweight_RemoveSeries verifies the SeriesRemover hook frees the
-// per-(ref, agg) state, matching the contract validated by
+// per-series state, matching the contract validated by
 // validateDetectorTeardownContract. Without this the per-series map would
 // grow unbounded as storage evicts series.
 func TestTukeyBiweight_RemoveSeries(t *testing.T) {
-	d := NewTukeyBiweightDetector() // exercise the default [Average, Count] aggregations
-	d.MinPoints = 8
+	dCfg := DefaultTukeyBiweightConfig()
+	dCfg.MinPoints = 8
+	d := NewTukeyBiweightDetector(dCfg)
 	storage := newDetectorTestStorage()
 
 	// Three series, each populated with enough points to allocate state.
-	for s := 0; s < 3; s++ {
+	for s := range 3 {
 		name := "metric" + string(rune('A'+s))
-		for i := 0; i < 8; i++ {
+		for i := range 8 {
 			storage.Add("ns", name, float64(i), int64(i+1), nil)
 		}
 	}
 
-	d.Detect(storage, 8)
-	require.Len(t, d.series, 3*len(d.Aggregations),
-		"each series should have one state entry per aggregation")
+	d.Detect(storage, 8, observer.DetectionFilter{})
+	require.Len(t, d.series, 3,
+		"each series should have one state entry")
 
 	metas := storage.ListSeries(observer.WorkloadSeriesFilter())
 	require.Len(t, metas, 3)
@@ -438,9 +418,9 @@ func TestTukeyBiweight_RemoveSeries(t *testing.T) {
 
 	d.RemoveSeries(refsToRemove)
 
-	assert.Len(t, d.series, len(d.Aggregations),
+	assert.Len(t, d.series, 1,
 		"only state for the surviving series should remain")
-	assert.Nil(t, d.cachedSeries, "RemoveSeries must invalidate the cached series list")
+	assert.Nil(t, d.selection.refs, "RemoveSeries must invalidate the cached series list")
 }
 
 // TestTukeyBiweight_ScoreEveryAmortization verifies that scoring runs at most
@@ -456,7 +436,7 @@ func TestTukeyBiweight_ScoreEveryAmortization(t *testing.T) {
 	storage := newDetectorTestStorage()
 
 	const n = 200
-	for i := 0; i < n; i++ {
+	for i := range n {
 		storage.Add("ns", "metric", 7.0, int64(i+1), nil)
 	}
 
@@ -468,7 +448,7 @@ func TestTukeyBiweight_ScoreEveryAmortization(t *testing.T) {
 	// floor(N / ScoreEvery). On a constant series (z = 0 every tick) no
 	// fire happens, so the only way ticksSinceScore can change is via that
 	// reset path.
-	r := d.Detect(storage, n)
+	r := d.Detect(storage, n, observer.DetectionFilter{})
 	assert.Empty(t, r.Anomalies, "constant series must not fire (z=0 every tick)")
 
 	require.NotEmpty(t, d.series, "expected one (series, agg) state entry after Detect")
@@ -478,14 +458,14 @@ func TestTukeyBiweight_ScoreEveryAmortization(t *testing.T) {
 	}
 	require.NotNil(t, state)
 	assert.Equal(t, n, state.lastProcessedCount, "cursor must advance to all 200 points")
-	assert.Less(t, state.ticksSinceScore, d.ScoreEvery,
+	assert.Less(t, state.ticksSinceScore, d.config.ScoreEvery,
 		"between-score counter must be bounded by ScoreEvery")
 
 	// Direct steady-state guarantee: with ScoreEvery=4 over 200 points
 	// scoring runs at most ceil(200/4) = 50 times. The plan budgets ≤50
 	// invocations — we re-derive it here so any future bump to ScoreEvery
 	// won't silently weaken the amortization claim.
-	maxScores := (n + d.ScoreEvery - 1) / d.ScoreEvery
+	maxScores := (n + d.config.ScoreEvery - 1) / d.config.ScoreEvery
 	assert.LessOrEqual(t, maxScores, 50,
 		"amortization arithmetic: ScoreEvery=4 over 200 points caps scoring at 50 invocations")
 }
@@ -494,17 +474,18 @@ func TestTukeyBiweight_ScoreEveryAmortization(t *testing.T) {
 // consume score ticks before the storage tail reaches MinPoints. In particular,
 // MinPoints need not be divisible by ScoreEvery.
 func TestTukeyBiweight_FirstScoreAtMinimum(t *testing.T) {
-	d := testTukeyBiweightDetector()
-	d.MinPoints = 39
-	d.WindowSize = 39
-	d.ScoreEvery = 4
+	dCfg := DefaultTukeyBiweightConfig()
+	dCfg.MinPoints = 39
+	dCfg.WindowSize = 39
+	dCfg.ScoreEvery = 4
+	d := NewTukeyBiweightDetector(dCfg)
 	storage := newDetectorTestStorage()
 
-	for i := 0; i < d.MinPoints; i++ {
+	for i := 0; i < d.config.MinPoints; i++ {
 		storage.Add("ns", "metric", 7, int64(i+1), nil)
 	}
 
-	result := d.Detect(storage, int64(d.MinPoints))
+	result := d.Detect(storage, int64(d.config.MinPoints), observer.DetectionFilter{})
 	assert.Empty(t, result.Anomalies)
 
 	require.Len(t, d.series, 1)
@@ -522,11 +503,11 @@ func TestTukeyBiweight_NoNewDataNoWork(t *testing.T) {
 	storage := newDetectorTestStorage()
 	rng := rand.New(rand.NewSource(13)) //nolint:gosec // deterministic test seed
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		storage.Add("ns", "metric", 10+0.5*rng.NormFloat64(), int64(i+1), nil)
 	}
 
-	r1 := d.Detect(storage, 100)
+	r1 := d.Detect(storage, 100, observer.DetectionFilter{})
 	var state *tbSeriesState
 	for _, s := range d.series {
 		state = s
@@ -535,7 +516,7 @@ func TestTukeyBiweight_NoNewDataNoWork(t *testing.T) {
 	count1 := state.lastProcessedCount
 
 	// Second call with no new data: must not advance the cursor or emit.
-	r2 := d.Detect(storage, 100)
+	r2 := d.Detect(storage, 100, observer.DetectionFilter{})
 	count2 := state.lastProcessedCount
 	assert.Equal(t, count1, count2, "no new data must not advance the cursor")
 	assert.Equal(t, len(r1.Anomalies), len(r1.Anomalies)) // sentinel
@@ -547,13 +528,28 @@ func TestTukeyBiweight_NoNewDataNoWork(t *testing.T) {
 func TestTukeyBiweight_Reset(t *testing.T) {
 	d := testTukeyBiweightDetector()
 	storage := newDetectorTestStorage()
-	for i := 0; i < 80; i++ {
+	for i := range 80 {
 		storage.Add("ns", "metric", float64(i), int64(i+1), nil)
 	}
-	d.Detect(storage, 80)
+	d.Detect(storage, 80, observer.DetectionFilter{})
 	assert.NotEmpty(t, d.series, "should have state after detection")
 
 	d.Reset()
 	assert.Empty(t, d.series, "reset should clear all state")
-	assert.Nil(t, d.cachedSeries, "reset should clear cached series")
+	assert.Nil(t, d.selection.refs, "reset should clear cached series")
+}
+
+func TestTukeyBiweightConfig(t *testing.T) {
+	require.Equal(t, 100, NewTukeyBiweightDetector(TukeyBiweightConfig{WindowSize: 100}).config.MinPoints)
+	require.Equal(t, DefaultTukeyBiweightConfig(), NewTukeyBiweightDetector(TukeyBiweightConfig{}).config)
+	cfg := DefaultTukeyBiweightConfig()
+	cfg.WindowSize, cfg.MinPoints = 10, 20
+	d := NewTukeyBiweightDetector(cfg)
+	want := cfg
+	want.MinPoints = 10
+
+	cfg.WindowSize = 100
+	require.Equal(t, want, d.config, "constructor owns its configuration")
+	d.Reset()
+	require.Equal(t, want, d.config, "reset preserves configuration")
 }

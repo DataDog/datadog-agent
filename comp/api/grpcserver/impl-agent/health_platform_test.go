@@ -8,7 +8,8 @@
 package agentimpl
 
 import (
-	"context"
+	"errors"
+	"fmt"
 	"testing"
 
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
@@ -18,38 +19,21 @@ import (
 	"google.golang.org/grpc/status"
 
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
+	remoteagentregistrymock "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/mock"
 	healthplatformstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	healthplatformmock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 )
 
-// stubRegistry is a minimal remoteagentregistry.Component for testing session validation.
+// stubRegistry embeds the shared no-op registry mock and only overrides RefreshRemoteAgent, which the server uses to
+// validate remote agent sessions.
 type stubRegistry struct {
+	remoteagentregistrymock.Registry
 	validSessions map[string]bool
-}
-
-func (r *stubRegistry) RegisterRemoteAgent(_ *remoteagentregistry.RegistrationData) (string, uint32, error) {
-	return "", 0, nil
 }
 
 func (r *stubRegistry) RefreshRemoteAgent(sessionID string) bool {
 	return r.validSessions[sessionID]
-}
-
-func (r *stubRegistry) ReportRemoteAgentEvent(_ string, _ []remoteagentregistry.RemoteAgentEvent) error {
-	return nil
-}
-
-func (r *stubRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent { return nil }
-
-func (r *stubRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData { return nil }
-
-func (r *stubRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
-	return nil
-}
-
-func (r *stubRegistry) ExecuteCommand(_ context.Context, _ *pb.ExecuteCommandRequest, _ func(*pb.ExecuteCommandResponse) error) error {
-	return nil
 }
 
 func serverWithStore(store healthplatformstore.Component) *serverSecure {
@@ -70,7 +54,7 @@ func TestReportHealthIssue_StoresIssue(t *testing.T) {
 	srv := serverWithStore(storeMock)
 
 	issue := &healthplatformpayload.Issue{Id: "test-issue", IssueName: "test-issue", Title: "Test Issue", Severity: healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH}
-	_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{Issue: issue})
+	_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{Issue: issue})
 	require.NoError(t, err)
 
 	got := storeMock.GetIssue("test-issue")
@@ -82,7 +66,7 @@ func TestReportHealthIssue_StoresIssue(t *testing.T) {
 func TestReportHealthIssue_NilIssue(t *testing.T) {
 	srv := serverWithStore(healthplatformmock.New(t))
 
-	_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{})
+	_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{})
 	require.Error(t, err)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
@@ -90,7 +74,7 @@ func TestReportHealthIssue_NilIssue(t *testing.T) {
 func TestReportHealthIssue_EmptyIssueID(t *testing.T) {
 	srv := serverWithStore(healthplatformmock.New(t))
 
-	_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{Issue: &healthplatformpayload.Issue{Title: "no id"}})
+	_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{Issue: &healthplatformpayload.Issue{Title: "no id"}})
 	require.Error(t, err)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
@@ -98,9 +82,28 @@ func TestReportHealthIssue_EmptyIssueID(t *testing.T) {
 func TestReportHealthIssue_EmptyIssueName(t *testing.T) {
 	srv := serverWithStore(healthplatformmock.New(t))
 
-	_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{Issue: &healthplatformpayload.Issue{Id: "has-id-no-name"}})
+	_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{Issue: &healthplatformpayload.Issue{Id: "has-id-no-name"}})
 	require.Error(t, err)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
+// TestReportHealthIssue_QueueFull verifies that a report the store drops on a full queue is returned to the remote
+// reporter as ResourceExhausted, so it can tell backpressure from an invalid issue and retry, while other store
+// errors stay Internal.
+func TestReportHealthIssue_QueueFull(t *testing.T) {
+	issue := &healthplatformpayload.Issue{Id: "test-issue", IssueName: "test-issue"}
+
+	for _, queueFull := range []error{healthplatformstore.ErrQueueFull, fmt.Errorf("dropped: %w", healthplatformstore.ErrQueueFull)} {
+		srv := serverWithStore(healthplatformmock.New(t, healthplatformmock.WithReportIssueError("test-issue", queueFull)))
+		_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{Issue: issue})
+		require.Error(t, err)
+		assert.Equal(t, codes.ResourceExhausted, status.Code(err), "for %v", queueFull)
+	}
+
+	srv := serverWithStore(healthplatformmock.New(t, healthplatformmock.WithReportIssueError("test-issue", errors.New("store failure"))))
+	_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{Issue: issue})
+	require.Error(t, err)
+	assert.Equal(t, codes.Internal, status.Code(err))
 }
 
 // TestReportHealthIssue_ValidSession verifies that a registered remote agent with a
@@ -111,7 +114,7 @@ func TestReportHealthIssue_ValidSession(t *testing.T) {
 	srv := serverWithStoreAndRegistry(storeMock, reg)
 
 	issue := &healthplatformpayload.Issue{Id: "adp-issue", IssueName: "adp-issue", Title: "ADP issue"}
-	_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+	_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 		RemoteAgentSessionId: "sess-123",
 		Issue:                issue,
 	})
@@ -125,7 +128,7 @@ func TestReportHealthIssue_InvalidSession(t *testing.T) {
 	reg := &stubRegistry{validSessions: map[string]bool{}}
 	srv := serverWithStoreAndRegistry(healthplatformmock.New(t), reg)
 
-	_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+	_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 		RemoteAgentSessionId: "stale-session",
 		Issue:                &healthplatformpayload.Issue{Id: "x", IssueName: "x"},
 	})
@@ -138,7 +141,7 @@ func TestReportHealthIssue_InvalidSession(t *testing.T) {
 func TestReportHealthIssue_SessionWithoutRegistry(t *testing.T) {
 	srv := serverWithStore(healthplatformmock.New(t)) // no registry
 
-	_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+	_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 		RemoteAgentSessionId: "some-session",
 		Issue:                &healthplatformpayload.Issue{Id: "x"},
 	})
@@ -152,7 +155,7 @@ func TestReportHealthIssue_NoSessionSubAgent(t *testing.T) {
 	storeMock := healthplatformmock.New(t)
 	srv := serverWithStore(storeMock) // no registry — fine for sub-agents
 
-	_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+	_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 		Issue: &healthplatformpayload.Issue{Id: "sysprobe-issue", IssueName: "sysprobe-issue"},
 	})
 	require.NoError(t, err)
@@ -168,15 +171,29 @@ func TestResolveHealthIssue_ClearsIssue(t *testing.T) {
 	require.NoError(t, storeMock.ReportIssue(&healthplatformpayload.Issue{Id: "to-resolve", IssueName: "to-resolve", Title: "active"}))
 	require.NotNil(t, storeMock.GetIssue("to-resolve"))
 
-	_, err := srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: "to-resolve"})
+	_, err := srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{IssueId: "to-resolve"})
 	require.NoError(t, err)
 	assert.Nil(t, storeMock.GetIssue("to-resolve"))
+}
+
+// TestResolveHealthIssue_QueueFull verifies that a resolution the store drops on a full queue is returned to the
+// remote reporter as ResourceExhausted rather than reported as a success.
+func TestResolveHealthIssue_QueueFull(t *testing.T) {
+	storeMock := healthplatformmock.New(t)
+	srv := serverWithStore(storeMock)
+	require.NoError(t, storeMock.ReportIssue(&healthplatformpayload.Issue{Id: "to-resolve", IssueName: "to-resolve"}))
+	storeMock.SetResolveIssueError(healthplatformstore.ErrQueueFull)
+
+	_, err := srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{IssueId: "to-resolve"})
+	require.Error(t, err)
+	assert.Equal(t, codes.ResourceExhausted, status.Code(err))
+	assert.NotNil(t, storeMock.GetIssue("to-resolve"))
 }
 
 func TestResolveHealthIssue_EmptyIssueID(t *testing.T) {
 	srv := serverWithStore(healthplatformmock.New(t))
 
-	_, err := srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{})
+	_, err := srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{})
 	require.Error(t, err)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
@@ -190,7 +207,7 @@ func TestResolveHealthIssue_ValidSession(t *testing.T) {
 
 	require.NoError(t, storeMock.ReportIssue(&healthplatformpayload.Issue{Id: "adp-resolved", IssueName: "adp-resolved"}))
 
-	_, err := srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{
+	_, err := srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{
 		RemoteAgentSessionId: "sess-abc",
 		IssueId:              "adp-resolved",
 	})
@@ -203,7 +220,7 @@ func TestResolveHealthIssue_InvalidSession(t *testing.T) {
 	reg := &stubRegistry{validSessions: map[string]bool{}}
 	srv := serverWithStoreAndRegistry(healthplatformmock.New(t), reg)
 
-	_, err := srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{
+	_, err := srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{
 		RemoteAgentSessionId: "stale",
 		IssueId:              "x",
 	})

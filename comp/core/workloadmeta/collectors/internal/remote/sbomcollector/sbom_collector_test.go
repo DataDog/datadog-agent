@@ -11,6 +11,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -19,11 +23,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/internal/remote"
 	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/sbomutil"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
@@ -32,8 +42,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 // ---------------------------------------------------------------------------
@@ -93,7 +103,7 @@ func component(name, version string, props ...*cyclonedx_v1_4.Property) *cyclone
 }
 
 func prop(name, value string) *cyclonedx_v1_4.Property {
-	return &cyclonedx_v1_4.Property{Name: name, Value: pointer.Ptr(value)}
+	return &cyclonedx_v1_4.Property{Name: name, Value: new(value)}
 }
 
 // findProp returns the value of the first property matching name (or "" if absent).
@@ -119,14 +129,14 @@ func TestWorkloadmetaEventFromSBOMEventSet_DoesNotOverridePurl(t *testing.T) {
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	store.images[imageID] = seedImageSBOM(t, imageID, workloadmeta.Success,
 		&cyclonedx_v1_4.Component{
 			Name:    "openssl",
 			Version: "1.1.1k",
-			Purl:    pointer.Ptr(trustedPurl),
+			Purl:    new(trustedPurl),
 		},
 	)
 
@@ -134,7 +144,7 @@ func TestWorkloadmetaEventFromSBOMEventSet_DoesNotOverridePurl(t *testing.T) {
 		&cyclonedx_v1_4.Component{
 			Name:    "openssl",
 			Version: "1.1.1k",
-			Purl:    pointer.Ptr("pkg:deb/openssl@1.1.1k?malicious=true"),
+			Purl:    new("pkg:deb/openssl@1.1.1k?malicious=true"),
 			Properties: []*cyclonedx_v1_4.Property{
 				prop(sbomutil.LastAccessProperty, "1700000000"),
 			},
@@ -171,8 +181,8 @@ func TestWorkloadmetaEventFromSBOMEventSet_DoesNotAddPurlWhenAbsent(t *testing.T
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	store.images[imageID] = seedImageSBOM(t, imageID, workloadmeta.Success,
 		&cyclonedx_v1_4.Component{
@@ -186,7 +196,7 @@ func TestWorkloadmetaEventFromSBOMEventSet_DoesNotAddPurlWhenAbsent(t *testing.T
 		&cyclonedx_v1_4.Component{
 			Name:    "openssl",
 			Version: "1.1.1k",
-			Purl:    pointer.Ptr("pkg:deb/openssl@1.1.1k?injected=true"),
+			Purl:    new("pkg:deb/openssl@1.1.1k?injected=true"),
 			Properties: []*cyclonedx_v1_4.Property{
 				prop(sbomutil.LastAccessProperty, "1700000000"),
 			},
@@ -230,10 +240,8 @@ func seedImageSBOM(t *testing.T, imageID string, status workloadmeta.SBOMStatus,
 	require.NoError(t, err)
 
 	return &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindContainerImageMetadata,
-			ID:   imageID,
-		},
+		Kind: workloadmeta.KindContainerImageMetadata,
+		ID:   imageID,
 		SBOM: compressed,
 	}
 }
@@ -257,8 +265,8 @@ func TestWorkloadmetaEventFromSBOMEventSet_HappyPath(t *testing.T) {
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	existingImage := seedImageSBOM(t, imageID, workloadmeta.Success,
 		component("openssl", "1.1.1k", prop("trivy.layer", "sha256:abc")),
@@ -318,7 +326,7 @@ func TestWorkloadmetaEventFromSBOMEventSet_FallsBackToRepoDigest(t *testing.T) {
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
 		// Kubelet-style ID that does not match the store key.
 		Image: workloadmeta.ContainerImage{ID: repoDigest},
 	}
@@ -358,8 +366,8 @@ func TestWorkloadmetaEventFromSBOMEventSet_UnscannedSBOMSkipped(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := newFakeStore()
 			store.containers[containerID] = &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-				Image:    workloadmeta.ContainerImage{ID: imageID},
+				Kind: workloadmeta.KindContainer, ID: containerID,
+				Image: workloadmeta.ContainerImage{ID: imageID},
 			}
 			store.images[imageID] = seedImageSBOM(t, imageID, status, component("bash", "5.1"))
 
@@ -379,11 +387,11 @@ func TestWorkloadmetaEventFromSBOMEventSet_MissingExistingSBOM(t *testing.T) {
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	store.images[imageID] = &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: imageID},
+		Kind: workloadmeta.KindContainerImageMetadata, ID: imageID,
 		// No SBOM.
 	}
 
@@ -397,8 +405,8 @@ func TestWorkloadmetaEventFromSBOMEventSet_UnknownImage(t *testing.T) {
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: "unknown-image"},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: "unknown-image"},
 	}
 
 	event, err := workloadmetaEventFromSBOMEventSet(store, systemProbeMessage(t, containerID))
@@ -419,7 +427,7 @@ func TestWorkloadmetaEventFromSBOMEventSet_ContainerWithoutImageID(t *testing.T)
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
 		// Image.ID left empty.
 	}
 
@@ -523,7 +531,7 @@ func TestHandleResyncNotifiesEvents(t *testing.T) {
 		Type:   workloadmeta.EventTypeSet,
 		Source: workloadmeta.SourceRemoteSBOMCollector,
 		Entity: &workloadmeta.ContainerImageMetadata{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:image"},
+			Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:image",
 		},
 	}}
 
@@ -539,11 +547,11 @@ func TestForgetRemovedImages(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	forgetRemovedImages(ctx, store)
 
@@ -593,8 +601,8 @@ func TestForgetRemovedImages(t *testing.T) {
 func readyStore(t *testing.T, containerID, imageID string, status workloadmeta.SBOMStatus) *fakeStore {
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	store.images[imageID] = seedImageSBOM(t, imageID, status, component("bash", "5.1"))
 	return store
@@ -653,7 +661,7 @@ func TestPendingReportsMerge(t *testing.T) {
 }
 
 // osFallbackImage marks the SBOM of img as listing the OS packages alone,
-// left by a scan that ran out of time.
+// left by a scan that failed or ran out of time.
 func osFallbackImage(img *workloadmeta.ContainerImageMetadata) *workloadmeta.ContainerImageMetadata {
 	img.SBOM.OSFallback = true
 	return img
@@ -665,8 +673,8 @@ func TestWorkloadmetaEventFromSBOMEventSet_OSFallbackSkipped(t *testing.T) {
 
 	store := newFakeStore()
 	store.containers[containerID] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
-		Image:    workloadmeta.ContainerImage{ID: imageID},
+		Kind: workloadmeta.KindContainer, ID: containerID,
+		Image: workloadmeta.ContainerImage{ID: imageID},
 	}
 	store.images[imageID] = osFallbackImage(seedImageSBOM(t, imageID, workloadmeta.Success, component("bash", "5.1")))
 
@@ -720,8 +728,8 @@ func TestPendingReportsWaitOutFailedScan(t *testing.T) {
 func TestPendingReportsMergeTheNewestOfAnImage(t *testing.T) {
 	store := readyStore(t, "first", "image", workloadmeta.Success)
 	store.containers["second"] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "second"},
-		Image:    workloadmeta.ContainerImage{ID: "image"},
+		Kind: workloadmeta.KindContainer, ID: "second",
+		Image: workloadmeta.ContainerImage{ID: "image"},
 	}
 	pending := newPendingReports()
 	pending.add(usedBash(t, "first"))
@@ -772,15 +780,15 @@ func TestPendingReportsDropReportsOlderThanAMerge(t *testing.T) {
 	require.Len(t, events, 1)
 
 	store.containers["second"] = &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "second"},
-		Image:    workloadmeta.ContainerImage{ID: "image"},
+		Kind: workloadmeta.KindContainer, ID: "second",
+		Image: workloadmeta.ContainerImage{ID: "image"},
 	}
 	assert.Empty(t, handler.pending.merge(store), "an older report merged over a newer one")
 	assert.Empty(t, handler.pending.list())
 
 	handler.pending.forget([]workloadmeta.Event{{
 		Type:   workloadmeta.EventTypeUnset,
-		Entity: &workloadmeta.ContainerImageMetadata{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "image"}},
+		Entity: &workloadmeta.ContainerImageMetadata{Kind: workloadmeta.KindContainerImageMetadata, ID: "image"},
 	}})
 	assert.False(t, handler.pending.stale("image", 0), "a removed image kept the order of its merges")
 }
@@ -805,7 +813,7 @@ func TestPendingReportsForgetRemovedContainers(t *testing.T) {
 
 	pending.forget([]workloadmeta.Event{{
 		Type:   workloadmeta.EventTypeUnset,
-		Entity: &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container"}},
+		Entity: &workloadmeta.Container{Kind: workloadmeta.KindContainer, ID: "container"},
 	}})
 	assert.Empty(t, pending.list())
 }
@@ -824,6 +832,22 @@ func TestPendingReportsKeepTheLatest(t *testing.T) {
 
 	assert.False(t, pending.remove("container", first), "a report a newer one replaced was removed")
 	assert.Len(t, pending.list(), 1, "a merge of an older report dropped the latest one")
+}
+
+// TestUsageReportKeepsPendingReport checks that a report of the files that ran
+// leaves the pending report of packages of its container in place.
+func TestUsageReportKeepsPendingReport(t *testing.T) {
+	handler := &streamHandler{pending: newPendingReports()}
+	waiting := usedBash(t, "container")
+	handler.pending.add(waiting)
+
+	files := &sbompb.SBOMMessage{Kind: string(workloadmeta.KindContainer), ID: "container", Usage: &sbompb.SBOMUsage{Version: usage.Version}}
+	handler.handleEvents(nil, nil, []*sbompb.SBOMMessage{files}, func(workloadmeta.Component, *sbompb.SBOMMessage) (workloadmeta.Event, error) {
+		return workloadmeta.Event{}, nil
+	})
+	reports := handler.pending.list()
+	require.Len(t, reports, 1)
+	assert.Same(t, waiting, reports[0].msg)
 }
 
 // TestPendingReportsDecodeOnceReady checks that a pending report stays undecoded
@@ -847,20 +871,20 @@ func TestMergePendingReports(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return config.NewMock(t) }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	store.Notify([]workloadmeta.CollectorEvent{
 		{Type: workloadmeta.EventTypeSet, Source: workloadmeta.SourceRuntime, Entity: &workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container"},
-			Image:    workloadmeta.ContainerImage{ID: "image"},
+			Kind: workloadmeta.KindContainer, ID: "container",
+			Image: workloadmeta.ContainerImage{ID: "image"},
 		}},
 		{Type: workloadmeta.EventTypeSet, Source: workloadmeta.SourceTrivy, Entity: seedImageSBOM(t, "image", workloadmeta.Pending, component("bash", "5.1"))},
 	})
 
 	pending := newPendingReports()
 	pending.add(usedBash(t, "container"))
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	mergePendingReports(ctx, store, pending)
 
@@ -915,4 +939,281 @@ func TestIsEnabled(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestCredentials checks that the collector uses TLS only on a TCP command socket,
+// which system-probe serves with TLS and the IPC auth token.
+func TestCredentials(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix sockets are not supported on Windows")
+	}
+
+	tests := []struct {
+		name        string
+		socket      string
+		cmdSocket   string
+		expectedTLS bool
+	}{
+		{name: "unix socket", socket: "/opt/datadog-agent/run/runtime-security.sock"},
+		{name: "vsock socket", socket: "vsock:5678"},
+		{name: "tcp socket", socket: "localhost:3335", expectedTLS: true},
+		{name: "tcp cmd socket", socket: "/opt/datadog-agent/run/runtime-security.sock", cmdSocket: "localhost:3336", expectedTLS: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			systemProbeConfig := configmock.NewSystemProbe(t)
+			systemProbeConfig.Set("runtime_security_config.socket", tt.socket, model.SourceFile)
+			systemProbeConfig.Set("runtime_security_config.cmd_socket", tt.cmdSocket, model.SourceFile)
+
+			handler := &streamHandler{systemProbeConfig: systemProbeConfig, ipc: ipcmock.New(t)}
+			protocol := handler.Credentials().Info().SecurityProtocol
+			if tt.expectedTLS {
+				assert.Equal(t, "tls", protocol)
+			} else {
+				assert.Equal(t, "insecure", protocol)
+			}
+		})
+	}
+}
+
+// fakeSBOMCollector serves one runtime usage report on each stream, then ends
+// it.
+type fakeSBOMCollector struct {
+	sbompb.UnimplementedSBOMCollectorServer
+}
+
+func (fakeSBOMCollector) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb.SBOMCollector_GetSBOMStreamServer) error {
+	return stream.Send(&sbompb.SBOMMessage{Kind: sbompkg.HostKind})
+}
+
+// newerSBOMCollector serves one usage report on each stream, in a version
+// newer than the core agent reads.
+type newerSBOMCollector struct {
+	sbompb.UnimplementedSBOMCollectorServer
+}
+
+func (newerSBOMCollector) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb.SBOMCollector_GetSBOMStreamServer) error {
+	if err := stream.Send(&sbompb.SBOMMessage{Kind: sbompkg.HostKind, Usage: &sbompb.SBOMUsage{Version: usage.Version + 1}}); err != nil {
+		return err
+	}
+	<-stream.Context().Done()
+	return nil
+}
+
+// stoppingSBOMCollector ends each stream before its first report, as
+// system-probe does when it stops.
+type stoppingSBOMCollector struct {
+	sbompb.UnimplementedSBOMCollectorServer
+}
+
+func (stoppingSBOMCollector) GetSBOMStream(*sbompb.SBOMStreamParams, sbompb.SBOMCollector_GetSBOMStreamServer) error {
+	return nil
+}
+
+// rejectingSBOMCollector rejects each stream at once with code, as the token
+// check of system-probe does over TCP when the tokens of the two processes
+// differ.
+type rejectingSBOMCollector struct {
+	sbompb.UnimplementedSBOMCollectorServer
+	code codes.Code
+}
+
+func (r rejectingSBOMCollector) GetSBOMStream(*sbompb.SBOMStreamParams, sbompb.SBOMCollector_GetSBOMStreamServer) error {
+	return status.Error(r.code, "rejected")
+}
+
+// quietSBOMCollector holds each stream open with no report to send, as
+// system-probe does until it has scanned a workload.
+type quietSBOMCollector struct {
+	sbompb.UnimplementedSBOMCollectorServer
+}
+
+func (quietSBOMCollector) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb.SBOMCollector_GetSBOMStreamServer) error {
+	<-stream.Context().Done()
+	return nil
+}
+
+// usageSocket returns the path of a unix socket in a directory of its own, short
+// enough for the bound on socket paths.
+func usageSocket(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "sbom-usage-")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(dir)) })
+	return filepath.Join(dir, "cmd.sock")
+}
+
+// serveUsage serves gRPC on the unix socket at path, with collector as the SBOM
+// collector service unless it is nil.
+func serveUsage(t *testing.T, path string, collector sbompb.SBOMCollectorServer) {
+	t.Helper()
+	l, err := net.Listen("unix", path)
+	require.NoError(t, err)
+	server := grpc.NewServer()
+	if collector != nil {
+		sbompb.RegisterSBOMCollectorServer(server, collector)
+	}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(l) }()
+	t.Cleanup(func() {
+		server.Stop()
+		assert.NoError(t, <-served)
+	})
+}
+
+// TestUsageStream checks what the streams of runtime usage reports from a
+// server tell of its usage service.
+func TestUsageStream(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("system-probe serves usage on Linux alone")
+	}
+	const wait = time.Minute
+
+	// open opens a stream from the server at path within ctx, recording in
+	// usage.
+	open := func(t *testing.T, ctx context.Context, path string, usage *sbompkg.UsageStream) (remote.Stream, error) {
+		t.Helper()
+		conn, err := grpc.NewClient("unix://"+path, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+		return (&streamHandler{usage: usage}).NewClient(conn).StreamEntities(ctx)
+	}
+
+	t.Run("out of reach", func(t *testing.T) {
+		usage := &sbompkg.UsageStream{}
+		_, err := open(t, t.Context(), usageSocket(t), usage)
+		assert.Equal(t, codes.Unavailable, status.Code(err))
+		now := time.Now()
+		assert.True(t, usage.Available(now, wait), "usage can come for a while")
+		assert.False(t, usage.Available(now.Add(wait), wait))
+	})
+
+	t.Run("usage in a newer version", func(t *testing.T) {
+		path := usageSocket(t)
+		serveUsage(t, path, newerSBOMCollector{})
+
+		usage := &sbompkg.UsageStream{}
+		stream, err := open(t, t.Context(), path, usage)
+		require.NoError(t, err)
+		msg, err := stream.Recv()
+		require.NoError(t, err)
+		assert.False(t, usage.Available(time.Now(), wait), "usage this Agent cannot read kept SBOMs waiting")
+
+		_, err = workloadmetaEventFromSBOMEventSet(newFakeStore(), msg.(*sbompb.SBOMMessage))
+		assert.NoError(t, err, "a report in a newer version fails its stream")
+	})
+
+	t.Run("without the usage service", func(t *testing.T) {
+		path := usageSocket(t)
+		serveUsage(t, path, nil)
+
+		usage := &sbompkg.UsageStream{}
+		stream, err := open(t, t.Context(), path, usage)
+		require.NoError(t, err)
+		_, err = stream.Recv()
+		assert.ErrorIs(t, err, io.EOF, "the collector opens the next stream quietly")
+		assert.False(t, usage.Available(time.Now(), wait))
+	})
+
+	t.Run("stopped before its first report", func(t *testing.T) {
+		path := usageSocket(t)
+		serveUsage(t, path, stoppingSBOMCollector{})
+
+		usage := &sbompkg.UsageStream{}
+		stream, err := open(t, t.Context(), path, usage)
+		require.NoError(t, err)
+		_, err = stream.Recv()
+		assert.ErrorIs(t, err, io.EOF)
+		now := time.Now()
+		assert.True(t, usage.Available(now, wait), "usage can come for a while")
+		assert.False(t, usage.Available(now.Add(wait), wait))
+	})
+
+	t.Run("open and quiet", func(t *testing.T) {
+		path := usageSocket(t)
+		serveUsage(t, path, quietSBOMCollector{})
+
+		usage := &sbompkg.UsageStream{}
+		usage.Lost(time.Now().Add(-2 * wait))
+		_, err := open(t, t.Context(), path, usage)
+		require.NoError(t, err)
+		assert.True(t, usage.Available(time.Now(), wait), "a stream waiting for its first report keeps usage coming")
+	})
+
+	for _, code := range []codes.Code{codes.Unauthenticated, codes.Canceled} {
+		t.Run("rejected at once with "+code.String(), func(t *testing.T) {
+			path := usageSocket(t)
+			serveUsage(t, path, rejectingSBOMCollector{code: code})
+
+			usage := &sbompkg.UsageStream{}
+			usage.Lost(time.Now().Add(-wait))
+			stream, err := open(t, t.Context(), path, usage)
+			require.NoError(t, err, "the server answers the stream at its first Recv")
+			_, err = stream.Recv()
+			assert.Equal(t, code, status.Code(err))
+			assert.False(t, usage.Available(time.Now(), wait), "a stream rejected at once keeps system-probe out of reach")
+		})
+	}
+
+	t.Run("canceled by the collector", func(t *testing.T) {
+		path := usageSocket(t)
+		serveUsage(t, path, quietSBOMCollector{})
+
+		usage := &sbompkg.UsageStream{}
+		ctx, cancel := context.WithCancel(t.Context())
+		stream, err := open(t, ctx, path, usage)
+		require.NoError(t, err)
+		cancel()
+		_, err = stream.Recv()
+		assert.Equal(t, codes.Canceled, status.Code(err))
+		assert.True(t, usage.Available(time.Now().Add(wait), wait), "a cancel of the collector tells nothing of system-probe")
+	})
+
+	t.Run("with the usage service", func(t *testing.T) {
+		path := usageSocket(t)
+		serveUsage(t, path, fakeSBOMCollector{})
+
+		usage := &sbompkg.UsageStream{}
+		usage.Unserved()
+		stream, err := open(t, t.Context(), path, usage)
+		require.NoError(t, err)
+		_, err = stream.Recv()
+		require.NoError(t, err)
+		assert.True(t, usage.Available(time.Now(), wait), "a report brings usage back")
+
+		_, err = stream.Recv()
+		assert.ErrorIs(t, err, io.EOF)
+		now := time.Now()
+		assert.True(t, usage.Available(now, wait), "usage can come for a while")
+		assert.False(t, usage.Available(now.Add(wait), wait), "a served stream that ends puts system-probe out of reach")
+	})
+}
+
+// TestHandleEventsFileUsage checks that a report of the files that ran goes to
+// the usage stream of the handler for the sbom check, and leaves workloadmeta
+// as it is.
+func TestHandleEventsFileUsage(t *testing.T) {
+	report := &usage.Report{
+		Keys:         []uint64{1, 2},
+		LastSeen:     []int64{10, 20},
+		Flags:        []uint8{0, usage.FlagRoot},
+		KeyKind:      usage.KeyImage,
+		ImageID:      "sha256:file-usage",
+		ContainerIDs: []string{"container-file-usage"},
+	}
+	stream := &sbompkg.UsageStream{}
+	handler := &streamHandler{usage: stream}
+	events := handler.handleEvents(newFakeStore(), nil, []*sbompb.SBOMMessage{{
+		Kind:  string(workloadmeta.KindContainer),
+		ID:    "container-file-usage",
+		Usage: sbompkg.UsageToProto(report),
+	}}, workloadmetaEventFromSBOMEventSet)
+	assert.Empty(t, events)
+	assert.Equal(t, report, stream.Report(sbompkg.UsageKeyOf(report)))
+	assert.True(t, stream.FilesReported())
+
+	invalid := sbompkg.UsageToProto(report)
+	invalid.LastSeen = invalid.LastSeen[:1]
+	assert.Error(t, handler.setUsage(&sbompb.SBOMMessage{Kind: string(workloadmeta.KindContainer), ID: "container-file-usage", Usage: invalid}))
 }

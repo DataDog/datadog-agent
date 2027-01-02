@@ -282,7 +282,7 @@ func K8sAppDefinition(e config.Env, kubeProvider *kubernetes.Provider, namespace
 		}
 
 		// DaemonSet
-		imagePath := agent.DockerOTelAgentFullImagePath(e)
+		imagePath := agent.DockerFullAgentImagePath(e)
 
 		// Build the env var list. AppOption env vars come first so that they take
 		// precedence over defaults when the caller overrides a variable such as

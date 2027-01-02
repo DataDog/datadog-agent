@@ -71,10 +71,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -118,10 +116,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -178,10 +174,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -231,10 +225,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusFullyRejected,
 					Rules: []*RuleState{
 						{
@@ -259,10 +251,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Empty Policy",
-						Source: "test",
-					},
+					Name:    "Empty Policy",
+					Source:  "test",
 					Status:  PolicyStatusError,
 					Message: rules.ErrPolicyIsEmpty.Error(),
 				},
@@ -306,10 +296,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusFullyRejected,
 					Rules: []*RuleState{
 						{
@@ -327,10 +315,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusFullyRejected,
 					Rules: []*RuleState{
 						{
@@ -381,10 +367,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusPartiallyLoaded,
 					Rules: []*RuleState{
 						{
@@ -401,10 +385,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusFullyRejected,
 					Rules: []*RuleState{
 						{
@@ -442,10 +424,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusPartiallyFiltered,
 					Rules: []*RuleState{
 						{
@@ -491,10 +471,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusFullyFiltered,
 					Rules: []*RuleState{
 						{
@@ -547,10 +525,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusFullyFiltered,
 					Rules: []*RuleState{
 						{
@@ -604,10 +580,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -671,10 +645,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusFullyFiltered,
 					Rules: []*RuleState{
 						{
@@ -696,10 +668,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusPartiallyFiltered,
 					Rules: []*RuleState{
 						{
@@ -780,10 +750,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -801,10 +769,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -863,10 +829,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -877,10 +841,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -930,10 +892,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -950,10 +910,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -1006,10 +964,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -1068,10 +1024,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -1096,10 +1050,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy B",
-						Source: "test",
-					},
+					Name:   "Policy B",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -1204,12 +1156,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Policy A",
-						Source:  "test",
-						Version: "0.0.1",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Policy A",
+					Source:  "test",
+					Version: "0.0.1",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1248,12 +1198,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Policy B",
-						Source:  "test",
-						Version: "0.0.2",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Policy B",
+					Source:  "test",
+					Version: "0.0.2",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1293,12 +1241,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Policy C",
-						Source:  "test",
-						Version: "0.0.3",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Policy C",
+					Source:  "test",
+					Version: "0.0.3",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1341,6 +1287,363 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 		},
 		{
 			name: "same default rule and custom rules with conflicting set action fields",
+			policies: []*testPolicy{
+				{
+					info: rules.PolicyInfo{
+						Name:         "Default-A",
+						Source:       "test",
+						InternalType: rules.DefaultPolicyType,
+						Version:      "0.0.3",
+					},
+					def: rules.PolicyDef{
+						Rules: []*rules.RuleDefinition{
+							{
+								ID:         "rule_a",
+								Expression: `exec.file.path == "/etc/foo/bar"`,
+								Actions: []*rules.ActionDefinition{
+									{
+										Filter: &[]string{"process.pid != 0 "}[0],
+										Set: &rules.SetDefinition{
+											Name:    "rtl_process_path_qwuUJ",
+											Field:   "process.file.path", // use field available for both Linux and Windows
+											TTL:     &rules.HumanReadableDuration{Duration: 3600000000000},
+											Append:  true,
+											Scope:   "process",
+											Private: true,
+										},
+									},
+									{
+										Filter: &[]string{"process.pid != 0 "}[0],
+										Set: &rules.SetDefinition{
+											Name:    "rtl_process_parent_qwuUJ",
+											Field:   "process.parent.file.path",
+											TTL:     &rules.HumanReadableDuration{Duration: 3600000000000},
+											Append:  true,
+											Scope:   "process",
+											Private: true,
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				{
+					info: rules.PolicyInfo{
+						Name:         "Custom-B",
+						Source:       "test",
+						InternalType: rules.CustomPolicyType,
+						Version:      "0.0.2",
+					},
+					def: rules.PolicyDef{
+						Rules: []*rules.RuleDefinition{
+							{
+								ID:         "rule_a",
+								Expression: `exec.file.path == "/etc/foo/bar"`,
+								Combine:    "override",
+								OverrideOptions: rules.OverrideOptions{
+									Fields: []rules.OverrideField{
+										"actions",
+									},
+								},
+								Actions: []*rules.ActionDefinition{
+									{
+										Filter: &[]string{"process.pid != 0 "}[0],
+										Set: &rules.SetDefinition{
+											Name:    "rtl_process_path_qwuUJ",
+											Field:   "process.file.path", // use field available for both Linux and Windows
+											TTL:     &rules.HumanReadableDuration{Duration: 3600000000000},
+											Append:  false,
+											Scope:   "process",
+											Private: true,
+										},
+									},
+									{
+										Filter: &[]string{"process.pid != 0 "}[0],
+										Set: &rules.SetDefinition{
+											Name:    "rtl_process_parent_qwuUJ",
+											Field:   "process.parent.file.path",
+											TTL:     &rules.HumanReadableDuration{Duration: 3600000000000},
+											Append:  false,
+											Scope:   "process",
+											Private: true,
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				{
+					info: rules.PolicyInfo{
+						Name:         "Custom-C",
+						Source:       "test",
+						InternalType: rules.CustomPolicyType,
+						Version:      "0.0.1",
+					},
+					def: rules.PolicyDef{
+						Rules: []*rules.RuleDefinition{
+							{
+								ID:         "rule_a",
+								Expression: `exec.file.path == "/etc/foo/bar"`,
+								Combine:    "override",
+								OverrideOptions: rules.OverrideOptions{
+									Fields: []rules.OverrideField{
+										"actions",
+									},
+								},
+								Actions: []*rules.ActionDefinition{
+									{
+										Filter: &[]string{"process.pid != 0 "}[0],
+										Set: &rules.SetDefinition{
+											Name:    "rtl_process_path_qwuUJ",
+											Field:   "process.file.path", // use field available for both Linux and Windows
+											TTL:     &rules.HumanReadableDuration{Duration: 3600000000000},
+											Append:  false,
+											Scope:   "process",
+											Private: true,
+										},
+									},
+									{
+										Filter: &[]string{"process.pid != 0 "}[0],
+										Set: &rules.SetDefinition{
+											Name:    "rtl_process_parent_qwuUJ",
+											Field:   "process.parent.file.path",
+											TTL:     &rules.HumanReadableDuration{Duration: 3600000000000},
+											Append:  false,
+											Scope:   "process",
+											Private: true,
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectedPolicyStates: []*PolicyState{
+				{
+					Name:    "Custom-B",
+					Source:  "test",
+					Version: "0.0.2",
+					Status:  PolicyStatusLoaded,
+					Rules: []*RuleState{
+						{
+							ID:         "rule_a",
+							Expression: `exec.file.path == "/etc/foo/bar"`,
+							Status:     "loaded",
+							Version:    "0.0.2",
+							ModifiedBy: []*PolicyMetadata{
+								{
+									Name:    "Custom-C",
+									Source:  "test",
+									Version: "0.0.1",
+								},
+							},
+							Actions: []RuleAction{
+								{
+									Status: ActionStatusLoaded,
+									Filter: &[]string{"process.pid != 0 "}[0],
+									Set: &RuleSetAction{
+										Name:    "rtl_process_path_qwuUJ",
+										Field:   "process.file.path", // use field available for both Linux and Windows
+										TTL:     "1h0m0s",
+										Append:  true,
+										Scope:   "process",
+										Private: true,
+									},
+								},
+								{
+									Status: ActionStatusLoaded,
+									Filter: &[]string{"process.pid != 0 "}[0],
+									Set: &RuleSetAction{
+										Name:    "rtl_process_parent_qwuUJ",
+										Field:   "process.parent.file.path",
+										TTL:     "1h0m0s",
+										Append:  true,
+										Scope:   "process",
+										Private: true,
+									},
+								},
+								{
+									Status:  ActionStatusRejected,
+									Message: "conflicting types for variable 'process.rtl_process_path_qwuUJ': *eval.ScopedStringVariable != *eval.ScopedStringArrayVariable",
+									Filter:  &[]string{"process.pid != 0 "}[0],
+									Set: &RuleSetAction{
+										Name:    "rtl_process_path_qwuUJ",
+										Field:   "process.file.path",
+										TTL:     "1h0m0s",
+										Scope:   "process",
+										Private: true,
+									},
+								},
+								{
+									Status:  ActionStatusRejected,
+									Message: "conflicting types for variable 'process.rtl_process_parent_qwuUJ': *eval.ScopedStringVariable != *eval.ScopedStringArrayVariable",
+									Filter:  &[]string{"process.pid != 0 "}[0],
+									Set: &RuleSetAction{
+										Name:    "rtl_process_parent_qwuUJ",
+										Field:   "process.parent.file.path",
+										TTL:     "1h0m0s",
+										Scope:   "process",
+										Private: true,
+									},
+								},
+							},
+						},
+					},
+				},
+				{
+					Name:    "Custom-C",
+					Source:  "test",
+					Version: "0.0.1",
+					Status:  PolicyStatusLoaded,
+					Rules: []*RuleState{
+						{
+							ID:         "rule_a",
+							Expression: `exec.file.path == "/etc/foo/bar"`,
+							Status:     "loaded",
+							Version:    "0.0.2",
+							ModifiedBy: []*PolicyMetadata{
+								{
+									Name:    "Custom-B",
+									Source:  "test",
+									Version: "0.0.2",
+								},
+							},
+							Actions: []RuleAction{
+								{
+									Status: ActionStatusLoaded,
+									Filter: &[]string{"process.pid != 0 "}[0],
+									Set: &RuleSetAction{
+										Name:    "rtl_process_path_qwuUJ",
+										Field:   "process.file.path", // use field available for both Linux and Windows
+										TTL:     "1h0m0s",
+										Append:  true,
+										Scope:   "process",
+										Private: true,
+									},
+								},
+								{
+									Status: ActionStatusLoaded,
+									Filter: &[]string{"process.pid != 0 "}[0],
+									Set: &RuleSetAction{
+										Name:    "rtl_process_parent_qwuUJ",
+										Field:   "process.parent.file.path",
+										TTL:     "1h0m0s",
+										Append:  true,
+										Scope:   "process",
+										Private: true,
+									},
+								},
+								{
+									Status:  ActionStatusRejected,
+									Message: "conflicting types for variable 'process.rtl_process_path_qwuUJ': *eval.ScopedStringVariable != *eval.ScopedStringArrayVariable",
+									Filter:  &[]string{"process.pid != 0 "}[0],
+									Set: &RuleSetAction{
+										Name:    "rtl_process_path_qwuUJ",
+										Field:   "process.file.path",
+										TTL:     "1h0m0s",
+										Scope:   "process",
+										Private: true,
+									},
+								},
+								{
+									Status:  ActionStatusRejected,
+									Message: "conflicting types for variable 'process.rtl_process_parent_qwuUJ': *eval.ScopedStringVariable != *eval.ScopedStringArrayVariable",
+									Filter:  &[]string{"process.pid != 0 "}[0],
+									Set: &RuleSetAction{
+										Name:    "rtl_process_parent_qwuUJ",
+										Field:   "process.parent.file.path",
+										TTL:     "1h0m0s",
+										Scope:   "process",
+										Private: true,
+									},
+								},
+							},
+						},
+					},
+				},
+				{
+					Name:    "Default-A",
+					Source:  "test",
+					Version: "0.0.3",
+					Status:  PolicyStatusLoaded,
+					Rules: []*RuleState{
+						{
+							ID:         "rule_a",
+							Expression: `exec.file.path == "/etc/foo/bar"`,
+							Status:     "loaded",
+							Version:    "0.0.2",
+							ModifiedBy: []*PolicyMetadata{
+								{
+									Name:    "Custom-B",
+									Source:  "test",
+									Version: "0.0.2",
+								},
+								{
+									Name:    "Custom-C",
+									Source:  "test",
+									Version: "0.0.1",
+								},
+							},
+							Actions: []RuleAction{
+								{
+									Status: ActionStatusLoaded,
+									Filter: &[]string{"process.pid != 0 "}[0],
+									Set: &RuleSetAction{
+										Name:    "rtl_process_path_qwuUJ",
+										Field:   "process.file.path", // use field available for both Linux and Windows
+										TTL:     "1h0m0s",
+										Append:  true,
+										Scope:   "process",
+										Private: true,
+									},
+								},
+								{
+									Status: ActionStatusLoaded,
+									Filter: &[]string{"process.pid != 0 "}[0],
+									Set: &RuleSetAction{
+										Name:    "rtl_process_parent_qwuUJ",
+										Field:   "process.parent.file.path",
+										TTL:     "1h0m0s",
+										Append:  true,
+										Scope:   "process",
+										Private: true,
+									},
+								},
+								{
+									Status:  ActionStatusRejected,
+									Message: "conflicting types for variable 'process.rtl_process_path_qwuUJ': *eval.ScopedStringVariable != *eval.ScopedStringArrayVariable",
+									Filter:  &[]string{"process.pid != 0 "}[0],
+									Set: &RuleSetAction{
+										Name:    "rtl_process_path_qwuUJ",
+										Field:   "process.file.path",
+										TTL:     "1h0m0s",
+										Scope:   "process",
+										Private: true,
+									},
+								},
+								{
+									Status:  ActionStatusRejected,
+									Message: "conflicting types for variable 'process.rtl_process_parent_qwuUJ': *eval.ScopedStringVariable != *eval.ScopedStringArrayVariable",
+									Filter:  &[]string{"process.pid != 0 "}[0],
+									Set: &RuleSetAction{
+										Name:    "rtl_process_parent_qwuUJ",
+										Field:   "process.parent.file.path",
+										TTL:     "1h0m0s",
+										Scope:   "process",
+										Private: true,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "same default rule and custom rules with stale private flag on set actions",
 			policies: []*testPolicy{
 				{
 					info: rules.PolicyInfo{
@@ -1477,12 +1780,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Custom-B",
-						Source:  "test",
-						Version: "0.0.2",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Custom-B",
+					Source:  "test",
+					Version: "0.0.2",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1521,41 +1822,15 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 										Private: true,
 									},
 								},
-								{
-									Status:  ActionStatusRejected,
-									Message: "conflicting private flag for variable 'process.rtl_process_path_qwuUJ'",
-									Filter:  &[]string{"process.pid != 0 "}[0],
-									Set: &RuleSetAction{
-										Name:   "rtl_process_path_qwuUJ",
-										Field:  "process.file.path",
-										TTL:    "1h0m0s",
-										Append: true,
-										Scope:  "process",
-									},
-								},
-								{
-									Status:  ActionStatusRejected,
-									Message: "conflicting private flag for variable 'process.rtl_process_parent_qwuUJ'",
-									Filter:  &[]string{"process.pid != 0 "}[0],
-									Set: &RuleSetAction{
-										Name:   "rtl_process_parent_qwuUJ",
-										Field:  "process.parent.file.path",
-										TTL:    "1h0m0s",
-										Append: true,
-										Scope:  "process",
-									},
-								},
 							},
 						},
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Custom-C",
-						Source:  "test",
-						Version: "0.0.1",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Custom-C",
+					Source:  "test",
+					Version: "0.0.1",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1594,41 +1869,15 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 										Private: true,
 									},
 								},
-								{
-									Status:  ActionStatusRejected,
-									Message: "conflicting private flag for variable 'process.rtl_process_path_qwuUJ'",
-									Filter:  &[]string{"process.pid != 0 "}[0],
-									Set: &RuleSetAction{
-										Name:   "rtl_process_path_qwuUJ",
-										Field:  "process.file.path",
-										TTL:    "1h0m0s",
-										Append: true,
-										Scope:  "process",
-									},
-								},
-								{
-									Status:  ActionStatusRejected,
-									Message: "conflicting private flag for variable 'process.rtl_process_parent_qwuUJ'",
-									Filter:  &[]string{"process.pid != 0 "}[0],
-									Set: &RuleSetAction{
-										Name:   "rtl_process_parent_qwuUJ",
-										Field:  "process.parent.file.path",
-										TTL:    "1h0m0s",
-										Append: true,
-										Scope:  "process",
-									},
-								},
 							},
 						},
 					},
 				},
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Default-A",
-						Source:  "test",
-						Version: "0.0.3",
-					},
-					Status: PolicyStatusLoaded,
+					Name:    "Default-A",
+					Source:  "test",
+					Version: "0.0.3",
+					Status:  PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1670,30 +1919,6 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 										Append:  true,
 										Scope:   "process",
 										Private: true,
-									},
-								},
-								{
-									Status:  ActionStatusRejected,
-									Message: "conflicting private flag for variable 'process.rtl_process_path_qwuUJ'",
-									Filter:  &[]string{"process.pid != 0 "}[0],
-									Set: &RuleSetAction{
-										Name:   "rtl_process_path_qwuUJ",
-										Field:  "process.file.path",
-										TTL:    "1h0m0s",
-										Append: true,
-										Scope:  "process",
-									},
-								},
-								{
-									Status:  ActionStatusRejected,
-									Message: "conflicting private flag for variable 'process.rtl_process_parent_qwuUJ'",
-									Filter:  &[]string{"process.pid != 0 "}[0],
-									Set: &RuleSetAction{
-										Name:   "rtl_process_parent_qwuUJ",
-										Field:  "process.parent.file.path",
-										TTL:    "1h0m0s",
-										Append: true,
-										Scope:  "process",
 									},
 								},
 							},
@@ -1733,10 +1958,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:   "Policy A",
-						Source: "test",
-					},
+					Name:   "Policy A",
+					Source: "test",
 					Status: PolicyStatusLoaded,
 					Rules: []*RuleState{
 						{
@@ -1792,12 +2015,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Policy A",
-						Version: "0.0.1",
-						Source:  "test",
-					},
-					Status: PolicyStatusFullyRejected,
+					Name:    "Policy A",
+					Version: "0.0.1",
+					Source:  "test",
+					Status:  PolicyStatusFullyRejected,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1852,12 +2073,10 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			},
 			expectedPolicyStates: []*PolicyState{
 				{
-					PolicyMetadata: PolicyMetadata{
-						Name:    "Policy A",
-						Version: "0.0.1",
-						Source:  "test",
-					},
-					Status: PolicyStatusFullyRejected,
+					Name:    "Policy A",
+					Version: "0.0.1",
+					Source:  "test",
+					Status:  PolicyStatusFullyRejected,
 					Rules: []*RuleState{
 						{
 							ID:         "rule_a",
@@ -1902,10 +2121,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 				},
 				expectedPolicyStates: []*PolicyState{
 					{
-						PolicyMetadata: PolicyMetadata{
-							Name:   "Policy A",
-							Source: "test",
-						},
+						Name:   "Policy A",
+						Source: "test",
 						Status: PolicyStatusPartiallyLoaded,
 						Rules: []*RuleState{
 							{
@@ -1949,10 +2166,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 				},
 				expectedPolicyStates: []*PolicyState{
 					{
-						PolicyMetadata: PolicyMetadata{
-							Name:   "Policy A",
-							Source: "test",
-						},
+						Name:   "Policy A",
+						Source: "test",
 						Status: PolicyStatusPartiallyFiltered,
 						Rules: []*RuleState{
 							{
@@ -2002,10 +2217,8 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 				},
 				expectedPolicyStates: []*PolicyState{
 					{
-						PolicyMetadata: PolicyMetadata{
-							Name:   "Policy A",
-							Source: "test",
-						},
+						Name:   "Policy A",
+						Source: "test",
 						Status: PolicyStatusPartiallyFiltered,
 						Rules: []*RuleState{
 							{
@@ -2074,7 +2287,7 @@ func TestPolicyMonitorPolicyState(t *testing.T) {
 			rs := rules.NewRuleSet(m, eventCtor, ruleOpts, evalOpts)
 			loader := rules.NewPolicyLoader(newTestPolicyProvider(tc.policies...))
 			filteredRules, errs := rs.LoadPolicies(loader, rules.PolicyLoaderOpts{MacroFilters: macroFilters, RuleFilters: ruleFilters})
-			policyStates := NewPoliciesState(rs, filteredRules, errs, false)
+			policyStates := NewPoliciesState(rs, filteredRules, errs, false, nil)
 
 			assert.True(t, gocmp.Equal(tc.expectedPolicyStates, policyStates), gocmp.Diff(tc.expectedPolicyStates, policyStates))
 		})
@@ -2102,7 +2315,7 @@ func TestRulesetLoadedEventUnserializableSetValues(t *testing.T) {
 						{
 							Set: &rules.SetDefinition{
 								Name:  "map_value",
-								Value: map[interface{}]interface{}{1: "a"},
+								Value: map[interface{}]interface{}{true: "a"},
 							},
 						},
 					},
@@ -2116,7 +2329,7 @@ func TestRulesetLoadedEventUnserializableSetValues(t *testing.T) {
 	loader := rules.NewPolicyLoader(newTestPolicyProvider(policy))
 	filteredRules, errs := rs.LoadPolicies(loader, rules.PolicyLoaderOpts{})
 
-	evt := RulesetLoadedEvent{Policies: NewPoliciesState(rs, filteredRules, errs, false)}
+	evt := RulesetLoadedEvent{Policies: NewPoliciesState(rs, filteredRules, errs, false, nil)}
 	data, err := evt.ToJSON()
 	require.NoError(t, err)
 
@@ -2135,7 +2348,7 @@ func TestRulesetLoadedEventUnserializableSetValues(t *testing.T) {
 		assert.IsType(t, "", action.Set.Value)
 	}
 	assert.Equal(t, "NaN", rule.Actions[0].Set.Value)
-	assert.Equal(t, "map[1:a]", rule.Actions[1].Set.Value)
+	assert.Equal(t, "map[true:a]", rule.Actions[1].Set.Value)
 }
 
 type testPolicyProvider struct {

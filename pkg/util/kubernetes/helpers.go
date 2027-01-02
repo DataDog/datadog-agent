@@ -40,8 +40,9 @@ func ParseReplicaSetForPodName(name string) string {
 }
 
 // ResolvePodRootOwner resolves a pod's direct owner to its root workload owner.
-// ReplicaSets are resolved to Deployments or Argo Rollouts, and Jobs created by
-// CronJobs are resolved to their CronJob.
+// ReplicaSets are resolved to Deployments or Argo Rollouts, Jobs created by
+// CronJobs are resolved to their CronJob, and Argo Workflows created by
+// CronWorkflows are resolved to their CronWorkflow.
 func ResolvePodRootOwner(ownerKind, ownerName string, podLabels map[string]string) (string, string) {
 	switch ownerKind {
 	case ReplicaSetKind:
@@ -60,6 +61,12 @@ func ResolvePodRootOwner(ownerKind, ownerName string, podLabels map[string]strin
 		if cronJobName, _ := ParseCronJobForJob(ownerName); cronJobName != "" {
 			return CronJobKind, cronJobName
 		}
+	case WorkflowKind:
+		// Argo CronWorkflows own the Workflow, not the Pod. The Workflow name
+		// carries the CronWorkflow name, like Job names carry the CronJob name.
+		if cronWorkflowName := ParseCronWorkflowForWorkflow(ownerName); cronWorkflowName != "" {
+			return CronWorkflowKind, cronWorkflowName
+		}
 	}
 
 	return ownerKind, ownerName
@@ -69,12 +76,11 @@ func ResolvePodRootOwner(ownerKind, ownerName string, podLabels map[string]strin
 // or returns an empty string if no parent cronjob is found.
 // https://github.com/kubernetes/kubernetes/blob/b4e3bd381bd4d7c0db1959341b39558b45187345/pkg/controller/cronjob/utils.go#L156
 func ParseCronJobForJob(name string) (string, int) {
-	lastDash := strings.LastIndexByte(name, '-')
-	if lastDash == -1 {
+	cronJobName, suffix, ok := strings.CutLast(name, "-")
+	if !ok {
 		// No dash
 		return "", 0
 	}
-	suffix := name[lastDash+1:]
 	if len(suffix) < 3 {
 		// Suffix is variable length but we cutoff at 3+ characters
 		return "", 0
@@ -86,7 +92,28 @@ func ParseCronJobForJob(name string) (string, int) {
 		return "", 0
 	}
 
-	return name[:lastDash], id
+	return cronJobName, id
+}
+
+// minCronWorkflowSuffixLen is the digit count of a Unix timestamp in seconds
+// (10 digits from 2001 until 2286). Shorter numeric suffixes are treated as
+// part of a user-chosen Workflow name.
+const minCronWorkflowSuffixLen = 10
+
+// ParseCronWorkflowForWorkflow returns the CronWorkflow name for a Workflow
+// created by the Argo Workflows cron controller, or "" when the name does not
+// have that shape. Argo names those Workflows <cronworkflow>-<scheduled time in Unix seconds>.
+// https://github.com/argoproj/argo-workflows/blob/main/workflow/cron/operator.go (getChildWorkflowName)
+func ParseCronWorkflowForWorkflow(name string) string {
+	lastDash := strings.LastIndexByte(name, '-')
+	if lastDash <= 0 {
+		return ""
+	}
+	suffix := name[lastDash+1:]
+	if len(suffix) < minCronWorkflowSuffixLen || !stringInRuneset(suffix, Digits) {
+		return ""
+	}
+	return name[:lastDash]
 }
 
 // stringInRuneset tests whether all runes of a string are in a given subset
@@ -104,12 +131,11 @@ func stringInRuneset(name, subset string) bool {
 // removeKubernetesNameSuffix removes the suffix from a kubernetes name
 // or returns an empty string if either the suffix or name are invalid.
 func removeKubernetesNameSuffix(name string) string {
-	lastDash := strings.LastIndexByte(name, '-')
-	if lastDash == -1 {
+	baseName, suffix, ok := strings.CutLast(name, "-")
+	if !ok {
 		// No dash
 		return ""
 	}
-	suffix := name[lastDash+1:]
 	if len(suffix) < 3 {
 		// Suffix is variable length but we cutoff at 3+ characters
 		return ""
@@ -120,5 +146,5 @@ func removeKubernetesNameSuffix(name string) string {
 		return ""
 	}
 
-	return name[:lastDash]
+	return baseName
 }
