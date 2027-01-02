@@ -8,9 +8,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use dd_sds::{
-    Path, PathSegment, RootRuleConfig, RuleConfig, RuleMatch, Scanner as SdsScanner, ScannerBuilder,
+    Path, PathSegment, RootRuleConfig, RuleConfig, RuleMatch, Scanner as SdsScanner,
+    ScannerBuilder, ValidatorConfig, ValidatorKind,
 };
 
 use crate::backend::ScanData;
@@ -32,6 +33,20 @@ pub struct Scanner {
 impl Scanner {
     /// Builds a scanner from the check's scanning rules.
     pub fn new(rules: &[ScanningRule]) -> Result<Self> {
+        for rule in rules {
+            // dd-sds would silently disable this rule, so an empty result would mean nothing.
+            if let Some(ValidatorConfig {
+                validator: ValidatorKind::Unsupported { type_name, .. },
+                default_response: None,
+            }) = &rule.config.inner.validator
+            {
+                bail!(
+                    "scanning rule {:?} has validator type {type_name} that this agent version does not support, and no default_response",
+                    rule.id
+                );
+            }
+        }
+
         let mut rule_ids = Vec::with_capacity(rules.len());
         let scanner_rules: Vec<RootRuleConfig<Arc<dyn RuleConfig>>> = rules
             .iter()

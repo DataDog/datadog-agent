@@ -1,0 +1,79 @@
+name: unsupported-validator
+# The rule's validator type is unknown to this dd-sds version and it has no default_response.
+rc:
+  task_id: ${TASK_ID}
+  scanning_rules:
+    - id: e2e-owner-pattern
+      pattern: 'owner_[0-9]+'
+      validator:
+        type: FutureChecksum
+  scan_data:
+    - sub_task_id: ${SUB_TASK_ID_A}
+      query: "SELECT owner FROM accounts"
+      timeout_seconds: 30
+      entity:
+        platform: postgres
+        database_cluster_name: e2e-cluster
+        database_instance_name: e2e-instance
+        database_host_name: localhost
+        database: labdb
+        schema: public
+        table: accounts
+    - sub_task_id: ${SUB_TASK_ID_B}
+      query: "SELECT owner FROM accounts"
+      timeout_seconds: 30
+      entity:
+        platform: postgres
+        database_cluster_name: e2e-cluster
+        database_instance_name: e2e-instance
+        database_host_name: localhost
+        database: labdb
+        schema: public
+        table: accounts
+apply_state: acknowledged
+# The check fails and reports the reason on every sub task.
+expected:
+  - resource:
+      type: postgres_table
+      name: e2e-instance.labdb.public.accounts
+    ruleIds:
+      - e2e-owner-pattern
+    scanningSource:
+      agent: {}
+    scanResults:
+      - location:
+          postgresTable:
+            databaseClusterName: e2e-cluster
+            databaseInstanceName: e2e-instance
+            databaseHostName: localhost
+            databaseName: labdb
+            schemaName: public
+            tableName: accounts
+        scanMetadata:
+          scanTaskMetadata:
+            taskId: ${TASK_ID}
+            subTaskId: ${SUB_TASK_ID_A}
+            status: ERROR
+            failureReason: 'failed to create sds scanner: scanning rule "e2e-owner-pattern" has validator type "FutureChecksum" that this agent version does not support, and no default_response'
+  - resource:
+      type: postgres_table
+      name: e2e-instance.labdb.public.accounts
+    ruleIds:
+      - e2e-owner-pattern
+    scanningSource:
+      agent: {}
+    scanResults:
+      - location:
+          postgresTable:
+            databaseClusterName: e2e-cluster
+            databaseInstanceName: e2e-instance
+            databaseHostName: localhost
+            databaseName: labdb
+            schemaName: public
+            tableName: accounts
+        scanMetadata:
+          scanTaskMetadata:
+            taskId: ${TASK_ID}
+            subTaskId: ${SUB_TASK_ID_B}
+            status: ERROR
+            failureReason: 'failed to create sds scanner: scanning rule "e2e-owner-pattern" has validator type "FutureChecksum" that this agent version does not support, and no default_response'

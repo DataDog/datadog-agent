@@ -33,6 +33,32 @@ impl CheckConfig {
 /// Instance configuration for the datasecurity check.
 ///
 /// No `Debug`: holds credentials (see [`Connection`]).
+impl CheckConfig {
+    /// Reads only `task_id` and the sub task ids, to report a config that doesn't fully parse.
+    pub fn ids_from_instance(check: &AgentCheck) -> Result<Self> {
+        let ids: Vec<SubTaskId> = check
+            .instance
+            .get("scan_data")
+            .context("failed to read sub task ids from instance config")?;
+        Ok(Self {
+            task_id: check.instance.get("task_id").unwrap_or_default(),
+            scan_data: ids
+                .into_iter()
+                .map(|id| SubTask {
+                    sub_task_id: id.sub_task_id,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct SubTaskId {
+    sub_task_id: String,
+}
+
 #[derive(Default, Deserialize)]
 pub struct CheckConfig {
     pub task_id: String,
