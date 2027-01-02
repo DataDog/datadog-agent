@@ -2,12 +2,24 @@ import os
 import shlex
 from contextlib import contextmanager
 
-from tasks.libs.common.utils import running_in_ci
+from invoke import Exit
+
+
+def running_in_bits_code() -> bool:
+    """The sandbox owns SCM authentication. This marker grants no access."""
+    return os.environ.get("DD_BITS_CODE") == "1"
+
+
+def require_workstation_auth(service: str) -> None:
+    if running_in_bits_code():
+        raise Exit(f"{service} authentication is unavailable in Bits Code. Run this task outside the sandbox.", code=1)
 
 
 def datadog_infra_token(ctx, audience, datacenter="us1.ddbuild.io"):
     """Returns the http token for the given audience to access Datadog infrastructure services."""
+    from tasks.libs.common.utils import running_in_ci
 
+    require_workstation_auth("Datadog infrastructure")
     token = (
         ctx.run(
             f'authanywhere --audience {audience}'
@@ -30,6 +42,9 @@ def datadog_infra_token(ctx, audience, datacenter="us1.ddbuild.io"):
 
 def get_aws_vault_env(ctx, account: str):
     """Returns the environment variables to authenticate with aws-vault for the given account."""
+    from tasks.libs.common.utils import running_in_ci
+
+    require_workstation_auth("aws-vault")
     if running_in_ci():
         raise RuntimeError("aws-vault is not meant to be used in CI")
     res = ctx.run(f"aws-vault export {account}", hide=True)
@@ -46,6 +61,7 @@ def dd_auth_api_app_keys(ctx, domain: str):
     """
     Fetch API/App keys from dd-auth for a given domain and temporarily set them in env.
     """
+    require_workstation_auth("dd-auth")
     res = ctx.run(f"dd-auth --domain {shlex.quote(domain)} --output", hide=True, warn=True)
     if not res.ok:
         raise RuntimeError(f"dd-auth failed for domain {domain}")

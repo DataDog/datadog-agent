@@ -32,6 +32,12 @@ The Datadog Agent collects metrics, traces, logs, and security events and forwar
 
 ## Development Workflow
 
+### Bits Code
+
+In a [Bits Code sandbox](doc/dev/env/dev/usage.md#bits-code), keep authenticated Git operations on the host. On the first run, pass the absolute path of the `container-development` skill's `scripts/prepare_trust.py` to `bash tools/bits-code/start.sh`. This prepares the session's public CA files and starts the headless Linux development container with the current checkout mounted read-write.
+
+Run the commands below through `dda env dev run --`, for example `dda env dev run -- dda inv test --targets ./pkg/util/log`. Use `dda env dev status` to check for an existing environment, `dda env dev shell` for an interactive shell, and `dda env dev stop` and `dda env dev start` to restart it in the same sandbox. After sandbox replacement, repeat setup with fresh trust. Workstation logins, SSH editors, private GitLab access, and cloud provisioning are unavailable in this workflow.
+
 ### Developer documentation
 
 `doc/` is the sole source of Datadog Agent developer documentation. Consult `docs/README.md` before moving or deleting files remaining in `docs/`.
