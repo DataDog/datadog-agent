@@ -30,7 +30,7 @@ require (
 	github.com/moby/moby/client v0.6.4
 	github.com/pkg/sftp v1.13.13
 	github.com/pulumi/pulumi-aws/sdk/v7 v7.58.0
-	github.com/pulumi/pulumi-awsx/sdk/v3 v3.15.0
+	github.com/pulumi/pulumi-awsx/sdk/v3 v3.17.0
 	github.com/pulumi/pulumi-azure-native-sdk/authorization/v3 v3.32.2
 	github.com/pulumi/pulumi-azure-native-sdk/compute/v3 v3.32.2
 	github.com/pulumi/pulumi-azure-native-sdk/containerservice/v3 v3.32.2
@@ -38,14 +38,14 @@ require (
 	github.com/pulumi/pulumi-azure-native-sdk/network/v3 v3.32.2
 	github.com/pulumi/pulumi-azure-native-sdk/v3 v3.32.2
 	github.com/pulumi/pulumi-command/sdk v1.3.0
-	github.com/pulumi/pulumi-docker/sdk/v5 v5.3.0
-	github.com/pulumi/pulumi-eks/sdk/v4 v4.6.0
+	github.com/pulumi/pulumi-docker/sdk/v5 v5.3.1
+	github.com/pulumi/pulumi-eks/sdk/v4 v4.8.0
 	github.com/pulumi/pulumi-gcp/sdk/v10 v10.6.0
 	github.com/pulumi/pulumi-kubernetes/sdk/v4 v4.35.2
 	github.com/pulumi/pulumi-libvirt/sdk v0.5.4
-	github.com/pulumi/pulumi-random/sdk/v4 v4.21.6
-	github.com/pulumi/pulumi-tls/sdk/v5 v5.6.3
-	github.com/pulumi/pulumi/sdk/v3 v3.280.0
+	github.com/pulumi/pulumi-random/sdk/v4 v4.21.7
+	github.com/pulumi/pulumi-tls/sdk/v5 v5.6.4
+	github.com/pulumi/pulumi/sdk/v3 v3.283.0
 	github.com/pulumiverse/pulumi-time/sdk v0.1.0
 	github.com/rogpeppe/go-internal v1.16.0
 	github.com/samber/lo v1.53.0
@@ -272,7 +272,7 @@ require (
 	github.com/prometheus/common v0.74.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/pulumi/appdash v0.0.0-20231130102222-75f619a67231 // indirect
-	github.com/pulumi/pulumi-cloud-sdk/go v1.20261201.0 // indirect
+	github.com/pulumi/pulumi-cloud-sdk/go v1.20261210.0 // indirect
 	github.com/pulumi/pulumi-docker-build/sdk/go/dockerbuild v0.0.3 // indirect
 	github.com/pulumi/pulumi-docker/sdk/v4 v4.11.2 // indirect
 	github.com/puzpuzpuz/xsync/v4 v4.5.1 // indirect
@@ -332,8 +332,10 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/sdk v1.48.0 // indirect
 	go.opentelemetry.io/otel/sdk/log v1.48.0 // indirect
+	go.opentelemetry.io/otel/sdk/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.1 // indirect
+	go.opentelemetry.io/proto/slim/otlp v1.11.1 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	go.uber.org/mock v0.6.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
