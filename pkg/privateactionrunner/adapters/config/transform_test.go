@@ -369,6 +369,9 @@ func TestMakeActionsAllowlistDefaultActionsEnabled(t *testing.T) {
 		// agent read-only diagnostics are node-agent only and must NOT be present
 		_, hasAgentBundle := allowlist["com.datadoghq.remoteaction.datadogagent"]
 		assert.False(t, hasAgentBundle)
+		// network device actions are node-agent only and must NOT be present
+		_, hasNetworkDevicesBundle := allowlist["com.datadoghq.remoteaction.networkdevices"]
+		assert.False(t, hasNetworkDevicesBundle)
 		// inherited actions should also be present for the kubernetes prefix
 		assert.True(t, allowlist["com.datadoghq.kubernetes.core"].Has("testConnection"))
 	})
@@ -389,6 +392,9 @@ func TestMakeActionsAllowlistDefaultActionsEnabled(t *testing.T) {
 		assert.True(t, allowlist["com.datadoghq.remoteaction.datadogagent"].Has("getStatus"))
 		assert.True(t, allowlist["com.datadoghq.remoteaction.datadogagent"].Has("getConfig"))
 		assert.True(t, allowlist["com.datadoghq.remoteaction.datadogagent"].Has("getDiagnose"))
+		// network device actions should be present
+		assert.True(t, allowlist["com.datadoghq.remoteaction.networkdevices"].Has("connectivityCheck"))
+		assert.True(t, allowlist["com.datadoghq.remoteaction.networkdevices"].Has("triggerNdmDiscovery"))
 		// cluster-agent-specific actions should NOT be present
 		_, hasK8sApps := allowlist["com.datadoghq.kubernetes.apps"]
 		assert.False(t, hasK8sApps)

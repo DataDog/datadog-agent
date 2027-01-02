@@ -125,6 +125,10 @@ var DefaultActionFQNs = append([]string{
 	"com.datadoghq.remoteaction.datadogagent.getStatus",
 	"com.datadoghq.remoteaction.datadogagent.getConfig",
 	"com.datadoghq.remoteaction.datadogagent.getDiagnose",
+	// Network Device Monitoring. Node-agent only: the networkdevices bundle is
+	// not registered on the Cluster Agent (see registry_kubeapiserver.go).
+	"com.datadoghq.remoteaction.networkdevices.connectivityCheck",
+	"com.datadoghq.remoteaction.networkdevices.triggerNdmDiscovery",
 }, defaultCommonActionFQNs...)
 
 // BundleInheritedAllowedActions is a list of actions that are automatically allowed

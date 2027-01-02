@@ -1,0 +1,10 @@
+---
+enhancements:
+  - |
+    The Private Action Runner now allows the Network Device Monitoring actions
+    ``connectivityCheck`` and ``triggerNdmDiscovery`` by default on node agent
+    flavors. ``connectivityCheck`` tests ping and SNMP connectivity from the
+    Agent to network devices, and ``triggerNdmDiscovery`` starts a sweep of a
+    discovery range already configured on the Agent. To opt out, set
+    ``private_action_runner.default_actions_enabled`` to ``false`` in
+    ``datadog.yaml``.
