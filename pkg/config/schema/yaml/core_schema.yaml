@@ -7006,6 +7006,16 @@ properties:
     node_type: section
     type: object
     properties:
+      cluster_query_actions:
+        node_type: section
+        type: object
+        description: Configuration for routing recurring Data Observability monitor queries through the Cluster Agent.
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+            description: Enables the Cluster Agent Data Observability query actions runtime (startup-only).
       forwarder:
         node_type: section
         type: object

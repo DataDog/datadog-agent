@@ -245,3 +245,15 @@ func (cp *configPoller) storeAndDiffConfigs(configs []integration.Config) ([]int
 
 	return newConf, removedConf
 }
+
+// hasConfig reports whether this poller tracks configs from a CollectingConfigProvider
+// and currently owns a config with the given fastDigest.
+func (cp *configPoller) hasConfig(fastDigest uint64) (owned bool, tracked bool) {
+	if _, ok := cp.provider.(types.CollectingConfigProvider); !ok {
+		return false, false
+	}
+	cp.configsMu.Lock()
+	defer cp.configsMu.Unlock()
+	_, exists := cp.configs[fastDigest]
+	return exists, true
+}

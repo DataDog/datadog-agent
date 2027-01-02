@@ -79,12 +79,15 @@ func newConfigsDistribution(workersPerRunner map[string]int, stickiness stickine
 // several options, it gives preference to preferredRunner. If preferredRunner
 // is not among the runners with the lowest utilization, it gives precedence to
 // the runner with the lowest number of configs deployed.
-func (distribution *configsDistribution) leastBusyRunner(preferredRunner string, workersNeeded float64) string {
+func (distribution *configsDistribution) leastBusyEligibleRunner(preferredRunner string, workersNeeded float64, eligible func(string) bool) string {
 	leastBusyRunner := ""
 	minUtilization := 0.0
 	numChecksLeastBusyRunner := 0
 
 	for runnerName, runnerStatus := range distribution.runners {
+		if eligible != nil && !eligible(runnerName) {
+			continue
+		}
 		runnerUtilization := runnerStatus.utilization()
 		runnerNumChecks := runnerStatus.NumChecks
 
@@ -112,8 +115,17 @@ func (distribution *configsDistribution) leastBusyRunner(preferredRunner string,
 // Eligibility is implied by the distribution's runner set: cohort
 // distributions only contain the cohort's eligible runners.
 func (distribution *configsDistribution) addToLeastBusy(digest, checkName string, workersNeeded float64, preferredRunner string, pinned bool) {
-	leastBusy := distribution.leastBusyRunner(preferredRunner, workersNeeded)
+	distribution.addToLeastBusyEligible(digest, checkName, workersNeeded, preferredRunner, pinned, nil)
+}
+
+func (distribution *configsDistribution) addToLeastBusyEligible(digest, checkName string, workersNeeded float64, preferredRunner string, pinned bool, eligible func(string) bool) {
+	leastBusy := distribution.leastBusyEligibleRunner(preferredRunner, workersNeeded, eligible)
 	if leastBusy == "" {
+		if preferredRunner != "" {
+			// No eligible runner exists: keep current assignment so applyDistribution
+			// does not attempt a move and runner utilization stays accounted for.
+			distribution.addConfig(digest, checkName, workersNeeded, preferredRunner, pinned)
+		}
 		return
 	}
 

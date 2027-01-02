@@ -84,6 +84,8 @@ type dispatcher struct {
 	// indexed ids guarantees a resolve is queued after each report. Only accessed
 	// from the dispatch goroutine (report in run()'s loop; teardown after it stops).
 	reportedMissingRunnerIDs map[string]struct{}
+	placementPredicate       atomic.Pointer[PlacementPredicate]
+	runnerChangeCallback     atomic.Pointer[func()]
 }
 
 // runnerGroup is an entry of cluster_checks.runner_groups.
@@ -366,7 +368,7 @@ func (d *dispatcher) dispatchDangling() {
 	defer d.store.Unlock()
 
 	for digest, c := range d.store.danglingConfigs {
-		target, anyNode := d.getNodeToScheduleCheck(c.config.Name)
+		target, anyNode := d.getNodeToScheduleCheck(c.config)
 		if target == "" {
 			log.Warnf("No eligible node to dispatch %s:%s on, will retry later", c.config.Name, digest)
 			if anyNode {
@@ -385,7 +387,7 @@ func (d *dispatcher) add(config integration.Config) bool {
 	// Pick and place under one lock: a node expired in between would
 	// otherwise be recreated by addConfig, without IP or heartbeat.
 	d.store.Lock()
-	target, anyNode := d.getNodeToScheduleCheck(config.Name)
+	target, anyNode := d.getNodeToScheduleCheck(config)
 	added := d.addConfigLocked(config, target)
 	d.store.Unlock()
 
@@ -524,4 +526,53 @@ func (d *dispatcher) run(ctx context.Context) {
 			d.checkCLCRunnersHealth()
 		}
 	}
+}
+
+// notifyRunnerChange invokes the optional runner-change callback outside dispatcher locks.
+func (d *dispatcher) notifyRunnerChange() {
+	if cbPtr := d.runnerChangeCallback.Load(); cbPtr != nil && *cbPtr != nil {
+		(*cbPtr)()
+	}
+}
+
+// getRunnerSnapshots returns a read-only copy of all registered runners without performing
+// network I/O or external callbacks while holding store locks.
+func (d *dispatcher) getRunnerSnapshots() []cctypes.RunnerSnapshot {
+	d.store.RLock()
+	defer d.store.RUnlock()
+
+	snapshots := make([]cctypes.RunnerSnapshot, 0, len(d.store.nodes))
+	for _, node := range d.store.nodes {
+		if node == nil {
+			continue
+		}
+		node.RLock()
+		snap := cctypes.RunnerSnapshot{
+			Name:     node.name,
+			ClientIP: node.clientIP,
+			NodeType: node.nodetype,
+			Group:    node.group,
+		}
+		node.RUnlock()
+		snapshots = append(snapshots, snap)
+	}
+	return snapshots
+}
+
+// allowsPlacement evaluates the optional placement predicate for config on node.
+// Caller must hold d.store.RLock or d.store.Lock and must not hold node.Lock.
+func (d *dispatcher) allowsPlacement(config integration.Config, node *nodeStore) bool {
+	predPtr := d.placementPredicate.Load()
+	if predPtr == nil || *predPtr == nil {
+		return true
+	}
+	node.RLock()
+	snap := cctypes.RunnerSnapshot{
+		Name:     node.name,
+		ClientIP: node.clientIP,
+		NodeType: node.nodetype,
+		Group:    node.group,
+	}
+	node.RUnlock()
+	return (*predPtr)(config, snap)
 }

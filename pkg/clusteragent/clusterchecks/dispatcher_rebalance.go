@@ -61,6 +61,11 @@ func (d *dispatcher) moveConfig(src, dest, digest string) error {
 	if len(instanceIDs) == 0 {
 		return fmt.Errorf("no instances registered for digest %s", digest)
 	}
+	// Final placement guard: reject move before touching any runner stats or config ownership.
+	if !d.allowsPlacement(config, destNode) {
+		log.Debugf("Destination node %s is not eligible for config %s; will not move", dest, digest)
+		return fmt.Errorf("destination node %s is not eligible for config %s", dest, digest)
+	}
 
 	// Move per-instance runner stats
 	var firstErr error
@@ -174,15 +179,38 @@ func (d *dispatcher) rebalanceUsingUtilization(force bool) []types.RebalanceResp
 	// check, "" for general workers), and rebalance each cohort within its
 	// own runners.
 	cohorts := make(map[string]*cohort)
+	runnerSnaps := make(map[string]types.RunnerSnapshot)
 	d.store.RLock()
+	for name, node := range d.store.nodes {
+		if node == nil {
+			continue
+		}
+		node.RLock()
+		runnerSnaps[name] = types.RunnerSnapshot{
+			Name:     node.name,
+			ClientIP: node.clientIP,
+			NodeType: node.nodetype,
+			Group:    node.group,
+		}
+		node.RUnlock()
+	}
 	for digest, config := range currentConfigsDistribution.configs {
 		group := d.checkGroup[config.CheckName]
 		c, ok := cohorts[group]
 		if !ok {
-			c = &cohort{group: group, runners: d.groupNodes(group), configs: make(map[string]*configStatus)}
+			c = &cohort{
+				group:       group,
+				runners:     d.groupNodes(group),
+				configs:     make(map[string]*configStatus),
+				fullConfigs: make(map[string]integration.Config),
+				runnerSnaps: runnerSnaps,
+			}
 			cohorts[group] = c
 		}
 		c.configs[digest] = config
+		if fullCfg, found := d.store.digestToConfig[digest]; found {
+			c.fullConfigs[digest] = fullCfg
+		}
 	}
 	d.store.RUnlock()
 
@@ -197,9 +225,11 @@ func (d *dispatcher) rebalanceUsingUtilization(force bool) []types.RebalanceResp
 
 // cohort is the set of configs of one runner group, and the group's runners.
 type cohort struct {
-	group   string // "" for general workers
-	runners []string
-	configs map[string]*configStatus
+	group       string // "" for general workers
+	runners     []string
+	configs     map[string]*configStatus
+	fullConfigs map[string]integration.Config
+	runnerSnaps map[string]types.RunnerSnapshot
 }
 
 // rebalanceCohort rebalances one cohort's configs within its eligible runners.
@@ -224,12 +254,26 @@ func (d *dispatcher) rebalanceCohort(force bool, current configsDistribution, co
 			proposedCohort.addConfig(digest, configInfo.CheckName, configInfo.WorkersNeeded, configInfo.Runner, true)
 		}
 	}
+	predPtr := d.placementPredicate.Load()
 	for _, digest := range currentCohort.configsSortedByWorkersNeeded() {
 		configInfo := currentCohort.configs[digest]
 		if configInfo.Pinned {
 			continue
 		}
-		proposedCohort.addToLeastBusy(digest, configInfo.CheckName, configInfo.WorkersNeeded, configInfo.Runner, false)
+		var eligible func(string) bool
+		if predPtr != nil && *predPtr != nil {
+			pred := *predPtr
+			if fullCfg, ok := cohort.fullConfigs[digest]; ok {
+				eligible = func(runnerName string) bool {
+					snap, exists := cohort.runnerSnaps[runnerName]
+					if !exists {
+						return false
+					}
+					return pred(fullCfg, snap)
+				}
+			}
+		}
+		proposedCohort.addToLeastBusyEligible(digest, configInfo.CheckName, configInfo.WorkersNeeded, configInfo.Runner, false, eligible)
 	}
 
 	currentStdDev, proposedStdDev := currentCohort.utilizationStdDev(), proposedCohort.utilizationStdDev()
