@@ -28,6 +28,16 @@ type Core interface {
 	HandleStreamError(sender SenderID, stream StreamID, message string) Progress
 	HandleStreamAbandoned(sender SenderID, stream StreamID, message string) Progress
 	HandleTimer(sender SenderID, stream StreamID, timer TimerKind) Progress
+	// StreamContentEncoding is the dd-content-encoding token to open the
+	// stream an OpenStream effect named with. It belongs to sender's region.
+	//
+	// Under JSplitStream, a stream that fails before the intake acknowledges
+	// anything on it, as one to an intake that refuses the token does, makes
+	// the sender's next few streams carry the JSON split and this return its
+	// token for them. Ask before dialing: the first call for a stream settles
+	// its answer, and a stream that was never asked gets the stream-scoped
+	// encoding without the fallback.
+	StreamContentEncoding(sender SenderID, stream StreamID) string
 	// PollNotifications drains the outcomes waiting for the consumer, and
 	// reports whether a record can be offered once they are drained. Draining
 	// releases its records from the library's unresolved-record bound, so it

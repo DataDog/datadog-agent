@@ -266,6 +266,14 @@ func (c *nativeCore) HandleTimer(sender SenderID, stream StreamID, timer TimerKi
 	return p.result()
 }
 
+// StreamContentEncoding returns the library's token for stream. The string
+// it reads lives as long as the client, and is copied out here.
+func (c *nativeCore) StreamContentEncoding(sender SenderID, stream StreamID) string {
+	var out *C.char
+	must(C.foldspace_stream_content_encoding(c.client, C.uint64_t(sender), C.uint64_t(stream), &out))
+	return C.GoString(out)
+}
+
 func (c *nativeCore) PollNotifications() ([]Notification, bool) {
 	var list C.foldspace_notifications
 	must(C.foldspace_poll_notifications(c.client, &list))
@@ -481,7 +489,8 @@ func assertABINumbering() {
 	if Compression(C.FOLDSPACE_ENCODING_DEFAULT) != Default ||
 		Compression(C.FOLDSPACE_ENCODING_IDENTITY) != Identity ||
 		Compression(C.FOLDSPACE_ENCODING_ZSTD) != Zstd ||
-		Compression(C.FOLDSPACE_ENCODING_JSPLIT) != JSplit {
+		Compression(C.FOLDSPACE_ENCODING_JSPLIT) != JSplit ||
+		Compression(C.FOLDSPACE_ENCODING_JSPLIT_STREAM) != JSplitStream {
 		panic("foldspace: Compression constants in types.go do not match foldspace_go.h")
 	}
 	if Admission(C.FOLDSPACE_ADMISSION_ACCEPTED) != Accepted ||

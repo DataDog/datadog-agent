@@ -32,6 +32,10 @@ import (
 // connection that carried no stream for longer is redialed rather than reused.
 const connIdleTimeout = 45 * time.Second
 
+// streamCloseTimeout bounds how long closing a stream waits, once it has
+// half-closed, for the intake to end the stream before cancelling it.
+const streamCloseTimeout = time.Second
+
 // GRPCTransport dials one ClientConn per sender and opens stream generations
 // on that connection, each on the destination's StreamMethod.
 type GRPCTransport struct {
@@ -62,6 +66,11 @@ type GRPCTransport struct {
 	// guarded by mu.
 	open      []int
 	idleSince []time.Time
+
+	// closeTimeout is how long a stream's Close waits, after half-closing, for
+	// the intake to end the stream with its status before cancelling it. Zero
+	// cancels right after the half-close.
+	closeTimeout time.Duration
 }
 
 // NewGRPCTransport builds a transport for dest.
@@ -83,16 +92,17 @@ func NewGRPCTransport(dest *DestinationConfig, secretsComp secrets.Component) *G
 		method = statefulStreamFullMethod
 	}
 	return &GRPCTransport{
-		specs:       dest.Senders,
-		conns:       make([]*grpc.ClientConn, len(dest.Senders)),
-		state:       dest.StateRequestBytes,
-		enc:         enc,
-		method:      method,
-		extra:       dest.ExtraHeaders,
-		idleTimeout: connIdleTimeout,
-		now:         time.Now,
-		open:        make([]int, len(dest.Senders)),
-		idleSince:   make([]time.Time, len(dest.Senders)),
+		specs:        dest.Senders,
+		conns:        make([]*grpc.ClientConn, len(dest.Senders)),
+		state:        dest.StateRequestBytes,
+		enc:          enc,
+		method:       method,
+		extra:        dest.ExtraHeaders,
+		idleTimeout:  connIdleTimeout,
+		now:          time.Now,
+		open:         make([]int, len(dest.Senders)),
+		idleSince:    make([]time.Time, len(dest.Senders)),
+		closeTimeout: streamCloseTimeout,
 		// Pings only while a stream is open: servers reject stream-less pings by
 		// default, and between streams there is nothing to detect a stall in.
 		keepalive: keepalive.ClientParameters{
@@ -107,16 +117,22 @@ func NewGRPCTransport(dest *DestinationConfig, secretsComp secrets.Component) *G
 // ends. NewStream waits under the stream's own context for the connection to
 // become ready, which an intake that accepts TCP and never sends its HTTP/2
 // preface leaves pending, so ctx is bound to that context only for the open.
-func (t *GRPCTransport) OpenStream(ctx context.Context, sender SenderID, _ StreamID) (Stream, error) {
+//
+// encoding is the stream's dd-content-encoding, as the core settled it for
+// this stream. Empty stamps the configured compression's token.
+func (t *GRPCTransport) OpenStream(ctx context.Context, sender SenderID, _ StreamID, encoding string) (Stream, error) {
 	conn, err := t.conn(ctx, sender)
 	if err != nil {
 		return nil, err
+	}
+	if encoding == "" {
+		encoding = t.enc
 	}
 	spec := t.specs[sender]
 	apiKey := spec.APIKey()
 	md := metadata.Pairs(
 		"dd-api-key", apiKey,
-		"dd-content-encoding", t.enc,
+		"dd-content-encoding", encoding,
 		"dd-state-request-bytes", strconv.Itoa(t.state),
 	)
 	for k, v := range t.extra {
@@ -140,12 +156,14 @@ func (t *GRPCTransport) OpenStream(ctx context.Context, sender SenderID, _ Strea
 	}
 	t.streamOpened(sender)
 	return &grpcStream{
-		stream:     clientStream,
-		cancel:     cancel,
-		apiKey:     apiKey,
-		currentKey: spec.APIKey,
-		onError:    func(err error) { t.refreshIfRejected(err, apiKey) },
-		release:    func() { t.streamClosed(sender) },
+		stream:       clientStream,
+		cancel:       cancel,
+		apiKey:       apiKey,
+		currentKey:   spec.APIKey,
+		onError:      func(err error) { t.refreshIfRejected(err, apiKey) },
+		release:      func() { t.streamClosed(sender) },
+		closeTimeout: t.closeTimeout,
+		ended:        make(chan struct{}),
 	}, nil
 }
 
@@ -257,7 +275,17 @@ type grpcStream struct {
 	currentKey func() string
 	onError    func(error)
 	// release tells the transport the stream is done, once.
-	release   func()
+	release func()
+	// closeTimeout bounds Close's wait for the intake to end the stream.
+	closeTimeout time.Duration
+
+	// recvMu serializes RecvMsg between Recv and Close's drain: grpc-go allows
+	// one receiver at a time.
+	recvMu sync.Mutex
+	// ended is closed once RecvMsg has returned the stream's end: io.EOF after
+	// the intake's OK status, or the status or cancellation that ended it.
+	ended     chan struct{}
+	endOnce   sync.Once
 	closeOnce sync.Once
 }
 
@@ -274,21 +302,89 @@ func (s *grpcStream) Send(ctx context.Context, batchID uint32, data []byte) erro
 }
 
 func (s *grpcStream) Recv(_ context.Context) (uint32, int32, error) {
+	s.recvMu.Lock()
+	defer s.recvMu.Unlock()
 	var statusMsg BatchStatus
 	if err := s.stream.RecvMsg(&statusMsg); err != nil {
+		s.markEnded()
 		return 0, 0, s.classify(err)
 	}
 	return statusMsg.BatchID, statusMsg.Status, nil
 }
 
+// Close half-closes the stream, waits up to closeTimeout for the intake to end
+// it, and only then cancels it. Cancelling first would put an RST_STREAM on
+// the wire just ahead of the END_STREAM, so the intake would see the stream
+// cancelled rather than completed, and drop the acks of anything it had not
+// yet acknowledged. The cancel that ends the wait, however it ends, is what
+// keeps Close from hanging on an intake that never answers.
+//
+// Close must not be called concurrently with Send, which grpc-go forbids for
+// CloseSend. It may be called while a Recv is blocked: the wait then leaves the
+// reading to that Recv, which returns the stream's end.
 func (s *grpcStream) Close() error {
-	if s.cancel != nil {
-		s.cancel()
+	var err error
+	s.closeOnce.Do(func() {
+		err = s.stream.CloseSend()
+		if err == nil {
+			s.awaitEnd()
+		}
+		if s.cancel != nil {
+			s.cancel()
+		}
+		if s.release != nil {
+			s.release()
+		}
+	})
+	return err
+}
+
+// awaitEnd waits up to closeTimeout for the stream to end. What the intake
+// still sends meanwhile, the acks of batches it was processing and then its
+// status, is read and discarded: the caller has finished with the stream.
+func (s *grpcStream) awaitEnd() {
+	if s.closeTimeout <= 0 || s.ended == nil {
+		return
 	}
-	if s.release != nil {
-		s.closeOnce.Do(s.release)
+	select {
+	case <-s.ended:
+		return
+	default:
 	}
-	return s.stream.CloseSend()
+	// The cancel after the wait releases the drain if the intake never ends
+	// the stream, so it cannot outlive Close by more than that.
+	go s.drain()
+	timer := time.NewTimer(s.closeTimeout)
+	defer timer.Stop()
+	select {
+	case <-s.ended:
+	case <-timer.C:
+	}
+}
+
+// drain reads until the stream ends. It takes recvMu, so a Recv blocked on the
+// stream keeps reading and the drain only picks up after it.
+func (s *grpcStream) drain() {
+	s.recvMu.Lock()
+	defer s.recvMu.Unlock()
+	for {
+		select {
+		case <-s.ended:
+			return
+		default:
+		}
+		var discard BatchStatus
+		if err := s.stream.RecvMsg(&discard); err != nil {
+			s.markEnded()
+			return
+		}
+	}
+}
+
+func (s *grpcStream) markEnded() {
+	if s.ended != nil {
+		s.endOnce.Do(func() { close(s.ended) })
+	}
 }
 
 func (s *grpcStream) CredentialsChanged() bool {
@@ -364,14 +460,23 @@ func NewStatefulIntakeServer(srv StatefulIntakeServer, opts ...grpc.ServerOption
 	return s
 }
 
+// jsplitStreamEncoding is JSplitStream's token. Its parameters are the
+// library's: a 2^20-byte (1 MiB) zstd window and a UUID table of 92682
+// entries.
+const jsplitStreamEncoding = "fs-jsplit-stream;w=20;u=92682"
+
 // EncodingName is the dd-content-encoding header value, which is the name
-// foldspace_content_encoding gives the encoding.
+// foldspace_content_encoding gives the encoding. Under JSplitStream a stream
+// carries what Core.StreamContentEncoding settles for it instead, which can
+// fall back to JSplit's.
 func EncodingName(c Compression) string {
 	switch c {
 	case Zstd:
 		return "zstd"
 	case JSplit:
 		return "fs-jsplit"
+	case JSplitStream:
+		return jsplitStreamEncoding
 	default:
 		return "identity"
 	}

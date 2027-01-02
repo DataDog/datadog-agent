@@ -1,0 +1,12 @@
+---
+enhancements:
+  - |
+    Foldspace adds ``jsplit-stream`` to ``logs_config.foldspace.compression_kind``.
+    It carries the JSON split on one zstd stream per foldspace stream, with a
+    UUID column, as ``fs-jsplit-stream;w=20;u=92682``. Its encoder state belongs
+    to one stream and starts empty on every new one. Each stream's
+    ``dd-content-encoding`` is what the foldspace library settles for it, so a
+    sender whose intake refuses the token falls back to ``fs-jsplit`` for its next
+    4 streams. Under ``jsplit-stream``, ``state_request_bytes``,
+    ``dictionary_budget_bytes`` and ``pattern_budget_bytes`` default to 3 MiB,
+    256 KiB and 768 KiB when unset. The empty default is unchanged.

@@ -66,6 +66,18 @@ const (
 	// is past any state the intake grants, so a larger value can only be a
 	// mistake.
 	maxTableBudget = 64 * 1024 * 1024
+
+	// jsplitStreamStateRequest, jsplitStreamDictionaryBudget and
+	// jsplitStreamPatternBudget are the settings foldspace-internal#232
+	// measured JSplitStream at: 3 MiB of stream state, with 256 KiB and 768 KiB
+	// table budgets. They replace the defaults of state_request_bytes,
+	// dictionary_budget_bytes and pattern_budget_bytes when compression_kind
+	// is jsplit-stream and the key is unset. The same measurements used
+	// 15-minute streams, stream_lifetime's default for every kind, and two
+	// pipelines, which is logs_config.pipelines and is left to it.
+	jsplitStreamStateRequest     = 3 * 1024 * 1024
+	jsplitStreamDictionaryBudget = 256 * 1024
+	jsplitStreamPatternBudget    = 768 * 1024
 )
 
 // The configuration keys that size the state a stream keeps at the intake.
@@ -73,7 +85,29 @@ const (
 	dictionaryBudgetKey = "logs_config.foldspace.dictionary_budget_bytes"
 	patternBudgetKey    = "logs_config.foldspace.pattern_budget_bytes"
 	stateRequestKey     = "logs_config.foldspace.state_request_bytes"
+	compressionKindKey  = "logs_config.foldspace.compression_kind"
 )
+
+// stateDefaults is what the state keys take when they are unset. A budget of
+// zero is the library's own.
+type stateDefaults struct {
+	StateRequestBytes int
+	DictionaryBudget  int
+	PatternBudget     int
+}
+
+// stateDefaultsFor returns the state defaults for compression. Only
+// JSplitStream departs from the library's.
+func stateDefaultsFor(compression Compression) stateDefaults {
+	if compression == JSplitStream {
+		return stateDefaults{
+			StateRequestBytes: jsplitStreamStateRequest,
+			DictionaryBudget:  jsplitStreamDictionaryBudget,
+			PatternBudget:     jsplitStreamPatternBudget,
+		}
+	}
+	return stateDefaults{StateRequestBytes: defaultStateRequest}
+}
 
 // SenderSpec is one foldspace sender derived from a logs endpoint.
 type SenderSpec struct {
@@ -201,9 +235,14 @@ func BuildDestinationConfig(cfg pkgconfigmodel.Reader, endpoints *config.Endpoin
 		pipelineDepth = defaultPipelineDepth
 	}
 	maxInflight := cfg.GetInt("logs_config.foldspace.max_inflight_payloads")
+	compression, zstdLevel, err := parseCompression(cfg, endpoints.Main)
+	if err != nil {
+		return nil, err
+	}
+	defaults := stateDefaultsFor(compression)
 	stateBytes := cfg.GetInt(stateRequestKey)
-	if stateBytes <= 0 {
-		stateBytes = defaultStateRequest
+	if stateBytes <= 0 || !cfg.IsConfigured(stateRequestKey) {
+		stateBytes = defaults.StateRequestBytes
 	}
 	if stateBytes > maxIntakeStateRequest {
 		log.Warnf("%s is %d bytes, above the %d the intake grants a stream", stateRequestKey, stateBytes, maxIntakeStateRequest)
@@ -293,28 +332,6 @@ func BuildDestinationConfig(cfg pkgconfigmodel.Reader, endpoints *config.Endpoin
 		coreEndpoints[i] = Endpoint{Address: s.Address, Class: s.Class}
 	}
 
-	compression := Identity
-	zstdLevel := 0
-	if endpoints.Main.UseCompression {
-		if strings.EqualFold(endpoints.Main.CompressionKind, "zstd") {
-			compression = Zstd
-			zstdLevel = endpoints.Main.CompressionLevel
-		} else {
-			// gzip is not a library encoding; extras inherit identity and the
-			// agent still compresses nothing extra on this path.
-			compression = Identity
-		}
-	}
-	const compressionKey = "logs_config.foldspace.compression_kind"
-	switch kind := strings.TrimSpace(cfg.GetString(compressionKey)); {
-	case kind == "":
-	case strings.EqualFold(kind, "jsplit"):
-		compression = JSplit
-		zstdLevel = 0
-	default:
-		return nil, errors.New(compressionKey + ` must be empty or "jsplit"`)
-	}
-
 	batchCapacity := endpoints.BatchMaxSize
 	if batchCapacity <= 0 {
 		batchCapacity = 100
@@ -363,8 +380,8 @@ func BuildDestinationConfig(cfg pkgconfigmodel.Reader, endpoints *config.Endpoin
 		ReconnectBackoffCap:    time.Duration(cfg.GetFloat64("logs_config.sender_backoff_max") * float64(time.Second)),
 		DrainTimeout:           5 * time.Second,
 		StreamLifetime:         streamLifetime,
-		DictionaryBudgetBytes:  tableBudget(cfg, dictionaryBudgetKey),
-		PatternBudgetBytes:     tableBudget(cfg, patternBudgetKey),
+		DictionaryBudgetBytes:  tableBudget(cfg, dictionaryBudgetKey, defaults.DictionaryBudget),
+		PatternBudgetBytes:     tableBudget(cfg, patternBudgetKey, defaults.PatternBudget),
 	}
 	budgets := newStateBudgets(core, stateBytes)
 	checkStateBudgets(cfg, budgets)
@@ -388,12 +405,41 @@ func BuildDestinationConfig(cfg pkgconfigmodel.Reader, endpoints *config.Endpoin
 	}, nil
 }
 
-// tableBudget reads one table's eviction budget. Zero keeps the library's
-// default. A negative budget is ignored and one past maxTableBudget is held to
-// it, each with a warning, rather than turning foldspace off over a budget.
-func tableBudget(cfg pkgconfigmodel.Reader, key string) int {
+// parseCompression picks the encoding foldspace applies to each batch, and
+// its zstd level. An empty compression_kind follows the main endpoint's
+// compression; jsplit and jsplit-stream name the library's JSON split
+// encodings, to which no level applies.
+func parseCompression(cfg pkgconfigmodel.Reader, main config.Endpoint) (Compression, int, error) {
+	switch kind := strings.TrimSpace(cfg.GetString(compressionKindKey)); {
+	case kind == "":
+	case strings.EqualFold(kind, "jsplit"):
+		return JSplit, 0, nil
+	case strings.EqualFold(kind, "jsplit-stream"):
+		return JSplitStream, 0, nil
+	default:
+		return Identity, 0, errors.New(compressionKindKey + ` must be empty, "jsplit" or "jsplit-stream"`)
+	}
+	if main.UseCompression && strings.EqualFold(main.CompressionKind, "zstd") {
+		return Zstd, main.CompressionLevel, nil
+	}
+	// gzip is not a library encoding; extras inherit identity and the agent
+	// still compresses nothing extra on this path.
+	return Identity, 0, nil
+}
+
+// tableBudget reads one table's eviction budget. Unset, it is fallback, the
+// compression kind's default; zero keeps the library's default. A negative
+// budget falls back and one past maxTableBudget is held to it, each with a
+// warning, rather than turning foldspace off over a budget.
+func tableBudget(cfg pkgconfigmodel.Reader, key string, fallback int) int {
+	if !cfg.IsConfigured(key) {
+		return fallback
+	}
 	budget := cfg.GetInt(key)
 	switch {
+	case budget < 0 && fallback > 0:
+		log.Warnf("%s is %d; a budget cannot be negative, so the %d byte default for %s applies", key, budget, fallback, compressionKindKey)
+		return fallback
 	case budget < 0:
 		log.Warnf("%s is %d; a budget cannot be negative, so the foldspace library's default applies", key, budget)
 		return 0

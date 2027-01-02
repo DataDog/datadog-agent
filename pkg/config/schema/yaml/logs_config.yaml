@@ -187,7 +187,8 @@ properties:
         default: 10485760
         comment: |-
           Stream state, in bytes, each foldspace stream asks the intake for in
-          dd-state-request-bytes. The intake grants up to 20 MiB (20971520), and
+          dd-state-request-bytes. Unset under compression_kind jsplit-stream,
+          it is 3145728 (3 MiB). The intake grants up to 20 MiB (20971520), and
           a larger value is sent as configured, with a warning. The foldspace
           library is never told this value. Its default dictionary, pattern and
           retraction budgets stay within the protocol's 10 MiB state limit, so
@@ -200,7 +201,8 @@ properties:
         default: 0
         comment: |-
           Eviction budget, in bytes, of each foldspace core's dictionary table.
-          Zero uses the library's default of 1310720 (1280 KiB). The budget is
+          Zero uses the library's default of 1310720 (1280 KiB). Unset under
+          compression_kind jsplit-stream, it is 262144 (256 KiB). The budget is
           in the bytes the library charges, which count every container holding
           an entry, so it overstates what the same entries cost at the intake.
           A negative value is ignored and a value above 67108864 (64 MiB) is held
@@ -214,7 +216,8 @@ properties:
         default: 0
         comment: |-
           Eviction budget, in bytes, of each foldspace core's pattern table.
-          Zero uses the library's default of 4456448 (4352 KiB). Measured,
+          Zero uses the library's default of 4456448 (4352 KiB). Unset under
+          compression_kind jsplit-stream, it is 786432 (768 KiB). Measured,
           bounded and checked against state_request_bytes like
           dictionary_budget_bytes.
       stream_lifetime:
@@ -238,7 +241,14 @@ properties:
           logs_config.use_compression and logs_config.compression_kind. jsplit
           encodes each batch as the JSON split, each part its own zstd frame,
           which the intake must be able to decode; compression_level does not
-          apply to it. Any other value is rejected.
+          apply to it. jsplit-stream carries the JSON split on one zstd stream
+          per foldspace stream (level 9, 1 MiB window) with a UUID column,
+          stamped fs-jsplit-stream;w=20;u=92682. Its state belongs to one
+          stream and starts empty on each new one. A stream that fails before
+          the intake acknowledges anything on it makes the sender's next 4
+          streams fall back to jsplit. Under jsplit-stream, state_request_bytes,
+          dictionary_budget_bytes and pattern_budget_bytes default to 3145728,
+          262144 and 786432 when unset. Any other value is rejected.
       shutdown_timeout:
         node_type: setting
         type: string

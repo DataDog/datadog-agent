@@ -18,6 +18,11 @@ import (
 // attempt would otherwise never yield to Stop.
 const fakeRedialBackoff = 10 * time.Millisecond
 
+// fakeStreamFallbackStreams is the library's STREAM_CONTEXT_FALLBACK_STREAMS:
+// how many streams a sender opens under the JSON split after a stream under
+// JSplitStream failed before any acknowledgement.
+const fakeStreamFallbackStreams = 4
+
 // FakeCore is an in-process Core used by driver tests. It seals one payload
 // per accepted record and fans that payload out to every sender on its route.
 //
@@ -78,6 +83,42 @@ type FakeCore struct {
 	timers        []TimerCall
 
 	clockNanos uint64
+
+	compression Compression
+	// encodings is each sender's stream-scoped negotiation, kept as the
+	// library keeps its stream context. Used only under JSplitStream.
+	encodings []fakeStreamEncoding
+	// encodingCalls records every StreamContentEncoding call, in order.
+	encodingCalls []EncodingCall
+}
+
+// fakeStreamEncoding is one sender's negotiation of the stream-scoped
+// encoding: the stream it settled last, whether that stream carries the
+// stream-scoped token, whether its token was asked for, whether the intake
+// acknowledged anything on it, and how many streams are still to fall back.
+type fakeStreamEncoding struct {
+	stream       StreamID
+	contextual   bool
+	negotiated   bool
+	acknowledged bool
+	fallback     int
+}
+
+// settle starts stream cold, falling back to the JSON split while a fallback
+// is running and the token was asked for.
+func (e *fakeStreamEncoding) settle(stream StreamID, negotiated bool) {
+	fallBack := negotiated && e.fallback > 0
+	if fallBack {
+		e.fallback--
+	}
+	*e = fakeStreamEncoding{stream: stream, contextual: !fallBack, negotiated: negotiated, fallback: e.fallback}
+}
+
+// EncodingCall is one StreamContentEncoding call and its answer.
+type EncodingCall struct {
+	Sender   SenderID
+	Stream   StreamID
+	Encoding string
 }
 
 type queuedSend struct {
@@ -108,6 +149,11 @@ type FakeCoreConfig struct {
 	// leaves them unbounded.
 	MaxUnresolved   int
 	MaxPayloadBytes int
+	// Compression is the encoding StreamContentEncoding names. Under
+	// JSplitStream it falls back as the library does: a stream whose token
+	// was asked for and that ends before any acknowledgement makes the
+	// sender's next fakeStreamFallbackStreams streams carry the JSON split.
+	Compression Compression
 }
 
 // NewFakeCore returns a FakeCore. At least one sender must be reliable.
@@ -137,6 +183,8 @@ func NewFakeCore(cfg FakeCoreConfig) *FakeCore {
 		queued:          make([][]queuedSend, n),
 		effects:         make([][]Effect, n),
 		pending:         make(map[uint64]*fakePayload),
+		compression:     cfg.Compression,
+		encodings:       make([]fakeStreamEncoding, n),
 	}
 	return c
 }
@@ -437,6 +485,54 @@ func (c *FakeCore) HandleStreamOpened(sender SenderID, stream StreamID) Progress
 	return c.progressLocked(wake)
 }
 
+// StreamContentEncoding returns the token to open stream with, settling the
+// stream-scoped negotiation as the library does. Every call is recorded.
+func (c *FakeCore) StreamContentEncoding(sender SenderID, stream StreamID) string {
+	c.enterSender(sender)
+	defer c.leaveSender(sender)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	encoding := c.streamContentEncodingLocked(sender, stream)
+	c.encodingCalls = append(c.encodingCalls, EncodingCall{Sender: sender, Stream: stream, Encoding: encoding})
+	return encoding
+}
+
+func (c *FakeCore) streamContentEncodingLocked(sender SenderID, stream StreamID) string {
+	if c.compression != JSplitStream {
+		return EncodingName(c.compression)
+	}
+	e := &c.encodings[sender]
+	if stream < e.stream {
+		return EncodingName(JSplit)
+	}
+	if stream != e.stream {
+		e.settle(stream, true)
+	}
+	if e.contextual {
+		return EncodingName(JSplitStream)
+	}
+	return EncodingName(JSplit)
+}
+
+// EncodingCalls returns every StreamContentEncoding call so far, in order.
+func (c *FakeCore) EncodingCalls() []EncodingCall {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]EncodingCall(nil), c.encodingCalls...)
+}
+
+// streamEndedLocked starts sender's fallback when stream carried the
+// stream-scoped token, asked for, and ended before any acknowledgement.
+func (c *FakeCore) streamEndedLocked(sender SenderID, stream StreamID) {
+	if c.compression != JSplitStream {
+		return
+	}
+	e := &c.encodings[sender]
+	if e.stream == stream && e.contextual && e.negotiated && !e.acknowledged {
+		e.fallback = fakeStreamFallbackStreams
+	}
+}
+
 // HandleAck reports one batch's outcome. A stale StreamID is discarded.
 func (c *FakeCore) HandleAck(sender SenderID, stream StreamID, batchID uint32, status int32) Progress {
 	c.enterSender(sender)
@@ -446,7 +542,11 @@ func (c *FakeCore) HandleAck(sender SenderID, stream StreamID, batchID uint32, s
 	if c.streams[sender] != stream {
 		return c.progressLocked(nil)
 	}
+	if status == AckOK && c.encodings[sender].stream == stream {
+		c.encodings[sender].acknowledged = true
+	}
 	if status != AckOK {
+		c.streamEndedLocked(sender, stream)
 		c.effects[sender] = append(c.effects[sender], Effect{
 			Kind:   ReportError,
 			Sender: sender,
@@ -528,6 +628,7 @@ func (c *FakeCore) HandleStreamError(sender SenderID, stream StreamID, message s
 	defer c.leaveSender(sender)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.streamEndedLocked(sender, stream)
 	switch {
 	case stream != 0 && stream == c.dialing[sender]:
 		c.dialing[sender] = 0
@@ -561,6 +662,7 @@ func (c *FakeCore) HandleStreamAbandoned(sender SenderID, stream StreamID, messa
 	defer c.leaveSender(sender)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.streamEndedLocked(sender, stream)
 	switch {
 	case stream != 0 && stream == c.dialing[sender]:
 		c.dialing[sender] = 0

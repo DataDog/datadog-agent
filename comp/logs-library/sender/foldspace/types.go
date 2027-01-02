@@ -62,6 +62,13 @@ const (
 	// JSplit encodes each body as the JSON split, each part its own zstd
 	// frame. Config.ZstdLevel does not apply.
 	JSplit Compression = 3
+	// JSplitStream carries the JSON split on one long-lived zstd stream per
+	// stream, with its UUIDs in a column of their own. The encoder state
+	// belongs to one stream and starts empty on every new one. Each stream is
+	// stamped with Core.StreamContentEncoding, which falls back to JSplit for
+	// a few streams when the intake refuses the token. Config.ZstdLevel does
+	// not apply.
+	JSplitStream Compression = 4
 )
 
 // Admission is what the library did with an offered record, or with a flush.

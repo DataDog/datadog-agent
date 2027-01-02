@@ -105,6 +105,16 @@
 #define FOLDSPACE_ENCODING_JSPLIT 3
 
 /*
+ Body encoding applied to every batch: the JSON split, carried on one zstd
+ stream per stream with its UUIDs in a column of their own
+ (`fs-jsplit-stream;w=20;u=92682`). Stamp each stream with
+ [`foldspace_stream_content_encoding`], which is what lets a sender whose
+ server refuses it fall back to [`FOLDSPACE_ENCODING_JSPLIT`]. `zstd_level`
+ does not apply.
+ */
+#define FOLDSPACE_ENCODING_JSPLIT_STREAM 4
+
+/*
  The record and its metadata id belong to the library.
  */
 #define FOLDSPACE_ADMISSION_ACCEPTED 1
@@ -615,6 +625,25 @@ int foldspace_sender_count(const foldspace_client *client, uint64_t *out);
  stamping.
  */
 int foldspace_content_encoding(const foldspace_client *client, const char **out);
+
+/*
+ The token to stamp on the `dd-content-encoding` header of the stream
+ `stream_id` a `FOLDSPACE_EFFECT_OPEN_STREAM` asked `sender_id` to open.
+
+ The same token as [`foldspace_content_encoding`] for every encoding but
+ [`FOLDSPACE_ENCODING_JSPLIT_STREAM`]. Under it, a stream that failed before
+ the server acknowledged anything on it, as one to a server without the
+ encoding does, makes the sender's next few streams carry the JSON split
+ and this return its token for them. Ask before the stream opens: the
+ answer is settled by the first call for a stream, or by its first batch.
+
+ The string is NUL-terminated and lives as long as `client`; the caller does
+ not free it.
+ */
+int foldspace_stream_content_encoding(const foldspace_client *client,
+                                      uint64_t sender_id,
+                                      uint64_t stream_id,
+                                      const char **out);
 
 /*
  Whether a record can be offered without crossing the retained bound.

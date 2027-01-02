@@ -10,11 +10,11 @@ from invoke import task
 
 from tasks.libs.common.utils import join_command
 
-# DataDog/foldspace ryan.hall/retired-bytes (DataDog/foldspace#219), the last
-# library change in its stack.
+# DataDog/foldspace-internal#232, which adds the fs-jsplit-stream encoding on
+# top of ryan.hall/retired-bytes (#219).
 # Keep in sync with comp/logs-library/sender/foldspace/nativelib/README.md.
-FOLDSPACE_GIT_REMOTE = "https://github.com/DataDog/foldspace.git"
-FOLDSPACE_GIT_COMMIT = "39f2259a878f2fe69b23a17440de3294d9935ee9"
+FOLDSPACE_GIT_REMOTE = "https://github.com/DataDog/foldspace-internal.git"
+FOLDSPACE_GIT_COMMIT = "cd52329d875c22a59bec11a3678addc96abdec02"
 FOLDSPACE_PACKAGE = "foldspace-go-ffi"
 
 
@@ -63,10 +63,10 @@ def _checkout_pinned(ctx):
 
 @task
 def build(ctx, source="", release=False):
-    """Build libfoldspace_go from DataDog/foldspace at the pinned commit.
+    """Build libfoldspace_go from DataDog/foldspace-internal at the pinned commit.
 
     source: local foldspace checkout (or FOLDSPACE_SRC). When omitted, clones
-    https://github.com/DataDog/foldspace.git at FOLDSPACE_GIT_COMMIT above.
+    https://github.com/DataDog/foldspace-internal.git at FOLDSPACE_GIT_COMMIT above.
     The resulting library is meant to be passed via CGO_LDFLAGS when compiling
     the agent with --build-include=foldspace.
     """
