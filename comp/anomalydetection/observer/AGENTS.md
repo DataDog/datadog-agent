@@ -10,11 +10,13 @@ Handle → Storage → Detect → Correlate → Report
 ```
 
 Data enters through lightweight **Handles** (non-blocking scalar snapshot on
-send). Metric handles evaluate `anomaly_detection.ingest.*` service/untagged
-filtering (cached by `contextKey`) and name/source/host-only rules before
-enqueueing, retain immutable resolved-tag views, and defer tag-dependent
-processing-rule filtering, muting, and context-key generation when needed to the
-dispatch goroutine; log handles reject conclusive source-only rules and below-threshold
+send). Each metric **Handle** is owned by one caller goroutine and maintains a
+non-atomic per-handle decision cache (keyed by `contextKey` and lazily
+invalidated on filter snapshot changes) that evaluates metric type, service
+filtering, processing rules (including tag rules), and baseline muting before
+enqueueing, while retaining immutable resolved-tag views and falling back to
+post-queue context-key generation and mute checking when `contextKey == 0`;
+log handles reject conclusive source-only rules and below-threshold
 severities before snapshotting scalar fields and retaining immutable tags,
 then defer tag-based `processing_rules`, per-source priority rate limiting,
 and log recording to the dispatch goroutine.

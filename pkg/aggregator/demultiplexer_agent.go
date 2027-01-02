@@ -287,14 +287,12 @@ func (d *AgentDemultiplexer) SetObserver(obs observer.Component) {
 		return
 	}
 
-	dogstatsdHandle := obs.GetHandle("dogstatsd")
-
 	// DogStatsD paths
 	for _, worker := range d.statsd.workers {
-		worker.sampler.observerHandle = dogstatsdHandle
+		worker.sampler.observerHandle = obs.GetHandle("dogstatsd")
 	}
 	for _, worker := range d.statsd.noAggStreamWorkers {
-		worker.observerHandle = dogstatsdHandle
+		worker.observerHandle = obs.GetHandle("dogstatsd")
 	}
 
 	// Go core check path (BufferedAggregator → CheckSampler)

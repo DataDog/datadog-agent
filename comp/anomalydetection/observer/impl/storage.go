@@ -716,8 +716,14 @@ func storageKeyForCompositeIdentity(namespace, name, host string, tags tagset.Co
 	return storageKeyForContextKey(namespace, uint64(contextKey))
 }
 
+var agentNamespaceHash = fnv64aString(observer.AgentNamespace)
+
 func storageKeyForContextKey(namespace string, contextKey uint64) uint64 {
-	return avalanche64(contextKey ^ fnv64aString(namespace))
+	return storageKeyForContextKeyHash(fnv64aString(namespace), contextKey)
+}
+
+func storageKeyForContextKeyHash(namespaceHash, contextKey uint64) uint64 {
+	return avalanche64(contextKey ^ namespaceHash)
 }
 
 // avalanche64 is the MurmurHash3 64-bit finalizer. It thoroughly diffuses the

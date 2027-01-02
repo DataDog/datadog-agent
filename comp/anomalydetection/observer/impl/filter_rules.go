@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
@@ -182,32 +183,98 @@ type metricsProcessingRule struct {
 	Host        string   `mapstructure:"host"`
 }
 
+type metricFilterSnapshot struct {
+	serviceFilter *servicefilter.Filter
+	rules         []metricsCompiledRule
+	hasUserRules  bool
+	muted         map[uint64]struct{}
+	blockAll      bool
+	useCache      bool
+}
+
+func newMetricFilterSnapshot(serviceFilter *servicefilter.Filter, rules []metricsCompiledRule, hasUserRules bool, muted map[uint64]struct{}) *metricFilterSnapshot {
+	if serviceFilter != nil && serviceFilter.AllowsAll() {
+		serviceFilter = nil
+	}
+	blockAll := serviceFilter != nil && serviceFilter.BlocksAll()
+	useCache := !blockAll && (serviceFilter != nil || hasUserRules || len(muted) > 0)
+	return &metricFilterSnapshot{
+		serviceFilter: serviceFilter,
+		rules:         rules,
+		hasUserRules:  hasUserRules,
+		muted:         muted,
+		blockAll:      blockAll,
+		useCache:      useCache,
+	}
+}
+
+func (s *metricFilterSnapshot) evaluate(source, name, host string, sample observerdef.MetricView, seriesKey uint64, checkMuted bool) (bool, tagset.CompositeTags, bool) {
+	if s == nil || source == LogMetricsExtractorName {
+		return true, tagset.CompositeTags{}, false
+	}
+	if s.blockAll {
+		return false, tagset.CompositeTags{}, false
+	}
+	if checkMuted && len(s.muted) > 0 {
+		if _, muted := s.muted[seriesKey]; muted {
+			return false, tagset.CompositeTags{}, false
+		}
+	}
+	for i, rule := range s.rules {
+		if !rule.matchesNameSourceAndHost(name, source, host) {
+			continue
+		}
+		if len(rule.tags) == 0 {
+			if rule.exclude {
+				return false, tagset.CompositeTags{}, false
+			}
+			break
+		}
+		tags := sample.GetTags()
+		if s.serviceFilter != nil && !s.serviceFilter.AllowsCompositeTags(tags) {
+			return false, tags, true
+		}
+		return isAllowedByRulesFromWithHostComposite(s.rules, name, source, host, tags, i), tags, true
+	}
+	if s.serviceFilter != nil {
+		tags := sample.GetTags()
+		return s.serviceFilter.AllowsCompositeTags(tags), tags, true
+	}
+	return true, tagset.CompositeTags{}, false
+}
+
 // metricsFilterRules evaluates the ordered rule list against incoming metrics.
 type metricsFilterRules struct {
 	typeFilter         metricTypeFilter
 	pipelineTypeFilter atomic.Uint32
-	rules              []metricsCompiledRule
-	serviceCache       serviceDecisionCache
-
-	// muted tracks metrics that are muted by baseline analysis, these metrics are totally dropped from the storage/engine.
-	// It is used by the baseline analysis to reduce false positives.
-	muted atomic.Pointer[map[uint64]struct{}]
+	mu                 sync.Mutex
+	snapshot           atomic.Pointer[metricFilterSnapshot]
 }
 
-// setServiceFilter atomically updates the service filter and resets cached metric decisions.
+func (f *metricsFilterRules) loadSnapshot() *metricFilterSnapshot {
+	if f == nil {
+		return nil
+	}
+	return f.snapshot.Load()
+}
+
+// setServiceFilter atomically updates the service filter snapshot.
 func (f *metricsFilterRules) setServiceFilter(filter *servicefilter.Filter) {
 	if f == nil {
 		return
 	}
-	f.serviceCache.setFilter(filter)
-}
-
-// maybeShrinkServiceCache periodically shrinks the service decision cache when usage stays low.
-func (f *metricsFilterRules) maybeShrinkServiceCache() {
-	if f == nil {
-		return
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	old := f.snapshot.Load()
+	var rules []metricsCompiledRule
+	var hasUserRules bool
+	var muted map[uint64]struct{}
+	if old != nil {
+		rules = old.rules
+		hasUserRules = old.hasUserRules
+		muted = old.muted
 	}
-	f.serviceCache.maybeShrink()
+	f.snapshot.Store(newMetricFilterSnapshot(filter, rules, hasUserRules, muted))
 }
 
 // isServiceAllowed returns true when the metric's service is permitted or bypasses service filtering.
@@ -215,7 +282,18 @@ func (f *metricsFilterRules) isServiceAllowed(source string, sample observerdef.
 	if f == nil || source == LogMetricsExtractorName {
 		return true
 	}
-	return f.serviceCache.isAllowedView(sample, contextKey)
+	snap := f.snapshot.Load()
+	if snap == nil {
+		return true
+	}
+	if snap.blockAll {
+		return false
+	}
+	if snap.serviceFilter == nil {
+		return true
+	}
+	_ = contextKey
+	return snap.serviceFilter.AllowsCompositeTags(sample.GetTags())
 }
 
 // setPipelineTypeFilter atomically updates the MetricPipeline-derived type allowlist.
@@ -248,6 +326,10 @@ type metricsCompiledRule struct {
 
 // newMetricsFilterRules parses, validates, and compiles rules.
 func newMetricsFilterRules(rules []metricsProcessingRule) (*metricsFilterRules, error) {
+	return newMetricsFilterRulesWithUserFlag(rules, len(rules) > 0)
+}
+
+func newMetricsFilterRulesWithUserFlag(rules []metricsProcessingRule, hasUserRules bool) (*metricsFilterRules, error) {
 	compiled := make([]metricsCompiledRule, 0, len(rules))
 	for i, rule := range rules {
 		name := strings.TrimSpace(rule.Name)
@@ -285,7 +367,9 @@ func newMetricsFilterRules(rules []metricsProcessingRule) (*metricsFilterRules, 
 		})
 	}
 
-	return &metricsFilterRules{rules: compiled}, nil
+	filter := &metricsFilterRules{}
+	filter.snapshot.Store(newMetricFilterSnapshot(nil, compiled, hasUserRules, nil))
+	return filter, nil
 }
 
 // implicitMetricsProcessingRules are evaluated before user-configured rules.
@@ -303,7 +387,7 @@ func implicitMetricsProcessingRules() []metricsProcessingRule {
 }
 
 func newDefaultMetricsFilterRules() (*metricsFilterRules, error) {
-	return newMetricsFilterRules(implicitMetricsProcessingRules())
+	return newMetricsFilterRulesWithUserFlag(implicitMetricsProcessingRules(), false)
 }
 
 func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
@@ -331,9 +415,10 @@ func loadMetricFilterWithServiceFilter(cfg config.Component, serviceFilter *serv
 		}
 	}
 
+	hasUserRules := len(rules) > 0
 	rules = append(implicitMetricsProcessingRules(), rules...)
 
-	filter, err := newMetricsFilterRules(rules)
+	filter, err := newMetricsFilterRulesWithUserFlag(rules, hasUserRules)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", metricProcessingRulesConfigKey, err)
 	}
@@ -374,38 +459,6 @@ func compileRuleTags(tags []string) ([]string, error) {
 	return compiled, nil
 }
 
-type metricFilterPrecheck struct {
-	reject         bool
-	needsTags      bool
-	firstCandidate int
-}
-
-// precheck evaluates the portions of the ordered rule list that do not depend
-// on tags.
-//
-// This lets the high-volume rejected path avoid copying and sorting tags. It
-// deliberately never admits a metric early: admitted metrics still need their
-// tags for the mute check and storage. If the first name/source candidate has
-// tag conditions, firstCandidate lets the tag-aware pass resume there without
-// rescanning rules that cannot match.
-func (f *metricsFilterRules) precheck(name, source, host string) metricFilterPrecheck {
-	if f == nil || source == LogMetricsExtractorName {
-		return metricFilterPrecheck{}
-	}
-
-	for i, rule := range f.rules {
-		if !rule.matchesNameSourceAndHost(name, source, host) {
-			continue
-		}
-		if len(rule.tags) > 0 {
-			return metricFilterPrecheck{needsTags: true, firstCandidate: i}
-		}
-		return metricFilterPrecheck{reject: rule.exclude}
-	}
-
-	return metricFilterPrecheck{}
-}
-
 // isAllowed returns true if the metric should be ingested.
 // tags must be sorted for rule matching and mute-key construction.
 func (f *metricsFilterRules) isAllowed(name, source string, tags []string) bool {
@@ -437,8 +490,8 @@ func (f *metricsFilterRules) isMutedWithKey(source string, key uint64) bool {
 		return false
 	}
 
-	if m := f.muted.Load(); m != nil {
-		if _, ok := (*m)[key]; ok {
+	if snap := f.snapshot.Load(); snap != nil && snap.muted != nil {
+		if _, ok := snap.muted[key]; ok {
 			return true
 		}
 	}
@@ -446,7 +499,11 @@ func (f *metricsFilterRules) isMutedWithKey(source string, key uint64) bool {
 }
 
 func (f *metricsFilterRules) isAllowedByRulesFromWithHost(name, source, host string, tags []string, start int) bool {
-	for _, rule := range f.rules[start:] {
+	snap := f.snapshot.Load()
+	if snap == nil {
+		return true
+	}
+	for _, rule := range snap.rules[start:] {
 		if rule.matchesWithHost(name, source, host, tags) {
 			return !rule.exclude
 		}
@@ -457,8 +514,8 @@ func (f *metricsFilterRules) isAllowedByRulesFromWithHost(name, source, host str
 
 // isAllowedByRulesFromWithHostComposite evaluates tag-aware rules against an
 // immutable CompositeTags view without flattening or sorting it.
-func (f *metricsFilterRules) isAllowedByRulesFromWithHostComposite(name, source, host string, tags tagset.CompositeTags, start int) bool {
-	for _, rule := range f.rules[start:] {
+func isAllowedByRulesFromWithHostComposite(rules []metricsCompiledRule, name, source, host string, tags tagset.CompositeTags, start int) bool {
+	for _, rule := range rules[start:] {
 		if rule.matchesWithHostComposite(name, source, host, tags) {
 			return !rule.exclude
 		}
@@ -471,7 +528,25 @@ func (f *metricsFilterRules) isAllowedByRulesFromWithHostComposite(name, source,
 // The engine owns constructing this copy-on-write snapshot; callers and
 // readers must never mutate m after publication.
 func (f *metricsFilterRules) publishMutedSnapshot(m map[uint64]struct{}) {
-	f.muted.Store(&m)
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	old := f.snapshot.Load()
+	var serviceFilter *servicefilter.Filter
+	var rules []metricsCompiledRule
+	var hasUserRules bool
+	if old != nil {
+		serviceFilter = old.serviceFilter
+		rules = old.rules
+		hasUserRules = old.hasUserRules
+	}
+	f.snapshot.Store(newMetricFilterSnapshot(serviceFilter, rules, hasUserRules, m))
+}
+
+func (f *metricsFilterRules) clearMuted() {
+	f.publishMutedSnapshot(nil)
 }
 
 func (r metricsCompiledRule) matchesWithHost(name, source, host string, tags []string) bool {

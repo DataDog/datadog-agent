@@ -22,6 +22,8 @@ import (
 const UnknownType metrics.MetricType = -1
 
 // Handle is the lightweight observation interface passed to other components.
+// A Handle instance must only be used by one caller goroutine at a time;
+// concurrent producers must each call Component.GetHandle(name).
 type Handle interface {
 	// ObserveMetric observes a metric with the metrics pipeline's resolved
 	// aggregation identity. A zero contextKey asks the observer to derive it

@@ -95,24 +95,27 @@ type metricHandoff struct {
 	host       string
 	tags       tagset.CompositeTags
 	timestamp  int64
-	precheck   metricFilterPrecheck
 	contextKey uint64
+	seriesKey  uint64
 }
 
-func newMetricHandoff(sample observerdef.MetricView, name, host string, precheck metricFilterPrecheck, contextKey uint64) metricHandoff {
+func newMetricHandoff(sample observerdef.MetricView, name, host string, resolvedTags tagset.CompositeTags, hasTags bool, contextKey, seriesKey uint64) metricHandoff {
 	timestamp := sample.GetTimestampUnix()
 	if timestamp == 0 {
 		timestamp = time.Now().Unix()
+	}
+	if !hasTags {
+		resolvedTags = sample.GetTags()
 	}
 	return metricHandoff{
 		name:       name,
 		value:      sample.GetValue(),
 		metricType: sample.GetMetricType(),
 		host:       host,
-		tags:       sample.GetTags(),
+		tags:       resolvedTags,
 		timestamp:  timestamp,
-		precheck:   precheck,
 		contextKey: contextKey,
+		seriesKey:  seriesKey,
 	}
 }
 
@@ -1123,7 +1126,6 @@ func (o *observerImpl) run() {
 			o.replayMu.Lock()
 			o.telemetry.flushEngine()
 			o.replayMu.Unlock()
-			o.metricFilter.maybeShrinkServiceCache()
 			o.publishSeriesFreshness()
 			o.engine.publishMetricKindTelemetry(o.telemetry)
 			o.engine.publishScopedScorerTelemetry(o.telemetry)
@@ -1396,7 +1398,15 @@ func (o *observerImpl) setServiceFilter(filter *servicefilter.Filter) {
 // metricDropHandle so external metrics are dropped at the edge, while
 // ObserveLog calls still pass through.
 func (o *observerImpl) innerHandle(name string) observerdef.Handle {
-	h := &handle{metricsCh: o.metricsCh, logsCh: o.logsCh, source: name, telemetry: o.telemetry, filter: o.metricFilter, logFilter: o.logFilter}
+	h := &handle{
+		metricsCh:  o.metricsCh,
+		logsCh:     o.logsCh,
+		source:     name,
+		sourceHash: fnv64aString(name),
+		telemetry:  o.telemetry,
+		filter:     o.metricFilter,
+		logFilter:  o.logFilter,
+	}
 	h.initTelemetryHandles()
 	o.engine.registerHandle(h)
 	var out observerdef.Handle = h
@@ -1591,7 +1601,7 @@ func (o *observerImpl) Reset(settings ComponentSettings, storageCfg StorageConfi
 	}
 	o.replayMu.Lock()
 	defer o.replayMu.Unlock()
-	o.metricFilter.muted.Store(nil)
+	o.metricFilter.clearMuted()
 	if err := o.engine.resetForReplayWithScoped(detectors, correlators, scorer, scopedScorer, extractors, storageCfg, settings.Baseline); err != nil {
 		return err
 	}
@@ -1842,34 +1852,40 @@ func prepareMetricIngest(source string, contextKey uint64, sample observerdef.Me
 	if !filter.isMetricTypeAllowed(metricType) {
 		return metricIngestDecision{source: normalizedSource}
 	}
-	if !filter.isServiceAllowed(source, sample, contextKey) {
-		return metricIngestDecision{source: normalizedSource}
-	}
 	host := sample.GetHost()
-	precheck := filter.precheck(name, normalizedSource, host)
-	if precheck.reject {
-		return metricIngestDecision{source: normalizedSource}
+	var seriesKey uint64
+	if contextKey != 0 {
+		seriesKey = storageKeyForContextKey(normalizedSource, contextKey)
 	}
-	if contextKey != 0 && filter.isMutedWithKey(normalizedSource, storageKeyForContextKey(normalizedSource, contextKey)) {
-		return metricIngestDecision{source: normalizedSource}
+	var resolvedTags tagset.CompositeTags
+	var hasTags bool
+	if snap := filter.loadSnapshot(); snap != nil {
+		var allowed bool
+		allowed, resolvedTags, hasTags = snap.evaluate(normalizedSource, name, host, sample, seriesKey, contextKey != 0)
+		if !allowed {
+			return metricIngestDecision{source: normalizedSource}
+		}
 	}
-	return prepareMetricAfterPrecheck(
+	if !hasTags {
+		resolvedTags = sample.GetTags()
+	}
+	return prepareMetricObservation(
 		normalizedSource,
 		name,
 		sample.GetValue(),
 		metricType,
 		host,
-		sample.GetTags(),
+		resolvedTags,
 		sample.GetTimestampUnix(),
-		precheck,
 		contextKey,
+		seriesKey,
 		nil, // Synchronous replay supplies its own context key.
 		filter,
 	)
 }
 
 func prepareMetricHandoff(normalizedSource string, sample metricHandoff, filter *metricsFilterRules, keyGenerator *SliceKeyGenerator) metricIngestDecision {
-	return prepareMetricAfterPrecheck(
+	return prepareMetricObservation(
 		normalizedSource,
 		sample.name,
 		sample.value,
@@ -1877,14 +1893,14 @@ func prepareMetricHandoff(normalizedSource string, sample metricHandoff, filter 
 		sample.host,
 		sample.tags,
 		sample.timestamp,
-		sample.precheck,
 		sample.contextKey,
+		sample.seriesKey,
 		keyGenerator,
 		filter,
 	)
 }
 
-func prepareMetricAfterPrecheck(
+func prepareMetricObservation(
 	source string,
 	name string,
 	value float64,
@@ -1892,24 +1908,23 @@ func prepareMetricAfterPrecheck(
 	host string,
 	resolvedTags tagset.CompositeTags,
 	timestamp int64,
-	precheck metricFilterPrecheck,
 	contextKey uint64,
+	seriesKey uint64,
 	keyGenerator *SliceKeyGenerator,
 	filter *metricsFilterRules,
 ) metricIngestDecision {
-	if precheck.needsTags && !filter.isAllowedByRulesFromWithHostComposite(name, source, host, resolvedTags, precheck.firstCandidate) {
-		return metricIngestDecision{source: source}
-	}
 	if contextKey == 0 {
 		// No pipeline key: derive it from the resolved metric identity.
 		if keyGenerator == nil {
 			keyGenerator = NewSliceKeyGenerator()
 		}
 		contextKey = uint64(keyGenerator.GenerateComposite(name, host, resolvedTags))
-	}
-	seriesKey := storageKeyForContextKey(source, contextKey)
-	if filter.isMutedWithKey(source, seriesKey) {
-		return metricIngestDecision{source: source}
+		seriesKey = storageKeyForContextKey(source, contextKey)
+		if filter.isMutedWithKey(source, seriesKey) {
+			return metricIngestDecision{source: source}
+		}
+	} else if seriesKey == 0 {
+		seriesKey = storageKeyForContextKey(source, contextKey)
 	}
 	if timestamp == 0 {
 		timestamp = time.Now().Unix()
@@ -1961,16 +1976,18 @@ func (o *observerImpl) IngestMetricSync(source string, sample observerdef.Metric
 }
 
 // handle is the lightweight observation interface passed to other components.
-// It enforces the service filter and name/source/host prechecks before enqueueing;
-// processing_rules tag matching and baseline muting happen in the observer.
+// Each handle is owned by a single caller goroutine and maintains its own
+// non-atomic decision cache for service, rule, and baseline-mute filtering.
 type handle struct {
-	metricsCh chan<- observation
-	logsCh    chan<- observation
-	source    string
-	dropCount atomic.Int64 // per-handle drop counter, collected by engine at advance time
-	telemetry *observerTelemetry
-	filter    *metricsFilterRules
-	logFilter *logAdmissionFilter
+	metricsCh  chan<- observation
+	logsCh     chan<- observation
+	source     string
+	sourceHash uint64
+	dropCount  atomic.Int64 // per-handle drop counter, collected by engine at advance time
+	telemetry  *observerTelemetry
+	filter     *metricsFilterRules
+	logFilter  *logAdmissionFilter
+	cache      handleDecisionCache
 
 	filteredSource       *shardedAtomicCounter
 	droppedMetricsSource *shardedAtomicCounter
@@ -2007,8 +2024,8 @@ func (h *handle) ObserveMetricAndReportDrop(sample observerdef.MetricView, conte
 }
 
 // observeMetricAndReportDrop reports whether this call was dropped by observer
-// backpressure. Service-filter and non-tag prechecks run before enqueueing;
-// processing_rules tag matching runs after enqueueing.
+// backpressure. Type, service, processing-rule, and cached baseline-mute checks
+// run before enqueueing.
 func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, contextKey uint64) bool {
 	if !h.filter.isMetricTypeAllowed(sample.GetMetricType()) {
 		if h.telemetry != nil {
@@ -2019,22 +2036,69 @@ func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, conte
 	}
 	name := sample.GetName()
 	source := normalizeMetricSource(name, h.source)
-	if !h.filter.isServiceAllowed(h.source, sample, contextKey) {
-		if h.telemetry != nil {
-			h.recordFilteredMetric(source, contextKey)
+	var seriesKey uint64
+	var host string
+	hasHost := false
+	var resolvedTags tagset.CompositeTags
+	hasTags := false
+	snap := h.filter.loadSnapshot()
+	if snap != nil {
+		if snap.blockAll {
+			if h.telemetry != nil {
+				h.recordFilteredMetric(source, contextKey)
+			}
+			return false
 		}
-		return false
+		if contextKey != 0 && snap.useCache {
+			h.cache.syncSnapshot(snap)
+			if allowed, hit := h.cache.lookup(contextKey); hit {
+				if !allowed {
+					if h.telemetry != nil {
+						h.recordFilteredMetric(source, contextKey)
+					}
+					return false
+				}
+				seriesKey = h.seriesKeyForSource(source, contextKey)
+			} else {
+				seriesKey = h.seriesKeyForSource(source, contextKey)
+				host = sample.GetHost()
+				hasHost = true
+				allowed, resolvedTags, hasTags = snap.evaluate(source, name, host, sample, seriesKey, true)
+				h.cache.store(contextKey, allowed)
+				if !allowed {
+					if h.telemetry != nil {
+						h.recordFilteredMetric(source, contextKey)
+					}
+					return false
+				}
+			}
+		} else {
+			h.cache.syncSnapshot(snap)
+			if contextKey != 0 {
+				seriesKey = h.seriesKeyForSource(source, contextKey)
+			}
+			host = sample.GetHost()
+			hasHost = true
+			var allowed bool
+			allowed, resolvedTags, hasTags = snap.evaluate(source, name, host, sample, seriesKey, contextKey != 0)
+			if !allowed {
+				if h.telemetry != nil {
+					h.recordFilteredMetric(source, contextKey)
+				}
+				return false
+			}
+		}
+	} else {
+		h.cache.syncSnapshot(nil)
+		if contextKey != 0 {
+			seriesKey = h.seriesKeyForSource(source, contextKey)
+		}
 	}
-	host := sample.GetHost()
-	precheck := h.filter.precheck(name, source, host)
-	if precheck.reject {
-		if h.telemetry != nil {
-			h.recordFilteredMetric(source, contextKey)
-		}
-		return false
+	if !hasHost {
+		host = sample.GetHost()
 	}
 
-	metric := newMetricHandoff(sample, name, host, precheck, contextKey)
+	metric := newMetricHandoff(sample, name, host, resolvedTags, hasTags, contextKey, seriesKey)
 	obs := observation{
 		source:    source,
 		metric:    metric,
@@ -2052,6 +2116,15 @@ func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, conte
 	}
 }
 
+func (h *handle) seriesKeyForSource(source string, contextKey uint64) uint64 {
+	if source == observerdef.AgentNamespace {
+		return storageKeyForContextKeyHash(agentNamespaceHash, contextKey)
+	}
+	if source == h.source && h.sourceHash != 0 {
+		return storageKeyForContextKeyHash(h.sourceHash, contextKey)
+	}
+	return storageKeyForContextKey(source, contextKey)
+}
 func (h *handle) recordFilteredMetric(source string, contextKey uint64) {
 	if source == observerdef.AgentNamespace {
 		if h.telemetry != nil && h.telemetry.filteredAgentSharded != nil {
